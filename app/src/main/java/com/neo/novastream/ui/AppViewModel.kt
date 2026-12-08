@@ -30,7 +30,6 @@ import com.neo.novastream.data.EpgReminder
 import com.neo.novastream.data.FilmographyCacheEntry
 import com.neo.novastream.data.HiddenCategory
 import com.neo.novastream.data.FavGroup
-import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.PersonPhoto
 import com.neo.novastream.data.PlayRequest
