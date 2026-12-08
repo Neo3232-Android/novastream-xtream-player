@@ -1,0 +1,535 @@
+package com.neo.novastream.ui
+
+import android.app.Application
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.neo.novastream.data.AccountInfo
+import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.ContinueItem
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.Crypto
+import com.neo.novastream.data.DownloadEntry
+import com.neo.novastream.data.Episode
+import com.neo.novastream.data.EpgProgram
+import com.neo.novastream.data.FavItem
+import com.neo.novastream.data.HistoryItem
+import com.neo.novastream.data.JsonUtil
+import com.neo.novastream.data.PlayRequest
+import com.neo.novastream.data.Profile
+import com.neo.novastream.data.ProfileType
+import com.neo.novastream.data.SeriesDetail
+import com.neo.novastream.data.Store
+import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.XtreamApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+data class UiState(
+    val profiles: List<Profile> = emptyList(),
+    val activeProfileId: String = "",
+    val settings: AppSettings = AppSettings(),
+    val catalog: Catalog? = null,
+    val catalogLoading: Boolean = false,
+    val catalogError: String? = null,
+    val favorites: List<FavItem> = emptyList(),
+    val history: List<HistoryItem> = emptyList(),
+    val continueWatching: List<ContinueItem> = emptyList(),
+    val downloads: List<DownloadEntry> = emptyList(),
+    val adultUnlocked: Boolean = false,
+    val ready: Boolean = false,
+) {
+    val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
+}
+
+@Serializable
+private data class BackupData(
+    val app: String = "NovaStream",
+    val version: Int = 1,
+    val profiles: List<Profile> = emptyList(),
+    val settings: AppSettings = AppSettings(),
+    val favorites: List<FavItem> = emptyList(),
+    val history: List<HistoryItem> = emptyList(),
+)
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val store = Store(application)
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var loadedProfileId: String = ""
+
+    init {
+        viewModelScope.launch {
+            combine(
+                store.profiles,
+                store.activeProfileId,
+                store.settings,
+                store.favorites,
+                store.history,
+            ) { profiles, activeId, settings, favorites, history ->
+                Quint(profiles, activeId, settings, favorites, history)
+            }.collect { q ->
+                _state.update {
+                    it.copy(
+                        profiles = q.a,
+                        activeProfileId = q.b,
+                        settings = q.c,
+                        favorites = q.d,
+                        history = q.e,
+                        ready = true,
+                    )
+                }
+                val active = q.a.firstOrNull { it.id == q.b }
+                if (active != null && active.id != loadedProfileId) {
+                    loadedProfileId = active.id
+                    loadCatalog(active, refreshAfterCache = true)
+                } else if (active == null) {
+                    loadedProfileId = ""
+                    _state.update { it.copy(catalog = null, catalogError = null) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            store.continueWatching.collect { list ->
+                _state.update { it.copy(continueWatching = list) }
+            }
+        }
+        viewModelScope.launch {
+            store.downloads.collect { list ->
+                _state.update { it.copy(downloads = list) }
+            }
+        }
+    }
+
+    private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+
+    private fun api(): XtreamApi = XtreamApi(_state.value.settings.effectiveUserAgent())
+
+    fun passwordFor(profile: Profile): String = Crypto.decrypt(profile.passwordEnc)
+
+    // ---- Profiles ----
+
+    suspend fun testProfile(profile: Profile, plainPassword: String): Result<AccountInfo?> {
+        return try {
+            when (profile.type) {
+                ProfileType.XTREAM -> Result.success(api().authenticate(profile, plainPassword))
+                ProfileType.M3U -> {
+                    api().fetchM3u(profile.m3uUrl)
+                    Result.success(null)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun saveProfile(profile: Profile, plainPassword: String?, makeActive: Boolean) {
+        viewModelScope.launch {
+            val toSave = if (plainPassword != null) {
+                profile.copy(passwordEnc = Crypto.encrypt(plainPassword))
+            } else profile
+            val current = _state.value.profiles.toMutableList()
+            val idx = current.indexOfFirst { it.id == toSave.id }
+            if (idx >= 0) current[idx] = toSave else current.add(toSave)
+            store.saveProfiles(current)
+            if (makeActive || _state.value.activeProfileId.isBlank()) {
+                store.setActiveProfile(toSave.id)
+            }
+            if (toSave.id == _state.value.activeProfileId) {
+                loadedProfileId = ""
+                loadCatalog(toSave, refreshAfterCache = false)
+            }
+        }
+    }
+
+    fun newProfileId(): String = UUID.randomUUID().toString()
+
+    fun deleteProfile(id: String) {
+        viewModelScope.launch {
+            val remaining = _state.value.profiles.filter { it.id != id }
+            store.saveProfiles(remaining)
+            if (_state.value.activeProfileId == id) {
+                store.setActiveProfile(remaining.firstOrNull()?.id ?: "")
+            }
+        }
+    }
+
+    fun switchProfile(id: String) {
+        viewModelScope.launch { store.setActiveProfile(id) }
+    }
+
+    // ---- Catalog ----
+
+    fun refreshCatalog() {
+        val profile = _state.value.activeProfile ?: return
+        loadCatalog(profile, refreshAfterCache = false)
+    }
+
+    private fun loadCatalog(profile: Profile, refreshAfterCache: Boolean) {
+        viewModelScope.launch {
+            val cached = store.loadCatalogCache(profile.id)
+            if (cached != null && _state.value.activeProfileId == profile.id) {
+                _state.update { it.copy(catalog = cached, catalogError = null) }
+            }
+            _state.update { it.copy(catalogLoading = true) }
+            try {
+                val fresh = when (profile.type) {
+                    ProfileType.XTREAM -> api().fetchCatalog(profile, passwordFor(profile))
+                    ProfileType.M3U -> api().fetchM3u(profile.m3uUrl)
+                }
+                store.saveCatalogCache(profile.id, fresh)
+                if (_state.value.activeProfileId == profile.id) {
+                    _state.update {
+                        it.copy(catalog = fresh, catalogLoading = false, catalogError = null)
+                    }
+                }
+            } catch (e: Exception) {
+                if (_state.value.activeProfileId == profile.id) {
+                    _state.update {
+                        it.copy(
+                            catalogLoading = false,
+                            catalogError = if (it.catalog == null) {
+                                e.message ?: "Could not load from server"
+                            } else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Detail / EPG (suspend, called from UI) ----
+
+    suspend fun fetchVodDetail(item: StreamItem): StreamItem {
+        val profile = _state.value.activeProfile ?: return item
+        if (profile.type != ProfileType.XTREAM) return item
+        return runCatching { api().vodInfo(profile, passwordFor(profile), item) }
+            .getOrDefault(item)
+    }
+
+    suspend fun fetchSeriesDetail(item: StreamItem): Result<SeriesDetail> {
+        val profile = _state.value.activeProfile
+            ?: return Result.failure(Exception("No active profile"))
+        return runCatching { api().seriesInfo(profile, passwordFor(profile), item) }
+    }
+
+    suspend fun fetchShortEpg(streamId: String): List<EpgProgram> {
+        val profile = _state.value.activeProfile ?: return emptyList()
+        if (profile.type != ProfileType.XTREAM) return emptyList()
+        return runCatching { api().shortEpg(profile, passwordFor(profile), streamId) }
+            .getOrDefault(emptyList())
+    }
+
+    suspend fun fetchFullEpg(streamId: String): List<EpgProgram> {
+        val profile = _state.value.activeProfile ?: return emptyList()
+        if (profile.type != ProfileType.XTREAM) return emptyList()
+        return runCatching { api().fullEpg(profile, passwordFor(profile), streamId) }
+            .getOrDefault(emptyList())
+    }
+
+    // ---- Playback URL building ----
+
+    fun streamUrlFor(item: StreamItem): String {
+        if (item.directUrl.isNotBlank()) return item.directUrl
+        val profile = _state.value.activeProfile ?: return ""
+        val password = passwordFor(profile)
+        return when (item.type) {
+            ContentType.LIVE -> XtreamApi.liveUrl(
+                profile, password, item.id, _state.value.settings.streamFormat
+            )
+            ContentType.VOD -> XtreamApi.movieUrl(profile, password, item.id, item.ext)
+            ContentType.SERIES -> ""
+        }
+    }
+
+    fun playRequestFor(item: StreamItem, siblings: List<StreamItem> = emptyList()): PlayRequest {
+        val resume = _state.value.continueWatching.firstOrNull {
+            it.profileId == _state.value.activeProfileId &&
+                it.type == item.type && it.itemId == item.id
+        }?.positionMs ?: 0L
+        return PlayRequest(
+            title = item.name,
+            url = streamUrlFor(item),
+            type = item.type,
+            itemId = item.id,
+            icon = item.icon,
+            ext = item.ext,
+            directUrl = item.directUrl,
+            resumePositionMs = if (item.type == ContentType.VOD) resume else 0L,
+            liveSiblings = if (item.type == ContentType.LIVE) siblings else emptyList(),
+        )
+    }
+
+    fun playRequestForEpisode(
+        series: StreamItem,
+        episode: Episode,
+        episodes: List<Episode>,
+    ): PlayRequest {
+        val profile = _state.value.activeProfile
+        val url = if (profile != null) {
+            XtreamApi.episodeUrl(profile, passwordFor(profile), episode.id, episode.ext)
+        } else ""
+        val resume = _state.value.continueWatching.firstOrNull {
+            it.profileId == _state.value.activeProfileId && it.episodeId == episode.id
+        }?.positionMs ?: 0L
+        return PlayRequest(
+            title = "${series.name} — S${episode.season} E${episode.episodeNum} ${episode.title}",
+            url = url,
+            type = ContentType.SERIES,
+            itemId = series.id,
+            icon = episode.icon.ifBlank { series.icon },
+            ext = episode.ext,
+            resumePositionMs = resume,
+            episodes = episodes,
+            episodeIndex = episodes.indexOfFirst { it.id == episode.id },
+            seriesId = series.id,
+        )
+    }
+
+    fun playRequestForContinue(item: ContinueItem): PlayRequest? {
+        val profile = _state.value.activeProfile ?: return null
+        val password = passwordFor(profile)
+        val url = when {
+            item.directUrl.isNotBlank() -> item.directUrl
+            item.type == ContentType.SERIES && item.episodeId.isNotBlank() ->
+                XtreamApi.episodeUrl(profile, password, item.episodeId, item.ext)
+            item.type == ContentType.VOD ->
+                XtreamApi.movieUrl(profile, password, item.itemId, item.ext)
+            else -> return null
+        }
+        return PlayRequest(
+            title = item.title,
+            url = url,
+            type = item.type,
+            itemId = item.itemId,
+            icon = item.icon,
+            ext = item.ext,
+            directUrl = item.directUrl,
+            resumePositionMs = item.positionMs,
+            seriesId = if (item.type == ContentType.SERIES) item.itemId else "",
+        )
+    }
+
+    fun catchupRequest(item: StreamItem, program: EpgProgram): PlayRequest? {
+        val profile = _state.value.activeProfile ?: return null
+        if (profile.type != ProfileType.XTREAM) return null
+        val durationMin = ((program.end - program.start) / 60).toInt().coerceIn(1, 720)
+        return PlayRequest(
+            title = "${item.name} — ${program.title}",
+            url = XtreamApi.timeshiftUrl(
+                profile, passwordFor(profile), item.id, program.start, durationMin
+            ),
+            type = ContentType.LIVE,
+            itemId = item.id,
+            icon = item.icon,
+            isCatchup = true,
+        )
+    }
+
+    // ---- Favorites / history / continue ----
+
+    fun isFavorite(item: StreamItem): Boolean = _state.value.favorites.any {
+        it.profileId == _state.value.activeProfileId && it.type == item.type && it.itemId == item.id
+    }
+
+    fun toggleFavorite(item: StreamItem) {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            val current = _state.value.favorites.toMutableList()
+            val existing = current.indexOfFirst {
+                it.profileId == pid && it.type == item.type && it.itemId == item.id
+            }
+            if (existing >= 0) current.removeAt(existing) else current.add(
+                FavItem(
+                    profileId = pid, type = item.type, itemId = item.id,
+                    name = item.name, icon = item.icon, ext = item.ext,
+                    directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
+                )
+            )
+            store.saveFavorites(current)
+        }
+    }
+
+    fun recordHistory(request: PlayRequest) {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            val entry = HistoryItem(
+                profileId = pid, type = request.type, itemId = request.itemId,
+                name = request.title, icon = request.icon, ext = request.ext,
+                directUrl = request.directUrl, watchedAt = System.currentTimeMillis(),
+            )
+            val updated = (listOf(entry) + _state.value.history.filterNot {
+                it.profileId == pid && it.type == entry.type &&
+                    it.itemId == entry.itemId && it.name == entry.name
+            }).take(100)
+            store.saveHistory(updated)
+        }
+    }
+
+    fun saveContinue(request: PlayRequest, episodeId: String, positionMs: Long, durationMs: Long) {
+        if (request.type == ContentType.LIVE && !request.isCatchup) return
+        if (durationMs <= 0) return
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            val key = "${request.type}_${request.itemId}_$episodeId"
+            val current = _state.value.continueWatching.toMutableList()
+            current.removeAll { it.profileId == pid && it.key == key }
+            // Finished (or barely started) items drop off the row.
+            val fraction = positionMs.toFloat() / durationMs.toFloat()
+            if (fraction in 0.02f..0.95f) {
+                current.add(
+                    0,
+                    ContinueItem(
+                        profileId = pid, key = key, title = request.title,
+                        icon = request.icon, type = request.type,
+                        itemId = request.itemId, episodeId = episodeId,
+                        ext = request.ext, directUrl = request.directUrl,
+                        positionMs = positionMs, durationMs = durationMs,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                )
+            }
+            store.saveContinue(current.take(50))
+        }
+    }
+
+    fun removeContinue(item: ContinueItem) {
+        viewModelScope.launch {
+            store.saveContinue(_state.value.continueWatching.filterNot { it.key == item.key })
+        }
+    }
+
+    // ---- Downloads ----
+
+    fun download(request: PlayRequest) {
+        val context = getApplication<Application>()
+        val ext = request.ext.ifBlank { "mp4" }
+        val safeTitle = request.title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim()
+            .ifBlank { "NovaStream download" }
+        val fileName = "$safeTitle.$ext"
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val dmRequest = DownloadManager.Request(Uri.parse(request.url))
+            .setTitle(request.title)
+            .setDescription("NovaStream download")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName)
+            .addRequestHeader("User-Agent", _state.value.settings.effectiveUserAgent())
+        val id = dm.enqueue(dmRequest)
+        viewModelScope.launch {
+            store.saveDownloads(
+                listOf(DownloadEntry(id, request.title, fileName, System.currentTimeMillis())) +
+                    _state.value.downloads
+            )
+        }
+    }
+
+    fun removeDownload(entry: DownloadEntry) {
+        val context = getApplication<Application>()
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        runCatching { dm.remove(entry.downloadId) }
+        viewModelScope.launch {
+            store.saveDownloads(_state.value.downloads.filterNot { it.downloadId == entry.downloadId })
+        }
+    }
+
+    // ---- Settings / parental ----
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        viewModelScope.launch {
+            store.saveSettings(transform(_state.value.settings))
+        }
+    }
+
+    fun setParentalPin(pin: String) {
+        updateSettings {
+            it.copy(parentalEnabled = true, parentalPinHash = Crypto.sha256("novastream:$pin"))
+        }
+        _state.update { it.copy(adultUnlocked = false) }
+    }
+
+    fun disableParental() {
+        updateSettings { it.copy(parentalEnabled = false, parentalPinHash = "") }
+        _state.update { it.copy(adultUnlocked = false) }
+    }
+
+    fun tryUnlockAdult(pin: String): Boolean {
+        val ok = Crypto.sha256("novastream:$pin") == _state.value.settings.parentalPinHash
+        if (ok) _state.update { it.copy(adultUnlocked = true) }
+        return ok
+    }
+
+    fun lockAdult() = _state.update { it.copy(adultUnlocked = false) }
+
+    fun clearCache() {
+        store.clearCatalogCaches()
+        _state.update { it.copy(catalog = null) }
+        refreshCatalog()
+    }
+
+    fun cacheSizeBytes(): Long = store.cacheSizeBytes()
+
+    fun clearHistory() {
+        viewModelScope.launch { store.saveHistory(emptyList()) }
+    }
+
+    fun clearFavorites() {
+        viewModelScope.launch { store.saveFavorites(emptyList()) }
+    }
+
+    fun clearContinue() {
+        viewModelScope.launch { store.saveContinue(emptyList()) }
+    }
+
+    // ---- Backup (passwords are NEVER exported) ----
+
+    fun exportBackup(): String {
+        val s = _state.value
+        val backup = BackupData(
+            profiles = s.profiles.map { it.copy(passwordEnc = "") },
+            settings = s.settings.copy(parentalPinHash = "", parentalEnabled = false),
+            favorites = s.favorites,
+            history = s.history,
+        )
+        return JsonUtil.json.encodeToString(BackupData.serializer(), backup)
+    }
+
+    fun importBackup(text: String): Result<Int> {
+        return try {
+            val backup = JsonUtil.json.decodeFromString(BackupData.serializer(), text)
+            viewModelScope.launch {
+                val existing = _state.value.profiles.toMutableList()
+                var added = 0
+                for (p in backup.profiles) {
+                    if (existing.none { it.id == p.id }) {
+                        existing.add(p.copy(passwordEnc = ""))
+                        added++
+                    }
+                }
+                store.saveProfiles(existing)
+                store.saveSettings(
+                    backup.settings.copy(
+                        parentalPinHash = _state.value.settings.parentalPinHash,
+                        parentalEnabled = _state.value.settings.parentalEnabled,
+                    )
+                )
+                if (backup.favorites.isNotEmpty()) store.saveFavorites(backup.favorites)
+                if (backup.history.isNotEmpty()) store.saveHistory(backup.history)
+            }
+            Result.success(backup.profiles.size)
+        } catch (e: Exception) {
+            Result.failure(Exception("That file is not a NovaStream backup"))
+        }
+    }
+}

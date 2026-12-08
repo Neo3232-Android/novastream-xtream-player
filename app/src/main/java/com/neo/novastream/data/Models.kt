@@ -1,0 +1,217 @@
+package com.neo.novastream.data
+
+import kotlinx.serialization.Serializable
+
+enum class ProfileType { XTREAM, M3U }
+enum class ContentType { LIVE, VOD, SERIES }
+enum class ThemeMode { SYSTEM, DARK, LIGHT }
+enum class StreamFormat { HLS, TS }
+enum class BufferProfile { LOW, DEFAULT, HIGH }
+enum class SortMode { NAME, RECENT, RATING }
+enum class StartSection { HOME, LIVE, VOD, SERIES }
+
+@Serializable
+data class Profile(
+    val id: String,
+    val name: String,
+    val type: ProfileType = ProfileType.XTREAM,
+    val server: String = "",
+    val username: String = "",
+    /** AES-GCM encrypted (Base64) password. Never stored or logged in plain text. */
+    val passwordEnc: String = "",
+    val m3uUrl: String = "",
+)
+
+@Serializable
+data class AccountInfo(
+    val status: String = "",
+    val expDate: Long = 0L,
+    val maxConnections: Int = 0,
+    val activeConnections: Int = 0,
+    val isTrial: Boolean = false,
+    val createdAt: Long = 0L,
+)
+
+@Serializable
+data class Category(
+    val id: String,
+    val name: String,
+    val type: ContentType,
+)
+
+@Serializable
+data class StreamItem(
+    val id: String,
+    val name: String,
+    val icon: String = "",
+    val categoryId: String = "",
+    val type: ContentType = ContentType.LIVE,
+    val ext: String = "",
+    val rating: Double = 0.0,
+    val added: Long = 0L,
+    val plot: String = "",
+    val cast: String = "",
+    val director: String = "",
+    val genre: String = "",
+    val releaseDate: String = "",
+    val durationSecs: Long = 0L,
+    val trailer: String = "",
+    /** Direct URL for M3U items (Xtream items build their URL from the profile). */
+    val directUrl: String = "",
+    val tvArchive: Boolean = false,
+    val archiveDurationDays: Int = 0,
+    val epgChannelId: String = "",
+)
+
+@Serializable
+data class Episode(
+    val id: String,
+    val title: String,
+    val season: Int,
+    val episodeNum: Int,
+    val ext: String = "mp4",
+    val plot: String = "",
+    val durationSecs: Long = 0L,
+    val icon: String = "",
+    val releaseDate: String = "",
+    val rating: Double = 0.0,
+)
+
+@Serializable
+data class SeriesDetail(
+    val item: StreamItem,
+    val seasons: List<Int> = emptyList(),
+    val episodes: List<Episode> = emptyList(),
+)
+
+@Serializable
+data class EpgProgram(
+    val title: String,
+    val description: String = "",
+    val start: Long = 0L,
+    val end: Long = 0L,
+)
+
+@Serializable
+data class Catalog(
+    val liveCategories: List<Category> = emptyList(),
+    val vodCategories: List<Category> = emptyList(),
+    val seriesCategories: List<Category> = emptyList(),
+    val live: List<StreamItem> = emptyList(),
+    val vod: List<StreamItem> = emptyList(),
+    val series: List<StreamItem> = emptyList(),
+    val account: AccountInfo? = null,
+    val fetchedAt: Long = 0L,
+)
+
+@Serializable
+data class FavItem(
+    val profileId: String,
+    val type: ContentType,
+    val itemId: String,
+    val name: String,
+    val icon: String = "",
+    val ext: String = "",
+    val directUrl: String = "",
+    val addedAt: Long = 0L,
+)
+
+@Serializable
+data class HistoryItem(
+    val profileId: String,
+    val type: ContentType,
+    val itemId: String,
+    val name: String,
+    val icon: String = "",
+    val ext: String = "",
+    val directUrl: String = "",
+    val watchedAt: Long = 0L,
+)
+
+@Serializable
+data class ContinueItem(
+    val profileId: String,
+    val key: String,
+    val title: String,
+    val icon: String = "",
+    val type: ContentType = ContentType.VOD,
+    val itemId: String = "",
+    val episodeId: String = "",
+    val ext: String = "",
+    val directUrl: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+@Serializable
+data class DownloadEntry(
+    val downloadId: Long,
+    val title: String,
+    val fileName: String,
+    val createdAt: Long = 0L,
+)
+
+@Serializable
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accent: String = "indigo",
+    val dynamicColor: Boolean = false,
+    val gridColumns: Int = 3,
+    val startSection: StartSection = StartSection.HOME,
+    val streamFormat: StreamFormat = StreamFormat.HLS,
+    val bufferProfile: BufferProfile = BufferProfile.DEFAULT,
+    val userAgentPreset: String = "NovaStream",
+    val userAgentCustom: String = "",
+    val autoPip: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val bouncyAnimations: Boolean = true,
+    val parentalEnabled: Boolean = false,
+    /** SHA-256 hash of the parental PIN (never the PIN itself). */
+    val parentalPinHash: String = "",
+) {
+    fun effectiveUserAgent(): String = when (userAgentPreset) {
+        "Custom" -> userAgentCustom.ifBlank { DEFAULT_UA }
+        "VLC" -> "VLC/3.0.20 LibVLC/3.0.20"
+        "ExoPlayer" -> "ExoPlayerLib/1.11.1"
+        "Smart TV" -> "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 TV Safari/537.36"
+        else -> DEFAULT_UA
+    }
+
+    companion object {
+        const val DEFAULT_UA = "NovaStream/1.0.0 (Android)"
+        val UA_PRESETS = listOf("NovaStream", "VLC", "ExoPlayer", "Smart TV", "Custom")
+        val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
+    }
+}
+
+/** A request to play something; built by the UI, consumed by the player screen. */
+data class PlayRequest(
+    val title: String,
+    val url: String,
+    val type: ContentType,
+    val itemId: String = "",
+    val icon: String = "",
+    val ext: String = "",
+    val directUrl: String = "",
+    val resumePositionMs: Long = 0L,
+    /** Sibling live channels for zapping (in-memory only). */
+    val liveSiblings: List<StreamItem> = emptyList(),
+    /** Sibling episodes for next/previous (in-memory only). */
+    val episodes: List<Episode> = emptyList(),
+    val episodeIndex: Int = -1,
+    val seriesId: String = "",
+    val isCatchup: Boolean = false,
+)
+
+object AdultFilter {
+    private val keywords = listOf(
+        "adult", "xxx", "18+", "+18", "porn", "erotic", "erotica", "playboy",
+        "hustler", "brazzers", "sex ", "sexy", "nude", "uncensored",
+    )
+
+    fun isAdult(name: String): Boolean {
+        val n = name.lowercase()
+        return keywords.any { n.contains(it) }
+    }
+}

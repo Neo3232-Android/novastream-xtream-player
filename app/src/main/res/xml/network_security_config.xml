@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Many user-provided Xtream Codes servers are plain HTTP, so cleartext is
+     permitted. NovaStream ships no servers of its own; this only affects the
+     server the user enters. Prefer an HTTPS server when your provider offers one. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
