@@ -74,6 +74,25 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 CI (GitHub Actions) runs unit tests, lint and `assembleDebug` on every push
 and uploads the APK as a build artifact.
 
+## Signing
+
+Every shipped APK is signed with ONE stable key (alias `streamora`), stored
+only as GitHub Actions secrets (`STREAMORA_KEYSTORE_BASE64`,
+`STREAMORA_KEYSTORE_PASSWORD`, `STREAMORA_KEY_ALIAS`,
+`STREAMORA_KEY_PASSWORD`) — never committed to this repo. CI refuses to
+build if the secret is missing, so updates always install over the previous
+version.
+
+Signing certificate SHA-256 fingerprint:
+
+```
+18:B1:89:FE:5A:7D:5D:2A:45:8C:CA:2F:5A:DC:8D:61:CE:93:A0:EA:2D:0C:37:88:A0:1D:9F:C1:69:66:08:B7
+```
+
+(Before v1.2.7 each CI build used a throwaway debug key, so updates failed
+with "package appears to be invalid"; v1.2.7 requires one final uninstall
+of the old app, after which all updates install normally.)
+
 ## Notes
 
 - **Cleartext HTTP:** many user-provided Xtream Codes servers are plain HTTP,

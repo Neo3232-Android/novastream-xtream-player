@@ -3,6 +3,11 @@ set -u
 APK="${1:-app-debug.apk}"
 adb wait-for-device
 adb install -r "$APK" || exit 1
+# Prove update-install over an existing install works (same stable
+# signing key). This is the exact path that failed on-device with
+# "package appears to be invalid" when CI used per-runner debug keys.
+echo "=== reinstalling over existing install (update path) ==="
+adb install -r "$APK" || { echo "SMOKE FAIL: update install over existing app failed"; exit 1; }
 adb logcat -c || true
 adb shell am start -W -n com.neo.novastream/.MainActivity || true
 sleep 10

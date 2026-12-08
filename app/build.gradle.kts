@@ -13,13 +13,35 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.2.6"
+        versionCode = 11
+        versionName = "1.2.7"
+    }
+
+    // ONE stable signing key for every shipped APK. CI decodes it from
+    // GitHub Actions secrets (STREAMORA_KEYSTORE_BASE64 etc.) and passes
+    // the path/passwords via environment variables. Without this, each
+    // CI runner generated a fresh debug keystore and Android refused
+    // updates as "package appears to be invalid" (signature mismatch).
+    // Local builds without the env vars fall back to the default debug
+    // key; never ship those.
+    signingConfigs {
+        create("streamora") {
+            val keystorePath = System.getenv("STREAMORA_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("STREAMORA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("STREAMORA_KEY_ALIAS") ?: "streamora"
+                keyPassword = System.getenv("STREAMORA_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (!System.getenv("STREAMORA_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("streamora")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -27,6 +49,9 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            if (!System.getenv("STREAMORA_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("streamora")
+            }
         }
     }
 
