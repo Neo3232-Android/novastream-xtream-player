@@ -170,6 +170,13 @@ data class HomeSnapshot(
      * screen before the real Featured arrives (v1.2.9 Home stability).
      */
     val heroIsFeatured: Boolean = false,
+    // Cached account card (v1.2.11): paints instantly, fresh values
+    // replace in place when the catalog/account arrives.
+    val accountStatus: String = "",
+    val accountExpDate: Long = 0L,
+    val accountMaxConnections: Int = 0,
+    val accountActiveConnections: Int = 0,
+    val accountIsTrial: Boolean = false,
 )
 
 @Serializable

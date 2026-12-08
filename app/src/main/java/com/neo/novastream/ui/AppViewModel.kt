@@ -87,6 +87,8 @@ data class UiState(
     /** Profile [heroItems] belongs to (never show another profile's). */
     val heroProfileId: String = "",
     val visibleCounts: Triple<Int, Int, Int> = Triple(0, 0, 0),
+    /** Cached account for instant Home paint; fresh catalog replaces it. */
+    val homeAccount: AccountInfo? = null,
     /** O(1) item lookup by "TYPE_id" (favorites/history rows). */
     val itemIndex: Map<String, StreamItem> = emptyMap(),
     // ---- v1.2.0 ----
@@ -378,6 +380,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (st.heroItems.isNotEmpty() ||
             (snapshot.hero.isEmpty() && snapshot.recentlyAdded.isEmpty())
         ) {
+            // Still paint cached counts/account instantly.
+            if (st.visibleCounts == Triple(0, 0, 0) && snapshot.counts.any { it > 0 }) {
+                _state.update {
+                    it.copy(
+                        visibleCounts = Triple(
+                            snapshot.counts.getOrElse(0) { 0 },
+                            snapshot.counts.getOrElse(1) { 0 },
+                            snapshot.counts.getOrElse(2) { 0 },
+                        ),
+                        homeAccount = snapshotAccount(snapshot),
+                    )
+                }
+            }
             return
         }
         Log.d("StreamoraPerf", "home snapshot applied (pre-catalog paint)")
@@ -400,10 +415,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     snapshot.counts.getOrElse(1) { 0 },
                     snapshot.counts.getOrElse(2) { 0 },
                 ),
+                homeAccount = snapshotAccount(snapshot),
                 derivedReady = true,
             )
         }
     }
+
+    private fun snapshotAccount(snapshot: HomeSnapshot): AccountInfo? =
+        if (snapshot.accountStatus.isBlank() && snapshot.accountExpDate <= 0L) null
+        else AccountInfo(
+            status = snapshot.accountStatus,
+            expDate = snapshot.accountExpDate,
+            maxConnections = snapshot.accountMaxConnections,
+            activeConnections = snapshot.accountActiveConnections,
+            isTrial = snapshot.accountIsTrial,
+        )
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 
@@ -546,6 +572,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     heroIsFeatured = displayedFeatured.isNotEmpty(),
                     heroProfileId = profileId,
                     visibleCounts = home.visibleCounts,
+                    homeAccount = catalog.account ?: it.homeAccount,
                     itemIndex = itemIndex,
                     recentlyAdded = if (keepRows) it.recentlyAdded
                         else home.recentlyAdded,
@@ -578,6 +605,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ),
                 featuredDay = day,
                 heroIsFeatured = isFeatured,
+                accountStatus = catalog.account?.status ?: "",
+                accountExpDate = catalog.account?.expDate ?: 0L,
+                accountMaxConnections = catalog.account?.maxConnections ?: 0,
+                accountActiveConnections = catalog.account?.activeConnections ?: 0,
+                accountIsTrial = catalog.account?.isTrial ?: false,
             )
             // Persist rows + displayed Featured for instant stable
             // paint on next launch. NEVER persist an empty hero here:

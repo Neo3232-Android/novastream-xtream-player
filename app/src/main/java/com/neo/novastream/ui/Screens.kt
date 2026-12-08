@@ -552,7 +552,7 @@ fun HomeScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    catalog?.account?.takeIf { it.expDate > 0 }?.let { account ->
+                    (catalog?.account ?: state.homeAccount)?.takeIf { it.expDate > 0 }?.let { account ->
                         val daysLeft = ((account.expDate * 1000L -
                             System.currentTimeMillis()) / 86_400_000L).toInt()
                         Spacer(Modifier.height(6.dp))
@@ -719,7 +719,31 @@ fun HomeScreen(
             }
         }
 
-        catalog?.account?.let { account ->
+        if (catalog == null && state.homeAccount == null &&
+            state.visibleCounts == Triple(0, 0, 0) && state.catalogLoading
+        ) {
+            // Reserved exact-height placeholders (first launch only) so
+            // account/count cards never pop in and shift Home.
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .height(118.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(NovaColors.Violet.copy(alpha = 0.10f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(NovaColors.Violet.copy(alpha = 0.10f)),
+                )
+            }
+        }
+        (catalog?.account ?: state.homeAccount)?.let { account ->
             item {
                 GlassCard(
                     modifier = Modifier
@@ -756,7 +780,7 @@ fun HomeScreen(
             }
         }
 
-        if (catalog != null) {
+        if (catalog != null || state.visibleCounts != Triple(0, 0, 0)) {
             item {
                 Row(
                     modifier = Modifier
@@ -777,7 +801,7 @@ fun HomeScreen(
                         Icons.Filled.Tv, Modifier.weight(1f),
                     ) { onSection(Section.SERIES) }
                 }
-                if (catalog.fetchedAt > 0) {
+                if (catalog != null && catalog.fetchedAt > 0) {
                     val nextAuto = CatalogQuery.nextAutoRefreshAt(
                         state.settings.autoRefresh, catalog.fetchedAt
                     )
