@@ -75,7 +75,7 @@ object CatalogQuery {
         if (isTransposition(queryToken, titleToken)) return 82.0
         val maxDist = when {
             queryToken.length <= 3 -> 0
-            queryToken.length <= 6 -> 1
+            queryToken.length <= 5 -> 1
             else -> 2
         }
         if (maxDist > 0) {
@@ -266,10 +266,11 @@ object CatalogQuery {
         hideAdult: Boolean,
         minRating: Double = 0.0,
         year: Int? = null,
+        imdbCache: Map<String, String> = emptyMap(),
     ): List<StreamItem> {
         val q = query.trim()
         val pool = items.filter { item ->
-            normalizeRating(item.rating) >= minRating &&
+            ImdbRatings.effectiveRating(item, imdbCache) >= minRating &&
                 (year == null || yearOf(item) == year)
         }
         return if (q.isEmpty()) {
@@ -287,10 +288,18 @@ object CatalogQuery {
             .take(limit)
             .toList()
 
-    fun topRated(catalog: Catalog, hideAdult: Boolean, limit: Int = 20): List<StreamItem> =
+    fun topRated(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        limit: Int = 20,
+        imdbCache: Map<String, String> = emptyMap(),
+    ): List<StreamItem> =
         (catalog.vod.asSequence() + catalog.series.asSequence())
-            .filter { normalizeRating(it.rating) > 0 && (!hideAdult || !AdultFilter.isAdult(it.name)) }
-            .sortedByDescending { normalizeRating(it.rating) }
+            .filter {
+                ImdbRatings.effectiveRating(it, imdbCache) > 0 &&
+                    (!hideAdult || !AdultFilter.isAdult(it.name))
+            }
+            .sortedByDescending { ImdbRatings.effectiveRating(it, imdbCache) }
             .take(limit)
             .toList()
 
@@ -775,7 +784,7 @@ object CatalogQuery {
      * "Captain America: The First Avenger" -> "captain america first avenger".
      */
     fun titleKey(raw: String): String {
-        var text = raw.trim()
+        var text = raw.trim().replace(Regex("""(?i)'s\b"""), "")
         // Drop bracketed segments that are only year/quality, e.g. [4K] (2023).
         text = text.replace(Regex("""[\[\(][^\]\)]*[\]\)]""")) { m ->
             val inner = personKey(m.value)
@@ -787,14 +796,17 @@ object CatalogQuery {
         }
         val tokens = personKey(text.replace("&", " and "))
             .split(' ').filter { it.isNotBlank() }.toMutableList()
-        // Language prefix like "EN - Title" / "AR Title" (only when more follows).
-        while (tokens.size > 2 && tokens.first() in langPrefixTokens) {
+        // Language prefix like "EN - Title" / "AR Title".
+        while (tokens.size > 1 && tokens.first() in langPrefixTokens) {
             tokens.removeAt(0)
         }
-        // Trailing year suffix, but keep a title that IS a year ("1917").
-        while (tokens.size > 1 && tokens.last().matches(Regex("""(19|20)\d{2}"""))) {
-            tokens.removeAt(tokens.lastIndex)
+        // Year tokens anywhere except a leading title year ("2001: A
+        // Space Odyssey", "1917"): "The Avengers 2012 4K" -> "avengers".
+        val yearRegexLocal = Regex("""(19|20)\d{2}""")
+        val kept = tokens.filterIndexed { index, token ->
+            !(index > 0 && token.matches(yearRegexLocal))
         }
+        tokens.clear(); tokens.addAll(kept)
         return tokens
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
@@ -946,6 +958,34 @@ object CatalogQuery {
         for (item in local + external) byItem["${item.type}_${item.id}"] = item
         return sortActorTitles(byItem.values.toList())
     }
+
+    // ---- Recently/Continue removal (pure, unit-tested) ----
+
+    fun removeHistoryEntry(
+        history: List<HistoryItem>,
+        target: HistoryItem,
+    ): List<HistoryItem> = history.filterNot {
+        it.profileId == target.profileId && it.type == target.type &&
+            it.itemId == target.itemId && it.watchedAt == target.watchedAt
+    }
+
+    fun removeContinueEntry(
+        continueWatching: List<ContinueItem>,
+        target: ContinueItem,
+    ): List<ContinueItem> = continueWatching.filterNot {
+        it.profileId == target.profileId && it.key == target.key
+    }
+
+    fun clearHistoryForProfile(
+        history: List<HistoryItem>,
+        profileId: String,
+    ): List<HistoryItem> = history.filterNot { it.profileId == profileId }
+
+    fun clearContinueForProfile(
+        continueWatching: List<ContinueItem>,
+        profileId: String,
+    ): List<ContinueItem> =
+        continueWatching.filterNot { it.profileId == profileId }
 
     // ---- PiP policy (pure, unit-tested) ----
 

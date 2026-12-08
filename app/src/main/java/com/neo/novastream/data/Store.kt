@@ -61,6 +61,8 @@ class Store(private val context: Context) {
         val PERSON_PHOTOS = stringPreferencesKey("person_photos_v2")
         val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
+        val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
+        val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v1")
     }
 
     private val json = JsonUtil.json
@@ -176,6 +178,47 @@ class Store(private val context: Context) {
             )
         }
     }
+
+    private fun stringMapFlow(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+    ): Flow<Map<String, String>> = context.safeData.map { prefs ->
+        prefs[key]?.let { raw ->
+            runCatching {
+                json.decodeFromString(
+                    kotlinx.serialization.builtins.MapSerializer(
+                        kotlinx.serialization.serializer<String>(),
+                        kotlinx.serialization.serializer<String>(),
+                    ), raw,
+                )
+            }.getOrDefault(emptyMap())
+        } ?: emptyMap()
+    }
+
+    private suspend fun saveStringMap(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        map: Map<String, String>,
+        cap: Int,
+    ) {
+        val capped = if (map.size > cap) map.entries.drop(map.size - cap)
+            .associate { it.key to it.value } else map
+        context.dataStore.edit {
+            it[key] = json.encodeToString(
+                kotlinx.serialization.builtins.MapSerializer(
+                    kotlinx.serialization.serializer<String>(),
+                    kotlinx.serialization.serializer<String>(),
+                ), capped,
+            )
+        }
+    }
+
+    val channelLogos: Flow<Map<String, String>> get() = stringMapFlow(Keys.CHANNEL_LOGOS)
+    val imdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.IMDB_RATINGS)
+
+    suspend fun saveChannelLogos(map: Map<String, String>) =
+        saveStringMap(Keys.CHANNEL_LOGOS, map, 5000)
+
+    suspend fun saveImdbRatings(map: Map<String, String>) =
+        saveStringMap(Keys.IMDB_RATINGS, map, 5000)
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
         if (raw.isNullOrBlank()) return emptyList()

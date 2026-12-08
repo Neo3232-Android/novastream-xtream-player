@@ -226,19 +226,8 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (detail.rating > 0) {
-                        Icon(
-                            Icons.Filled.Star, null,
-                            tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            " %.1f  ".format(
-                                java.util.Locale.US,
-                                CatalogQuery.normalizeRating(detail.rating),
-                            ),
-                            color = Color.White,
-                        )
-                    }
+                    ImdbRatingBadge(detail)
+                    Spacer(Modifier.width(8.dp))
                     if (meta.isNotBlank()) {
                         Text(
                             meta,

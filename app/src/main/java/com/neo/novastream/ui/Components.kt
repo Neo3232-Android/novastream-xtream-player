@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,6 +38,10 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -72,6 +78,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.compose.ui.platform.LocalContext
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.ChannelLogos
+import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 import java.text.SimpleDateFormat
@@ -425,6 +433,43 @@ fun RatingBadge(rating: Double, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * IMDb rating badge for movie/series cards: gold "IMDb 8.0" once the
+ * Cinemeta rating resolves; muted server rating while resolving; server
+ * rating (unlabelled) when IMDb has no match.
+ */
+@Composable
+fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
+    if (item.type == ContentType.LIVE) return
+    LaunchedEffect(item.type, item.name) { ImdbRatings.resolve(item) }
+    val imdb = ImdbRatings.ratingFor(item)
+    if (imdb != null) {
+        Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFFF5C518))
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "IMDb",
+                color = Color.Black,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "%.1f".format(java.util.Locale.US, imdb),
+                color = Color.Black,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+    } else if (item.rating > 0) {
+        RatingBadge(item.rating, modifier)
+    }
+}
+
 @Composable
 fun LiveBadge(modifier: Modifier = Modifier) {
     val pulse = rememberInfiniteTransition(label = "livePulse")
@@ -608,39 +653,34 @@ fun PosterImage(
     title: String = "",
     fitLogo: Boolean = false,
 ) {
+    val isLive = type == ContentType.LIVE || fitLogo
+    var serverFailed by remember(url, title) { mutableStateOf(false) }
+    // Channel logo resolver: server icon first; on missing/error, the
+    // iptv-org/Wikidata logo; monogram art as the final fallback.
+    LaunchedEffect(title, url, serverFailed) {
+        if (isLive && title.isNotBlank() && (url.isBlank() || serverFailed)) {
+            ChannelLogos.resolve(title)
+        }
+    }
+    val resolvedLogo = if (isLive && title.isNotBlank()) {
+        ChannelLogos.logoFor(title)
+    } else ""
+    val effectiveUrl = when {
+        url.isNotBlank() && !serverFailed -> url
+        resolvedLogo.isNotBlank() -> resolvedLogo
+        else -> ""
+    }
     Box(
         modifier = modifier.background(NovaColors.posterGradient(title.ifBlank { url })),
         contentAlignment = Alignment.Center,
     ) {
-        if (url.isBlank()) {
-            // Fallback art only when there is no image at all — composing it
-            // behind every poster in a 32k grid wastes layers/overdraw.
-            if (title.isNotBlank()) {
-                Text(
-                    title.trim().firstOrNull()?.uppercase() ?: "",
-                    color = Color.White.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-            } else {
-                Icon(
-                    imageVector = when (type) {
-                        ContentType.LIVE -> Icons.Filled.LiveTv
-                        ContentType.VOD -> Icons.Filled.Movie
-                        ContentType.SERIES -> Icons.Filled.Tv
-                    },
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(36.dp),
-                )
-            }
+        if (effectiveUrl.isBlank()) {
+            MonogramArt(title = title, type = type)
         } else {
             val context = LocalContext.current
-            // Decode at card size, not full poster size: full-size bitmaps
-            // for thousands of posters are a major scroll-jank source.
-            val request = remember(url, fitLogo, DataSaverPrefs.enabled) {
+            val request = remember(effectiveUrl, fitLogo, DataSaverPrefs.enabled) {
                 ImageRequest.Builder(context)
-                    .data(url)
+                    .data(effectiveUrl)
                     .size(
                         if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 360,
                         if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 540,
@@ -654,11 +694,52 @@ fun PosterImage(
                 contentScale = if (fitLogo) ContentScale.Fit else ContentScale.Crop,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
+                onError = {
+                    if (effectiveUrl == url && url.isNotBlank()) serverFailed = true
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (fitLogo) Modifier.padding(14.dp) else Modifier),
             )
         }
+    }
+}
+
+/** Premium monogram fallback art — never an empty gradient card. */
+@Composable
+private fun MonogramArt(title: String, type: ContentType) {
+    val clean = title.replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
+        .replace(Regex("""(?i)\b(FHD|HD|4K|HEVC|UHD|SD)\b"""), " ")
+        .trim()
+    val initials = clean.split(Regex("""\s+"""))
+        .filter { it.isNotBlank() && it.first().isLetterOrDigit() }
+        .take(2)
+        .joinToString("") { it.first().uppercase() }
+        .ifBlank { "?" }
+    val lower = clean.lowercase()
+    val icon = when {
+        type == ContentType.VOD -> Icons.Filled.Movie
+        type == ContentType.SERIES -> Icons.Filled.Tv
+        listOf("sport", "bein", "football", "soccer", "tennis", "f1", "nba")
+            .any { it in lower } -> Icons.Filled.SportsSoccer
+        listOf("movie", "cinema", "film", "hbo", "osn").any { it in lower } ->
+            Icons.Filled.Movie
+        else -> Icons.Filled.LiveTv
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.55f),
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            initials,
+            color = Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
     }
 }
 
@@ -713,6 +794,7 @@ fun PersonAvatar(
 
 // ------------------------------------------------------------ item cards
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ItemGridCard(
     item: StreamItem,
@@ -722,7 +804,10 @@ fun ItemGridCard(
     modifier: Modifier = Modifier,
     index: Int = 0,
     watched: Boolean = false,
+    onRemove: (() -> Unit)? = null,
+    removeLabel: String = "Remove",
 ) {
+    var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val dark = LocalNovaDark.current
     val shape = RoundedCornerShape(20.dp)
@@ -735,7 +820,12 @@ fun ItemGridCard(
             .clip(shape)
             .background(if (dark) NovaColors.InkCard else Color.White)
             .border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = { if (onRemove != null) showRemoveMenu = true },
+            )
     ) {
         Column {
             Box {
@@ -767,7 +857,7 @@ fun ItemGridCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isLive) LiveBadge()
-                    if (item.rating > 0) RatingBadge(item.rating)
+                    ImdbRatingBadge(item)
                     if (watched) WatchedBadge()
                 }
                 Box(
@@ -782,6 +872,38 @@ fun ItemGridCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
+                }
+                if (onRemove != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                            .clickable { onRemove() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = removeLabel,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showRemoveMenu,
+                        onDismissRequest = { showRemoveMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(removeLabel) },
+                            onClick = {
+                                showRemoveMenu = false
+                                onRemove()
+                            },
+                        )
+                    }
                 }
             }
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
@@ -858,7 +980,7 @@ fun ItemListRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (isLive) LiveBadge()
-                    if (item.rating > 0) RatingBadge(item.rating)
+                    ImdbRatingBadge(item)
                     if (watched) WatchedBadge()
                     val meta = listOf(
                         item.releaseDate.take(4),

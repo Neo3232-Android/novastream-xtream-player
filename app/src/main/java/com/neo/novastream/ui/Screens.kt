@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +77,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,6 +94,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.neo.novastream.data.CatalogQuery
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -451,6 +459,7 @@ fun NovaApp(vm: AppViewModel) {
 fun adultHidden(state: UiState): Boolean =
     state.settings.parentalEnabled && !state.adultUnlocked
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     vm: AppViewModel,
@@ -466,6 +475,20 @@ fun HomeScreen(
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
     var showGroups by remember { mutableStateOf(false) }
     val catalog = state.catalog
+    val snackbarHostState = remember { SnackbarHostState() }
+    val homeScope = androidx.compose.runtime.rememberCoroutineScope()
+    var confirmClear by remember { mutableStateOf<String?>(null) }
+    fun undoSnackbar(message: String, undo: () -> Unit) {
+        homeScope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = androidx.compose.material3.SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
             Row(
@@ -706,25 +729,57 @@ fun HomeScreen(
             it.profileId == state.activeProfileId
         }
         if (continueItems.isNotEmpty()) {
-            item { SectionHeader("Continue watching") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader("Continue watching")
+                    }
+                    TextButton(onClick = { confirmClear = "Continue Watching" }) {
+                        Text("Clear all")
+                    }
+                }
+            }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(continueItems, key = { it.key }) { item ->
+                        var showMenu by remember(item.key) { mutableStateOf(false) }
                         GlassCard(
-                            onClick = {
-                                vm.playRequestForContinue(item)?.let(onPlay)
-                            },
-                            modifier = Modifier.width(200.dp),
+                            onClick = null,
+                            modifier = Modifier
+                                .width(200.dp)
+                                .combinedClickable(
+                                    onClick = {
+                                        vm.playRequestForContinue(item)?.let(onPlay)
+                                    },
+                                    onLongClick = { showMenu = true },
+                                ),
                             cornerRadius = 20.dp,
                             contentPadding = PaddingValues(0.dp),
                         ) {
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Remove from Continue Watching") },
+                                    onClick = {
+                                        showMenu = false
+                                        vm.removeContinue(item)
+                                        undoSnackbar(
+                                            "Removed from Continue Watching"
+                                        ) { vm.restoreContinue(item) }
+                                    },
+                                )
+                            }
                             Column {
                                 PosterImage(
                                     url = item.icon,
                                     type = item.type,
+                                    title = item.title,
+                                    fitLogo = item.type == ContentType.LIVE,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(100.dp),
@@ -739,7 +794,12 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f),
                                         )
                                         IconButton(
-                                            onClick = { vm.removeContinue(item) },
+                                            onClick = {
+                                                vm.removeContinue(item)
+                                                undoSnackbar(
+                                                    "Removed from Continue Watching"
+                                                ) { vm.restoreContinue(item) }
+                                            },
                                             modifier = Modifier.size(28.dp),
                                         ) {
                                             Icon(
@@ -823,7 +883,16 @@ fun HomeScreen(
 
         val recent = state.history.filter { it.profileId == state.activeProfileId }.take(20)
         if (recent.isNotEmpty() && catalog != null) {
-            item { SectionHeader("Recently watched") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader("Recently watched")
+                    }
+                    TextButton(onClick = { confirmClear = "Recently Watched" }) {
+                        Text("Clear all")
+                    }
+                }
+            }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -842,6 +911,13 @@ fun HomeScreen(
                             onToggleFavorite = { vm.toggleFavorite(streamItem) },
                             modifier = Modifier.width(130.dp),
                             watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
+                            onRemove = {
+                                vm.removeHistory(hist)
+                                undoSnackbar("Removed from Recently Watched") {
+                                    vm.restoreHistory(hist)
+                                }
+                            },
+                            removeLabel = "Remove from Recently Watched",
                         )
                     }
                 }
@@ -1004,8 +1080,47 @@ fun HomeScreen(
 
         item { Spacer(Modifier.height(24.dp)) }
     }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 90.dp, start = 16.dp, end = 16.dp),
+    )
+    }
     if (showGroups) {
         FavGroupsDialog(vm, state, item = null, onDismiss = { showGroups = false })
+    }
+    confirmClear?.let { which ->
+        AlertDialog(
+            onDismissRequest = { confirmClear = null },
+            title = { Text("Clear $which?") },
+            text = { Text("This removes the whole row. You can undo right after.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (which == "Continue Watching") {
+                        val removed = state.continueWatching.filter {
+                            it.profileId == state.activeProfileId
+                        }
+                        vm.clearContinueWatching()
+                        undoSnackbar("Continue Watching cleared") {
+                            vm.restoreContinueWatching(removed)
+                        }
+                    } else {
+                        val removed = state.history.filter {
+                            it.profileId == state.activeProfileId
+                        }
+                        vm.clearRecentWatched()
+                        undoSnackbar("Recently Watched cleared") {
+                            vm.restoreRecentWatched(removed)
+                        }
+                    }
+                    confirmClear = null
+                }) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -1552,13 +1667,13 @@ fun SearchScreen(
             value = withContext(Dispatchers.Default) {
                 Triple(
                     if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(catalog.live, query, hideAdult, minRating, year)
+                        CatalogQuery.searchFiltered(catalog.live, query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(catalog.vod, query, hideAdult, minRating, year)
+                        CatalogQuery.searchFiltered(catalog.vod, query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(catalog.series, query, hideAdult, minRating, year)
+                        CatalogQuery.searchFiltered(catalog.series, query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
                     } else emptyList(),
                 )
             }
@@ -1886,7 +2001,7 @@ fun HeroCarousel(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (item.type == ContentType.LIVE) LiveBadge()
-                        if (item.rating > 0) RatingBadge(item.rating)
+                        ImdbRatingBadge(item)
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(

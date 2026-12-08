@@ -258,8 +258,8 @@ object TrailerSearch {
             if (titleTokens.isNotEmpty()) {
                 score += 30.0 * mentioned / titleTokens.size
             }
-            if (year != null && year.toString() in text) score += 20.0
-            if (studioChannels.any { it in channel }) score += 30.0
+            if (year != null && year.toString() in text) score += 10.0
+            if (studioChannels.any { it in channel }) score += 40.0
             else if (trailerChannels.any { it in channel }) score += 12.0
             when {
                 candidate.durationSecs in 45..240 -> score += 10.0

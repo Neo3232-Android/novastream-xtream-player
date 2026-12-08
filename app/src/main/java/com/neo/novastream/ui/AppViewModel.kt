@@ -17,6 +17,9 @@ import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastIndexEntry
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.ChannelLogos
+import com.neo.novastream.data.HistoryItem
+import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.Episode
@@ -262,6 +265,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(trailerCache = map) }
             }
         }
+        ChannelLogos.init(application, emptyMap())
+        ChannelLogos.persist = { map ->
+            viewModelScope.launch { store.saveChannelLogos(map) }
+        }
+        ImdbRatings.persist = { map ->
+            viewModelScope.launch { store.saveImdbRatings(map) }
+        }
+        viewModelScope.launch {
+            store.channelLogos.collect { map -> ChannelLogos.loadCached(map) }
+        }
+        viewModelScope.launch {
+            store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
+        }
     }
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -357,7 +373,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     CatalogQuery.visibleCounts(catalog, hideAdult),
                     CatalogQuery.itemIndex(catalog),
                     CatalogQuery.recentlyAdded(catalog, hideAdult),
-                    CatalogQuery.topRated(catalog, hideAdult),
+                    CatalogQuery.topRated(catalog, hideAdult, imdbCache = ImdbRatings.resolved.toMap()),
                     CatalogQuery.buildPeopleIndex(catalog),
                     CatalogQuery.homeSpotlight(
                         catalog, hideAdult,
@@ -985,7 +1001,79 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeContinue(item: ContinueItem) {
         viewModelScope.launch {
-            store.saveContinue(_state.value.continueWatching.filterNot { it.key == item.key })
+            store.saveContinue(
+                CatalogQuery.removeContinueEntry(_state.value.continueWatching, item)
+            )
+        }
+    }
+
+    fun restoreContinue(item: ContinueItem) {
+        viewModelScope.launch {
+            val current = _state.value.continueWatching
+            if (current.none { it.profileId == item.profileId && it.key == item.key }) {
+                store.saveContinue(listOf(item) + current)
+            }
+        }
+    }
+
+    /** Remove one Recently Watched entry (persists; rewatch re-adds). */
+    fun removeHistory(item: HistoryItem) {
+        viewModelScope.launch {
+            store.saveHistory(
+                CatalogQuery.removeHistoryEntry(_state.value.history, item)
+            )
+        }
+    }
+
+    fun restoreHistory(item: HistoryItem) {
+        viewModelScope.launch {
+            val current = _state.value.history
+            if (current.none {
+                    it.profileId == item.profileId && it.type == item.type &&
+                        it.itemId == item.itemId && it.watchedAt == item.watchedAt
+                }
+            ) {
+                store.saveHistory(
+                    (listOf(item) + current).sortedByDescending { it.watchedAt }
+                )
+            }
+        }
+    }
+
+    /** Clear Recently Watched for the active profile only. */
+    fun clearRecentWatched() {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            store.saveHistory(CatalogQuery.clearHistoryForProfile(_state.value.history, pid))
+        }
+    }
+
+    fun restoreRecentWatched(items: List<HistoryItem>) {
+        viewModelScope.launch {
+            store.saveHistory(
+                (items + _state.value.history)
+                    .distinctBy { "${it.profileId}|${it.type}|${it.itemId}|${it.watchedAt}" }
+                    .sortedByDescending { it.watchedAt }
+            )
+        }
+    }
+
+    /** Clear Continue Watching for the active profile only. */
+    fun clearContinueWatching() {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            store.saveContinue(
+                CatalogQuery.clearContinueForProfile(_state.value.continueWatching, pid)
+            )
+        }
+    }
+
+    fun restoreContinueWatching(items: List<ContinueItem>) {
+        viewModelScope.launch {
+            store.saveContinue(
+                (items + _state.value.continueWatching)
+                    .distinctBy { "${it.profileId}|${it.key}" }
+            )
         }
     }
 

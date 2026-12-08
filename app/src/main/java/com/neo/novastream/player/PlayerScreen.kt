@@ -875,7 +875,7 @@ fun PlayerScreen(
                         size = 46.dp,
                         iconSize = 22.dp,
                     )
-                    if (request.icon.isNotBlank()) {
+                    if (request.icon.isNotBlank() || isLive) {
                         Spacer(Modifier.width(10.dp))
                         PosterImage(
                             url = request.icon,

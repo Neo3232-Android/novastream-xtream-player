@@ -1,0 +1,162 @@
+package com.neo.novastream.data
+
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * IMDb ratings via Cinemeta (Stremio's free, no-key API).
+ *
+ * Mohammed wants IMDb ratings, not server ratings. For displayed
+ * movie/series titles only (never a 48k bulk scan): clean the title,
+ * Cinemeta search, match exact normalized title + year ±1, fetch meta
+ * imdbRating. Cached persistently per title+year incl. misses (30-day
+ * retry), throttled to 4 concurrent, off-main.
+ */
+object ImdbRatings {
+
+    /** "type|titleKey|year" -> "8.0" or "!epochDay" for a cached miss. */
+    val resolved = mutableStateMapOf<String, String>()
+
+    @Volatile var persist: ((Map<String, String>) -> Unit)? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gate = Semaphore(4)
+    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private const val UA =
+        "Streamora/1.2.4 (Android IPTV player; " +
+            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+
+    fun cacheKey(item: StreamItem): String =
+        "${item.type}|${CatalogQuery.titleKey(item.name)}|" +
+            (CatalogQuery.yearOf(item)?.toString() ?: "")
+
+    fun loadCached(cached: Map<String, String>) {
+        for ((k, v) in cached) if (k !in resolved) resolved[k] = v
+    }
+
+    /** Cached IMDb rating for an item, null when unknown/miss. */
+    fun ratingFor(item: StreamItem): Double? =
+        resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+            ?.toDoubleOrNull()?.takeIf { it > 0 }
+
+    /** Rating to sort/filter by: IMDb when cached, else server rating. */
+    fun effectiveRating(item: StreamItem, cache: Map<String, String>): Double {
+        val imdb = cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+            ?.toDoubleOrNull()
+        return if (imdb != null && imdb > 0) imdb
+        else CatalogQuery.normalizeRating(item.rating)
+    }
+
+    /** Kick off resolution for a displayed title (no-op if known). */
+    fun resolve(item: StreamItem) {
+        if (item.type == ContentType.LIVE) return
+        val key = cacheKey(item)
+        val cached = resolved[key]
+        if (cached != null) {
+            if (!cached.startsWith("!")) return
+            val missDay = cached.drop(1).toLongOrNull() ?: 0L
+            val today = System.currentTimeMillis() / 86_400_000L
+            if (today - missDay < 30) return
+        }
+        if (!inFlight.add(key)) return
+        scope.launch {
+            try {
+                gate.withPermit {
+                    val rating = runCatching { fetchRating(item) }.getOrNull()
+                    val today = System.currentTimeMillis() / 86_400_000L
+                    resolved[key] = rating?.let { "%.1f".format(java.util.Locale.US, it) }
+                        ?: "!$today"
+                    persist?.invoke(resolved.toMap())
+                }
+            } finally {
+                inFlight.remove(key)
+            }
+        }
+    }
+
+    private fun enc(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun getJson(url: String): JsonObject? {
+        val request = Request.Builder().url(url).header("User-Agent", UA).build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null
+                else response.body?.string()?.takeIf { it.isNotBlank() }?.let { body ->
+                    JsonUtil.json.parseToJsonElement(body) as? JsonObject
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchRating(item: StreamItem): Double? {
+        val cleanTitle = CatalogQuery.titleKey(item.name)
+            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+            .ifBlank { item.name.trim() }
+        val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
+        val search = getJson(
+            "https://v3-cinemeta.strem.io/catalog/$catalogType/top/search=" +
+                enc(cleanTitle) + ".json"
+        ) ?: return null
+        val imdbId = matchCinemeta(search, item.name, CatalogQuery.yearOf(item))
+            ?: return null
+        val meta = getJson(
+            "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
+        ) ?: return null
+        return parseImdbRating(meta)
+    }
+
+    // ---- Pure parsers / matching (unit-tested) ----
+
+    /**
+     * Pick the Cinemeta meta whose normalized title matches exactly and
+     * whose year is within ±1 (The Avengers 2012 vs 1998). Falls back
+     * to exact-title any-year only when the item year is unknown.
+     */
+    fun matchCinemeta(search: JsonObject, title: String, year: Int?): String? {
+        val metas = search["metas"] as? JsonArray ?: return null
+        val wantedKey = CatalogQuery.titleKey(title)
+        var exactAnyYear: String? = null
+        for (el in metas) {
+            val meta = el as? JsonObject ?: continue
+            val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
+            if (CatalogQuery.titleKey(name) != wantedKey) continue
+            val imdbId = (meta["imdb_id"] as? JsonPrimitive)?.content
+                ?: (meta["id"] as? JsonPrimitive)?.content.orEmpty()
+            if (!imdbId.startsWith("tt")) continue
+            val releaseYear = (meta["releaseInfo"] as? JsonPrimitive)?.content
+                ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
+            if (year == null || releaseYear == null) {
+                if (exactAnyYear == null) exactAnyYear = imdbId
+                if (year == null) return imdbId
+            } else if (kotlin.math.abs(releaseYear - year) <= 1) {
+                return imdbId
+            }
+        }
+        return if (year == null) exactAnyYear else null
+    }
+
+    fun parseImdbRating(metaRoot: JsonObject): Double? {
+        val meta = metaRoot["meta"] as? JsonObject ?: return null
+        val raw = (meta["imdbRating"] as? JsonPrimitive)?.content ?: return null
+        return raw.toDoubleOrNull()?.takeIf { it > 0 }
+    }
+}
