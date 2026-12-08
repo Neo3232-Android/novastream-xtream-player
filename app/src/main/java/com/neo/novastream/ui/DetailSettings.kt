@@ -361,11 +361,6 @@ fun ItemDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 NovaChip(
-                    label = if (vm.isInWatchlist(detail)) "In My List ✓" else "My List",
-                    selected = vm.isInWatchlist(detail),
-                    onClick = { vm.toggleWatchlist(detail) },
-                )
-                NovaChip(
                     label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
                     selected = vm.isWatched(detail),
                     onClick = { vm.toggleWatched(detail) },

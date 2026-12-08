@@ -101,7 +101,7 @@ private fun OverlayHeader(title: String, onBack: () -> Unit) {
     }
 }
 
-/** My List (watchlist) — separate from favorites. */
+/** My List — the heart list (merged with favorites v1.2.8). */
 
 /**
  * Actor/director page: photo header + their titles on this server, from
@@ -298,7 +298,7 @@ fun MyListScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("My List", onBack)
         if (items.isEmpty()) {
-            EmptyState("Your list is empty. Tap the bookmark on any title to add it.")
+            EmptyState("Your list is empty. Tap the heart on any title to add it.")
             return@Column
         }
         LazyVerticalGrid(

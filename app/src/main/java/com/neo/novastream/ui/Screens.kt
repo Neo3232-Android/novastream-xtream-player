@@ -856,7 +856,7 @@ fun HomeScreen(
         if (allFavorites.isNotEmpty() && catalog != null) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.weight(1f)) { SectionHeader("Favorites") }
+                    Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
                     TextButton(onClick = { showGroups = true }) { Text("Groups") }
                 }
                 if (groups.isNotEmpty()) {
@@ -938,34 +938,6 @@ fun HomeScreen(
                                 }
                             },
                             removeLabel = "Remove from Recently Watched",
-                        )
-                    }
-                }
-            }
-        }
-
-        // My List row
-        val myList = state.watchlist.filter { it.profileId == state.activeProfileId }
-        if (myList.isNotEmpty() && catalog != null) {
-            item { SectionHeader("My List") }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(myList.take(20), key = { "ml_${it.type}_${it.itemId}" }) { entry ->
-                        val streamItem = state.itemIndex["${entry.type}_${entry.itemId}"]
-                            ?: StreamItem(
-                                id = entry.itemId, name = entry.name, icon = entry.icon,
-                                type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
-                            )
-                        ItemGridCard(
-                            item = streamItem,
-                            isFavorite = "${entry.type}_${entry.itemId}" in state.favoriteKeys,
-                            onClick = { onOpenItem(streamItem, emptyList()) },
-                            onToggleFavorite = { vm.toggleFavorite(streamItem) },
-                            modifier = Modifier.width(130.dp),
-                            watched = "${entry.type}_${entry.itemId}" in state.watchedKeys,
                         )
                     }
                 }
@@ -2137,8 +2109,7 @@ fun HeroCarousel(
                             modifier = Modifier.weight(1f),
                         )
                         GlassButton(
-                            text = if (isInMyList(item)) "In My List" else "+ My List",
-                            icon = Icons.Filled.Bookmark,
+                            text = if (isInMyList(item)) "♥ My List" else "♡ My List",
                             onClick = { onToggleMyList(item) },
                             modifier = Modifier.weight(1f),
                         )

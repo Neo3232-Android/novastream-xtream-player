@@ -196,12 +196,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         activeProfileId = q.b,
                         settings = q.c,
                         favorites = q.d,
+                        watchlist = q.d,
                         favoriteKeys = q.d.asSequence()
                             .filter { it.profileId == q.b }
                             .map { "${it.type}_${it.itemId}" }
                             .toSet(),
                         history = q.e,
-                        watchlistKeys = it.watchlist.asSequence()
+                        watchlistKeys = q.d.asSequence()
                             .filter { w -> w.profileId == q.b }
                             .map { w -> "${w.type}_${w.itemId}" }.toSet(),
                         watchedKeys = it.watched.asSequence()
@@ -231,17 +232,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(downloads = list) }
             }
         }
+        // v1.2.8: Heart favorites + My List merged into ONE list
+        // (heart = My List). Migrate any old watchlist entries into
+        // favorites without losing any, then clear the old storage.
         viewModelScope.launch {
-            store.watchlist.collect { list ->
-                _state.update { st ->
-                    st.copy(
-                        watchlist = list,
-                        watchlistKeys = list.asSequence()
-                            .filter { it.profileId == st.activeProfileId }
-                            .map { "${it.type}_${it.itemId}" }.toSet(),
-                    )
+            // Combine so migration never runs before favorites load
+            // (which would overwrite them with watchlist-only entries).
+            combine(store.favorites, store.watchlist) { favs, list -> favs to list }
+                .collect { (favs, list) ->
+                    if (list.isNotEmpty()) {
+                        val favKeys = favs.map {
+                            "${it.profileId}|${it.type}_${it.itemId}"
+                        }.toSet()
+                        val missing = list.filter {
+                            "${it.profileId}|${it.type}_${it.itemId}" !in favKeys
+                        }
+                        if (missing.isNotEmpty()) store.saveFavorites(favs + missing)
+                        store.saveWatchlist(emptyList())
+                    }
                 }
-            }
         }
         viewModelScope.launch {
             store.favGroups.collect { list -> _state.update { it.copy(favGroups = list) } }
@@ -1584,20 +1593,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
     )
 
-    fun isInWatchlist(item: StreamItem): Boolean =
-        "${item.type}_${item.id}" in _state.value.watchlistKeys
+    // Heart = My List (merged v1.2.8): one list, one toggle.
+    fun isInWatchlist(item: StreamItem): Boolean = isFavorite(item)
 
-    fun toggleWatchlist(item: StreamItem) {
-        viewModelScope.launch {
-            val pid = _state.value.activeProfileId
-            val current = _state.value.watchlist.toMutableList()
-            val idx = current.indexOfFirst {
-                it.profileId == pid && it.type == item.type && it.itemId == item.id
-            }
-            if (idx >= 0) current.removeAt(idx) else current.add(favItemOf(item))
-            store.saveWatchlist(current)
-        }
-    }
+    fun toggleWatchlist(item: StreamItem) = toggleFavorite(item)
 
     fun isWatched(item: StreamItem): Boolean =
         "${item.type}_${item.id}" in _state.value.watchedKeys

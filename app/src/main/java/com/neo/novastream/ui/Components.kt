@@ -142,7 +142,7 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
     }
     Icon(
         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-        contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
+        contentDescription = if (isFavorite) "Remove from My List" else "Add to My List",
         tint = if (isFavorite) NovaColors.HeartPink else Color.White,
         modifier = modifier.graphicsLayer {
             scaleX = scale.value
