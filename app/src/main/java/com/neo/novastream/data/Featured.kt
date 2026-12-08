@@ -4,7 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,13 +26,16 @@ object Featured {
 
     fun parseCatalog(json: String, isSeries: Boolean): List<PopularTitle> =
         runCatching {
-            val metas = JSONObject(json).optJSONArray("metas") ?: return emptyList()
-            (0 until metas.length()).mapNotNull { i ->
-                val m = metas.optJSONObject(i) ?: return@mapNotNull null
-                val name = m.optString("name").trim()
+            val root = JsonUtil.json.parseToJsonElement(json) as? JsonObject
+                ?: return emptyList()
+            val metas = root["metas"] as? JsonArray ?: return emptyList()
+            metas.mapNotNull { el ->
+                val m = el as? JsonObject ?: return@mapNotNull null
+                fun str(key: String) = (m[key] as? JsonPrimitive)?.content.orEmpty()
+                val name = str("name").trim()
                 if (name.isBlank()) return@mapNotNull null
-                val year = m.optString("releaseInfo").take(4).toIntOrNull()
-                    ?: m.optString("year").take(4).toIntOrNull()
+                val year = str("releaseInfo").take(4).toIntOrNull()
+                    ?: str("year").take(4).toIntOrNull()
                 PopularTitle(name, year, isSeries)
             }
         }.getOrDefault(emptyList())
