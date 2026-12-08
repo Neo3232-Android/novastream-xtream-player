@@ -13,6 +13,9 @@ import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -50,6 +53,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -124,6 +129,7 @@ import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
+import com.neo.novastream.data.Category
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.StartSection
@@ -181,6 +187,11 @@ fun NovaApp(vm: AppViewModel) {
         }
     }
 
+    val activityContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(state.settings.refreshRate) {
+        (activityContext as? com.neo.novastream.MainActivity)
+            ?.applyRefreshRate(state.settings.refreshRate)
+    }
     LaunchedEffect(state.ready, state.settings.startSection) {
         if (state.ready && section == null) {
             section = when (state.settings.startSection) {
@@ -1153,6 +1164,151 @@ private fun CountCard(
     }
 }
 
+
+/**
+ * Premium morphing category dropdown: ONE pill that expands into a
+ * frosted-glass panel (not a separate popup), spring bounce, aurora
+ * selected row + checkmark, counts, search when many categories.
+ */
+@Composable
+private fun CategoryDropdown(
+    categories: List<Category>,
+    counts: Map<String, Int>,
+    totalCount: Int,
+    selectedCategory: String?,
+    onSelect: (String?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("") }
+    BackHandler(enabled = expanded) { expanded = false }
+    val selectedName = categories.firstOrNull { it.id == selectedCategory }?.name ?: "All categories"
+    val shown = remember(categories, filter) {
+        if (filter.isBlank()) categories
+        else categories.filter { it.name.contains(filter, ignoreCase = true) }
+    }
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        if (expanded) {
+            // Outside-tap dismiss layer (transparent, no blur cost).
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { expanded = false },
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+                .clip(RoundedCornerShape(if (expanded) 24.dp else 50.dp))
+                .background(NovaColors.InkCard.copy(alpha = 0.92f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f),
+                    RoundedCornerShape(if (expanded) 24.dp else 50.dp)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    selectedName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "%,d".format(java.util.Locale.US,
+                        if (selectedCategory == null) totalCount
+                        else counts[selectedCategory] ?: 0),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Close categories" else "Open categories",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                )
+            }
+            if (expanded) {
+                if (categories.size > 12) {
+                    NovaSearchField(
+                        value = filter,
+                        onValueChange = { filter = it },
+                        placeholder = "Filter categories…",
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+                LazyColumn(modifier = Modifier.height(340.dp)) {
+                    item(key = "__all", contentType = "cat") {
+                        CategoryRow("All categories", totalCount, selectedCategory == null) {
+                            onSelect(null); expanded = false
+                        }
+                    }
+                    items(shown, key = { it.id }, contentType = { "cat" }) { cat ->
+                        CategoryRow(cat.name, counts[cat.id] ?: 0, selectedCategory == cat.id) {
+                            onSelect(if (selectedCategory == cat.id) null else cat.id)
+                            expanded = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryRow(name: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (selected) Modifier.background(NovaColors.accentGradient)
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            name,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "%,d".format(java.util.Locale.US, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (selected) Color.White.copy(alpha = 0.85f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Filled.Check, contentDescription = "Selected",
+                tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
 @Composable
 fun BrowseScreen(
     vm: AppViewModel,
@@ -1255,30 +1411,23 @@ fun BrowseScreen(
             allCategories.filterNot { it.id in hiddenIds }
         }
 
-        // LazyRow: category lists can hold hundreds of chips — composing
-        // them all in a scrolling Row was a real jank source.
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            item(key = "__all", contentType = "chip") {
-                NovaChip(
-                    label = "All",
-                    selected = selectedCategory == null,
-                    onClick = { selectedCategory = null },
-                )
+        val categoryCounts = remember(catalog, type, hiddenIds) {
+            val items = when (type) {
+                ContentType.LIVE -> catalog.live
+                ContentType.VOD -> catalog.vod
+                ContentType.SERIES -> catalog.series
             }
-            items(categories, key = { it.id }, contentType = { "chip" }) { cat ->
-                NovaChip(
-                    label = cat.name,
-                    selected = selectedCategory == cat.id,
-                    onClick = {
-                        selectedCategory = if (selectedCategory == cat.id) null else cat.id
-                    },
-                )
-            }
+            items.asSequence()
+                .filterNot { it.categoryId in hiddenIds }
+                .groupingBy { it.categoryId }.eachCount()
         }
+        CategoryDropdown(
+            categories = categories,
+            counts = categoryCounts,
+            totalCount = categoryCounts.values.sum(),
+            selectedCategory = selectedCategory,
+            onSelect = { selectedCategory = it },
+        )
         Spacer(Modifier.height(8.dp))
 
         val allItems = remember(catalog, type, hiddenIds) {

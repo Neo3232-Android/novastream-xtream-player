@@ -252,6 +252,8 @@ data class AppSettings(
     val preferredSubtitleLanguage: String = "",
     val statsOverlay: Boolean = false,
     val autoRefresh: String = "Daily",
+    /** Auto (max) / 120 / 90 / 60 Hz display refresh request. */
+    val refreshRate: String = "Auto",
 ) {
     fun effectiveUserAgent(): String = when (userAgentPreset) {
         "Custom" -> userAgentCustom.ifBlank { DEFAULT_UA }

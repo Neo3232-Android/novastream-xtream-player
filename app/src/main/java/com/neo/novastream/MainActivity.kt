@@ -76,6 +76,36 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
     }
 
 
+    /**
+     * Request the highest display refresh rate (120/90Hz on GT 6).
+     * Panel max still depends on device display settings.
+     */
+    fun applyRefreshRate(option: String) {
+        runCatching {
+            val display = if (android.os.Build.VERSION.SDK_INT >= 30) display
+                else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            val modes = display?.supportedModes.orEmpty()
+            if (modes.isEmpty()) return
+            val target = when (option) {
+                "120" -> 120f; "90" -> 90f; "60" -> 60f; else -> Float.MAX_VALUE
+            }
+            val current = display?.mode
+            val best = modes
+                .filter { current == null ||
+                    (it.physicalWidth == current.physicalWidth &&
+                        it.physicalHeight == current.physicalHeight) }
+                .filter { it.refreshRate <= target + 1f }
+                .maxByOrNull { it.refreshRate }
+                ?: modes.maxByOrNull { it.refreshRate }
+            if (best != null) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = best.modeId
+                attrs.preferredRefreshRate = best.refreshRate
+                window.attributes = attrs
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Defensive: edge-to-edge must never take the app down at startup.

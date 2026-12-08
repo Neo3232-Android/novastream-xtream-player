@@ -1547,6 +1547,23 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     checked = settings.bouncyAnimations,
                     onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
                 )
+                Text("Display refresh rate", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Auto uses your panel's highest rate (120/90Hz if available).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                ) {
+                    listOf("Auto", "120", "90", "60").forEach { option ->
+                        NovaChip(
+                            if (option == "Auto") "Auto (max)" else "${option}Hz",
+                            settings.refreshRate == option,
+                        ) { vm.updateSettings { it.copy(refreshRate = option) } }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
                 Row(
