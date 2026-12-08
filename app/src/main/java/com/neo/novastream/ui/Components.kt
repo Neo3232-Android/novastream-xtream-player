@@ -329,6 +329,12 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
         .drawWithContent {
             val radius = shape.topStart.toPx(size, this)
                 .coerceAtMost(size.height / 2f)
+            // Inner liquid flow: sheen/glow drift back and forth with
+            // the shimmer phase (sin = seamless loop, draw phase only,
+            // vsync 120Hz, pauses when bouncy/data-saver off).
+            val flow = if (AnimationPrefs.bouncy) {
+                kotlin.math.sin(phase * 6.2831855f) * size.width * 0.14f
+            } else 0f
             val corner = CornerRadius(radius, radius)
             // Glossy refraction streak across the top (under the label):
             // bright white fading out, like light bending through glass.
@@ -342,7 +348,7 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                     startX = size.width * 0.04f,
                     endX = size.width * 0.72f,
                 ),
-                topLeft = Offset(size.width * 0.05f, size.height * 0.07f),
+                topLeft = Offset(size.width * 0.05f + flow, size.height * 0.07f),
                 size = Size(size.width * 0.62f, size.height * 0.30f),
                 cornerRadius = CornerRadius(size.height * 0.15f, size.height * 0.15f),
             )
@@ -357,16 +363,16 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                     startX = 0f,
                     endX = size.width * 0.85f,
                 ),
-                topLeft = Offset(size.width * 0.04f, size.height * 0.68f),
+                topLeft = Offset(size.width * 0.04f - flow, size.height * 0.68f),
                 size = Size(size.width * 0.78f, size.height * 0.26f),
                 cornerRadius = CornerRadius(size.height * 0.13f, size.height * 0.13f),
             )
             // Diagonal specular streak, like light through liquid glass.
             val streak = Path().apply {
-                moveTo(size.width * 0.18f, size.height * 0.92f)
-                lineTo(size.width * 0.42f, size.height * 0.06f)
-                lineTo(size.width * 0.54f, size.height * 0.06f)
-                lineTo(size.width * 0.32f, size.height * 0.92f)
+                moveTo(size.width * 0.18f + flow, size.height * 0.92f)
+                lineTo(size.width * 0.42f + flow, size.height * 0.06f)
+                lineTo(size.width * 0.54f + flow, size.height * 0.06f)
+                lineTo(size.width * 0.32f + flow, size.height * 0.92f)
                 close()
             }
             drawPath(
