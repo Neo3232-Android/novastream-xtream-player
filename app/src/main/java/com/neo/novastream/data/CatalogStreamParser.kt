@@ -1,22 +1,27 @@
 package com.neo.novastream.data
 
 import java.io.BufferedReader
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 
+/** Thrown only when a response is genuinely not JSON data. [firstCharClass]
+ * describes what the body started with (never any credential/URL content). */
+internal class InvalidCatalogDataException(val firstCharClass: String) :
+    Exception("invalid catalog data (starts with $firstCharClass)")
+
 /**
- * Truly streaming parser for the huge Xtream catalog arrays.
+ * Truly streaming, bulletproof-tolerant parser for huge Xtream catalogs.
  *
- * The old path materialised each section three times at once: the raw body
- * String, a JsonElement tree, and the parsed objects — while the previous
- * sections (and the old catalog) were already in memory. On a ~60k-item
- * catalog that spike landed on Series, the last section, and the process
- * was OOM-killed mid-load.
- *
- * This parser walks the JSON token by token from the network stream,
- * captures only the scalar fields the catalog list actually needs, and
- * skips everything else (plot, backdrop paths, nested TMDB blobs) without
- * allocating it. Peak extra memory is one item's fields.
+ * Walks JSON token by token from the network stream, captures only scalar
+ * fields the catalog list needs, and skips everything else without
+ * allocating it. Xtream panels are messy, so NOTHING in an item may throw:
+ * unknown fields, wrong-typed known fields (rating as object, category_id
+ * as array, cast as string/array/object, backdrop arrays, nested TMDB
+ * blobs, booleans as 0/1/"true"), wrapper objects, keyed objects,
+ * single-quoted strings, trailing commas, BOM, leading PHP warnings and
+ * trailing junk are all coerced or skipped. Only a body that is not JSON
+ * at all (HTML error page, empty) throws [InvalidCatalogDataException].
  */
 internal object CatalogStreamParser {
 
@@ -24,13 +29,14 @@ internal object CatalogStreamParser {
     private const val MAX_URL = 1_000
     private const val MAX_CAST = 320
     private const val MAX_CAST_NAMES = 10
+    private const val MAX_LEADING_JUNK = 16_384
 
     fun parseCategories(input: InputStream, type: ContentType): List<Category> {
         val out = ArrayList<Category>()
         val seen = HashSet<String>()
         readObjects(input) { fields, _ ->
             val id = fields["category_id"].orEmpty().ifBlank { fields["id"].orEmpty() }
-            val name = fields["category_name"].orEmpty()
+            val name = fields["category_name"].orEmpty().ifBlank { fields["name"].orEmpty() }
             if (id.isNotBlank() && name.isNotBlank() && seen.add(id)) {
                 out.add(Category(id, name.take(MAX_NAME), type))
             }
@@ -41,8 +47,6 @@ internal object CatalogStreamParser {
     fun parseStreams(input: InputStream, type: ContentType): List<StreamItem> {
         val out = ArrayList<StreamItem>()
         val seen = HashSet<String>()
-        // Intern repeated short strings (category ids, extensions, genres)
-        // so 60k items share a handful of String instances.
         val internPool = HashMap<String, String>()
         fun intern(s: String): String =
             if (s.isEmpty()) s else internPool.getOrPut(s) { s }
@@ -54,7 +58,7 @@ internal object CatalogStreamParser {
                         .ifBlank { f["id"].orEmpty() }
                 else -> f["stream_id"].orEmpty().ifBlank { f["id"].orEmpty() }
             }
-            val name = f["name"].orEmpty()
+            val name = f["name"].orEmpty().ifBlank { f["title"].orEmpty() }
             if (id.isBlank() || name.isBlank() || !seen.add(id)) return@readObjects
             val cast = f["cast"].orEmpty().ifBlank { castNames.joinToString(", ") }
             out.add(
@@ -63,20 +67,20 @@ internal object CatalogStreamParser {
                     name = name.take(MAX_NAME),
                     icon = (f["stream_icon"].orEmpty()
                         .ifBlank { f["cover"].orEmpty() }
-                        .ifBlank { f["movie_image"].orEmpty() }).take(MAX_URL),
+                        .ifBlank { f["movie_image"].orEmpty() }
+                        .ifBlank { f["poster"].orEmpty() }).take(MAX_URL),
                     categoryId = intern(
                         f["category_id"].orEmpty().ifBlank { f["category_ids"].orEmpty() }
                     ),
                     type = type,
                     ext = intern(f["container_extension"].orEmpty()),
                     rating = CatalogQuery.normalizeRating(
-                        f["rating"]?.toDoubleOrNull() ?: 0.0
+                        parseDoubleLoose(f["rating"])
+                            ?: parseDoubleLoose(f["rating_5based"])?.times(2)
+                            ?: 0.0
                     ),
-                    added = f["added"]?.toLongOrNull()
-                        ?: f["added"]?.toDoubleOrNull()?.toLong() ?: 0L,
-                    // plot / castMembers deliberately NOT kept in catalog
-                    // list items: they are the fattest fields on the wire
-                    // and detail screens fetch them per title anyway.
+                    added = parseLongLoose(f["added"])
+                        ?: parseLongLoose(f["added_at"]) ?: 0L,
                     plot = "",
                     cast = cast.take(MAX_CAST),
                     castMembers = emptyList(),
@@ -87,7 +91,8 @@ internal object CatalogStreamParser {
                     ),
                     trailer = f["youtube_trailer"].orEmpty().take(MAX_URL),
                     tvArchive = isTruthy(f["tv_archive"]),
-                    archiveDurationDays = f["tv_archive_duration"]?.toIntOrNull() ?: 0,
+                    archiveDurationDays = parseLongLoose(f["tv_archive_duration"])
+                        ?.toInt() ?: 0,
                     epgChannelId = f["epg_channel_id"].orEmpty(),
                 )
             )
@@ -97,156 +102,70 @@ internal object CatalogStreamParser {
 
     private fun isTruthy(raw: String?): Boolean {
         val s = raw?.trim()?.lowercase().orEmpty()
-        return s == "1" || s == "true" || s == "yes"
+        return s == "1" || s == "true" || s == "yes" || s == "on"
+    }
+
+    private fun parseDoubleLoose(raw: String?): Double? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        s.toDoubleOrNull()?.let { return it }
+        // "7.5/10", "75%", "7,5" and friends.
+        val cleaned = s.replace(',', '.')
+            .filter { it.isDigit() || it == '.' || it == '-' }
+        return cleaned.toDoubleOrNull()
+    }
+
+    private fun parseLongLoose(raw: String?): Long? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        s.toLongOrNull()?.let { return it }
+        s.toDoubleOrNull()?.let { return it.toLong() }
+        val digits = s.filter { it.isDigit() }
+        return digits.toLongOrNull()
     }
 
     // ------------------------------------------------------------------
     // Token walker
     // ------------------------------------------------------------------
 
-    /**
-     * Walk a top-level JSON array of objects (or an object whose values are
-     * objects, which some panels return), invoking [onObject] per object
-     * with its scalar fields and any cast names extracted from nested
-     * cast/actors arrays. Nested values other than cast names and the
-     * first category id are skipped without allocation.
-     */
     private fun readObjects(
         input: InputStream,
         onObject: (fields: Map<String, String>, castNames: List<String>) -> Unit,
     ) {
         val reader = CharReader(input)
-        reader.skipBomAndWhitespace()
-        when (reader.peek()) {
-            '['.code -> {
-                reader.next()
-                reader.skipWhitespace()
-                if (reader.peek() == ']'.code) {
-                    reader.next()
-                    return
-                }
-                while (true) {
-                    reader.skipWhitespace()
-                    if (reader.peek() == '{'.code) {
-                        readObject(reader, onObject)
-                    } else {
-                        reader.skipValue()
-                    }
-                    reader.skipWhitespace()
-                    when (reader.next()) {
-                        ','.code -> continue
-                        ']'.code -> return
-                        -1 -> return
-                        else -> throw ApiException("Server did not return valid data")
-                    }
-                }
-            }
+        val first = reader.skipToJsonStart(MAX_LEADING_JUNK)
+        when (first) {
+            '['.code -> reader.readItemArray(onObject)
             '{'.code -> {
-                // Object keyed by id, or an error/auth object. Only values
-                // that are themselves objects count as items.
-                reader.next()
-                reader.skipWhitespace()
-                if (reader.peek() == '}'.code) {
-                    reader.next()
-                    return
-                }
-                while (true) {
-                    reader.skipWhitespace()
-                    if (reader.peek() == '"'.code) reader.readString() else reader.skipValue()
-                    reader.skipWhitespace()
-                    if (reader.next() != ':'.code) {
-                        throw ApiException("Server did not return valid data")
-                    }
-                    reader.skipWhitespace()
-                    if (reader.peek() == '{'.code) {
-                        readObject(reader, onObject)
-                    } else {
-                        reader.skipValue()
-                    }
-                    reader.skipWhitespace()
-                    when (reader.next()) {
-                        ','.code -> continue
-                        '}'.code -> return
-                        -1 -> return
-                        else -> throw ApiException("Server did not return valid data")
-                    }
-                }
+                val fields = reader.readObjectBody(topLevel = true, onObject = onObject)
+                if (fields.looksLikeItem()) onObject(fields.first, fields.second)
             }
-            else -> throw ApiException("Server did not return valid data. Check the server address.")
+            -1 -> throw InvalidCatalogDataException("empty body")
+            '<'.code -> throw InvalidCatalogDataException("HTML ('<')")
+            else -> throw InvalidCatalogDataException(describeChar(first))
         }
+        // Trailing junk after the JSON value is ignored.
     }
 
-    private fun readObject(
-        reader: CharReader,
-        onObject: (fields: Map<String, String>, castNames: List<String>) -> Unit,
-    ) {
-        val fields = HashMap<String, String>(24)
-        var castNames: List<String> = emptyList()
-        reader.next() // '{'
-        reader.skipWhitespace()
-        if (reader.peek() == '}'.code) {
-            reader.next()
-            onObject(fields, castNames)
-            return
-        }
-        while (true) {
-            reader.skipWhitespace()
-            val key = if (reader.peek() == '"'.code) reader.readString() else {
-                reader.skipValue()
-                ""
-            }
-            reader.skipWhitespace()
-            if (reader.next() != ':'.code) {
-                throw ApiException("Server did not return valid data")
-            }
-            reader.skipWhitespace()
-            when (key) {
-                "cast", "actors", "cast_members", "tmdb_cast" -> {
-                    val names = reader.readCastNames()
-                    if (names.isNotEmpty() && castNames.isEmpty()) castNames = names
-                    // A plain string cast is also captured by readCastNames
-                    // as a single entry; keep the raw joined form.
-                    if (names.isNotEmpty() && fields["cast"].isNullOrBlank()) {
-                        fields["cast"] = names.joinToString(", ")
-                    }
-                }
-                "director", "directors" -> {
-                    val names = reader.readCastNames()
-                    if (names.isNotEmpty() && fields["director"].isNullOrBlank()) {
-                        fields["director"] = names.joinToString(", ")
-                    }
-                }
-                "category_ids" -> {
-                    val first = reader.readFirstScalarOfArray()
-                    if (first.isNotBlank()) fields["category_ids"] = first
-                }
-                in WANTED_FIELDS -> {
-                    val value = reader.readScalar()
-                    if (value != null) fields[key] = value
-                }
-                else -> reader.skipValue()
-            }
-            reader.skipWhitespace()
-            when (reader.next()) {
-                ','.code -> continue
-                '}'.code -> {
-                    onObject(fields, castNames)
-                    return
-                }
-                -1 -> {
-                    onObject(fields, castNames)
-                    return
-                }
-                else -> throw ApiException("Server did not return valid data")
-            }
-        }
+    private fun describeChar(c: Int): String = when {
+        c == -1 -> "empty body"
+        c < 0x20 || c == 0x7F -> "binary/control byte 0x${c.toString(16)}"
+        c.toChar().isLetter() -> "text ('${c.toChar()}…')"
+        else -> "'${c.toChar()}'"
     }
 
     private val WANTED_FIELDS = setOf(
         "category_id", "category_name", "id", "stream_id", "series_id", "name",
-        "stream_icon", "cover", "movie_image", "container_extension", "rating",
-        "added", "genre", "releaseDate", "release_date", "youtube_trailer",
-        "tv_archive", "tv_archive_duration", "epg_channel_id",
+        "title", "stream_icon", "cover", "movie_image", "poster",
+        "container_extension", "rating", "rating_5based", "added", "added_at",
+        "genre", "releaseDate", "release_date", "youtube_trailer",
+        "tv_archive", "tv_archive_duration", "epg_channel_id", "is_adult",
+        "backdrop_path", "tmdb_id",
+    )
+
+    private val WRAPPER_KEYS = setOf(
+        "data", "results", "result", "streams", "categories", "items",
+        "list", "channels", "movies", "series", "live", "vod", "content",
     )
 
     /** Buffered char source with one-char peek. */
@@ -265,42 +184,199 @@ internal object CatalogStreamParser {
             return c
         }
 
-        fun skipBomAndWhitespace() {
-            if (peek() == 0xFEFF) next()
-            skipWhitespace()
-        }
-
         fun skipWhitespace() {
             while (true) {
                 val c = peek()
-                if (c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code) {
-                    next()
-                } else return
+                if (c == ' '.code || c == '\n'.code || c == '\r'.code ||
+                    c == '\t'.code || c == 0xFEFF
+                ) next() else return
             }
         }
 
-        /** Read a JSON string (opening quote at peek). Handles escapes. */
+        /**
+         * Skip BOM/whitespace and any leading junk (PHP warnings/notices
+         * some panels print before the JSON) up to the first '[' or '{'.
+         * Returns that char (still peeked), or the offending first char /
+         * -1 when no JSON value is present.
+         */
+        fun skipToJsonStart(maxJunk: Int): Int {
+            skipWhitespace()
+            val first = peek()
+            if (first == '['.code || first == '{'.code || first == -1 ||
+                first == '<'.code
+            ) return first
+            // Leading junk: scan for a JSON opener, but give up if this
+            // looks like an HTML page.
+            var scanned = 0
+            while (scanned < maxJunk) {
+                val c = peek()
+                if (c == -1) return first
+                if (c == '['.code || c == '{'.code) return c
+                if (c == '<'.code && scanned < 64) return c
+                next()
+                scanned++
+            }
+            return first
+        }
+
+        /** Array of items; separators are tolerated loosely. */
+        fun readItemArray(
+            onObject: (Map<String, String>, List<String>) -> Unit,
+        ) {
+            next() // '['
+            while (true) {
+                skipWhitespace()
+                when (peek()) {
+                    ']'.code -> { next(); return }
+                    -1 -> return
+                    ','.code, ';'.code -> next()
+                    '{'.code -> {
+                        val item = readObjectBody(topLevel = false, onObject = onObject)
+                        onObject(item.first, item.second)
+                    }
+                    '['.code -> readItemArray(onObject) // nested array wrapper
+                    else -> skipValue()
+                }
+            }
+        }
+
+        /**
+         * Object body (peek is '{'). Returns scalar fields + cast names.
+         * At [topLevel], nested objects/arrays that look like items (keyed
+         * responses, wrapper keys) are emitted via [onObject]; inside an
+         * item, unknown nested values are skipped generically.
+         */
+        fun readObjectBody(
+            topLevel: Boolean,
+            onObject: (Map<String, String>, List<String>) -> Unit,
+        ): Pair<Map<String, String>, List<String>> {
+            val fields = HashMap<String, String>(24)
+            var castNames: List<String> = emptyList()
+            next() // '{'
+            while (true) {
+                skipWhitespace()
+                when (peek()) {
+                    '}'.code -> { next(); return fields to castNames }
+                    -1 -> return fields to castNames
+                    ','.code, ';'.code -> { next(); continue }
+                }
+                val key = readKey()
+                skipWhitespace()
+                if (peek() == ':'.code || peek() == '='.code) next() else {
+                    // Malformed entry: resync to next comma/brace.
+                    resync()
+                    continue
+                }
+                skipWhitespace()
+                val lowerKey = key.lowercase()
+                when {
+                    lowerKey in WRAPPER_KEYS && topLevel -> {
+                        when (peek()) {
+                            '['.code -> readItemArray(onObject)
+                            '{'.code -> {
+                                val nested = readObjectBody(true, onObject)
+                                if (nested.looksLikeItem()) {
+                                    onObject(nested.first, nested.second)
+                                }
+                            }
+                            else -> skipValue()
+                        }
+                    }
+                    lowerKey in CAST_KEYS -> {
+                        val names = readCastNames()
+                        if (names.isNotEmpty() && castNames.isEmpty()) castNames = names
+                        if (names.isNotEmpty() && fields["cast"].isNullOrBlank()) {
+                            fields["cast"] = names.joinToString(", ")
+                        }
+                    }
+                    lowerKey in DIRECTOR_KEYS -> {
+                        val names = readCastNames()
+                        if (names.isNotEmpty() && fields["director"].isNullOrBlank()) {
+                            fields["director"] = names.joinToString(", ")
+                        }
+                    }
+                    lowerKey == "category_ids" -> {
+                        val first = readScalarCoerced().orEmpty()
+                        if (first.isNotBlank()) fields["category_ids"] = first
+                    }
+                    lowerKey in WANTED_FIELDS -> {
+                        val value = readScalarCoerced()
+                        if (value != null && fields[lowerKey].isNullOrBlank()) {
+                            fields[lowerKey] = value
+                        }
+                    }
+                    topLevel && peek() == '{'.code -> {
+                        // Keyed-by-id response (or metadata): emit only if
+                        // it actually looks like a catalog item.
+                        val nested = readObjectBody(false, onObject)
+                        if (nested.looksLikeItem()) onObject(nested.first, nested.second)
+                    }
+                    topLevel && peek() == '['.code -> readItemArray(onObject)
+                    else -> skipValue()
+                }
+            }
+        }
+
+        /** Object key: double-quoted, single-quoted, or bare. */
+        private fun readKey(): String {
+            skipWhitespace()
+            return when (peek()) {
+                '"'.code, '\''.code -> readString().trim()
+                else -> {
+                    val sb = StringBuilder()
+                    while (true) {
+                        val c = peek()
+                        if (c == -1 || c == ':'.code || c == '='.code ||
+                            c == ','.code || c == '}'.code || c == ' '.code ||
+                            c == '\t'.code || c == '\n'.code || c == '\r'.code
+                        ) break
+                        sb.append(next().toChar())
+                    }
+                    sb.toString().trim()
+                }
+            }
+        }
+
+        /** Skip to the next top-level comma/brace after a malformed entry. */
+        private fun resync() {
+            var depth = 0
+            while (true) {
+                when (val c = peek()) {
+                    -1 -> return
+                    '"'.code, '\''.code -> skipString()
+                    '{'.code, '['.code -> { depth++; next() }
+                    '}'.code, ']'.code -> {
+                        if (depth == 0) return
+                        depth--; next()
+                    }
+                    ','.code -> {
+                        if (depth == 0) return
+                        next()
+                    }
+                    else -> next()
+                }
+            }
+        }
+
+        /** Read a quoted string (double or single quotes). Handles escapes. */
         fun readString(): String {
-            next() // opening quote
+            val quote = next() // opening quote
             val sb = StringBuilder()
             while (true) {
                 when (val c = next()) {
-                    -1, '"'.code -> return sb.toString()
+                    -1 -> return sb.toString()
+                    quote -> return sb.toString()
                     '\\'.code -> when (val e = next()) {
-                        '"'.code -> sb.append('"')
-                        '\\'.code -> sb.append('\\')
-                        '/'.code -> sb.append('/')
+                        -1 -> return sb.toString()
+                        'n'.code -> sb.append('\n')
+                        't'.code -> sb.append('\t')
+                        'r'.code -> sb.append('\r')
                         'b'.code -> sb.append('\b')
                         'f'.code -> sb.append('\u000C')
-                        'n'.code -> sb.append('\n')
-                        'r'.code -> sb.append('\r')
-                        't'.code -> sb.append('\t')
                         'u'.code -> {
                             val hex = CharArray(4) { next().toChar() }
-                            val code = String(hex).toIntOrNull(16)
-                            if (code != null) sb.append(code.toChar())
+                            String(hex).toIntOrNull(16)?.let { sb.append(it.toChar()) }
                         }
-                        -1 -> return sb.toString()
                         else -> sb.append(e.toChar())
                     }
                     else -> sb.append(c.toChar())
@@ -308,25 +384,67 @@ internal object CatalogStreamParser {
             }
         }
 
-        /** Skip a JSON string without allocating it. */
         private fun skipString() {
-            next() // opening quote
+            val quote = next()
             while (true) {
                 when (next()) {
-                    -1, '"'.code -> return
+                    -1, quote -> return
                     '\\'.code -> next()
                 }
             }
         }
 
-        /** Scalar value as text; null for null/object/array (skipped). */
-        fun readScalar(): String? {
+        /**
+         * Scalar value as text, coercing wrong-typed values: arrays give
+         * their first scalar, objects give a preferred inner field
+         * (rating {"average":7.5}, category {"id":5}, …), null gives null.
+         */
+        fun readScalarCoerced(): String? {
             skipWhitespace()
             return when (peek()) {
-                '"'.code -> readString().trim()
-                '{'.code, '['.code -> {
-                    skipValue()
-                    null
+                '"'.code, '\''.code -> readString().trim()
+                    .takeUnless { it.equals("null", ignoreCase = true) }
+                '['.code -> {
+                    next()
+                    var result: String? = null
+                    while (true) {
+                        skipWhitespace()
+                        when (peek()) {
+                            ']'.code -> { next(); return result }
+                            -1 -> return result
+                            ','.code, ';'.code -> next()
+                            else -> {
+                                val v = readScalarCoerced()
+                                if (result.isNullOrBlank() && !v.isNullOrBlank()) result = v
+                            }
+                        }
+                    }
+                }
+                '{'.code -> {
+                    next()
+                    var result: String? = null
+                    var fallback: String? = null
+                    while (true) {
+                        skipWhitespace()
+                        when (peek()) {
+                            '}'.code -> { next(); return result ?: fallback }
+                            -1 -> return result ?: fallback
+                            ','.code, ';'.code -> { next(); continue }
+                        }
+                        val key = readKey().lowercase()
+                        skipWhitespace()
+                        if (peek() == ':'.code || peek() == '='.code) next() else {
+                            resync(); continue
+                        }
+                        val value = readScalarCoerced()
+                        if (!value.isNullOrBlank()) {
+                            if (key in SCALAR_OBJECT_KEYS && result.isNullOrBlank()) {
+                                result = value
+                            } else if (fallback.isNullOrBlank()) {
+                                fallback = value
+                            }
+                        }
+                    }
                 }
                 -1 -> null
                 else -> {
@@ -334,61 +452,51 @@ internal object CatalogStreamParser {
                     while (true) {
                         val c = peek()
                         if (c == -1 || c == ','.code || c == '}'.code || c == ']'.code ||
-                            c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code
+                            c == ';'.code || c == ' '.code || c == '\n'.code ||
+                            c == '\r'.code || c == '\t'.code
                         ) break
                         sb.append(next().toChar())
                     }
                     val raw = sb.toString().trim()
-                    if (raw.equals("null", ignoreCase = true)) null else raw
-                }
-            }
-        }
-
-        /** First scalar of an array (category_ids), skipping the rest. */
-        fun readFirstScalarOfArray(): String {
-            skipWhitespace()
-            if (peek() != '['.code) return readScalar().orEmpty()
-            next()
-            skipWhitespace()
-            if (peek() == ']'.code) {
-                next()
-                return ""
-            }
-            val first = readScalar().orEmpty()
-            // Skip remaining elements.
-            while (true) {
-                skipWhitespace()
-                when (next()) {
-                    ','.code -> skipValue()
-                    ']'.code, -1 -> return first
-                    else -> return first
+                    when {
+                        raw.isEmpty() -> null
+                        raw.equals("null", true) || raw.equals("undefined", true) -> null
+                        raw.equals("true", true) -> "1"
+                        raw.equals("false", true) -> "0"
+                        else -> raw
+                    }
                 }
             }
         }
 
         /**
-         * Cast/director value in any shape: comma string, array of strings,
-         * array of objects with a name field. Returns at most
-         * [MAX_CAST_NAMES] names; everything else is skipped unallocated.
+         * Cast/director value in any shape: comma string, JSON-encoded
+         * string, array of strings/objects/nested arrays, object with a
+         * name or nested cast list.
          */
         fun readCastNames(): List<String> {
             skipWhitespace()
             return when (peek()) {
-                '"'.code -> {
+                '"'.code, '\''.code -> {
                     val text = readString().trim()
                     when {
                         text.isBlank() -> emptyList()
-                        text.startsWith("[") || text.startsWith("{") -> emptyList()
+                        text.startsWith("[") || text.startsWith("{") -> {
+                            // JSON stuffed into a string: re-parse it.
+                            runCatching {
+                                val inner = CharReader(
+                                    ByteArrayInputStream(text.toByteArray(Charsets.UTF_8))
+                                )
+                                inner.skipWhitespace()
+                                inner.readCastNames()
+                            }.getOrDefault(emptyList())
+                        }
                         else -> CatalogQuery.parseCastNames(text)
-                            .take(MAX_CAST_NAMES)
-                            .map { it.take(80) }
+                            .take(MAX_CAST_NAMES).map { it.take(80) }
                     }
                 }
                 '['.code -> readCastArray()
-                '{'.code -> {
-                    val name = readNameFromObject()
-                    if (name.isBlank()) emptyList() else listOf(name.take(80))
-                }
+                '{'.code -> readCastObject()
                 else -> {
                     skipValue()
                     emptyList()
@@ -399,120 +507,108 @@ internal object CatalogStreamParser {
         private fun readCastArray(): List<String> {
             next() // '['
             val names = ArrayList<String>()
-            skipWhitespace()
-            if (peek() == ']'.code) {
-                next()
-                return names
-            }
             while (true) {
                 skipWhitespace()
                 when (peek()) {
-                    '"'.code -> {
+                    ']'.code -> { next(); return names }
+                    -1 -> return names
+                    ','.code, ';'.code -> next()
+                    '"'.code, '\''.code -> {
                         val name = readString().trim()
                         if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
                             names.add(name.take(80))
                         }
                     }
-                    '{'.code -> {
-                        val name = readNameFromObject()
-                        if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
-                            names.add(name.take(80))
-                        }
+                    '{'.code -> names.addAll(readCastObject())
+                    '['.code -> names.addAll(readCastArray())
+                    else -> skipValue()
+                }
+                while (names.size > MAX_CAST_NAMES) names.removeAt(names.lastIndex)
+            }
+        }
+
+        /** {"name":"…"} or {"cast":[…]} style cast object. */
+        private fun readCastObject(): List<String> {
+            var name = ""
+            var nested: List<String> = emptyList()
+            next() // '{'
+            while (true) {
+                skipWhitespace()
+                when (peek()) {
+                    '}'.code -> { next(); break }
+                    -1 -> break
+                    ','.code, ';'.code -> { next(); continue }
+                }
+                val key = readKey().lowercase()
+                skipWhitespace()
+                if (peek() == ':'.code || peek() == '='.code) next() else {
+                    resync(); continue
+                }
+                skipWhitespace()
+                when {
+                    key in NAME_KEYS && name.isBlank() ->
+                        name = readScalarCoerced().orEmpty()
+                    key in CAST_KEYS || key in DIRECTOR_KEYS -> {
+                        val found = readCastNames()
+                        if (nested.isEmpty()) nested = found
                     }
                     else -> skipValue()
                 }
-                skipWhitespace()
-                when (next()) {
-                    ','.code -> continue
-                    else -> return names
-                }
+            }
+            return when {
+                name.isNotBlank() -> listOf(name.take(80))
+                else -> nested
             }
         }
 
-        /** Object like {"name":"…","character":"…",…}: keep only the name. */
-        private fun readNameFromObject(): String {
-            var name = ""
-            next() // '{'
-            skipWhitespace()
-            if (peek() == '}'.code) {
-                next()
-                return name
-            }
-            while (true) {
-                skipWhitespace()
-                val key = if (peek() == '"'.code) readString() else {
-                    skipValue()
-                    ""
-                }
-                skipWhitespace()
-                if (next() != ':'.code) return name
-                skipWhitespace()
-                if (key in NAME_KEYS && name.isBlank()) {
-                    name = readScalar().orEmpty()
-                } else {
-                    skipValue()
-                }
-                skipWhitespace()
-                when (next()) {
-                    ','.code -> continue
-                    '}'.code, -1 -> return name
-                    else -> return name
-                }
-            }
-        }
-
-        /** Skip any JSON value without allocating it. */
+        /** Skip any JSON value without allocating it. Never throws. */
         fun skipValue() {
             skipWhitespace()
             when (peek()) {
-                '"'.code -> skipString()
+                '"'.code, '\''.code -> skipString()
                 '{'.code -> {
                     next()
-                    skipWhitespace()
-                    if (peek() == '}'.code) {
-                        next()
-                        return
-                    }
                     while (true) {
                         skipWhitespace()
-                        if (peek() == '"'.code) skipString() else skipValue()
-                        skipWhitespace()
-                        if (next() != ':'.code) return
-                        skipValue()
-                        skipWhitespace()
-                        when (next()) {
-                            ','.code -> continue
-                            '}'.code, -1 -> return
-                            else -> return
+                        when (peek()) {
+                            '}'.code -> { next(); return }
+                            -1 -> return
+                            ','.code, ';'.code -> next()
+                            else -> {
+                                readKey()
+                                skipWhitespace()
+                                if (peek() == ':'.code || peek() == '='.code) next()
+                                skipValue()
+                            }
                         }
                     }
                 }
                 '['.code -> {
                     next()
-                    skipWhitespace()
-                    if (peek() == ']'.code) {
-                        next()
-                        return
-                    }
                     while (true) {
-                        skipValue()
                         skipWhitespace()
-                        when (next()) {
-                            ','.code -> continue
-                            ']'.code, -1 -> return
-                            else -> return
+                        when (peek()) {
+                            ']'.code -> { next(); return }
+                            -1 -> return
+                            ','.code, ';'.code -> next()
+                            else -> skipValue()
                         }
                     }
                 }
+                -1 -> return
                 else -> {
-                    // number / true / false / null
+                    // number / true / false / null / bare junk token
+                    var consumed = false
                     while (true) {
                         val c = peek()
                         if (c == -1 || c == ','.code || c == '}'.code || c == ']'.code ||
-                            c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code
-                        ) return
+                            c == ';'.code || c == ' '.code || c == '\n'.code ||
+                            c == '\r'.code || c == '\t'.code
+                        ) break
                         next()
+                        consumed = true
                     }
+                    if (!consumed) next() // guarantee progress
                 }
             }
         }
@@ -522,6 +618,21 @@ internal object CatalogStreamParser {
             val NAME_KEYS = setOf(
                 "name", "actor", "actor_name", "original_name", "person", "cast_name",
             )
+            val CAST_KEYS = setOf("cast", "actors", "cast_members", "tmdb_cast")
+            val DIRECTOR_KEYS = setOf("director", "directors")
+            val SCALAR_OBJECT_KEYS = setOf(
+                "value", "average", "rating", "score", "id", "category_id",
+                "name", "title", "url", "path", "file_path", "text",
+            )
         }
     }
+}
+
+private fun Pair<Map<String, String>, List<String>>.looksLikeItem(): Boolean {
+    val f = first
+    val hasId = listOf("stream_id", "series_id", "id", "category_id")
+        .any { !f[it].isNullOrBlank() }
+    val hasName = listOf("name", "title", "category_name")
+        .any { !f[it].isNullOrBlank() }
+    return hasId && hasName
 }

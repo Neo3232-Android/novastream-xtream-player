@@ -425,7 +425,7 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
         )
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Unlock NovaStream")
+                .setTitle("Unlock Streamora")
                 .setNegativeButtonText("Use PIN")
                 .build()
         )
@@ -450,7 +450,7 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "NovaStream is locked",
+                "Streamora is locked",
                 color = Color.White,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,

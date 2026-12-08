@@ -22,8 +22,15 @@ object JsonUtil {
     }
 
     fun parseOrNull(text: String): JsonElement? = try {
-        val trimmed = text.trim().trimStart('\uFEFF').trim()
-        if (trimmed.startsWith("<")) null else json.parseToJsonElement(trimmed)
+        var trimmed = text.trim().trimStart('\uFEFF').trim()
+        if (trimmed.startsWith("<")) return null
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            // Leading PHP warnings etc: jump to the first JSON opener.
+            val idx = trimmed.indexOfFirst { it == '{' || it == '[' }
+            if (idx < 0) return null
+            trimmed = trimmed.substring(idx)
+        }
+        json.parseToJsonElement(trimmed)
     } catch (e: Exception) {
         null
     } catch (e: StackOverflowError) {
@@ -33,12 +40,26 @@ object JsonUtil {
     fun JsonElement?.obj(): JsonObject? = this as? JsonObject
     fun JsonElement?.arr(): JsonArray = (this as? JsonArray) ?: JsonArray(emptyList())
 
-    fun JsonObject?.str(key: String): String {
-        val v = this?.get(key) ?: return ""
-        if (v is JsonNull) return ""
-        val p = v as? JsonPrimitive ?: return ""
-        return p.content.trim()
+    /** Coerce any messy value to text: arrays give first scalar, objects
+     * give a preferred inner field (rating {"average":7.5}, id {"id":5}). */
+    fun elementStr(v: JsonElement?): String = when (v) {
+        null, is JsonNull -> ""
+        is JsonPrimitive -> v.content.trim()
+            .takeUnless { it.equals("null", true) } ?: ""
+        is JsonArray -> v.firstNotNullOfOrNull { elementStr(it).ifBlank { null } } ?: ""
+        is JsonObject -> {
+            val preferred = listOf(
+                "value", "average", "rating", "score", "id", "category_id",
+                "name", "title", "url", "path", "text",
+            )
+            preferred.firstNotNullOfOrNull { elementStr(v[it]).ifBlank { null } }
+                ?: v.values.firstNotNullOfOrNull { elementStr(it).ifBlank { null } }
+                ?: ""
+        }
+        else -> ""
     }
+
+    fun JsonObject?.str(key: String): String = elementStr(this?.get(key))
 
     fun JsonObject?.long(key: String): Long {
         val s = str(key)
@@ -52,7 +73,7 @@ object JsonUtil {
 
     fun JsonObject?.bool(key: String): Boolean {
         val s = str(key).lowercase()
-        return s == "1" || s == "true" || s == "yes"
+        return s == "1" || s == "1.0" || s == "true" || s == "yes" || s == "on"
     }
 
     fun JsonObject?.firstStr(vararg keys: String): String {

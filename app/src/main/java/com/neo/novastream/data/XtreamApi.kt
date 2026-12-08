@@ -26,6 +26,10 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.File
+import java.io.PushbackInputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.InflaterInputStream
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,6 +59,7 @@ class XtreamApi(private val userAgent: String) {
         // sections stream and get a much larger ceiling.
         private const val MAX_BODY_BYTES = 16L * 1024 * 1024
         private const val MAX_CATALOG_BYTES = 256L * 1024 * 1024
+        private const val MAX_LEGACY_BYTES = 128L * 1024 * 1024
 
         /** Normalize a user-entered server into scheme://host[:port] with no trailing slash. */
         fun normalizeServer(raw: String): String {
@@ -105,7 +110,8 @@ class XtreamApi(private val userAgent: String) {
             URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     }
 
-    private suspend fun getText(url: String): String = withContext(Dispatchers.IO) {
+    private suspend fun getText(url: String, label: String = "Server"): String =
+        withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
@@ -113,7 +119,10 @@ class XtreamApi(private val userAgent: String) {
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw ApiException("Server returned HTTP ${response.code}")
+                throw ApiException(
+                    "$label: server returned HTTP ${response.code} " +
+                        "(content-type ${response.header("Content-Type") ?: "unknown"})"
+                )
             }
             val body = response.body ?: return@use ""
             if (body.contentLength() > MAX_BODY_BYTES) {
@@ -122,7 +131,8 @@ class XtreamApi(private val userAgent: String) {
             // Stream with a hard cap so a broken/huge catalog can't OOM the app.
             val out = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(64 * 1024)
-            body.byteStream().use { input ->
+            maybeDecompress(body.byteStream(), response.header("Content-Encoding"))
+                .use { input ->
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
@@ -133,6 +143,39 @@ class XtreamApi(private val userAgent: String) {
                 }
             }
             out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    /**
+     * OkHttp transparently gunzips ONLY when we do not set Accept-Encoding
+     * ourselves (v1.2.1 set it manually, so gzipped catalogs reached the
+     * parser as binary and login appeared broken). Never set that header;
+     * still detect gzip/deflate magic here for double-compressed or
+     * mislabelled responses.
+     */
+    internal fun maybeDecompress(input: InputStream, contentEncoding: String?): InputStream {
+        val pushback = PushbackInputStream(input, 2)
+        val b1 = pushback.read()
+        val b2 = pushback.read()
+        if (b2 != -1) pushback.unread(b2)
+        if (b1 != -1) pushback.unread(b1)
+        return when {
+            b1 == 0x1F && b2 == 0x8B -> GZIPInputStream(pushback, 64 * 1024)
+            contentEncoding?.contains("deflate", true) == true ->
+                InflaterInputStream(pushback)
+            else -> pushback
+        }
+    }
+
+    private fun firstCharClass(text: String): String {
+        val t = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (t.isEmpty()) return "empty body"
+        val c = t[0]
+        return when {
+            c == '<' -> "HTML ('<')"
+            c.code < 0x20 || c.code == 0x7F -> "binary/control byte 0x${c.code.toString(16)}"
+            c.isLetter() -> "text ('$c…')"
+            else -> "'$c'"
         }
     }
 
@@ -171,6 +214,7 @@ class XtreamApi(private val userAgent: String) {
      */
     private suspend fun <T> getParsed(
         url: String,
+        label: String = "Catalog",
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
         parser: (InputStream) -> T,
     ): T = withContext(Dispatchers.IO) {
@@ -178,7 +222,6 @@ class XtreamApi(private val userAgent: String) {
             .url(url)
             .header("User-Agent", userAgent)
             .header("Accept", "application/json, text/plain, */*")
-            .header("Accept-Encoding", "gzip")
             .build()
         val call = client.newCall(request)
         val job = currentCoroutineContext()[Job]
@@ -188,18 +231,32 @@ class XtreamApi(private val userAgent: String) {
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw ApiException("Server returned HTTP ${response.code}")
+                    throw ApiException(
+                        "$label: server returned HTTP ${response.code} " +
+                            "(content-type ${response.header("Content-Type") ?: "unknown"})"
+                    )
                 }
-                val body = response.body ?: throw ApiException("Empty response from server")
+                val body = response.body
+                    ?: throw ApiException("$label: empty response from server")
                 val total = body.contentLength()
                 if (total > MAX_CATALOG_BYTES) {
                     throw ApiException("Server response is too large")
                 }
                 onBytes(0L, total)
-                val counting = CountingInputStream(body.byteStream(), MAX_CATALOG_BYTES, job) {
-                    received -> onBytes(received, total)
+                val counting = CountingInputStream(
+                    maybeDecompress(body.byteStream(), response.header("Content-Encoding")),
+                    MAX_CATALOG_BYTES, job,
+                ) { received -> onBytes(received, total) }
+                val result = try {
+                    parser(counting)
+                } catch (e: InvalidCatalogDataException) {
+                    throw ApiException(
+                        "$label: server did not return valid data " +
+                            "(HTTP ${response.code}, content-type " +
+                            "${response.header("Content-Type") ?: "unknown"}, " +
+                            "starts with ${e.firstCharClass})"
+                    )
                 }
-                val result = parser(counting)
                 onBytes(counting.total, if (total > 0) total else counting.total)
                 result
             }
@@ -211,6 +268,68 @@ class XtreamApi(private val userAgent: String) {
         } finally {
             cancelHandle?.dispose()
         }
+    }
+
+    /**
+     * Legacy tolerant-parser fallback: stream the section to a temp file
+     * (memory-guarded), then parse with the old JsonElement parser that
+     * handled Mohammed's server in v1.1.0. Only used if streaming fails
+     * or returns empty for a non-empty body.
+     */
+    private suspend fun <T> getLegacyParsed(
+        url: String,
+        label: String,
+        parser: (JsonElement) -> T,
+    ): T {
+        val tmp = withContext(Dispatchers.IO) {
+            File.createTempFile("streamora-legacy-", ".json")
+        }
+        try {
+            getParsed(url, label) { input ->
+                tmp.outputStream().buffered().use { out -> input.copyTo(out, 64 * 1024) }
+            }
+            if (tmp.length() > MAX_LEGACY_BYTES) {
+                throw ApiException(
+                    "$label: response too large for fallback parser " +
+                        "(${tmp.length() / (1024 * 1024)} MB)"
+                )
+            }
+            val text = withContext(Dispatchers.IO) { tmp.readText(Charsets.UTF_8) }
+            val root = withContext(Dispatchers.Default) { JsonUtil.parseOrNull(text) }
+                ?: throw ApiException(
+                    "$label: server did not return valid data " +
+                        "(starts with ${firstCharClass(text)})"
+                )
+            return withContext(Dispatchers.Default) { parser(root) }
+        } finally {
+            runCatching { tmp.delete() }
+        }
+    }
+
+    /** Extract the item array from any legacy top-level shape. */
+    internal fun legacyArray(root: JsonElement): JsonArray = when (root) {
+        is JsonArray -> root
+        is JsonObject -> {
+            val wrapperKeys = listOf(
+                "data", "results", "result", "streams", "categories", "items",
+                "list", "channels", "movies", "series", "live", "vod", "content",
+            )
+            val wrapped = wrapperKeys.firstNotNullOfOrNull { key ->
+                when (val v = root[key]) {
+                    is JsonArray -> v
+                    is JsonObject -> JsonArray(v.values.filterIsInstance<JsonObject>())
+                    else -> null
+                }
+            }
+            wrapped ?: run {
+                val objectValues = root.values.filterIsInstance<JsonObject>()
+                // Keyed-by-id map vs single item object.
+                if (objectValues.isNotEmpty() &&
+                    root.str("name").isBlank() && root.str("category_name").isBlank()
+                ) JsonArray(objectValues) else JsonArray(listOf(root))
+            }
+        }
+        else -> JsonArray(emptyList())
     }
 
     /** One retry for transient network/5xx failures on huge endpoints. */
@@ -240,32 +359,66 @@ class XtreamApi(private val userAgent: String) {
         return sb.toString()
     }
 
-    private suspend fun apiJson(profile: Profile, password: String, action: String?, extra: Map<String, String> = emptyMap()): kotlinx.serialization.json.JsonElement {
-        val text = getText(apiUrl(profile, password, action, extra))
+    private suspend fun apiJson(
+        profile: Profile,
+        password: String,
+        action: String?,
+        extra: Map<String, String> = emptyMap(),
+        label: String = "Server",
+    ): kotlinx.serialization.json.JsonElement {
+        val text = getText(apiUrl(profile, password, action, extra), label)
         return withContext(Dispatchers.Default) { JsonUtil.parseOrNull(text) }
-            ?: throw ApiException("Server did not return valid data. Check the server address.")
+            ?: throw ApiException(
+                "$label: server did not return valid data " +
+                    "(starts with ${firstCharClass(text)}). Check the server address."
+            )
     }
 
     /** Authenticate and return account info. Throws ApiException with a readable message. */
     suspend fun authenticate(profile: Profile, password: String): AccountInfo {
-        val root = apiJson(profile, password, null).obj()
-            ?: throw ApiException("Unexpected response from server")
+        val root = apiJson(profile, password, null, label = "Login").obj()
+            ?: throw ApiException("Login: unexpected response from server")
         val userInfo = root["user_info"].obj()
+            ?: root["userInfo"].obj()
             ?: throw ApiException("Login failed — check username and password")
-        val auth = userInfo.int("auth")
-        if (auth == 0) throw ApiException("Login failed — check username and password")
+        // auth arrives as 1 / "1" / true; some panels omit it entirely.
+        val authRaw = userInfo.str("auth").lowercase()
+        if (authRaw in setOf("0", "0.0", "false", "no")) {
+            throw ApiException("Login failed — check username and password")
+        }
         when (userInfo.str("status").lowercase()) {
             "expired" -> throw ApiException("This account has expired")
             "banned", "disabled" -> throw ApiException("This account is disabled by the provider")
         }
         return AccountInfo(
             status = userInfo.str("status"),
-            expDate = userInfo.long("exp_date"),
+            expDate = parseEpochLoose(userInfo.str("exp_date")),
             maxConnections = userInfo.int("max_connections"),
             activeConnections = userInfo.int("active_cons"),
             isTrial = userInfo.bool("is_trial"),
-            createdAt = userInfo.long("created_at"),
+            createdAt = parseEpochLoose(userInfo.str("created_at")),
         )
+    }
+
+    /** Epoch seconds from int/string/ms/date-string/null, never throws. */
+    internal fun parseEpochLoose(raw: String): Long {
+        val s = raw.trim()
+        if (s.isBlank() || s.equals("null", true)) return 0L
+        s.toLongOrNull()?.let { return if (it > 10_000_000_000L) it / 1000 else it }
+        s.toDoubleOrNull()?.let {
+            val v = it.toLong()
+            return if (v > 10_000_000_000L) v / 1000 else v
+        }
+        for (f in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "dd-MM-yyyy")) {
+            try {
+                val sdf = SimpleDateFormat(f, Locale.US)
+                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                return (sdf.parse(s)?.time ?: 0L) / 1000
+            } catch (e: Exception) {
+                // try next format
+            }
+        }
+        return 0L
     }
 
     internal fun parseCategories(arr: JsonArray, type: ContentType): List<Category> =
@@ -317,6 +470,45 @@ class XtreamApi(private val userAgent: String) {
         }.distinctBy { it.id }
 
     /**
+     * Streaming parse first; on failure (or empty result from a non-empty
+     * body) retry the section once with the legacy tolerant parser.
+     */
+    private suspend fun <T> fetchWithLegacyFallback(
+        label: String,
+        url: String,
+        onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        streamParse: (InputStream) -> T,
+        legacyParse: (JsonElement) -> T,
+        isEmpty: (T) -> Boolean,
+    ): T {
+        var received = 0L
+        val streamingError: Throwable = try {
+            val result = withRetry {
+                getParsed(url, label, onBytes = { r, t ->
+                    received = r
+                    onBytes(r, t)
+                }) { input -> streamParse(input) }
+            }
+            if (!isEmpty(result) || received <= 128) return result
+            ApiException("$label: streaming parser found no items in $received bytes")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e
+        }
+        return try {
+            getLegacyParsed(url, label, legacyParse)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw ApiException(
+                "${streamingError.message ?: "$label: load failed"} " +
+                    "(fallback also failed: ${e.message ?: "unknown error"})"
+            )
+        }
+    }
+
+    /**
      * Fetch the whole catalog sequentially — Live TV first, then Movies,
      * then Series — streaming each section straight from the network (see
      * [CatalogStreamParser]) and reporting progress via [onProgress]
@@ -343,11 +535,13 @@ class XtreamApi(private val userAgent: String) {
             type: ContentType,
             fallback: List<Category>?,
         ): List<Category> = try {
-            withRetry {
-                getParsed(apiUrl(profile, password, action)) { input ->
-                    CatalogStreamParser.parseCategories(input, type)
-                }
-            }
+            fetchWithLegacyFallback(
+                label = "${type.name.lowercase().replaceFirstChar { it.uppercase() }} categories",
+                url = apiUrl(profile, password, action),
+                streamParse = { input -> CatalogStreamParser.parseCategories(input, type) },
+                legacyParse = { root -> parseCategories(legacyArray(root), type) },
+                isEmpty = { it.isEmpty() },
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -361,12 +555,14 @@ class XtreamApi(private val userAgent: String) {
             type: ContentType,
             fallback: List<StreamItem>?,
         ): List<StreamItem> = try {
-            val items = withRetry {
-                getParsed(
-                    apiUrl(profile, password, action),
-                    onBytes = { received, total -> onBytes(step, received, total) },
-                ) { input -> CatalogStreamParser.parseStreams(input, type) }
-            }
+            val items = fetchWithLegacyFallback(
+                label = label,
+                url = apiUrl(profile, password, action),
+                onBytes = { received, total -> onBytes(step, received, total) },
+                streamParse = { input -> CatalogStreamParser.parseStreams(input, type) },
+                legacyParse = { root -> parseStreams(legacyArray(root), type) },
+                isEmpty = { it.isEmpty() },
+            )
             onProgress(step, items.size)
             items
         } catch (e: CancellationException) {
@@ -729,7 +925,7 @@ class XtreamApi(private val userAgent: String) {
         url: String,
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
     ): Catalog = withRetry {
-        getParsed(url, onBytes = onBytes) { input ->
+        getParsed(url, label = "Playlist", onBytes = onBytes) { input ->
             parseM3uLines(
                 BufferedReader(InputStreamReader(input, Charsets.UTF_8), 32 * 1024)
                     .lineSequence()

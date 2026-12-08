@@ -104,7 +104,7 @@ data class UiState(
 
 @Serializable
 private data class BackupData(
-    val app: String = "NovaStream",
+    val app: String = "Streamora",
     val version: Int = 1,
     val profiles: List<Profile> = emptyList(),
     val settings: AppSettings = AppSettings(),
@@ -811,12 +811,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val context = getApplication<Application>()
         val ext = XtreamApi.safeExt(request.ext)
         val safeTitle = request.title.replace(Regex("[\\/:*?\"<>|]"), "").trim()
-            .take(80).ifBlank { "NovaStream download" }
+            .take(80).ifBlank { "Streamora download" }
         val fileName = "$safeTitle.$ext"
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val dmRequest = DownloadManager.Request(Uri.parse(request.url))
             .setTitle(request.title)
-            .setDescription("NovaStream download")
+            .setDescription("Streamora download")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName)
             .addRequestHeader("User-Agent", _state.value.settings.effectiveUserAgent())
@@ -1176,7 +1176,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             Result.success(backup.profiles.size)
         } catch (e: Exception) {
-            Result.failure(Exception("That file is not a NovaStream backup"))
+            Result.failure(Exception("That file is not a Streamora backup"))
         }
     }
 }

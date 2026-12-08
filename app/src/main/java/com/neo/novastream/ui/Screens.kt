@@ -250,7 +250,7 @@ fun NovaApp(vm: AppViewModel) {
         }
 
         if (!state.ready) {
-            LoadingState("Starting NovaStream…")
+            LoadingState("Starting Streamora…")
             return@NovaStreamTheme
         }
 
@@ -490,7 +490,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        profile?.name ?: "NovaStream",
+                        profile?.name ?: "Streamora",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

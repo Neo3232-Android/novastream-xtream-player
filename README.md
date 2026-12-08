@@ -1,9 +1,9 @@
-# NovaStream
+# Streamora
 
 A native Android IPTV player for **Xtream Codes** accounts and **M3U playlists**,
 built with Kotlin and Jetpack Compose (Material 3), Media3 ExoPlayer, Coil and OkHttp.
 
-> **Player only.** NovaStream includes **no content, no playlists, no servers and
+> **Player only.** Streamora includes **no content, no playlists, no servers and
 > no credentials**. You add your own Xtream Codes account (server, username,
 > password) or your own M3U playlist URL — bring your own subscription.
 
@@ -82,4 +82,4 @@ and uploads the APK as a build artifact.
   provider offers one.
 - Credentials are only ever sent to the server you entered, are stored
   encrypted, and are never written to logs or backups.
-- NovaStream does not provide, host or link to any streams or subscriptions.
+- Streamora does not provide, host or link to any streams or subscriptions.

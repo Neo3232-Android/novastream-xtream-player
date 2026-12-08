@@ -10,7 +10,7 @@ import androidx.core.app.NotificationCompat
 /** Fires EPG programme reminders scheduled with AlarmManager. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val channelName = intent.getStringExtra(EXTRA_CHANNEL) ?: "NovaStream"
+        val channelName = intent.getStringExtra(EXTRA_CHANNEL) ?: "Streamora"
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Programme starting soon"
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager

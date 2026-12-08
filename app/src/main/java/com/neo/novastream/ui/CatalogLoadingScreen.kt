@@ -151,6 +151,12 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             }
             Spacer(Modifier.height(26.dp))
             Text(
+                "STREAMORA",
+                color = Color.White.copy(alpha = 0.65f),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
                 "Loading your catalog",
                 color = Color.White,
                 style = MaterialTheme.typography.headlineMedium,

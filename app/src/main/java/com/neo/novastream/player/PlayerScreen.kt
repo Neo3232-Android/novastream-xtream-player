@@ -557,14 +557,14 @@ fun PlayerScreen(
                 window, bitmap,
                 { result ->
                     if (result == android.view.PixelCopy.SUCCESS) {
-                        val name = "NovaStream_${System.currentTimeMillis()}.png"
+                        val name = "Streamora_${System.currentTimeMillis()}.png"
                         val values = android.content.ContentValues().apply {
                             put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
                             put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                 put(
                                     android.provider.MediaStore.Images.Media.RELATIVE_PATH,
-                                    "Pictures/NovaStream",
+                                    "Pictures/Streamora",
                                 )
                             }
                         }

@@ -322,7 +322,7 @@ fun ItemDetailScreen(
                         ).filter { it.isNotBlank() }.joinToString(" · ")
                         if (meta.isNotBlank()) append("\n").append(meta)
                         if (detail.plot.isNotBlank()) append("\n\n").append(detail.plot)
-                        append("\n\nShared from NovaStream")
+                        append("\n\nShared from Streamora")
                     }
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -849,7 +849,7 @@ fun ProfilesScreen(
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "NovaStream",
+                    "Streamora",
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -1804,7 +1804,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 )
                 SettingsRow(
                     title = "Import backup",
-                    subtitle = "Restore from a NovaStream backup file",
+                    subtitle = "Restore from a Streamora backup file",
                     onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                 )
             }
@@ -1813,10 +1813,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About") }
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text("NovaStream 1.2.0", style = MaterialTheme.typography.bodyLarge)
+                Text("Streamora 1.2.2", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
-                        "NovaStream includes no content, playlists, servers or credentials — " +
+                        "Streamora includes no content, playlists, servers or credentials — " +
                         "bring your own subscription.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
