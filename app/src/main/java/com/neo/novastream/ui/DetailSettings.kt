@@ -101,6 +101,7 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
+import com.neo.novastream.data.SeriesPlay
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamFormat
 import com.neo.novastream.data.StreamItem
@@ -317,7 +318,40 @@ fun ItemDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (detail.type != ContentType.SERIES) {
+                if (detail.type == ContentType.SERIES) {
+                    // Series Play/Resume (v1.2.20): no scrolling to the
+                    // episode list. Resume the in-progress episode at its
+                    // saved position, else play the first unwatched one
+                    // (S1E1 when fresh). Heart/Trailer stay beside it;
+                    // weight(fill=false) caps the longer Resume label so
+                    // it can never push them off-screen. Disabled until
+                    // episodes load.
+                    val target = seriesDetail?.let { sd ->
+                        SeriesPlay.target(
+                            seriesId = detail.id,
+                            profileId = state.activeProfileId,
+                            episodes = sd.episodes,
+                            continueWatching = state.continueWatching,
+                            history = state.history,
+                        )
+                    }
+                    GradientButton(
+                        text = target?.label() ?: "Play",
+                        onClick = {
+                            val sd = seriesDetail
+                            if (target != null && sd != null) {
+                                onPlay(
+                                    vm.playRequestForEpisode(
+                                        detail, target.episode, sd.episodes,
+                                    )
+                                )
+                            }
+                        },
+                        icon = Icons.Filled.PlayArrow,
+                        enabled = target != null,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                } else {
                     GradientButton(
                         text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
                         onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
