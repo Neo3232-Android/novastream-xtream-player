@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.neo.novastream.ui
 
 import android.app.Activity
@@ -71,7 +73,6 @@ import com.neo.novastream.data.TrailerStream
  * the main player, with the trailer's real title/channel shown and a
  * "Wrong trailer? Next result" button cycling ranked candidates.
  */
-@OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun TrailerScreen(
     vm: AppViewModel,
@@ -296,7 +297,6 @@ fun TrailerScreen(
  * video+audio merged when separate. Any playback error reports via
  * [onError] so the caller can try the next attempt / WebView.
  */
-@OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun TrailerMedia3Player(
     stream: TrailerStream,
