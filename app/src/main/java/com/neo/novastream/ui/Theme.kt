@@ -101,7 +101,7 @@ object NovaColors {
             "Emerald" -> listOf(Color(0xFF10B981), Color(0xFF059669), Color(0xFF84CC16))
             "Royal" -> listOf(Color(0xFF7C3AED), Color(0xFF4F46E5), Color(0xFFF59E0B))
             "Mono" -> listOf(Color(0xFF9CA3AF), Color(0xFF6B7280), Color(0xFFE5E7EB))
-            else -> listOf(Violet, Magenta, Cyan)
+            else -> listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
         }
         setAccents(colors)
         backdropGradient = defaultBackdrop
