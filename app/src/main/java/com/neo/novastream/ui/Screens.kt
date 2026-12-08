@@ -527,11 +527,11 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+                    .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                NovaLogo(size = 60.dp)
-                Spacer(Modifier.width(12.dp))
+                NovaLogo(size = 64.dp)
+                Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     val hour = java.util.Calendar.getInstance()
                         .get(java.util.Calendar.HOUR_OF_DAY)
