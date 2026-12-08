@@ -801,7 +801,7 @@ fun PlayerScreen(
                             else Alignment.CenterEnd
                         )
                         .padding(horizontal = 22.dp)
-                        .androidx.compose.ui.draw.alpha(alpha)
+                        .androidx.compose.ui.graphics.graphicsLayer { this.alpha = alpha }
                         .width(52.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color.Black.copy(alpha = 0.55f))
