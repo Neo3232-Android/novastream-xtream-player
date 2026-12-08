@@ -593,14 +593,14 @@ fun HomeScreen(
                     icon = Icons.Filled.Refresh,
                     contentDescription = "Refresh catalog",
                     onClick = { vm.refreshCatalog() },
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = NovaColors.Cyan,
                 )
                 Spacer(Modifier.width(10.dp))
                 GlassIconButton(
                     icon = Icons.Filled.Person,
                     contentDescription = "Profiles",
                     onClick = onProfiles,
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = NovaColors.Magenta,
                 )
             }
         }
