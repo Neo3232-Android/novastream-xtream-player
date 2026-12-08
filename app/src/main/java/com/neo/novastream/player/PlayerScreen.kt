@@ -6,7 +6,11 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.util.Rational
+import android.os.Build
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -235,6 +239,45 @@ fun PlayerScreen(
             player.release()
             PlayerHolder.isPlaying = false
             PlayerHolder.autoPipEnabled = false
+        }
+    }
+
+    // True immersive fullscreen: hide status + navigation bars while the
+    // player is open. Swipe from an edge reveals them transiently.
+    // Keyed on inPip so entering PiP restores the bars (they must never
+    // stay hidden in the main UI) and returning re-hides them; leaving
+    // the player disposes the effect and restores everything.
+    DisposableEffect(inPip) {
+        val window = activity?.window
+        if (window == null || inPip) {
+            onDispose { }
+        } else {
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            val previousCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes.layoutInDisplayCutoutMode
+            } else 0
+            runCatching {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose {
+                runCatching {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode = previousCutoutMode
+                        }
+                    }
+                }
+            }
         }
     }
 
