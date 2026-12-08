@@ -458,7 +458,7 @@ fun NovaApp(vm: AppViewModel) {
                                     detailItem = item; detailSiblings = siblings
                                 },
                             )
-                            Section.DOWNLOADS -> DownloadsScreen(vm, state)
+                            Section.DOWNLOADS -> DownloadsScreen(vm, state, onPlay = { playRequest = it })
                             Section.SETTINGS -> SettingsScreen(
                                 vm, state,
                                 onProfiles = { showProfiles = true },

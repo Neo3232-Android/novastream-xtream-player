@@ -210,6 +210,11 @@ data class DownloadEntry(
     val title: String,
     val fileName: String,
     val createdAt: Long = 0L,
+    /** Poster art for the Downloads screen (v1.2.8). */
+    val poster: String = "",
+    val itemId: String = "",
+    val type: ContentType = ContentType.VOD,
+    val resumePositionMs: Long = 0L,
 )
 
 @Serializable

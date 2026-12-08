@@ -1352,6 +1352,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             store.saveContinue(current.take(50))
+            if (request.url.startsWith("file://")) {
+                val updated = _state.value.downloads.map { entry ->
+                    if (entry.title == request.title &&
+                        (entry.itemId == request.itemId || entry.itemId.isBlank())
+                    ) entry.copy(resumePositionMs = positionMs) else entry
+                }
+                if (updated != _state.value.downloads) store.saveDownloads(updated)
+            }
         }
     }
 
@@ -1456,11 +1464,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val id = runCatching { dm.enqueue(dmRequest) }.getOrElse { return false }
         viewModelScope.launch {
             store.saveDownloads(
-                (listOf(DownloadEntry(id, request.title, fileName, System.currentTimeMillis())) +
+                (listOf(
+                    DownloadEntry(
+                        id, request.title, fileName, System.currentTimeMillis(),
+                        poster = request.icon, itemId = request.itemId,
+                        type = request.type,
+                    )
+                ) +
                     _state.value.downloads).take(100)
             )
         }
         return true
+    }
+
+    /** Local file for a download, or null when missing/moved. */
+    fun downloadFile(entry: DownloadEntry): java.io.File? {
+        val context = getApplication<Application>()
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+        val file = dir?.let { java.io.File(it, entry.fileName) }
+        return file?.takeIf { it.exists() && it.length() > 0 }
+    }
+
+    /**
+     * Play a downloaded title INSIDE the app with our player, offline
+     * from the local file. Null when the file is missing.
+     */
+    fun downloadPlayRequest(entry: DownloadEntry): PlayRequest? {
+        val file = downloadFile(entry) ?: return null
+        val resume = entry.resumePositionMs.takeIf { it > 0 }
+            ?: _state.value.continueWatching.firstOrNull {
+                it.profileId == _state.value.activeProfileId &&
+                    it.itemId == entry.itemId && entry.itemId.isNotBlank()
+            }?.positionMs ?: 0L
+        return PlayRequest(
+            title = entry.title,
+            url = Uri.fromFile(file).toString(),
+            type = ContentType.VOD,
+            itemId = entry.itemId,
+            icon = entry.poster,
+            ext = entry.fileName.substringAfterLast('.', ""),
+            resumePositionMs = resume,
+        )
     }
 
     fun removeDownload(entry: DownloadEntry) {

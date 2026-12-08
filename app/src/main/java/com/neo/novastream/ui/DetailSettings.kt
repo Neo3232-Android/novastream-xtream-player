@@ -1242,13 +1242,14 @@ private fun ProfileEditorDialog(
 // ---------------------------------------------------------------- Downloads
 
 @Composable
-fun DownloadsScreen(vm: AppViewModel, state: UiState) {
+fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
     // downloadId -> (status, progress%, speedText)
     var statuses by remember {
         mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
     }
     val prevSamples = remember { mutableMapOf<Long, Pair<Long, Long>>() }
+    var pendingDelete by remember { mutableStateOf<DownloadEntry?>(null) }
 
     LaunchedEffect(state.downloads) {
         while (true) {
@@ -1324,27 +1325,27 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
             items(state.downloads, key = { it.downloadId }) { entry ->
                 val (status, progress, detail) =
                     statuses[entry.downloadId] ?: Triple(-1, 0, "")
+                val localFile = remember(entry.downloadId, status) { vm.downloadFile(entry) }
+                val missing = status == DownloadManager.STATUS_SUCCESSFUL && localFile == null
                 GlassCard(
                     onClick = {
-                        if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                            val dm = context.getSystemService(
-                                Context.DOWNLOAD_SERVICE
-                            ) as DownloadManager
-                            val uri = dm.getUriForDownloadedFile(entry.downloadId)
-                            if (uri != null) {
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(uri, "video/*")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                runCatching { context.startActivity(intent) }
-                            }
+                        if (status == DownloadManager.STATUS_SUCCESSFUL && !missing) {
+                            vm.downloadPlayRequest(entry)?.let(onPlay)
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 20.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconTile(Icons.Filled.Download, size = 46.dp)
+                        PosterImage(
+                            url = entry.poster,
+                            type = entry.type,
+                            title = entry.title,
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(76.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                        )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1356,7 +1357,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                             Text(
                                 when (status) {
                                     DownloadManager.STATUS_SUCCESSFUL ->
-                                        "Downloaded — tap to play" +
+                                        (if (missing) "File missing — delete to remove"
+                                        else "Downloaded — tap to play offline") +
                                             if (detail.isNotBlank()) " · $detail" else ""
                                     DownloadManager.STATUS_RUNNING ->
                                         "Downloading… $progress%" +
@@ -1369,6 +1371,15 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (entry.createdAt > 0) {
+                                Text(
+                                    java.text.SimpleDateFormat(
+                                        "dd MMM yyyy", java.util.Locale.US,
+                                    ).format(java.util.Date(entry.createdAt)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (status == DownloadManager.STATUS_RUNNING) {
                                 Spacer(Modifier.height(6.dp))
                                 LinearProgressIndicator(
@@ -1377,13 +1388,36 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                                 )
                             }
                         }
-                        IconButton(onClick = { vm.removeDownload(entry) }) {
+                        IconButton(onClick = { pendingDelete = entry }) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete download")
                         }
                     }
                 }
             }
         }
+    }
+    pendingDelete?.let { entry ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete download?") },
+            text = {
+                Text(
+                    "\"${entry.title}\" will be deleted from this device" +
+                        " and its space freed."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    vm.removeDownload(entry)
+                    pendingDelete = null
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { pendingDelete = null },
+                ) { Text("Cancel") }
+            },
+        )
     }
 }
 
