@@ -295,6 +295,7 @@ fun TrailerScreen(
  * video+audio merged when separate. Any playback error reports via
  * [onError] so the caller can try the next attempt / WebView.
  */
+@androidx.media3.common.util.UnstableApi
 @Composable
 private fun TrailerMedia3Player(
     stream: TrailerStream,

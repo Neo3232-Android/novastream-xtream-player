@@ -33,6 +33,8 @@ import com.neo.novastream.data.FilmographyCacheEntry
 import com.neo.novastream.data.HiddenCategory
 import com.neo.novastream.data.FavGroup
 import com.neo.novastream.data.JsonUtil
+import com.neo.novastream.data.MediaDownloadService
+import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.PersonPhoto
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
@@ -1680,6 +1682,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val safeTitle = request.title.replace(Regex("[\\/:*?\"<>|]"), "").trim()
             .take(80).ifBlank { "Streamora download" }
         val fileName = "$safeTitle.$ext"
+        // Fast path: Streamora's own 4-segment parallel downloader in a
+        // foreground service. The system DownloadManager's single
+        // connection started fast then slowed to a crawl under
+        // per-connection server throttling (Mohammed's report), so it
+        // is only the fallback when the service cannot start.
+        // Negative id = in-app download; positive = DownloadManager.
+        val ownId = -System.currentTimeMillis()
+        if (MediaDownloadService.start(
+                context, ownId, request.url, request.title, fileName,
+                _state.value.settings.effectiveUserAgent(),
+            )
+        ) {
+            viewModelScope.launch {
+                store.saveDownloads(
+                    (listOf(
+                        DownloadEntry(
+                            ownId, request.title, fileName,
+                            System.currentTimeMillis(),
+                            poster = request.icon, itemId = request.itemId,
+                            type = request.type,
+                        )
+                    ) + _state.value.downloads).take(100)
+                )
+            }
+            return true
+        }
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val dmRequest = DownloadManager.Request(Uri.parse(request.url))
             .setTitle(request.title)
@@ -1735,8 +1763,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeDownload(entry: DownloadEntry) {
         val context = getApplication<Application>()
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        runCatching { dm.remove(entry.downloadId) }
+        if (entry.downloadId < 0) {
+            // In-app segmented download: cancel + delete file and part.
+            MediaDownloads.cancel(entry.downloadId)
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            runCatching { java.io.File(dir, entry.fileName).delete() }
+            runCatching {
+                java.io.File(dir, entry.fileName + ".part").delete()
+            }
+        } else {
+            val dm = context.getSystemService(
+                Context.DOWNLOAD_SERVICE
+            ) as DownloadManager
+            runCatching { dm.remove(entry.downloadId) }
+        }
         viewModelScope.launch {
             store.saveDownloads(_state.value.downloads.filterNot { it.downloadId == entry.downloadId })
         }

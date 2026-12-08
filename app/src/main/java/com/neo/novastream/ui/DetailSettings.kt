@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.BufferProfile
@@ -1270,6 +1271,50 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
             statuses = withContext(Dispatchers.IO) {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 state.downloads.associate { entry ->
+                    if (entry.downloadId < 0) {
+                        // In-app segmented download (negative id).
+                        val own = MediaDownloads.progress.value[entry.downloadId]
+                        val file = vm.downloadFile(entry)
+                        val status = when {
+                            own?.state == "running" ->
+                                DownloadManager.STATUS_RUNNING
+                            own?.state == "done" || file != null ->
+                                DownloadManager.STATUS_SUCCESSFUL
+                            else -> DownloadManager.STATUS_FAILED
+                        }
+                        val total = own?.totalBytes ?: file?.length() ?: 0L
+                        val doneBytes = own?.doneBytes ?: file?.length() ?: 0L
+                        val progress = if (total > 0) {
+                            ((doneBytes * 100) / total).toInt()
+                        } else 0
+                        val now = System.currentTimeMillis()
+                        val prev = prevSamples[entry.downloadId]
+                        val speed = if (prev != null) {
+                            CatalogQuery.downloadSpeedBps(
+                                prev.first, prev.second, doneBytes, now,
+                            )
+                        } else 0L
+                        prevSamples[entry.downloadId] = doneBytes to now
+                        fun mb(bytes: Long) = "%.1f MB".format(
+                            java.util.Locale.US, bytes / 1_048_576.0
+                        )
+                        val detail = when {
+                            status == DownloadManager.STATUS_RUNNING &&
+                                total > 0 ->
+                                "${mb(doneBytes)} / ${mb(total)}" +
+                                    if (speed > 0) {
+                                        " · %.1f MB/s".format(
+                                            java.util.Locale.US,
+                                            speed / 1_048_576.0,
+                                        )
+                                    } else ""
+                            status == DownloadManager.STATUS_SUCCESSFUL &&
+                                total > 0 -> mb(total)
+                            else -> ""
+                        }
+                        return@associate entry.downloadId to
+                            Triple(status, progress, detail)
+                    }
                     val cursor = dm.query(
                         DownloadManager.Query().setFilterById(entry.downloadId)
                     )
