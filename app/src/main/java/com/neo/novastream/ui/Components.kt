@@ -139,7 +139,7 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
 
 /** Heart icon that pops with spring overshoot when toggled. */
 @Composable
-fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, auroraGradient: Boolean = false) {
+fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
     val scale = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(isFavorite) {
@@ -154,81 +154,12 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, auroraGrad
     Icon(
         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
         contentDescription = if (isFavorite) "Remove from My List" else "Add to My List",
-        tint = if (auroraGradient || !isFavorite) Color.White else NovaColors.HeartPink,
-        modifier = modifier.then(if (auroraGradient) Modifier.auroraIconGradient() else Modifier).graphicsLayer {
+        tint = if (!isFavorite) Color.White else NovaColors.HeartPink,
+        modifier = modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
         },
     )
-}
-
-/** Paint an icon with the aurora gradient (SrcIn over white icon). */
-fun Modifier.auroraIconGradient(): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        drawRect(
-            brush = Brush.horizontalGradient(
-                listOf(Color(0xFFFF3DD8), Color(0xFF8B5CFF), Color(0xFF22E6FF))
-            ),
-            blendMode = BlendMode.SrcIn,
-        )
-    }
-
-// ------------------------------------------------------------ backdrop & logo
-
-/** Cinematic ambient backdrop: ink gradient + soft violet/cyan glows. */
-@Composable
-fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
-    val dark = LocalNovaDark.current
-    // Gentle breathing glow for Home; alpha-only, no relayout. Static
-    // everywhere else and when data-saver / reduced motion is on.
-    // Static glow: animating alpha forced a full-screen Canvas redraw
-    // of three radial gradients every frame — a real jank source.
-    val glowAlpha = 1f
-    Box(
-        modifier = modifier.background(
-            if (dark) NovaColors.backdropGradient
-            else Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
-        )
-    ) {
-        if (dark) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Cache the static glow in its own layer: three
-                    // full-screen radial gradients must not redraw on
-                    // every state-driven recomposition (v1.2.9).
-                    .graphicsLayer {
-                        alpha = glowAlpha
-                        compositingStrategy =
-                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                    }
-            ) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(NovaColors.Violet.copy(alpha = 0.28f), Color.Transparent)
-                    ),
-                    radius = size.width * 0.85f,
-                    center = Offset(size.width * 0.95f, -size.height * 0.05f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(NovaColors.Cyan.copy(alpha = 0.14f), Color.Transparent)
-                    ),
-                    radius = size.width * 0.7f,
-                    center = Offset(-size.width * 0.15f, size.height * 0.55f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(NovaColors.Magenta.copy(alpha = 0.12f), Color.Transparent)
-                    ),
-                    radius = size.width * 0.6f,
-                    center = Offset(size.width * 1.05f, size.height * 0.95f),
-                )
-            }
-        }
-    }
 }
 
 /**
@@ -288,158 +219,43 @@ fun GlassCard(
 }
 
 /**
- * Prism Gradient (v1.2.15, Style 8 chosen by Mohammed): STATIC
- * cyan -> violet -> magenta prism fill with an orange hint along the
- * bottom edge on primary buttons; secondary buttons/chips use the
- * reference's dark prism variant (deep indigo fill, prism wash, thin
- * prism rim). No constant animation at all — the only motion is the
- * spring bouncy press scale ([pressBounce]).
+ * Classic button surface (v1.2.16, restored at Mohammed's request):
+ * the pre-liquid colors — primary violet -> magenta -> cyan gradient,
+ * secondary dark navy glass pill, dark icon circles — with ONE clean,
+ * thin, consistent 1dp outline on every button/chip/circle. Static:
+ * no constant animation; motion is only the bouncy press scale.
  */
-private val PrismCyan = Color(0xFF3FE8E0)
-private val PrismViolet = Color(0xFF7B5CFF)
-private val PrismMagenta = Color(0xFFFF3DD8)
-private val PrismOrange = Color(0xFFFF9A3D)
+private val ButtonOutlineDark = Color.White.copy(alpha = 0.18f)
+private val ButtonOutlineLight = Color(0xFFDEDEEE)
 
 @Composable
-fun Modifier.liquidGlass(
+fun Modifier.classicButton(
     shape: RoundedCornerShape,
     dark: Boolean = true,
     primary: Boolean = false,
 ): Modifier {
     return this
-        .shadow(
-            10.dp, shape, clip = false,
-            ambientColor = PrismCyan.copy(alpha = 0.40f),
-            spotColor = PrismMagenta.copy(alpha = 0.45f),
-        )
+        .shadow(if (primary) 7.dp else 2.dp, shape, clip = false)
         .clip(shape)
-        .drawWithContent {
-            val radius = shape.topStart.toPx(size, this)
-                .coerceAtMost(size.height / 2f)
-            if (primary) {
-                // Bright prism fill, diagonal like the reference Play.
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colorStops = arrayOf(
-                            0.0f to PrismCyan,
-                            0.35f to Color(0xFF6E8CFF),
-                            0.62f to PrismViolet,
-                            0.85f to PrismMagenta,
-                            1.0f to Color(0xFFFF5CA8),
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
-                    ),
-                    cornerRadius = CornerRadius(radius, radius),
+        .background(
+            when {
+                primary -> NovaColors.accentGradient
+                dark -> Brush.horizontalGradient(
+                    listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.05f))
                 )
-                // Orange hint pooling along the bottom edge.
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            PrismOrange.copy(alpha = 0.55f),
-                            Color.Transparent,
-                            PrismOrange.copy(alpha = 0.25f),
-                        ),
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height * 0.45f),
-                    ),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-            } else {
-                // Dark prism variant (reference "Mark watched").
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF141033),
-                            Color(0xFF1D0B38),
-                            Color(0xFF2A0A33),
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
-                    ),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colorStops = arrayOf(
-                            0.0f to PrismCyan.copy(alpha = 0.34f),
-                            0.45f to PrismViolet.copy(alpha = 0.22f),
-                            0.80f to PrismMagenta.copy(alpha = 0.34f),
-                            1.0f to PrismOrange.copy(alpha = 0.20f),
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
-                    ),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
+                else -> Brush.horizontalGradient(listOf(Color.White, Color.White))
             }
-            // Static top sheen.
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (primary) 0.28f else 0.14f),
-                        Color.Transparent,
-                    ),
-                    startY = 0f,
-                    endY = size.height * 0.55f,
-                ),
-                cornerRadius = CornerRadius(radius, radius),
-            )
-            drawContent()
-            // Thin prism rim.
-            val rimWidth = 1.3.dp.toPx()
-            val rimInset = rimWidth / 2f
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        PrismCyan, PrismViolet, PrismMagenta, PrismOrange,
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, size.height),
-                ),
-                topLeft = Offset(rimInset, rimInset),
-                size = Size(size.width - rimWidth, size.height - rimWidth),
-                cornerRadius = CornerRadius(
-                    (radius - rimInset).coerceAtLeast(0f),
-                    (radius - rimInset).coerceAtLeast(0f),
-                ),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimWidth),
-            )
-        }
+        )
+        .border(1.dp, if (dark) ButtonOutlineDark else ButtonOutlineLight, shape)
 }
 
-/**
- * Dark circle with a thin aurora rim and NO wave/curtains — the
- * reference's heart/download buttons. Icon gets the gradient via
- * [auroraIconGradient] where wanted.
- */
+/** Dark circle with the same clean thin outline (heart/download). */
 @Composable
-fun Modifier.auroraCircle(): Modifier {
-    val shape = RoundedCornerShape(50)
+fun Modifier.classicCircle(): Modifier {
     return this
-        .shadow(
-            8.dp, shape, clip = false,
-            ambientColor = PrismCyan.copy(alpha = 0.40f),
-            spotColor = PrismMagenta.copy(alpha = 0.45f),
-        )
-        .clip(shape)
-        .background(Color(0xFF05060F))
-        .drawWithContent {
-            drawContent()
-            val rimWidth = 1.3.dp.toPx()
-            val inset = rimWidth / 2f
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(PrismMagenta, PrismViolet, PrismCyan),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, size.height),
-                ),
-                topLeft = Offset(inset, inset),
-                size = Size(size.width - rimWidth, size.height - rimWidth),
-                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimWidth),
-            )
-        }
+        .clip(CircleShape)
+        .background(Color.Black.copy(alpha = 0.38f))
+        .border(1.dp, ButtonOutlineDark, CircleShape)
 }
 
 /** Primary call-to-action with the signature accent gradient. */
@@ -457,7 +273,7 @@ fun GradientButton(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
             .then(
-                if (enabled) Modifier.liquidGlass(shape, primary = true)
+                if (enabled) Modifier.classicButton(shape, primary = true)
                 else Modifier.clip(shape).background(Color.DarkGray)
             )
             .clickable(
@@ -468,7 +284,7 @@ fun GradientButton(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = Color.White,
                     modifier = Modifier.size(20.dp))
@@ -501,19 +317,19 @@ fun GlassButton(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
-            .liquidGlass(shape, dark)
+            .classicButton(shape, dark)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .padding(horizontal = 18.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
             }
             Text(
                 text,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -534,20 +350,18 @@ fun GlassIconButton(
     tint: Color = Color.White,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
-    gradientIcon: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(size)
             .pressBounce(interaction, 0.88f)
-            .auroraCircle()
+            .classicCircle()
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint,
-            modifier = Modifier.size(iconSize)
-                .then(if (gradientIcon) Modifier.auroraIconGradient() else Modifier))
+            modifier = Modifier.size(iconSize))
     }
 }
 
@@ -690,7 +504,7 @@ fun NovaChip(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.92f)
-            .liquidGlass(shape, dark, primary = selected)
+            .classicButton(shape, dark, primary = selected)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 42.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -704,7 +518,11 @@ fun NovaChip(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = Color.White,
+            color = when {
+                selected -> Color.White
+                dark -> NovaColors.TextPrimary.copy(alpha = 0.88f)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
     }
 }
@@ -1148,7 +966,7 @@ fun ItemListRow(
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             PosterImage(
                 url = item.icon,
                 type = item.type,

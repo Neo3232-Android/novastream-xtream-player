@@ -325,11 +325,11 @@ fun ItemDetailScreen(
                 Box(
                     modifier = Modifier
                         .size(50.dp)
-                        .auroraCircle()
+                        .classicCircle()
                         .clickable { vm.toggleFavorite(detail) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp), auroraGradient = true)
+                    FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp))
                 }
                 if (detail.type == ContentType.VOD) {
                     GlassIconButton(
@@ -346,7 +346,6 @@ fun ItemDetailScreen(
                         tint = Color.White,
                         size = 50.dp,
                         iconSize = 24.dp,
-                        gradientIcon = true,
                     )
                 }
                 if (detail.type != ContentType.LIVE) {
