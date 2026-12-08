@@ -139,7 +139,7 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
 
 /** Heart icon that pops with spring overshoot when toggled. */
 @Composable
-fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
+fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Boolean = true) {
     val scale = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(isFavorite) {
@@ -154,7 +154,11 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
     Icon(
         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
         contentDescription = if (isFavorite) "Remove from My List" else "Add to My List",
-        tint = if (!isFavorite) Color.White else NovaColors.HeartPink,
+        tint = when {
+            isFavorite -> NovaColors.HeartPink
+            onDark -> Color.White
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         modifier = modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
@@ -252,7 +256,6 @@ fun GlassCard(
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
-            .shadow(if (dark) 2.dp else 1.dp, shape, clip = false) // v1.2.9: shadow cost per row
             .clip(shape)
             .background(
                 if (dark) NovaColors.glassFill
@@ -1097,11 +1100,11 @@ fun ItemListRow(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { onToggleFavorite() },
                 contentAlignment = Alignment.Center,
             ) {
-                FavoriteHeart(isFavorite, modifier = Modifier.size(20.dp))
+                FavoriteHeart(isFavorite, modifier = Modifier.size(20.dp), onDark = false)
             }
         }
     }
@@ -1184,8 +1187,8 @@ fun EmptyState(message: String, icon: ImageVector = Icons.Filled.Movie) {
                     modifier = Modifier
                         .size(76.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.07f))
-                        .border(1.dp, NovaColors.glassBorderSoft, CircleShape),
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

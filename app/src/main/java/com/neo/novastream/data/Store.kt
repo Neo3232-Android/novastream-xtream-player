@@ -68,6 +68,7 @@ class Store(private val context: Context) {
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
         val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v1")
+        val SKIP_SEGMENTS = stringPreferencesKey("skip_segments_v1")
         val TMDB_CAST = stringPreferencesKey("tmdb_cast_v1")
         val HOME_SNAPSHOT = stringPreferencesKey("home_snapshot_v1")
         val UPDATE_LAST_CHECK = stringPreferencesKey("update_last_check")
@@ -236,6 +237,12 @@ class Store(private val context: Context) {
 
     suspend fun saveImdbRatings(map: Map<String, String>) =
         saveStringMap(Keys.IMDB_RATINGS, map, 5000)
+
+    /** "imdbId|s|e" -> intro/credits timestamps (see SkipSegments). */
+    val skipSegments: Flow<Map<String, String>> get() = stringMapFlow(Keys.SKIP_SEGMENTS)
+
+    suspend fun saveSkipSegments(map: Map<String, String>) =
+        saveStringMap(Keys.SKIP_SEGMENTS, map, 5000)
 
     /** imdbId/titleKey -> JSON list of TMDB cast (photos+characters). */
     val tmdbCast: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_CAST)

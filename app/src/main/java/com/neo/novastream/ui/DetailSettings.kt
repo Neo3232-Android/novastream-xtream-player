@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1792,6 +1793,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     checked = settings.autoNextEpisode,
                     onChecked = { v -> vm.updateSettings { it.copy(autoNextEpisode = v) } },
                 )
+                SettingsSwitch(
+                    title = "Skip Intro & Next Episode",
+                    subtitle = "Timed from intro/credits databases per episode; " +
+                        "no data for an episode means no button",
+                    checked = settings.skipSegmentsEnabled,
+                    onChecked = { v -> vm.updateSettings { it.copy(skipSegmentsEnabled = v) } },
+                )
                 Text(
                     "Skip intro: ${settings.skipIntroSeconds}s",
                     style = MaterialTheme.typography.bodyLarge,
@@ -2082,23 +2090,26 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
 @Composable
 private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
-    GlassCard(
+    // One clean shape: single surface + hairline border. (GlassCard's
+    // layered gradient/shadow showed a nested inner rectangle here.)
+    val shape = RoundedCornerShape(18.dp)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
-        cornerRadius = 18.dp,
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

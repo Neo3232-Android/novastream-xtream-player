@@ -135,8 +135,12 @@ import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.PlayRequest
+import com.neo.novastream.data.EpisodeSegments
+import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.PlaybackTuning
+import com.neo.novastream.data.SkipSegments
+import com.neo.novastream.data.StreamItem
 import com.neo.novastream.ui.AnimationPrefs
 import com.neo.novastream.ui.GlassIconButton
 import com.neo.novastream.ui.LiveBadge
@@ -277,6 +281,10 @@ fun PlayerScreen(
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }
+    // Intro/credits timestamps for this episode (null = no data, no button).
+    var skipSegments by remember(request.url) {
+        mutableStateOf<EpisodeSegments?>(null)
+    }
 
     val saveContinueState = rememberUpdatedState(onSaveContinue)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
@@ -376,6 +384,37 @@ fun PlayerScreen(
         epgPrograms = if (request.type == ContentType.LIVE && !request.isCatchup) {
             runCatching { onFetchEpg(request.itemId) }.getOrDefault(emptyList())
         } else emptyList()
+    }
+
+    // Skip Intro / Next Episode timestamps (v1.2.19): series IMDb ID via
+    // the existing Cinemeta chain, then TheIntroDB/IntroDB per episode.
+    // Validated against the server episode duration here and again
+    // against the real player duration when rendering the buttons.
+    LaunchedEffect(request.url, settings.skipSegmentsEnabled) {
+        skipSegments = null
+        if (!settings.skipSegmentsEnabled) return@LaunchedEffect
+        val episode = request.episodes.getOrNull(request.episodeIndex)
+            ?: return@LaunchedEffect
+        if (request.type != ContentType.SERIES || request.seriesName.isBlank()) {
+            return@LaunchedEffect
+        }
+        val seriesItem = StreamItem(
+            id = request.seriesId,
+            name = request.seriesName,
+            icon = request.icon,
+            type = ContentType.SERIES,
+            releaseDate = request.seriesReleaseDate,
+        )
+        val imdbId = runCatching { ImdbRatings.ensureImdbId(seriesItem) }
+            .getOrNull() ?: return@LaunchedEffect
+        skipSegments = runCatching {
+            SkipSegments.fetch(
+                imdbId = imdbId,
+                season = episode.season,
+                episode = episode.episodeNum,
+                durationMs = episode.durationSecs * 1000L,
+            )
+        }.getOrNull()
     }
 
     // True immersive fullscreen: hide status + navigation bars while the
@@ -920,6 +959,75 @@ fun PlayerScreen(
             }
         }
 
+        // Skip Intro / Next Episode (timestamp databases): shown even
+        // when controls are hidden, only inside the actual segment.
+        // Re-validated against the real duration; no data = no button.
+        val activeSegments = if (settings.skipSegmentsEnabled && !inPip && !locked) {
+            skipSegments?.let { SkipSegments.validate(it, durationMs) }
+        } else null
+        val introSeg = activeSegments?.intro
+        val creditsSeg = activeSegments?.credits
+        val hasNextEpisode = request.episodeIndex in 0 until request.episodes.lastIndex
+        val segmentLandscape =
+            LocalConfiguration.current.screenWidthDp >
+                LocalConfiguration.current.screenHeightDp
+        when {
+            introSeg?.endMs != null &&
+                positionMs >= introSeg.startMs && positionMs < introSeg.endMs -> {
+                TextButton(
+                    onClick = {
+                        player.seekTo(introSeg.endMs)
+                        positionMs = introSeg.endMs
+                        gestureHint = "Intro skipped"
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp,
+                            bottom = CatalogQuery
+                                .playerSkipIntroBottomDp(segmentLandscape).dp,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(
+                            1.dp, Color.White.copy(alpha = 0.45f),
+                            RoundedCornerShape(50),
+                        ),
+                ) {
+                    Text(
+                        "Skip Intro",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            creditsSeg != null && hasNextEpisode &&
+                positionMs >= creditsSeg.startMs && !playbackEnded -> {
+                TextButton(
+                    onClick = { onEpisodeNav(1) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp,
+                            bottom = CatalogQuery
+                                .playerSkipIntroBottomDp(segmentLandscape).dp,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradientDiagonal)
+                        .border(
+                            1.dp, Color.White.copy(alpha = 0.45f),
+                            RoundedCornerShape(50),
+                        ),
+                ) {
+                    Text(
+                        "Next Episode",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
         if (autoNextCountdown >= 0 && !inPip) {
             Surface(
                 modifier = Modifier
@@ -1212,8 +1320,11 @@ fun PlayerScreen(
                 }
             }
 
-            // Skip Intro floats above the bottom strip, clear of center controls.
-            if (!isLive && positionMs < 180_000 && durationMs > 0) {
+            // Legacy fixed-seconds skip, only when timestamp segments are
+            // off (with them on, no data for an episode means no button).
+            if (!settings.skipSegmentsEnabled && !isLive &&
+                positionMs < 180_000 && durationMs > 0
+            ) {
                 TextButton(
                     onClick = {
                         player.seekTo(

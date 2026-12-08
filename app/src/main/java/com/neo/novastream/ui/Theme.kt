@@ -293,6 +293,13 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             onSurface = Color(0xFF12121F),
             surfaceVariant = Color(0xFFE9E9F4),
             onSurfaceVariant = Color(0xFF3D3D55),
+            primaryContainer = Color(0xFFE6E0FF),
+            onPrimaryContainer = Color(0xFF2A2150),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFF6F6FB),
+            surfaceContainer = Color(0xFFEEEEF7),
+            surfaceContainerHigh = Color(0xFFE9E9F4),
+            surfaceContainerHighest = Color(0xFFE0E0F0),
             outline = Color(0xFFC6C6DA),
             outlineVariant = Color(0xFFDEDEEE),
         )

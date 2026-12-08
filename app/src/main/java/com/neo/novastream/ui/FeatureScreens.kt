@@ -492,12 +492,12 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             Icon(
                 Icons.Filled.Lock, null,
-                tint = Color.White, modifier = Modifier.size(30.dp),
+                tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(30.dp),
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 "Streamora is locked",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
             )
@@ -644,7 +644,7 @@ fun KidsScreen(
                 Spacer(Modifier.width(12.dp))
                 Text(
                     "Kids",
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f),

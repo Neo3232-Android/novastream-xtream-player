@@ -152,19 +152,19 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             Spacer(Modifier.height(26.dp))
             Text(
                 "STREAMORA",
-                color = Color.White.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
             )
             Text(
                 "Loading your catalog",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
             )
             Text(
                 state.activeProfile?.name ?: "",
-                color = Color.White.copy(alpha = 0.75f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyLarge,
             )
             Spacer(Modifier.height(36.dp))
@@ -192,7 +192,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                     .fillMaxWidth()
                     .height(10.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.14f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Box(
                     modifier = Modifier
@@ -210,7 +210,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             GlassButton(text = "Cancel", onClick = { vm.cancelRefresh() })
             Text(
                 "Cancelling keeps your current catalog.",
-                color = Color.White.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 10.dp),
             )
@@ -303,15 +303,15 @@ private fun LoadingStepRow(
                     modifier = Modifier
                         .size(24.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                 )
             }
         }
         Spacer(Modifier.width(16.dp))
         Text(
             label,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
@@ -325,7 +325,7 @@ private fun LoadingStepRow(
                 active -> "Loading…"
                 else -> "Waiting"
             },
-            color = Color.White.copy(alpha = 0.85f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
         )

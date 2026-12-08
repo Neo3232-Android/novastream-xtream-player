@@ -260,6 +260,8 @@ data class AppSettings(
     val resumeLastLive: Boolean = false,
     val autoNextEpisode: Boolean = true,
     val skipIntroSeconds: Int = 85,
+    /** Skip Intro / Next Episode from intro/credits timestamp databases. */
+    val skipSegmentsEnabled: Boolean = true,
     val subtitleSizeSp: Int = 18,
     val subtitleColor: String = "White",
     val subtitleBackground: Boolean = true,
@@ -305,6 +307,9 @@ data class PlayRequest(
     val episodes: List<Episode> = emptyList(),
     val episodeIndex: Int = -1,
     val seriesId: String = "",
+    /** Series title/release date for IMDb + skip-segment lookup. */
+    val seriesName: String = "",
+    val seriesReleaseDate: String = "",
     val isCatchup: Boolean = false,
     /** 1-based position inside liveSiblings, for channel-number display. */
     val channelNumber: Int = 0,

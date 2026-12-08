@@ -38,6 +38,7 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
+import com.neo.novastream.data.SkipSegments
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.TmdbCast
@@ -340,6 +341,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
+        }
+        SkipSegments.persist = { map ->
+            viewModelScope.launch { store.saveSkipSegments(map) }
+        }
+        viewModelScope.launch {
+            store.skipSegments.collect { map -> SkipSegments.loadCached(map) }
         }
     }
 
@@ -1463,6 +1470,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             episodes = episodes,
             episodeIndex = episodes.indexOfFirst { it.id == episode.id },
             seriesId = series.id,
+            seriesName = series.name,
+            seriesReleaseDate = series.releaseDate,
         )
     }
 

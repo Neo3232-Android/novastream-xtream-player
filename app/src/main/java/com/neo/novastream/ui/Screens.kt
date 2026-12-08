@@ -242,9 +242,12 @@ fun NovaApp(vm: AppViewModel) {
                         if (nextIdx in episodes.indices) {
                             val seriesStub = StreamItem(
                                 id = currentPlay.seriesId,
-                                name = currentPlay.title.substringBefore(" —"),
+                                name = currentPlay.seriesName.ifBlank {
+                                    currentPlay.title.substringBefore(" —")
+                                },
                                 icon = currentPlay.icon,
                                 type = ContentType.SERIES,
+                                releaseDate = currentPlay.seriesReleaseDate,
                             )
                             playRequest = vm.playRequestForEpisode(
                                 seriesStub, episodes[nextIdx], episodes
@@ -633,7 +636,8 @@ fun HomeScreen(
             item {
                 Text(
                     notice,
-                    color = NovaColors.Gold,
+                    color = if (LocalNovaDark.current) NovaColors.Gold
+                        else Color(0xFFB45309),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
@@ -693,7 +697,7 @@ fun HomeScreen(
                                         NovaColors.Violet.copy(alpha = 0.14f)
                                     )
                                     .border(
-                                        1.dp, NovaColors.glassBorderSoft,
+                                        1.dp, MaterialTheme.colorScheme.outlineVariant,
                                         RoundedCornerShape(28.dp),
                                     ),
                             )
@@ -1295,8 +1299,10 @@ private fun CategoryDropdown(
                     ),
                 )
                 .clip(RoundedCornerShape(if (expanded) 24.dp else 50.dp))
-                .background(NovaColors.InkCard.copy(alpha = 0.92f))
-                .border(1.dp, Color.White.copy(alpha = 0.14f),
+                // Theme surface, not hardcoded dark: in light theme the
+                // dark panel made onSurface (near-black) text unreadable.
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant,
                     RoundedCornerShape(if (expanded) 24.dp else 50.dp)),
         ) {
             Row(
@@ -1848,7 +1854,6 @@ fun SearchScreen(
                         ).show()
                     }
                 },
-                tint = MaterialTheme.colorScheme.onSurface,
             )
         }
         // Filters: type + minimum rating + year
