@@ -54,9 +54,6 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
             chain.proceed(request)
         }
         return ImageLoader.Builder(context)
-            // Hardware bitmaps: posters upload to GPU once, scroll
-            // stays on the 120Hz frame budget (v1.2.9 lag hunt).
-            .allowHardware(true)
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(

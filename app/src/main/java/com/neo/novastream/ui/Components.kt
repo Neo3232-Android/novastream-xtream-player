@@ -684,6 +684,9 @@ fun PosterImage(
                         if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
                     )
                     .crossfade(false)
+                    // Hardware bitmaps: GPU-resident posters, smooth
+                    // 120Hz scrolling (v1.2.9 lag hunt).
+                    .allowHardware(true)
                     .build()
             }
             AsyncImage(
@@ -718,7 +721,6 @@ fun PosterImage(
 }
 
 /** Premium monogram fallback art — never an empty gradient card. */
-@Composable
 private val monogramBracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
 private val monogramQualityRegex = Regex("""(?i)\b(FHD|HD|4K|HEVC|UHD|SD)\b""")
 private val whitespaceRegex = Regex("""\s+""")
