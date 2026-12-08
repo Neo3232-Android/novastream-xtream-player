@@ -10,8 +10,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -36,9 +41,17 @@ data class TrailerStream(
 
 /**
  * Finds the RIGHT official trailer and resolves a direct stream for
- * Streamora's own Media3 player (Invidious/Piped instances); the
- * youtube-nocookie WebView embed is only the fallback when no direct
- * stream resolves or playback of every attempt fails.
+ * Streamora's own Media3 player. Primary path is on-device InnerTube
+ * extraction (the same approach NewPipeExtractor uses, without the
+ * GPL library/desugaring/Rhino): ANDROID_VR and IOS player clients
+ * return direct, unciphered googlevideo URLs and need no PO token
+ * for adaptive formats (verified live 2026-12-09 against a real
+ * official trailer; each candidate URL is range-probed before it is
+ * handed to the player). Invidious/Piped instances are the secondary
+ * path — most public instances are dead, API-disabled, or bot-blocked
+ * (verified live 2026-12-09), which is why trailers fell back to the
+ * WebView on-device. The youtube-nocookie WebView embed is only the
+ * last fallback when no direct stream resolves/plays.
  *
  * No YouTube API key: search "<title> <year> official trailer" through
  * public Invidious instances, then YouTube search HTML, merge with the
@@ -60,9 +73,9 @@ object TrailerSearch {
 
     private val invidiousInstances = listOf(
         "invidious.materialio.us",
+        "yt.chocolatemoo53.com",
         "inv.nadeko.net",
         "invidious.nerdvpn.de",
-        "yt.artemislena.eu",
     )
 
     private val videoIdRegex = Regex("""[A-Za-z0-9_-]{11}""")
@@ -160,38 +173,47 @@ object TrailerSearch {
         .callTimeout(9, TimeUnit.SECONDS)
         .build()
 
+    // Verified live 2026-12-09: yt.chocolatemoo53.com is the only
+    // public Invidious instance with API enabled returning playable
+    // adaptive formats; materialio/nadeko/nerdvpn disable the videos
+    // endpoint. api.piped.private.coffee answers but often has no
+    // streams; the rest of the old list is dead/gone/bot-blocked.
     private val streamInvidiousInstances = listOf(
+        "yt.chocolatemoo53.com",
         "invidious.materialio.us",
         "inv.nadeko.net",
-        "invidious.nerdvpn.de",
-        "yt.artemislena.eu",
-        "invidious.privacyredirect.com",
-        "invidious.reallyaweso.me",
-        "invidious.0011.lt",
-        "invidious.f5.si",
     )
 
     private val pipedInstances = listOf(
-        "pipedapi.kavin.rocks",
-        "api.piped.yt",
-        "pipedapi.adminforge.de",
-        "pipedapi.reallyaweso.me",
-        "pipedapi.leptons.xyz",
         "api.piped.private.coffee",
-        "pipedapi.darkness.services",
-        "pipedapi.orangenet.cc",
+        "pipedapi.kavin.rocks",
+        "pipedapi.leptons.xyz",
+        "api.piped.yt",
     )
 
     /**
-     * Ordered direct-stream attempts for [videoId] (best first), from
-     * whichever Invidious/Piped instance answers first. Empty when no
-     * instance resolves a stream — caller falls back to the embed
-     * WebView. Never throws; bounded to ~15s so the fallback is prompt.
+     * Ordered direct-stream attempts for [videoId] (best first).
+     * 1) On-device InnerTube extraction (ANDROID_VR, then IOS) with
+     *    range-probed URLs — the reliable path.
+     * 2) Invidious/Piped instances raced in parallel, also probed so
+     *    a dead instance's URLs never win.
+     * Empty only when everything fails — caller falls back to the
+     * embed WebView. Never throws; bounded so fallback is prompt.
      * Stream URLs are never logged.
      */
     suspend fun resolveStream(videoId: String): List<TrailerStream> =
         withContext(Dispatchers.IO) {
             if (!videoId.matches(videoIdRegex)) return@withContext emptyList()
+
+            for (clientSpec in innerTubeClients) {
+                val attempts = runCatching {
+                    fetchInnerTube(clientSpec, videoId)
+                }.getOrNull().orEmpty()
+                if (attempts.isNotEmpty() && probeAttempt(attempts.first())) {
+                    return@withContext attempts
+                }
+            }
+
             val endpoints: List<Pair<String, (String) -> List<TrailerStream>>> =
                 streamInvidiousInstances.map { host ->
                     "https://$host/api/v1/videos/$videoId" to
@@ -211,21 +233,224 @@ object TrailerSearch {
                             if (attempts.isNotEmpty()) results.trySend(attempts)
                         }
                     }
-                    // First non-empty answer wins; if every instance
-                    // fails/empties, fall through to the WebView.
+                    // Collect answers as they land; first whose stream
+                    // actually serves bytes wins. Unprobed answers are
+                    // kept as a last resort for the player to try.
+                    var fallback: List<TrailerStream> = emptyList()
                     var winner: List<TrailerStream> = emptyList()
                     while (winner.isEmpty() && jobs.any { it.isActive }) {
-                        winner = results.tryReceive().getOrNull().orEmpty()
-                        if (winner.isEmpty()) delay(200L)
+                        val next = results.tryReceive().getOrNull()
+                        if (next.isNullOrEmpty()) {
+                            delay(200L)
+                        } else {
+                            if (fallback.isEmpty()) fallback = next
+                            if (probeAttempt(next.first())) winner = next
+                        }
                     }
                     if (winner.isEmpty()) {
-                        winner = results.tryReceive().getOrNull().orEmpty()
+                        var next = results.tryReceive().getOrNull()
+                        while (next != null && winner.isEmpty()) {
+                            if (fallback.isEmpty()) fallback = next
+                            if (probeAttempt(next.first())) winner = next
+                            next = results.tryReceive().getOrNull()
+                        }
                     }
                     jobs.forEach { it.cancel() }
-                    winner
+                    winner.ifEmpty { fallback }
                 }
             } ?: emptyList()
         }
+
+    // ---- On-device InnerTube extraction (primary trailer path) ----
+
+    private data class InnerTubeClient(
+        val clientName: String,
+        val clientVersion: String,
+        val clientIdHeader: String,
+        val userAgent: String,
+        val contextFields: Map<String, Any>,
+    )
+
+    private val innerTubeClients = listOf(
+        // No PO token required; direct unciphered adaptive URLs.
+        InnerTubeClient(
+            clientName = "ANDROID_VR",
+            clientVersion = "1.65.10",
+            clientIdHeader = "28",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
+                "(Linux; U; Android 12; Quest 3 Build/SQ3A.220605.009.A1) gzip",
+            contextFields = mapOf(
+                "deviceMake" to "Oculus",
+                "deviceModel" to "Quest 3",
+                "osName" to "Android",
+                "osVersion" to "12",
+                "androidSdkVersion" to 32,
+            ),
+        ),
+        // Works when ANDROID_VR hits the bot check (verified live).
+        InnerTubeClient(
+            clientName = "IOS",
+            clientVersion = "21.02.3",
+            clientIdHeader = "5",
+            userAgent = "com.google.ios.youtube/21.02.3 " +
+                "(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            contextFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "iPhone16,2",
+                "osName" to "iPhone",
+                "osVersion" to "18.3.2.22D82",
+            ),
+        ),
+    )
+
+    private fun fetchInnerTube(
+        spec: InnerTubeClient,
+        videoId: String,
+    ): List<TrailerStream> {
+        val body = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", spec.clientName)
+                    put("clientVersion", spec.clientVersion)
+                    put("hl", "en")
+                    put("gl", "US")
+                    put("utcOffsetMinutes", 0)
+                    for ((key, value) in spec.contextFields) {
+                        when (value) {
+                            is Int -> put(key, value)
+                            else -> put(key, value.toString())
+                        }
+                    }
+                }
+            }
+            put("videoId", videoId)
+            putJsonObject("playbackContext") {
+                putJsonObject("contentPlaybackContext") {
+                    put("html5Preference", "HTML5_PREF_WANTS")
+                }
+            }
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("User-Agent", spec.userAgent)
+            .header("X-YouTube-Client-Name", spec.clientIdHeader)
+            .header("X-YouTube-Client-Version", spec.clientVersion)
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        val text = runCatching {
+            streamClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null
+                else response.body?.string()
+            }
+        }.getOrNull() ?: return emptyList()
+        return parseInnerTubeStream(text)
+    }
+
+    private val probeClient = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * True when [attempt]'s video (and audio, if separate) URL really
+     * serves bytes — a 1KB range request following redirects. Guards
+     * against dead instances and PO-token/bot-blocked googlevideo
+     * URLs (403) reaching the player. Never logs URLs.
+     */
+    private fun probeAttempt(attempt: TrailerStream): Boolean {
+        fun probe(url: String): Boolean = runCatching {
+            val request = Request.Builder().url(url)
+                .header("User-Agent", UA)
+                .header("Range", "bytes=0-1023")
+                .build()
+            probeClient.newCall(request).execute().use { response ->
+                (response.code == 200 || response.code == 206) &&
+                    (response.body?.bytes()?.isNotEmpty() == true)
+            }
+        }.getOrDefault(false)
+        if (!probe(attempt.videoUrl)) return false
+        val audio = attempt.audioUrl ?: return true
+        return probe(audio)
+    }
+
+    /**
+     * InnerTube player response -> ordered attempts: merged adaptive
+     * avc1+mp4a at the best heights (<=1080p), then HLS manifest,
+     * then muxed formats. Ciphered/SABR formats (no direct url) are
+     * skipped; non-OK playability (bot check, login) yields empty so
+     * the next client/instance is tried. Pure; unit-tested.
+     */
+    internal fun parseInnerTubeStream(body: String): List<TrailerStream> {
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull() ?: return emptyList()
+        val status = (root["playabilityStatus"] as? JsonObject)
+            ?.let { strField(it, "status") }.orEmpty()
+        if (status.isNotBlank() && status != "OK") return emptyList()
+        val streaming = root["streamingData"] as? JsonObject
+            ?: return emptyList()
+        val adaptive = (streaming["adaptiveFormats"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+        val muxedFormats = (streaming["formats"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+
+        fun height(obj: JsonObject): Int =
+            longField(obj, "height").toInt().takeIf { it > 0 }
+                ?: heightOf(strField(obj, "qualityLabel"))
+
+        val audio = adaptive.filter {
+            val mime = strField(it, "mimeType")
+            mime.startsWith("audio/mp4") && "mp4a" in mime &&
+                validStreamUrl(strField(it, "url"))
+        }.maxByOrNull { longField(it, "bitrate") }
+
+        val attempts = mutableListOf<TrailerStream>()
+        if (audio != null) {
+            val videos = adaptive.filter {
+                val mime = strField(it, "mimeType")
+                mime.startsWith("video/mp4") && "avc1" in mime &&
+                    validStreamUrl(strField(it, "url")) &&
+                    height(it) in 360..1080
+            }.sortedByDescending { height(it) }
+            // Best height first, then lower fallbacks for the player.
+            val seenHeights = mutableSetOf<Int>()
+            for (video in videos) {
+                if (!seenHeights.add(height(video))) continue
+                attempts += TrailerStream(
+                    videoUrl = strField(video, "url"),
+                    audioUrl = strField(audio, "url"),
+                    qualityLabel = strField(video, "qualityLabel")
+                        .ifBlank { "${height(video)}p" },
+                )
+                if (attempts.size >= 3) break
+            }
+        }
+
+        val hls = strField(streaming, "hlsManifestUrl")
+        if (validStreamUrl(hls)) {
+            attempts += TrailerStream(
+                videoUrl = hls,
+                mimeType = "application/x-mpegURL",
+                qualityLabel = "HLS",
+            )
+        }
+
+        val muxed = muxedFormats.filter {
+            val mime = strField(it, "mimeType")
+            mime.startsWith("video/mp4") && "avc1" in mime && "mp4a" in mime &&
+                validStreamUrl(strField(it, "url"))
+        }.maxByOrNull { height(it) }
+        if (muxed != null) {
+            attempts += TrailerStream(
+                videoUrl = strField(muxed, "url"),
+                qualityLabel = strField(muxed, "qualityLabel"),
+            )
+        }
+        return attempts.distinctBy { it.videoUrl }
+    }
 
     private fun validStreamUrl(url: String): Boolean =
         url.startsWith("https://") && url.length in 12..8192 &&

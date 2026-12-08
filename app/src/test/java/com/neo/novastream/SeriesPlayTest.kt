@@ -99,13 +99,13 @@ class SeriesPlayTest {
             listOf(history("Show — S1 E1 x"), history("Show — S1 E2 x")),
         )
         assertEquals("Play E3", next?.label())
-        // Resume always shows season + episode, even one season.
+        // Resume one season: episode number only, no season.
         val resume = SeriesPlay.target(
             "s1", "p1", oneSeason,
             listOf(cont("e2", positionMs = 600_000)),
             emptyList(),
         )
-        assertEquals("Resume S1 E2 · 10:00", resume?.label())
+        assertEquals("Resume E2 · 10:00", resume?.label())
     }
 
     @Test

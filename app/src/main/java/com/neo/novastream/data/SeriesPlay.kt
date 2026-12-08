@@ -24,7 +24,8 @@ data class SeriesPlayTarget(
 
     /**
      * Button label:
-     *  - Resume always shows season + episode: "Resume S1 E2 · 24:10".
+     *  - Resume, multiple seasons: "Resume S1 E2 · 24:10".
+     *  - Resume, one season: "Resume E2 · 24:10" (no season number).
      *  - First play, multiple seasons: "Play S1 E1".
      *  - First play, one season: just "Play".
      *  - Later unwatched episode: "Play S2 E3" (multi-season) or
@@ -33,7 +34,10 @@ data class SeriesPlayTarget(
     fun label(): String {
         val code = "S${episode.season} E${episode.episodeNum}"
         return when {
-            isResume -> "Resume $code · ${formatPosition(resumePositionMs)}"
+            isResume && seasonCount > 1 ->
+                "Resume $code · ${formatPosition(resumePositionMs)}"
+            isResume ->
+                "Resume E${episode.episodeNum} · ${formatPosition(resumePositionMs)}"
             seasonCount > 1 -> "Play $code"
             isFirstEpisode -> "Play"
             else -> "Play E${episode.episodeNum}"

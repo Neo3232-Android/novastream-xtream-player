@@ -65,11 +65,12 @@ import com.neo.novastream.data.TrailerStream
 /**
  * In-app official trailer player. Never opens the YouTube app/browser:
  * the trailer plays in Streamora's own Media3 player from a direct
- * stream resolved via Invidious/Piped instances; only when no direct
- * stream resolves (or every attempt fails to play) does it fall back
- * to the youtube-nocookie embed WebView. Landscape and immersive like
- * the main player, with the trailer's real title/channel shown and a
- * "Wrong trailer? Next result" button cycling ranked candidates.
+ * stream extracted on-device (InnerTube, probed; Invidious/Piped
+ * secondary); only when no direct stream resolves (or every attempt
+ * fails/stalls) does it fall back to the youtube-nocookie embed
+ * WebView. Landscape and immersive like the main player, with the
+ * trailer's real title/channel shown and a "Wrong trailer? Next
+ * result" button cycling ranked candidates.
  */
 @androidx.media3.common.util.UnstableApi
 @Composable
@@ -292,9 +293,10 @@ fun TrailerScreen(
 
 /**
  * Trailer playback in Streamora's own Media3 player (not the YouTube
- * WebView player): direct stream from Invidious/Piped, adaptive
- * video+audio merged when separate. Any playback error reports via
- * [onError] so the caller can try the next attempt / WebView.
+ * WebView player): direct extracted stream, adaptive video+audio
+ * merged when separate. Any playback error — or buffering that never
+ * reaches READY within 15s — reports via [onError] so the caller can
+ * try the next attempt / WebView instead of spinning forever.
  */
 @androidx.media3.common.util.UnstableApi
 @Composable
@@ -340,14 +342,27 @@ private fun TrailerMedia3Player(
         exoPlayer.playWhenReady = true
         exoPlayer
     }
+    var ready by remember(player) { mutableStateOf(false) }
+    var errorReported by remember(player) { mutableStateOf(false) }
+    val currentOnError by androidx.compose.runtime.rememberUpdatedState(onError)
+    LaunchedEffect(player) {
+        kotlinx.coroutines.delay(15_000L)
+        if (!ready && !errorReported) {
+            errorReported = true
+            currentOnError()
+        }
+    }
     DisposableEffect(player) {
-        var errorReported = false
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (!errorReported) {
                     errorReported = true
-                    onError()
+                    currentOnError()
                 }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) ready = true
             }
         }
         player.addListener(listener)

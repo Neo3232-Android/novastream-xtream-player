@@ -161,6 +161,61 @@ class TrailerSortTest {
     }
 
     @Test
+    fun `innertube adaptive avc merged best heights first`() {
+        // Shape of a REAL ANDROID_VR/IOS player response (trimmed).
+        val body = """{"playabilityStatus":{"status":"OK"},
+          "streamingData":{
+            "expiresInSeconds":"21540",
+            "formats":[
+              {"itag":18,"url":"https://rr.example.googlevideo.com/videoplayback?mux360",
+               "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+               "qualityLabel":"360p","height":360}],
+            "adaptiveFormats":[
+              {"itag":137,"url":"https://rr.example.googlevideo.com/videoplayback?v1080",
+               "mimeType":"video/mp4; codecs=\"avc1.640028\"",
+               "qualityLabel":"1080p","height":1080,"bitrate":4500000},
+              {"itag":248,"url":"https://rr.example.googlevideo.com/videoplayback?vwebm",
+               "mimeType":"video/webm; codecs=\"vp09.00.40.08\"",
+               "qualityLabel":"1080p","height":1080,"bitrate":2600000},
+              {"itag":136,"url":"https://rr.example.googlevideo.com/videoplayback?v720",
+               "mimeType":"video/mp4; codecs=\"avc1.4D401F\"",
+               "qualityLabel":"720p","height":720,"bitrate":2200000},
+              {"itag":313,"url":"https://rr.example.googlevideo.com/videoplayback?v2160",
+               "mimeType":"video/webm; codecs=\"vp9\"",
+               "qualityLabel":"2160p","height":2160,"bitrate":16000000},
+              {"itag":140,"url":"https://rr.example.googlevideo.com/videoplayback?a140",
+               "mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":130000},
+              {"itag":139,"url":"https://rr.example.googlevideo.com/videoplayback?a139",
+               "mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":50000}]}}"""
+        val attempts = TrailerSearch.parseInnerTubeStream(body)
+        assertEquals(3, attempts.size)
+        assertTrue(attempts[0].videoUrl.endsWith("v1080"))
+        assertTrue(attempts[0].audioUrl!!.endsWith("a140"))
+        assertEquals("1080p", attempts[0].qualityLabel)
+        assertTrue(attempts[1].videoUrl.endsWith("v720"))
+        // Muxed last (observed 403s on itag 18); webm/2160p never used.
+        assertTrue(attempts[2].videoUrl.endsWith("mux360"))
+        assertEquals(null, attempts[2].audioUrl)
+    }
+
+    @Test
+    fun `innertube bot check and ciphered formats yield empty`() {
+        assertTrue(TrailerSearch.parseInnerTubeStream(
+            """{"playabilityStatus":{"status":"LOGIN_REQUIRED",
+              "reason":"Sign in to confirm you're not a bot"}}"""
+        ).isEmpty())
+        // ANDROID client shape: signatureCipher, no direct url.
+        assertTrue(TrailerSearch.parseInnerTubeStream(
+            """{"playabilityStatus":{"status":"OK"},"streamingData":{
+              "adaptiveFormats":[{"itag":137,
+                "signatureCipher":"s=abc&sp=sig&url=https://rr.example/x",
+                "mimeType":"video/mp4; codecs=\"avc1.640028\"",
+                "qualityLabel":"1080p","height":1080}]}}"""
+        ).isEmpty())
+        assertTrue(TrailerSearch.parseInnerTubeStream("not json").isEmpty())
+    }
+
+    @Test
     fun `stream parsers reject errors and garbage`() {
         assertTrue(TrailerSearch.parseInvidiousStream(
             "{\"error\":\"access_denied\"}").isEmpty())
