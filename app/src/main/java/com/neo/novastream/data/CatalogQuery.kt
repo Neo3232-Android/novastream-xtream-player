@@ -21,6 +21,151 @@ object CatalogQuery {
         ContentType.LIVE -> SortMode.NAME
     }
 
+    // ---- Smart fuzzy search (pure, unit-tested) ----
+
+    /** Normalized search tokens for a title/query (cached per name). */
+    private val searchTokenCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    fun searchTokens(text: String): List<String> {
+        searchTokenCache[text]?.let { return it }
+        val tokens = titleKey(text).split(' ').filter { it.isNotBlank() }
+        if (searchTokenCache.size > 80_000) searchTokenCache.clear()
+        searchTokenCache[text] = tokens
+        return tokens
+    }
+
+    /** Phonetic-ish secondary key: ph->f, c/q->k, z->s, collapse doubles. */
+    fun phoneticKey(token: String): String {
+        var t = token.lowercase()
+            .replace("ph", "f")
+            .replace("ck", "k")
+            .replace('c', 'k')
+            .replace('q', 'k')
+            .replace('z', 's')
+            .replace("tion", "shun")
+        val sb = StringBuilder(t.length)
+        var prev = ' '
+        for (ch in t) {
+            if (ch != prev) sb.append(ch)
+            prev = ch
+        }
+        t = sb.toString()
+        return t
+    }
+
+    private fun isTransposition(a: String, b: String): Boolean {
+        if (a.length != b.length) return false
+        val diffs = a.indices.filter { a[it] != b[it] }
+        return diffs.size == 2 &&
+            diffs[1] == diffs[0] + 1 &&
+            a[diffs[0]] == b[diffs[1]] && a[diffs[1]] == b[diffs[0]]
+    }
+
+    /**
+     * Score one query token against one title token, null = no match.
+     * Tiers: exact > prefix > transposition > edit-distance (1 typo for
+     * 4-6 chars, 2 for longer; missing/extra letters included) >
+     * phonetic > substring.
+     */
+    fun tokenMatchScore(queryToken: String, titleToken: String): Double? {
+        if (queryToken.isBlank() || titleToken.isBlank()) return null
+        if (queryToken == titleToken) return 100.0
+        if (queryToken.length >= 3 && titleToken.startsWith(queryToken)) return 88.0
+        if (titleToken.length >= 3 && queryToken.startsWith(titleToken)) return 72.0
+        if (isTransposition(queryToken, titleToken)) return 82.0
+        val maxDist = when {
+            queryToken.length <= 3 -> 0
+            queryToken.length <= 6 -> 1
+            else -> 2
+        }
+        if (maxDist > 0) {
+            val dist = editDistance(queryToken, titleToken, maxDist)
+            if (dist <= maxDist) return 78.0 - dist * 8.0
+        }
+        if (phoneticKey(queryToken) == phoneticKey(titleToken)) return 66.0
+        if (queryToken.length >= 4 && titleToken.contains(queryToken)) return 60.0
+        return null
+    }
+
+    /**
+     * Smart match score for a query against a title, null = no match.
+     * Every query token must match some title token (fuzzy allowed);
+     * missing spaces ("breakingbad") match the compacted title.
+     */
+    fun smartMatchScore(query: String, title: String): Double? {
+        val queryTokens = searchTokens(query)
+        if (queryTokens.isEmpty()) return null
+        val titleTokens = searchTokens(title)
+        if (titleTokens.isEmpty()) return null
+        val titleKey = titleTokens.joinToString(" ")
+        val queryKey = queryTokens.joinToString(" ")
+        var score = 0.0
+        if (titleKey.contains(queryKey)) score += 40.0
+        var total = 0.0
+        for (qt in queryTokens) {
+            val best = titleTokens.mapNotNull { tokenMatchScore(qt, it) }
+                .maxOrNull() ?: run {
+                    // Missing-space query token spanning title tokens.
+                    val compact = titleTokens.joinToString("")
+                    if (qt.length >= 5 && compact.contains(qt)) 70.0
+                    else if (qt.length >= 6 &&
+                        editDistance(qt, compact.take(qt.length + 2), 2) <= 2
+                    ) 62.0
+                    else return null
+                }
+            total += best
+        }
+        score += total / queryTokens.size
+        // Prefer titles where the query covers most of the title.
+        score += 10.0 * queryTokens.size / maxOf(titleTokens.size, queryTokens.size)
+        return score
+    }
+
+    /** Ranked smart search over items (off-main; debounced by caller). */
+    fun smartSearch(
+        items: List<StreamItem>,
+        query: String,
+        hideAdult: Boolean,
+        limit: Int = 500,
+    ): List<StreamItem> {
+        if (query.isBlank()) return emptyList()
+        return items.asSequence()
+            .filter { !hideAdult || !AdultFilter.isAdult(it.name) }
+            .mapNotNull { item ->
+                smartMatchScore(query, item.name)?.let { item to it }
+            }
+            .sortedWith(
+                compareByDescending<Pair<StreamItem, Double>> { it.second }
+                    .thenByDescending { normalizeRating(it.first.rating) }
+                    .thenByDescending { it.first.added }
+                    .thenBy { it.first.name.lowercase() }
+            )
+            .take(limit)
+            .map { it.first }
+            .toList()
+    }
+
+    /**
+     * "Did you mean" correction when the query only matched fuzzily:
+     * the top result's cleaned title, or null for exact matches.
+     */
+    fun didYouMean(query: String, results: List<StreamItem>): String? {
+        val top = results.firstOrNull() ?: return null
+        val queryKey = searchTokens(query).joinToString(" ")
+        if (queryKey.isBlank()) return null
+        val topKey = searchTokens(top.name).joinToString(" ")
+        if (topKey.contains(queryKey)) return null
+        val corrected = top.name
+            .replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
+            .replace(Regex("""\b(4K|UHD|HD|HEVC|x265|1080p|720p)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('-', '|', ' ')
+        return corrected.takeIf {
+            it.isNotBlank() && searchTokens(it).joinToString(" ") != queryKey
+        }
+    }
+
     fun filterAndSort(
         items: List<StreamItem>,
         categoryId: String?,
@@ -29,11 +174,31 @@ object CatalogQuery {
         hideAdult: Boolean,
     ): List<StreamItem> {
         val q = query.trim()
-        val filtered = items.filter { item ->
+        val pool = items.filter { item ->
             (categoryId == null || item.categoryId == categoryId) &&
-                (!hideAdult || !AdultFilter.isAdult(item.name)) &&
-                (q.isEmpty() || item.name.contains(q, ignoreCase = true))
+                (!hideAdult || !AdultFilter.isAdult(item.name))
         }
+        if (q.isNotEmpty()) {
+            // Smart fuzzy search ranks by match quality, then the
+            // section's chosen sort as tiebreak.
+            val scored = pool.mapNotNull { item ->
+                smartMatchScore(q, item.name)?.let { item to it }
+            }
+            val tiebreak: Comparator<Pair<StreamItem, Double>> = when (sort) {
+                SortMode.NAME -> compareBy { it.first.name.lowercase() }
+                SortMode.RECENT -> compareByDescending<Pair<StreamItem, Double>> {
+                    it.first.added
+                }.thenByDescending { yearOf(it.first) ?: 0 }
+                SortMode.RATING -> compareByDescending {
+                    normalizeRating(it.first.rating)
+                }
+            }
+            return scored
+                .sortedWith(compareByDescending<Pair<StreamItem, Double>> { it.second }
+                    .then(tiebreak))
+                .map { it.first }
+        }
+        val filtered = pool
         return when (sort) {
             SortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
             SortMode.RECENT -> filtered.sortedWith(
@@ -46,14 +211,8 @@ object CatalogQuery {
         }
     }
 
-    fun search(items: List<StreamItem>, query: String, hideAdult: Boolean): List<StreamItem> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
-        return items.filter {
-            (!hideAdult || !AdultFilter.isAdult(it.name)) &&
-                it.name.contains(q, ignoreCase = true)
-        }
-    }
+    fun search(items: List<StreamItem>, query: String, hideAdult: Boolean): List<StreamItem> =
+        smartSearch(items, query, hideAdult)
 
     /** Top-rated hero picks without sorting the whole catalog: single pass top-5. */
     fun heroItems(catalog: Catalog, hideAdult: Boolean): List<StreamItem> {
@@ -109,11 +268,14 @@ object CatalogQuery {
         year: Int? = null,
     ): List<StreamItem> {
         val q = query.trim()
-        return items.filter { item ->
-            (!hideAdult || !AdultFilter.isAdult(item.name)) &&
-                (q.isEmpty() || item.name.contains(q, ignoreCase = true)) &&
-                normalizeRating(item.rating) >= minRating &&
+        val pool = items.filter { item ->
+            normalizeRating(item.rating) >= minRating &&
                 (year == null || yearOf(item) == year)
+        }
+        return if (q.isEmpty()) {
+            pool.filter { !hideAdult || !AdultFilter.isAdult(it.name) }
+        } else {
+            smartSearch(pool, q, hideAdult)
         }
     }
 

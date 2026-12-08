@@ -1564,6 +1564,25 @@ fun SearchScreen(
             }
         }
         val (live, vod, series) = results
+        val suggestion = remember(query, results) {
+            listOf(vod, series, live).firstOrNull { it.isNotEmpty() }
+                ?.let { CatalogQuery.didYouMean(query, it) }
+        }
+        if (suggestion != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Did you mean: ",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                NovaChip(suggestion, false) { query = suggestion }
+            }
+        }
         LazyColumn(
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

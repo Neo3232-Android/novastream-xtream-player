@@ -35,7 +35,6 @@ import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.SortMode
-import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
@@ -348,6 +347,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val hideAdult = adultHiddenNow()
             val derived = withContext(Dispatchers.Default) {
+                // Warm the smart-search token index off-main so the first
+                // keystroke over ~60k titles feels instant.
+                catalog.live.forEach { CatalogQuery.searchTokens(it.name) }
+                catalog.vod.forEach { CatalogQuery.searchTokens(it.name) }
+                catalog.series.forEach { CatalogQuery.searchTokens(it.name) }
                 listOf<Any>(
                     CatalogQuery.heroItems(catalog, hideAdult),
                     CatalogQuery.visibleCounts(catalog, hideAdult),
