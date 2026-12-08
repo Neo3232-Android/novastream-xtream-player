@@ -189,8 +189,9 @@ fun NovaApp(vm: AppViewModel) {
 
     val activityContext = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(state.settings.refreshRate) {
-        (activityContext as? com.neo.novastream.MainActivity)
-            ?.applyRefreshRate(state.settings.refreshRate)
+        (activityContext as? android.app.Activity)?.let {
+            RefreshRate.apply(it, state.settings.refreshRate)
+        }
     }
     LaunchedEffect(state.ready, state.settings.startSection) {
         if (state.ready && section == null) {

@@ -1552,8 +1552,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 var hzInfo by remember { mutableStateOf(0f to 0f) }
                 LaunchedEffect(settings.refreshRate) {
                     while (true) {
-                        hzInfo = (context as? com.neo.novastream.MainActivity)
-                            ?.refreshRateInfo() ?: (0f to 0f)
+                        hzInfo = (context as? android.app.Activity)
+                            ?.let { RefreshRate.info(it) } ?: (0f to 0f)
                         kotlinx.coroutines.delay(1000)
                     }
                 }
