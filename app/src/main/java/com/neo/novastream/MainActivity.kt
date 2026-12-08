@@ -106,6 +106,19 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
         }
     }
 
+    /** Live read-back: (current Hz, max supported Hz at this resolution). */
+    fun refreshRateInfo(): Pair<Float, Float> = runCatching {
+        val display = if (android.os.Build.VERSION.SDK_INT >= 30) display
+            else @Suppress("DEPRECATION") windowManager.defaultDisplay
+        val current = display?.mode
+        val max = display?.supportedModes.orEmpty()
+            .filter { current == null ||
+                (it.physicalWidth == current.physicalWidth &&
+                    it.physicalHeight == current.physicalHeight) }
+            .maxOfOrNull { it.refreshRate } ?: 0f
+        (display?.refreshRate ?: 0f) to max
+    }.getOrDefault(0f to 0f)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Defensive: edge-to-edge must never take the app down at startup.

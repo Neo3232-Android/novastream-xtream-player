@@ -1548,8 +1548,25 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
                 )
                 Text("Display refresh rate", style = MaterialTheme.typography.bodyLarge)
+                // Real read-back from the display, refreshed every second.
+                var hzInfo by remember { mutableStateOf(0f to 0f) }
+                LaunchedEffect(settings.refreshRate) {
+                    while (true) {
+                        hzInfo = (context as? com.neo.novastream.MainActivity)
+                            ?.refreshRateInfo() ?: (0f to 0f)
+                        kotlinx.coroutines.delay(1000)
+                    }
+                }
                 Text(
-                    "Auto uses your panel's highest rate (120/90Hz if available).",
+                    if (hzInfo.first > 0f) {
+                        "Now running at %.0fHz · panel max %.0fHz at this resolution"
+                            .format(java.util.Locale.US, hzInfo.first, hzInfo.second) +
+                            if (hzInfo.first < hzInfo.second - 1f &&
+                                settings.refreshRate == "Auto"
+                            ) " (device may cap it in display settings)" else ""
+                    } else {
+                        "Auto uses your panel's highest rate (120/90Hz if available)."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
