@@ -436,10 +436,7 @@ fun HomeScreen(
                 }
                 if (catalog.fetchedAt > 0) {
                     Text(
-                        "Catalog updated " +
-                            java.text.SimpleDateFormat(
-                                "dd MMM HH:mm", java.util.Locale.getDefault()
-                            ).format(java.util.Date(catalog.fetchedAt)),
+                        "Catalog updated " + formatCatalogTimestamp(catalog.fetchedAt),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp),

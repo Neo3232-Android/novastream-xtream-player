@@ -889,6 +889,9 @@ fun ErrorState(message: String, onRetry: () -> Unit) {
 
 // ------------------------------------------------------------ formatting
 
+fun formatCatalogTimestamp(epochMs: Long): String =
+    SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(epochMs))
+
 fun formatEpochDate(epochSec: Long): String {
     if (epochSec <= 0) return "—"
     return SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(epochSec * 1000))
