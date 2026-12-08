@@ -159,6 +159,7 @@ object PlayerHolder {
 }
 
 /** PiP aspect ratio clamped to Android's allowed range. */
+@androidx.media3.common.util.UnstableApi
 private fun pipAspectRatio(player: ExoPlayer): Rational {
     val vf = player.videoFormat
     val ratio = if (vf != null && vf.width > 0 && vf.height > 0) {

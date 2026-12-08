@@ -554,10 +554,17 @@ def player():
     # bottom glass control bar
     cb = (20, 492, W - 20, 600)
     glass(img, cb, r=26, dark=True, border_a=46)
-    progress(img, (42, 518, W - 42, 524), 0.46)
+    # hero seek bar: buffered + thick gradient fill + preview bubble
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(box((42, 514, W - 42, 526)), s(6), fill=(72, 72, 94, 255))
+    buf_x = 42 + (W - 84) * 0.68
+    d.rounded_rectangle(box((42, 514, buf_x, 526)), s(6), fill=(190, 190, 215, 160))
+    progress(img, (42, 514, W - 42, 526), 0.46)
     knob_x = 42 + (W - 84) * 0.46
-    ellipse(img, (knob_x - 9, 512, knob_x + 9, 530), fill=WHITE,
-            outline=MAGENTA, width=3)
+    glass(img, (knob_x - 62, 472, knob_x + 62, 502), r=15, dark=True, border_a=60)
+    text(img, (knob_x, 487), "42:10 / -1:03:20", font(12.5, "Bold"), WHITE, "mm")
+    paste_rounded(img, gradient(30, 30, [VIOLET, MAGENTA, CYAN]), (knob_x - 15, 505), 15)
+    ellipse(img, (knob_x - 6, 514, knob_x + 6, 526), fill=WHITE)
     text(img, (42, 543), "1:12:40", font(12.5, "SemiBold"), WHITE, "lm")
     text(img, (W - 42, 543), "-1:24:10", font(12.5, "Medium"), MUTED, "rm")
     controls = ["1x", "aspect", "CC", "speaker", "pip", "lock"]
