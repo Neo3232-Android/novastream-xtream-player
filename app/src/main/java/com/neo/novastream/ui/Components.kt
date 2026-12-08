@@ -162,6 +162,60 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
+/** Cinematic ambient backdrop: ink gradient + soft violet/cyan glows. */
+@Composable
+fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
+    val dark = LocalNovaDark.current
+    // Gentle breathing glow for Home; alpha-only, no relayout. Static
+    // everywhere else and when data-saver / reduced motion is on.
+    // Static glow: animating alpha forced a full-screen Canvas redraw
+    // of three radial gradients every frame — a real jank source.
+    val glowAlpha = 1f
+    Box(
+        modifier = modifier.background(
+            if (dark) NovaColors.backdropGradient
+            else Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
+        )
+    ) {
+        if (dark) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Cache the static glow in its own layer: three
+                    // full-screen radial gradients must not redraw on
+                    // every state-driven recomposition (v1.2.9).
+                    .graphicsLayer {
+                        alpha = glowAlpha
+                        compositingStrategy =
+                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    }
+            ) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(NovaColors.Violet.copy(alpha = 0.28f), Color.Transparent)
+                    ),
+                    radius = size.width * 0.85f,
+                    center = Offset(size.width * 0.95f, -size.height * 0.05f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(NovaColors.Cyan.copy(alpha = 0.14f), Color.Transparent)
+                    ),
+                    radius = size.width * 0.7f,
+                    center = Offset(-size.width * 0.15f, size.height * 0.55f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(NovaColors.Magenta.copy(alpha = 0.12f), Color.Transparent)
+                    ),
+                    radius = size.width * 0.6f,
+                    center = Offset(size.width * 1.05f, size.height * 0.95f),
+                )
+            }
+        }
+    }
+}
+
 /**
  * Streamora logo: the Aurora Orb icon (Icon 9), same artwork as the
  * launcher icon. Used in the Home header, loading screen, About,
@@ -221,13 +275,10 @@ fun GlassCard(
 /**
  * Classic button surface (v1.2.16, restored at Mohammed's request):
  * the pre-liquid colors — primary violet -> magenta -> cyan gradient,
- * secondary dark navy glass pill, dark icon circles — with ONE clean,
- * thin, consistent 1dp outline on every button/chip/circle. Static:
+ * secondary dark navy glass pill, dark icon circles — NO outlines
+ * at all (Mohammed, v1.2.16). Static:
  * no constant animation; motion is only the bouncy press scale.
  */
-private val ButtonOutlineDark = Color.White.copy(alpha = 0.18f)
-private val ButtonOutlineLight = Color(0xFFDEDEEE)
-
 @Composable
 fun Modifier.classicButton(
     shape: RoundedCornerShape,
@@ -246,16 +297,14 @@ fun Modifier.classicButton(
                 else -> Brush.horizontalGradient(listOf(Color.White, Color.White))
             }
         )
-        .border(1.dp, if (dark) ButtonOutlineDark else ButtonOutlineLight, shape)
 }
 
-/** Dark circle with the same clean thin outline (heart/download). */
+/** Dark circle, no outline (heart/download). */
 @Composable
 fun Modifier.classicCircle(): Modifier {
     return this
         .clip(CircleShape)
         .background(Color.Black.copy(alpha = 0.38f))
-        .border(1.dp, ButtonOutlineDark, CircleShape)
 }
 
 /** Primary call-to-action with the signature accent gradient. */
