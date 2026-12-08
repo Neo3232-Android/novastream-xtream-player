@@ -384,24 +384,8 @@ internal object CatalogStreamParser {
                             .map { it.take(80) }
                     }
                 }
-                '['.code -> {
-                    next()
-                    val names = ArrayList<String>()
-                    skipWhitespace()
-                    if (peek() == ']'.code) {
-                        next()
-                        return names
-                    }
-                    while (true) {
-                        skipWhitespace()
-                        when (peek()) {
-                            '"'.code -> {
-                                val name = readString().trim()
-                                if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
-                                    names.add(name.take(80))
-                                }
-                            }
-                            '{'.code -> {
+                '['.code -> readCastArray()
+                '{'.code -> {
                                 val name = readNameFromObject()
                                 if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
                                     names.add(name.take(80))
@@ -424,6 +408,39 @@ internal object CatalogStreamParser {
                 else -> {
                     skipValue()
                     emptyList()
+                }
+            }
+        }
+
+        private fun readCastArray(): List<String> {
+            next() // '['
+            val names = ArrayList<String>()
+            skipWhitespace()
+            if (peek() == ']'.code) {
+                next()
+                return names
+            }
+            while (true) {
+                skipWhitespace()
+                when (peek()) {
+                    '"'.code -> {
+                        val name = readString().trim()
+                        if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
+                            names.add(name.take(80))
+                        }
+                    }
+                    '{'.code -> {
+                        val name = readNameFromObject()
+                        if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
+                            names.add(name.take(80))
+                        }
+                    }
+                    else -> skipValue()
+                }
+                skipWhitespace()
+                when (next()) {
+                    ','.code -> continue
+                    else -> return names
                 }
             }
         }
