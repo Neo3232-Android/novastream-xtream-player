@@ -987,6 +987,18 @@ object CatalogQuery {
     ): List<ContinueItem> =
         continueWatching.filterNot { it.profileId == profileId }
 
+    /**
+     * Back navigation: any top-level section goes Home first; Home
+     * itself returns null (exit app). Detail/player keep their stack.
+     */
+    fun backDestination(currentSection: String): String? =
+        if (currentSection == "HOME") null else "HOME"
+
+    /** Reserved poster aspect (w/h), clamped so masonry stays balanced. */
+    fun posterAspect(width: Int, height: Int): Float =
+        if (width <= 0 || height <= 0) 2f / 3f
+        else (width.toFloat() / height.toFloat()).coerceIn(0.5f, 1.8f)
+
     // ---- PiP policy (pure, unit-tested) ----
 
     /** Auto-PiP only while the player is open, actually playing, and enabled. */

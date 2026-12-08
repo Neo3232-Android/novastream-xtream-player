@@ -39,6 +39,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -404,6 +408,11 @@ fun NovaApp(vm: AppViewModel) {
                                     detailItem = item; detailSiblings = siblings
                                 })
                         } else {
+                        // Swipe/back from any section goes Home first;
+                        // back from Home exits (no handler there).
+                        if (CatalogQuery.backDestination(currentSection.name) != null) {
+                            BackHandler { section = Section.HOME }
+                        }
                         when (currentSection) {
                             Section.HOME -> HomeScreen(
                                 vm = vm,
@@ -1328,6 +1337,44 @@ fun BrowseScreen(
 
         if (sorted.isEmpty() && !querying) {
             EmptyState("No items match.")
+        } else if (grid && type != ContentType.LIVE) {
+            // Balanced masonry: natural-aspect full posters, consistent
+            // card width + title block, heights intentionally varied.
+            val staggeredState = rememberLazyStaggeredGridState()
+            LaunchedEffect(staggeredState, sorted.size) {
+                snapshotFlow {
+                    staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                }.collect { last ->
+                    if (last >= visibleCount - 30 && visibleCount < sorted.size) {
+                        visibleCount = (visibleCount + 90).coerceAtMost(sorted.size)
+                    }
+                }
+            }
+            LazyVerticalStaggeredGrid(
+                state = staggeredState,
+                columns = StaggeredGridCells.Fixed(
+                    state.settings.gridColumns.coerceIn(2, 6)
+                ),
+                contentPadding = PaddingValues(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalItemSpacing = 14.dp,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                staggeredItems(
+                    windowed,
+                    key = { "${it.type}_${it.id}" },
+                    contentType = { "card" },
+                ) { item ->
+                    ItemGridCard(
+                        item = item,
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                        onClick = { onOpenItem(item, sorted) },
+                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        naturalAspect = true,
+                    )
+                }
+            }
         } else if (grid) {
             val gridState = rememberLazyGridState()
             LaunchedEffect(gridState, sorted.size) {

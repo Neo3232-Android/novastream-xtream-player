@@ -68,6 +68,25 @@ class SmartSearchTest {
     }
 
     @Test
+    fun `back from sections goes home home exits`() {
+        assertEquals("HOME", CatalogQuery.backDestination("VOD"))
+        assertEquals("HOME", CatalogQuery.backDestination("LIVE"))
+        assertEquals("HOME", CatalogQuery.backDestination("SERIES"))
+        assertEquals("HOME", CatalogQuery.backDestination("SEARCH"))
+        assertEquals("HOME", CatalogQuery.backDestination("DOWNLOADS"))
+        assertEquals("HOME", CatalogQuery.backDestination("SETTINGS"))
+        assertNull(CatalogQuery.backDestination("HOME"))
+    }
+
+    @Test
+    fun `poster aspect reserved and clamped`() {
+        assertEquals(2f / 3f, CatalogQuery.posterAspect(0, 0), 0.001f)
+        assertEquals(0.666f, CatalogQuery.posterAspect(400, 600), 0.01f)
+        assertEquals(1.8f, CatalogQuery.posterAspect(2000, 500), 0.001f)
+        assertEquals(0.5f, CatalogQuery.posterAspect(200, 1000), 0.001f)
+    }
+
+    @Test
     fun `browse filter uses smart search`() {
         val results = CatalogQuery.filterAndSort(
             catalog, null, "matlok", SortMode.RECENT, hideAdult = false,

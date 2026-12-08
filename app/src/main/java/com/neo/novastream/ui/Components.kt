@@ -645,6 +645,11 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
  * title initial when the server gives no (or a broken) image.
  * Live logos are fitted (never cropped); posters fill the frame.
  */
+/** Reserved poster aspects by URL so masonry cards don't jump on load. */
+object PosterAspects {
+    val byUrl = androidx.compose.runtime.mutableStateMapOf<String, Float>()
+}
+
 @Composable
 fun PosterImage(
     url: String,
@@ -652,6 +657,7 @@ fun PosterImage(
     modifier: Modifier = Modifier,
     title: String = "",
     fitLogo: Boolean = false,
+    naturalAspect: Boolean = false,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
     var serverFailed by remember(url, title) { mutableStateOf(false) }
@@ -670,8 +676,14 @@ fun PosterImage(
         resolvedLogo.isNotBlank() -> resolvedLogo
         else -> ""
     }
+    val reservedAspect = PosterAspects.byUrl[effectiveUrl] ?: (2f / 3f)
     Box(
-        modifier = modifier.background(NovaColors.posterGradient(title.ifBlank { url })),
+        modifier = modifier
+            .then(
+                if (naturalAspect) Modifier.aspectRatio(reservedAspect)
+                else Modifier
+            )
+            .background(NovaColors.posterGradient(title.ifBlank { url })),
         contentAlignment = Alignment.Center,
     ) {
         if (effectiveUrl.isBlank()) {
@@ -691,11 +703,23 @@ fun PosterImage(
             AsyncImage(
                 model = request,
                 contentDescription = null,
-                contentScale = if (fitLogo) ContentScale.Fit else ContentScale.Crop,
+                // Full poster, never cropped or distorted.
+                contentScale = ContentScale.Fit,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
                 onError = {
                     if (effectiveUrl == url && url.isNotBlank()) serverFailed = true
+                },
+                onSuccess = { result ->
+                    val size = result.painter.intrinsicSize
+                    if (size.width > 0 && size.height > 0 &&
+                        size.width.isFinite() && size.height.isFinite()
+                    ) {
+                        PosterAspects.byUrl[effectiveUrl] =
+                            CatalogQuery.posterAspect(
+                                size.width.toInt(), size.height.toInt(),
+                            )
+                    }
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -806,6 +830,7 @@ fun ItemGridCard(
     watched: Boolean = false,
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
+    naturalAspect: Boolean = false,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -834,9 +859,13 @@ fun ItemGridCard(
                     type = item.type,
                     title = item.name,
                     fitLogo = isLive,
+                    naturalAspect = naturalAspect && !isLive,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(if (isLive) 16f / 10f else 2f / 3f),
+                        .then(
+                            if (naturalAspect && !isLive) Modifier
+                            else Modifier.aspectRatio(if (isLive) 16f / 10f else 2f / 3f)
+                        ),
                 )
                 // Bottom scrim for legibility
                 Box(
@@ -906,7 +935,11 @@ fun ItemGridCard(
                     }
                 }
             }
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                    .height(62.dp),
+            ) {
                 Text(
                     item.name,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -914,21 +947,21 @@ fun ItemGridCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(40.dp),
                 )
                 val meta = listOf(
                     item.releaseDate.take(4),
                     item.genre.substringBefore(",").trim(),
                 ).filter { it.isNotBlank() }.joinToString(" · ")
-                if (meta.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    meta.ifBlank { " " },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(18.dp),
+                )
             }
         }
     }

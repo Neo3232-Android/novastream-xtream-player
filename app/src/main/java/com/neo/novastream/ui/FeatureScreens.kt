@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -248,14 +251,16 @@ fun ActorScreen(
                 else "No titles match \"$query\".",
                 Icons.Filled.Movie,
             )
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 5)),
+            else -> LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(
+                    state.settings.gridColumns.coerceIn(2, 5)
+                ),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalItemSpacing = 16.dp,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(
+                staggeredItems(
                     filtered.take(visibleCount),
                     key = { "actor_${it.type}_${it.id}" },
                 ) { item ->
@@ -265,10 +270,11 @@ fun ActorScreen(
                         onClick = { onOpenItem(item, filtered) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        naturalAspect = item.type != ContentType.LIVE,
                     )
                 }
                 if (filtered.size > visibleCount) {
-                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    item(span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
                         GlassButton(
                             text = "Show more (${filtered.size - visibleCount} left)",
                             onClick = { visibleCount += 90 },
