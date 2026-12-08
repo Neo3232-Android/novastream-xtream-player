@@ -90,7 +90,7 @@ object Featured {
             val body = runCatching {
                 client.newCall(
                     Request.Builder().url(url)
-                        .header("User-Agent", "Streamora/1.2.8 (Android)")
+                        .header("User-Agent", "Streamora/1.2.9 (Android)")
                         .build()
                 ).execute().use { if (it.isSuccessful) it.body?.string() else null }
             }.getOrNull() ?: continue

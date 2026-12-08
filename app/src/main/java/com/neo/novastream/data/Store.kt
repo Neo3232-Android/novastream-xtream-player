@@ -58,7 +58,11 @@ class Store(private val context: Context) {
         val CAST_INDEX = stringPreferencesKey("cast_index")
         // v2: v1.2.3 cached photo misses (e.g. Chris Evans, whose
         // Wikipedia page is a disambiguation) must retry Wikidata-first.
-        val PERSON_PHOTOS = stringPreferencesKey("person_photos_v3")
+        // v4 (v1.2.9): v3 cached director misses from before the TVmaze
+        // source existed, so directors stayed initials while cast got
+        // TMDB photos. Bump clears poisoned misses; cast repopulates
+        // from TMDB, directors via TVmaze/Wikidata/Openverse.
+        val PERSON_PHOTOS = stringPreferencesKey("person_photos_v4")
         val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")

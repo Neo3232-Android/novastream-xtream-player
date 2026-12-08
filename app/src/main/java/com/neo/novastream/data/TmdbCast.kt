@@ -40,7 +40,7 @@ object TmdbCast {
         .build()
 
     private const val UA =
-        "Streamora/1.2.8 (Android IPTV player; " +
+        "Streamora/1.2.9 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     private fun enc(value: String): String =

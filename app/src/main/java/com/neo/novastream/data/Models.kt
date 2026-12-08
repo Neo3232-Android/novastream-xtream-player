@@ -162,6 +162,14 @@ data class HomeSnapshot(
     val spotlightTitle: String = "",
     val spotlight: List<StreamItem> = emptyList(),
     val counts: List<Int> = emptyList(),
+    /** Day-of-year the hero Featured selection was made (daily rotation). */
+    val featuredDay: Int = -1,
+    /**
+     * True when [hero] is the TMDB famous/popular Featured selection.
+     * False = rating-based fallback hero, which must never flash on
+     * screen before the real Featured arrives (v1.2.9 Home stability).
+     */
+    val heroIsFeatured: Boolean = false,
 )
 
 @Serializable
@@ -264,7 +272,7 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "Streamora/1.2.8 (Android)"
+        const val DEFAULT_UA = "Streamora/1.2.9 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")

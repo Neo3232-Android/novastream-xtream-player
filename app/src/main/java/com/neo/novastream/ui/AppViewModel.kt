@@ -82,6 +82,10 @@ data class UiState(
     val favoriteKeys: Set<String> = emptySet(),
     /** Precomputed off-main so Home never sorts ~48k items in composition. */
     val heroItems: List<StreamItem> = emptyList(),
+    /** True when [heroItems] is the TMDB Featured selection (stable). */
+    val heroIsFeatured: Boolean = false,
+    /** Profile [heroItems] belongs to (never show another profile's). */
+    val heroProfileId: String = "",
     val visibleCounts: Triple<Int, Int, Int> = Triple(0, 0, 0),
     /** O(1) item lookup by "TYPE_id" (favorites/history rows). */
     val itemIndex: Map<String, StreamItem> = emptyMap(),
@@ -347,14 +351,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             snapshot.profileId != st.activeProfileId ||
             st.catalog != null || st.heroItems.isNotEmpty() ||
             snapshot.hideAdult != adultHiddenNow() ||
-            snapshot.hero.isEmpty()
+            (snapshot.hero.isEmpty() && snapshot.recentlyAdded.isEmpty())
         ) {
             return
         }
         Log.d("StreamoraPerf", "home snapshot applied (pre-catalog paint)")
         _state.update {
             it.copy(
-                heroItems = snapshot.hero,
+                // Only the persisted Featured selection paints instantly.
+                // A rating-based fallback hero stays hidden (reserved
+                // skeleton slot) so Home never flashes old picks before
+                // the real Featured arrives — the 3-stage flicker
+                // Mohammed reported (v1.2.9).
+                heroItems = if (snapshot.heroIsFeatured) snapshot.hero
+                    else emptyList(),
+                heroIsFeatured = snapshot.heroIsFeatured,
+                heroProfileId = snapshot.profileId,
                 recentlyAdded = snapshot.recentlyAdded,
                 topRated = snapshot.topRated,
                 spotlightTitle = snapshot.spotlightTitle,
@@ -474,54 +486,142 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     "(${catalog.live.size}/${catalog.vod.size}/${catalog.series.size})",
             )
             if (_state.value.catalog !== catalog) return@launch
+            // ---- Home stability (v1.2.9) ----
+            // Mohammed: Home changed 3 times — snapshot rows, then old
+            // rating hero, then TMDB Featured. Now Home paints ONCE:
+            //  * Rows: if the snapshot already painted rows for this
+            //    exact catalog, keep them (no visible reshuffle).
+            //  * Hero: a displayed Featured selection NEVER swaps
+            //    mid-session. Background refresh only seeds the
+            //    persisted snapshot for the NEXT launch. With no cached
+            //    Featured, the slot stays a reserved skeleton until
+            //    TMDB answers, then swaps in ONCE (crossfade); the
+            //    rating hero is only a one-time offline fallback.
+            val snapshot = lastHomeSnapshot?.takeIf {
+                it.profileId == profileId && it.hideAdult == hideAdult
+            }
+            val st = _state.value
+            val keepRows = snapshot != null &&
+                snapshot.catalogFetchedAt == catalog.fetchedAt &&
+                st.recentlyAdded.isNotEmpty()
+            val displayedFeatured = when {
+                st.heroIsFeatured && st.heroProfileId == profileId &&
+                    st.heroItems.isNotEmpty() -> st.heroItems
+                snapshot?.heroIsFeatured == true &&
+                    snapshot.hero.isNotEmpty() -> snapshot.hero
+                else -> emptyList()
+            }
+            val displayedFeaturedDay = when {
+                displayedFeatured.isEmpty() -> -1
+                snapshot?.heroIsFeatured == true &&
+                    displayedFeatured === snapshot.hero ->
+                    snapshot.featuredDay
+                else -> snapshot?.featuredDay ?: -1
+            }
             _state.update {
                 it.copy(
-                    heroItems = home.heroItems,
+                    heroItems = displayedFeatured,
+                    heroIsFeatured = displayedFeatured.isNotEmpty(),
+                    heroProfileId = profileId,
                     visibleCounts = home.visibleCounts,
                     itemIndex = itemIndex,
-                    recentlyAdded = home.recentlyAdded,
-                    topRated = home.topRated,
-                    spotlightTitle = home.spotlightTitle,
-                    spotlightItems = home.spotlightItems,
+                    recentlyAdded = if (keepRows) it.recentlyAdded
+                        else home.recentlyAdded,
+                    topRated = if (keepRows) it.topRated
+                        else home.topRated,
+                    spotlightTitle = if (keepRows) it.spotlightTitle
+                        else home.spotlightTitle,
+                    spotlightItems = if (keepRows) it.spotlightItems
+                        else home.spotlightItems,
                     derivedReady = true,
                 )
             }
-            // Featured hero: famous/popular only (TMDB trending+popular
-            // matched to his catalog), replacing rating picks when found.
+            fun snapshotWith(
+                hero: List<StreamItem>,
+                isFeatured: Boolean,
+                day: Int,
+            ) = HomeSnapshot(
+                profileId = profileId,
+                catalogFetchedAt = catalog.fetchedAt,
+                hideAdult = hideAdult,
+                hero = hero,
+                recentlyAdded = home.recentlyAdded,
+                topRated = home.topRated,
+                spotlightTitle = home.spotlightTitle,
+                spotlight = home.spotlightItems,
+                counts = listOf(
+                    home.visibleCounts.first,
+                    home.visibleCounts.second,
+                    home.visibleCounts.third,
+                ),
+                featuredDay = day,
+                heroIsFeatured = isFeatured,
+            )
+            // Persist rows + displayed Featured for instant stable
+            // paint on next launch.
+            store.saveHomeSnapshot(
+                snapshotWith(
+                    displayedFeatured,
+                    displayedFeatured.isNotEmpty(),
+                    displayedFeaturedDay,
+                )
+            )
+            // Featured refresh: famous/popular only (TMDB trending+
+            // popular matched to his catalog).
             launch {
                 val day = java.util.Calendar.getInstance()
                     .get(java.util.Calendar.DAY_OF_YEAR)
+                // Today's Featured already on screen: nothing to do.
+                if (displayedFeatured.isNotEmpty() &&
+                    displayedFeaturedDay == day
+                ) {
+                    return@launch
+                }
                 val popular = featuredCache?.takeIf { it.first == day }?.second
                     ?: Featured.fetchPopular().also {
                         if (it.isNotEmpty()) featuredCache = day to it
                     }
-                if (popular.isNotEmpty() && _state.value.catalog === catalog) {
-                    val featured = withContext(Dispatchers.Default) {
+                if (_state.value.catalog !== catalog) return@launch
+                val featured = if (popular.isEmpty()) emptyList()
+                    else withContext(Dispatchers.Default) {
                         Featured.match(popular, catalog, hideAdult, day)
                     }
-                    if (featured.size >= 3 && _state.value.catalog === catalog) {
-                        _state.update { it.copy(heroItems = featured) }
+                if (_state.value.catalog !== catalog) return@launch
+                when {
+                    featured.size >= 3 -> {
+                        // Seed next launch with today's selection.
+                        store.saveHomeSnapshot(
+                            snapshotWith(featured, true, day)
+                        )
+                        if (displayedFeatured.isEmpty()) {
+                            // No cache: swap in ONCE (UI crossfades).
+                            _state.update {
+                                it.copy(
+                                    heroItems = featured,
+                                    heroIsFeatured = true,
+                                    heroProfileId = profileId,
+                                )
+                            }
+                        }
+                        // Else: keep showing last session's Featured;
+                        // today's selection appears next launch.
                     }
+                    displayedFeatured.isEmpty() -> {
+                        // Offline / no match: rating hero, once only.
+                        _state.update {
+                            it.copy(
+                                heroItems = home.heroItems,
+                                heroIsFeatured = false,
+                                heroProfileId = profileId,
+                            )
+                        }
+                        store.saveHomeSnapshot(
+                            snapshotWith(home.heroItems, false, -1)
+                        )
+                    }
+                    // Else keep displayed Featured; retry next launch.
                 }
             }
-            // Persist rows for instant paint on next launch.
-            store.saveHomeSnapshot(
-                HomeSnapshot(
-                    profileId = profileId,
-                    catalogFetchedAt = catalog.fetchedAt,
-                    hideAdult = hideAdult,
-                    hero = home.heroItems,
-                    recentlyAdded = home.recentlyAdded,
-                    topRated = home.topRated,
-                    spotlightTitle = home.spotlightTitle,
-                    spotlight = home.spotlightItems,
-                    counts = listOf(
-                        home.visibleCounts.first,
-                        home.visibleCounts.second,
-                        home.visibleCounts.third,
-                    ),
-                )
-            )
             buildIndexesAsync(catalog)
         }
     }
@@ -587,20 +687,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .versionName.orEmpty()
     }.getOrDefault("")
 
+    /** Last automatic check (in-memory only, brief de-dupe). */
+    @Volatile private var lastAutoUpdateCheckMs = 0L
+
     /**
-     * Check GitHub Releases for a newer version. Automatic checks are
-     * throttled to once per 6 hours and fail silently offline; manual
-     * checks (Settings) always run and report a status. When an update
-     * exists, ALL missed versions' patch notes are aggregated.
+     * Check GitHub Releases for a newer version. BOTH paths exist
+     * (Mohammed: "Both auto and manual update so we get both"):
+     * automatic check on EVERY launch/foreground auto-pops the dialog
+     * when an update exists; manual Check for updates in Settings
+     * always runs and reports a status. The old 6-hour throttle meant
+     * reopening the app after a release showed nothing until he
+     * pressed check manually — removed (v1.2.9); only a 60s in-memory
+     * de-dupe stops launch+resume double-firing. A recent explicit
+     * "Later" still suppresses the auto-pop for 24h (badge remains).
+     * When an update exists, ALL missed versions' patch notes are
+     * aggregated.
      */
     suspend fun checkForUpdates(manual: Boolean) {
         if (_state.value.updateChecking) return
         val now = System.currentTimeMillis()
-        if (!manual) {
-            val last = runCatching { store.updateLastCheck.first() }
-                .getOrDefault(0L)
-            if (now - last < 6 * 60 * 60 * 1000L) return
-        }
+        if (!manual && now - lastAutoUpdateCheckMs < 60_000L) return
+        if (!manual) lastAutoUpdateCheckMs = now
         _state.update { it.copy(updateChecking = true) }
         try {
             val releases = Updater.fetchReleases()
@@ -646,6 +753,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdatesManual() {
         viewModelScope.launch { checkForUpdates(manual = true) }
+    }
+
+    /** Auto-pop check on every foreground (MainActivity.onResume). */
+    fun checkForUpdatesOnForeground() {
+        viewModelScope.launch { checkForUpdates(manual = false) }
     }
 
     fun openUpdateDialog() {

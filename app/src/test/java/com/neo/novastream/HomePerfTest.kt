@@ -133,4 +133,18 @@ class HomePerfTest {
         val decoded = JsonUtil.json.decodeFromString(HomeSnapshot.serializer(), raw)
         assertEquals(snapshot, decoded)
     }
+
+    @Test
+    fun `old home snapshot json defaults featured fields`() {
+        // v1.2.8 snapshot JSON has no featuredDay/heroIsFeatured:
+        // it must decode as a non-Featured hero (never flashes).
+        val raw = """{"profileId":"p1","catalogFetchedAt":5,""" +
+            """"hero":[],"recentlyAdded":[],"topRated":[],""" +
+            """"spotlight":[],"counts":[1,2,3]}"""
+        val decoded = JsonUtil.json.decodeFromString(
+            HomeSnapshot.serializer(), raw,
+        )
+        assertEquals(false, decoded.heroIsFeatured)
+        assertEquals(-1, decoded.featuredDay)
+    }
 }

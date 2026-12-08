@@ -7,6 +7,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -46,7 +49,7 @@ object Updater {
         "https://api.github.com/repos/Neo3232-Android/" +
             "novastream-xtream-player/releases?per_page=30"
     private const val UA =
-        "Streamora/1.2.8 (Android IPTV player; " +
+        "Streamora/1.2.9 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     private val client = OkHttpClient.Builder()
@@ -165,10 +168,50 @@ object Updater {
         }.getOrDefault(emptyList())
     }
 
+    /** Byte ranges for a parallel download; pure + unit-tested. */
+    internal fun segmentRanges(size: Long, parts: Int): List<LongRange> {
+        if (size <= 0 || parts <= 1) return listOf(0L until maxOf(size, 1L))
+        val chunk = (size + parts - 1) / parts
+        return (0 until parts).mapNotNull { i ->
+            val start = i * chunk
+            if (start >= size) null
+            else start until minOf(start + chunk, size)
+        }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered(256 * 1024).use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun digestMatches(file: File, release: ReleaseInfo): Boolean {
+        if (release.apkSize > 0 && file.length() != release.apkSize) {
+            return false
+        }
+        val expected = release.apkDigest.removePrefix("sha256:").lowercase()
+        if (expected.isBlank() ||
+            !release.apkDigest.startsWith("sha256:")
+        ) {
+            return true
+        }
+        return sha256Hex(file) == expected
+    }
+
     /**
-     * Download [release]'s APK into cacheDir/updates with progress
-     * (0..100, -1 when size unknown), verifying size and sha256 digest
-     * when the API provided them. Returns the file, or null on failure.
+     * Download [release]'s APK as fast as possible (v1.2.9): an
+     * already-downloaded verified APK is reused instantly; otherwise
+     * 4 parallel HTTP range segments (GitHub's CDN supports ranges)
+     * with 256KB buffers, falling back to a single stream when ranges
+     * are refused. Size + sha256 are verified (streaming digest)
+     * before the installer ever sees the file. Progress 0..100.
      */
     suspend fun downloadApk(
         context: Context,
@@ -178,65 +221,140 @@ object Updater {
         runCatching {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(dir, "Streamora-${release.versionName}.apk")
+            if (target.exists() && digestMatches(target, release)) {
+                onProgress(100)
+                return@runCatching target
+            }
             val tmp = File(dir, target.name + ".part")
-            val request = Request.Builder()
-                .url(release.apkUrl)
-                .header("User-Agent", UA)
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@runCatching null
-                val body = response.body ?: return@runCatching null
-                val total = if (release.apkSize > 0) release.apkSize
-                else body.contentLength()
-                val digest = MessageDigest.getInstance("SHA-256")
-                var received = 0L
-                var lastPercent = -1
-                body.byteStream().use { input ->
-                    tmp.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
-                            received += read
-                            val percent = if (total > 0) {
-                                ((received * 100) / total).toInt()
-                                    .coerceIn(0, 100)
-                            } else -1
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                onProgress(percent)
-                            }
-                        }
-                    }
+            tmp.delete()
+            val received = java.util.concurrent.atomic.AtomicLong(0)
+            val lastPercent = java.util.concurrent.atomic.AtomicInteger(-1)
+            fun report() {
+                val total = release.apkSize
+                val percent = if (total > 0) {
+                    ((received.get() * 100) / total).toInt()
+                        .coerceIn(0, 100)
+                } else -1
+                if (lastPercent.getAndSet(percent) != percent) {
+                    onProgress(percent)
                 }
-                if (release.apkSize > 0 && received != release.apkSize) {
+            }
+            val parallelOk = release.apkSize > 8L * 1024 * 1024 &&
+                downloadParallel(release, tmp, received) { report() }
+            if (!parallelOk) {
+                received.set(0)
+                lastPercent.set(-1)
+                if (!downloadSingle(release, tmp, received) { report() }) {
                     tmp.delete()
                     return@runCatching null
                 }
-                val expected = release.apkDigest
-                    .removePrefix("sha256:").lowercase()
-                if (expected.isNotBlank() && release.apkDigest
-                        .startsWith("sha256:")
-                ) {
-                    val actual = digest.digest()
-                        .joinToString("") { "%02x".format(it) }
-                    if (actual != expected) {
-                        tmp.delete()
-                        return@runCatching null
-                    }
-                }
-                if (target.exists()) target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.copyTo(target, overwrite = true)
-                    tmp.delete()
-                }
-                onProgress(100)
-                target
             }
+            if (!digestMatches(tmp, release)) {
+                tmp.delete()
+                return@runCatching null
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            onProgress(100)
+            target
         }.getOrNull()
     }
+
+    /** 4 range segments in parallel; false => caller falls back. */
+    private suspend fun downloadParallel(
+        release: ReleaseInfo,
+        tmp: File,
+        received: java.util.concurrent.atomic.AtomicLong,
+        report: () -> Unit,
+    ): Boolean = runCatching {
+        val ranges = segmentRanges(release.apkSize, 4)
+        val parts = ranges.mapIndexed { i, _ ->
+            File(tmp.parentFile, tmp.name + ".seg$i")
+        }
+        try {
+            coroutineScope {
+                ranges.mapIndexed { i, range ->
+                    async(Dispatchers.IO) {
+                        val request = Request.Builder()
+                            .url(release.apkUrl)
+                            .header("User-Agent", UA)
+                            .header(
+                                "Range",
+                                "bytes=${range.first}-${range.last}",
+                            )
+                            .build()
+                        client.newCall(request).execute().use { response ->
+                            if (response.code != 206) {
+                                error("range refused: ${response.code}")
+                            }
+                            val body = response.body ?: error("no body")
+                            body.byteStream().use { input ->
+                                parts[i].outputStream()
+                                    .buffered(256 * 1024).use { output ->
+                                        val buffer = ByteArray(256 * 1024)
+                                        while (true) {
+                                            val read = input.read(buffer)
+                                            if (read < 0) break
+                                            output.write(buffer, 0, read)
+                                            received.addAndGet(read.toLong())
+                                            report()
+                                        }
+                                    }
+                            }
+                        }
+                        check(parts[i].length() ==
+                            range.last - range.first + 1) {
+                            "segment size mismatch"
+                        }
+                    }
+                }.awaitAll()
+            }
+            // Assemble in order (local copy, fast).
+            tmp.outputStream().buffered(256 * 1024).use { output ->
+                for (part in parts) {
+                    part.inputStream().buffered(256 * 1024).use { input ->
+                        input.copyTo(output, 256 * 1024)
+                    }
+                }
+            }
+            tmp.length() == release.apkSize
+        } finally {
+            parts.forEach { it.delete() }
+        }
+    }.getOrDefault(false)
+
+    /** Single-stream fallback, 256KB buffers, no throttling. */
+    private fun downloadSingle(
+        release: ReleaseInfo,
+        tmp: File,
+        received: java.util.concurrent.atomic.AtomicLong,
+        report: () -> Unit,
+    ): Boolean = runCatching {
+        val request = Request.Builder()
+            .url(release.apkUrl)
+            .header("User-Agent", UA)
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use false
+            val body = response.body ?: return@use false
+            body.byteStream().use { input ->
+                tmp.outputStream().buffered(256 * 1024).use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        received.addAndGet(read.toLong())
+                        report()
+                    }
+                }
+            }
+            true
+        }
+    }.getOrDefault(false)
 
     sealed interface InstallResult {
         data object Launched : InstallResult

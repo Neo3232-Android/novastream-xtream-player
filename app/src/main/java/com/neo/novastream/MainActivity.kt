@@ -6,6 +6,7 @@ import android.util.Rational
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.player.PlayerHolder
@@ -22,6 +23,9 @@ import okio.Path.Companion.toOkioPath
 
 @androidx.media3.common.util.UnstableApi
 class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
+
+    // Same activity-scoped instance Compose uses via viewModel().
+    private val vm: AppViewModel by viewModels()
 
     /**
      * Coil loader with a descriptive User-Agent for Wikimedia hosts.
@@ -40,7 +44,7 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                 chain.request().newBuilder()
                     .header(
                         "User-Agent",
-                        "Streamora/1.2.8 (Android IPTV player; " +
+                        "Streamora/1.2.9 (Android IPTV player; " +
                             "https://github.com/Neo3232-Android/novastream-xtream-player)",
                     )
                     .build()
@@ -50,6 +54,9 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
             chain.proceed(request)
         }
         return ImageLoader.Builder(context)
+            // Hardware bitmaps: posters upload to GPU once, scroll
+            // stays on the 120Hz frame budget (v1.2.9 lag hunt).
+            .allowHardware(true)
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
@@ -88,6 +95,9 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
 
     override fun onResume() {
         super.onResume()
+        // Auto-pop the update dialog on every foreground when a newer
+        // version exists (manual check in Settings also remains).
+        vm.checkForUpdatesOnForeground()
         // Kill any stale auto-enter PiP params when browsing: PiP must
         // never trigger outside an actively playing player.
         if (!PlayerHolder.playerActive &&

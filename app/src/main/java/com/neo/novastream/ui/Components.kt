@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -78,6 +79,8 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.neo.novastream.R
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.ImdbRatings
@@ -115,14 +118,17 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
 @Composable
 fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Float = 0.94f): Modifier {
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    // Deferred read: reading the animated value in composition
+    // recomposed every card on every press-animation frame (v1.2.9
+    // lag hunt). graphicsLayer reads it in the draw phase instead.
+    val scale = animateFloatAsState(
         targetValue = if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
         animationSpec = AnimationPrefs.springSpec(),
         label = "pressScale",
     )
     return this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+        scaleX = scale.value
+        scaleY = scale.value
     }
 }
 
@@ -172,7 +178,14 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = glowAlpha }
+                    // Cache the static glow in its own layer: three
+                    // full-screen radial gradients must not redraw on
+                    // every state-driven recomposition (v1.2.9).
+                    .graphicsLayer {
+                        alpha = glowAlpha
+                        compositingStrategy =
+                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    }
             ) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -200,38 +213,24 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
     }
 }
 
-/** NovaStream logo mark: gradient squircle with a play triangle and orbit ring. */
+/**
+ * Streamora logo: the Aurora Orb icon (Icon 9), same artwork as the
+ * launcher icon. Used in the Home header, loading screen, About,
+ * error/empty states and the player — one place, everywhere (v1.2.9;
+ * previously a canvas-drawn pink play squircle that no longer matched
+ * the app icon).
+ */
 @Composable
 fun NovaLogo(size: Dp = 40.dp, modifier: Modifier = Modifier) {
-    Canvas(
+    Image(
+        painter = painterResource(R.drawable.aurora_orb),
+        contentDescription = "Streamora",
+        contentScale = ContentScale.Crop,
         modifier = modifier
             .size(size)
             .shadow(6.dp, RoundedCornerShape(size * 0.3f), clip = false)
-    ) {
-        val w = this.size.width
-        val h = this.size.height
-        drawRoundRect(
-            brush = NovaColors.accentGradientDiagonal,
-            cornerRadius = CornerRadius(w * 0.3f, h * 0.3f),
-        )
-        // orbit ring
-        drawCircle(
-            color = Color.White.copy(alpha = 0.35f),
-            radius = w * 0.34f,
-            center = Offset(w * 0.5f, h * 0.5f),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.045f),
-        )
-        // play triangle
-        val path = Path().apply {
-            moveTo(w * 0.42f, h * 0.33f)
-            lineTo(w * 0.70f, h * 0.5f)
-            lineTo(w * 0.42f, h * 0.67f)
-            close()
-        }
-        drawPath(path, Color.White)
-        // spark
-        drawCircle(Color.White, radius = w * 0.045f, center = Offset(w * 0.78f, h * 0.22f))
-    }
+            .clip(RoundedCornerShape(size * 0.3f)),
+    )
 }
 
 // ------------------------------------------------------------ glass surfaces
@@ -251,7 +250,7 @@ fun GlassCard(
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
-            .shadow(if (dark) 5.dp else 3.dp, shape, clip = false)
+            .shadow(if (dark) 2.dp else 1.dp, shape, clip = false) // v1.2.9: shadow cost per row
             .clip(shape)
             .background(
                 if (dark) NovaColors.glassFill
@@ -430,7 +429,13 @@ fun RatingBadge(rating: Double, modifier: Modifier = Modifier) {
 fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     if (item.type == ContentType.LIVE) return
     LaunchedEffect(item.type, item.name) { ImdbRatings.resolve(item) }
-    val imdb = ImdbRatings.ratingFor(item)
+    // derivedStateOf: cache-key building + parse only when the cached
+    // value actually changes, not on every card recomposition.
+    val imdb by remember(item.type, item.name) {
+        androidx.compose.runtime.derivedStateOf {
+            ImdbRatings.ratingFor(item)
+        }
+    }
     if (imdb != null) {
         Row(
             modifier = modifier
@@ -714,16 +719,25 @@ fun PosterImage(
 
 /** Premium monogram fallback art — never an empty gradient card. */
 @Composable
+private val monogramBracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
+private val monogramQualityRegex = Regex("""(?i)\b(FHD|HD|4K|HEVC|UHD|SD)\b""")
+private val whitespaceRegex = Regex("""\s+""")
+
+@Composable
 private fun MonogramArt(title: String, type: ContentType) {
-    val clean = title.replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
-        .replace(Regex("""(?i)\b(FHD|HD|4K|HEVC|UHD|SD)\b"""), " ")
-        .trim()
-    val initials = clean.split(Regex("""\s+"""))
-        .filter { it.isNotBlank() && it.first().isLetterOrDigit() }
-        .take(2)
-        .joinToString("") { it.first().uppercase() }
-        .ifBlank { "?" }
-    val lower = clean.lowercase()
+    // Regexes precompiled + result remembered: compiling 3 Regexes per
+    // card composition was pure scroll jank (v1.2.9 lag hunt).
+    val (initials, lower) = remember(title) {
+        val clean = title.replace(monogramBracketRegex, " ")
+            .replace(monogramQualityRegex, " ")
+            .trim()
+        val initials = clean.split(whitespaceRegex)
+            .filter { it.isNotBlank() && it.first().isLetterOrDigit() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "?" }
+        initials to clean.lowercase()
+    }
     val icon = when {
         type == ContentType.VOD -> Icons.Filled.Movie
         type == ContentType.SERIES -> Icons.Filled.Tv
@@ -767,10 +781,12 @@ fun PersonAvatar(
             .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        val initials = name.trim().split(Regex("\\s+"))
-            .filter { it.isNotBlank() }.take(2)
-            .joinToString("") { it.first().uppercase() }
-            .ifBlank { "?" }
+        val initials = remember(name) {
+            name.trim().split(whitespaceRegex)
+                .filter { it.isNotBlank() }.take(2)
+                .joinToString("") { it.first().uppercase() }
+                .ifBlank { "?" }
+        }
         Text(
             initials,
             color = Color.White,

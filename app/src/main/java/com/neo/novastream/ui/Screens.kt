@@ -5,7 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -625,19 +629,60 @@ fun HomeScreen(
         }
 
         // Hero carousel: precomputed off-main in the ViewModel.
+        // v1.2.9 stability: the slot is ALWAYS reserved at hero height
+        // (skeleton while Featured loads, never a layout jump), the
+        // Featured selection paints once and crossfades in only when
+        // there was no cached selection, and another profile's hero
+        // never shows.
         if (catalog != null) {
-            val heroItems = state.heroItems
-            if (heroItems.isNotEmpty()) {
-                item {
-                    HeroCarousel(
-                        items = heroItems,
-                        onOpen = { item -> onOpenItem(item, heroItems) },
-                        onPlay = { item -> onPlay(vm.playRequestFor(item, heroItems)) },
-                        isInMyList = { item ->
-                            "${item.type}_${item.id}" in state.watchlistKeys
-                        },
-                        onToggleMyList = { item -> vm.toggleWatchlist(item) },
-                    )
+            val heroItems = state.heroItems.takeIf {
+                state.heroProfileId.isBlank() ||
+                    state.heroProfileId == state.activeProfileId
+            }.orEmpty()
+            item {
+                AnimatedContent(
+                    targetState = heroItems,
+                    transitionSpec = {
+                        fadeIn(tween(450)) togetherWith fadeOut(tween(250))
+                    },
+                    label = "heroFeatured",
+                ) { items ->
+                    if (items.isNotEmpty()) {
+                        HeroCarousel(
+                            items = items,
+                            onOpen = { item -> onOpenItem(item, items) },
+                            onPlay = { item ->
+                                onPlay(vm.playRequestFor(item, items))
+                            },
+                            isInMyList = { item ->
+                                "${item.type}_${item.id}" in state.watchlistKeys
+                            },
+                            onToggleMyList = { item ->
+                                vm.toggleWatchlist(item)
+                            },
+                        )
+                    } else {
+                        // Reserved Featured slot: same height as the
+                        // carousel (300dp card + dots) so nothing below
+                        // moves when Featured lands.
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .fillMaxWidth()
+                                    .height(300.dp)
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .background(
+                                        NovaColors.Violet.copy(alpha = 0.14f)
+                                    )
+                                    .border(
+                                        1.dp, NovaColors.glassBorderSoft,
+                                        RoundedCornerShape(28.dp),
+                                    ),
+                            )
+                            Spacer(Modifier.height(19.dp))
+                        }
+                    }
                 }
             }
         }

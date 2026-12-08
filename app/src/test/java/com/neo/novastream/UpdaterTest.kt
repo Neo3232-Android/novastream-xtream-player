@@ -91,4 +91,20 @@ class UpdaterTest {
         assertEquals("• See details here", lines[2])
         assertEquals("code line", lines[3])
     }
+
+    @Test
+    fun segmentRangesCoverFileExactly() {
+        val ranges = Updater.segmentRanges(28_740_841L, 4)
+        assertEquals(4, ranges.size)
+        assertEquals(0L, ranges.first().first)
+        assertEquals(28_740_840L, ranges.last().last)
+        assertEquals(
+            28_740_841L,
+            ranges.sumOf { it.last - it.first + 1 },
+        )
+        for (i in 1 until ranges.size) {
+            assertEquals(ranges[i - 1].last + 1, ranges[i].first)
+        }
+        assertEquals(1, Updater.segmentRanges(100L, 1).size)
+    }
 }
