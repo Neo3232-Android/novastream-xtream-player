@@ -1229,7 +1229,7 @@ private fun CategoryDropdown(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "%,d".format(java.util.Locale.US,
+                    String.format(java.util.Locale.US, "%,d",
                         if (selectedCategory == null) totalCount
                         else counts[selectedCategory] ?: 0),
                     style = MaterialTheme.typography.bodySmall,
@@ -1296,7 +1296,7 @@ private fun CategoryRow(name: String, count: Int, selected: Boolean, onClick: ()
             modifier = Modifier.weight(1f),
         )
         Text(
-            "%,d".format(java.util.Locale.US, count),
+            String.format(java.util.Locale.US, "%,d", count),
             style = MaterialTheme.typography.bodySmall,
             color = if (selected) Color.White.copy(alpha = 0.85f)
                 else MaterialTheme.colorScheme.onSurfaceVariant,

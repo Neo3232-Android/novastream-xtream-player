@@ -1559,8 +1559,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 }
                 Text(
                     if (hzInfo.first > 0f) {
-                        "Now running at %.0fHz · panel max %.0fHz at this resolution"
-                            .format(java.util.Locale.US, hzInfo.first, hzInfo.second) +
+                        String.format(java.util.Locale.US,
+                            "Now running at %.0fHz · panel max %.0fHz at this resolution",
+                            hzInfo.first, hzInfo.second) +
                             if (hzInfo.first < hzInfo.second - 1f &&
                                 settings.refreshRate == "Auto"
                             ) " (device may cap it in display settings)" else ""
