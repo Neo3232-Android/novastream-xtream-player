@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "com.neo.novastream"
     compileSdk = 37
+    compileSdkMinor = 0
 
     defaultConfig {
         applicationId = "com.neo.novastream"
