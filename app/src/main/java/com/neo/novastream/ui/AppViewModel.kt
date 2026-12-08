@@ -41,6 +41,7 @@ import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.TmdbCast
+import com.neo.novastream.data.Featured
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
@@ -173,6 +174,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
     private var derivedJob: Job? = null
+    private var featuredCache: Pair<Int, List<Featured.PopularTitle>>? = null
     private var indexJob: Job? = null
     private var lastHomeSnapshot: HomeSnapshot? = null
     private var cachedApi: Pair<String, XtreamApi>? = null
@@ -483,6 +485,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     spotlightItems = home.spotlightItems,
                     derivedReady = true,
                 )
+            }
+            // Featured hero: famous/popular only (TMDB trending+popular
+            // matched to his catalog), replacing rating picks when found.
+            launch {
+                val day = java.util.Calendar.getInstance()
+                    .get(java.util.Calendar.DAY_OF_YEAR)
+                val popular = featuredCache?.takeIf { it.first == day }?.second
+                    ?: Featured.fetchPopular().also {
+                        if (it.isNotEmpty()) featuredCache = day to it
+                    }
+                if (popular.isNotEmpty() && _state.value.catalog === catalog) {
+                    val featured = withContext(Dispatchers.Default) {
+                        Featured.match(popular, catalog, hideAdult, day)
+                    }
+                    if (featured.size >= 3 && _state.value.catalog === catalog) {
+                        _state.update { it.copy(heroItems = featured) }
+                    }
+                }
             }
             // Persist rows for instant paint on next launch.
             store.saveHomeSnapshot(
