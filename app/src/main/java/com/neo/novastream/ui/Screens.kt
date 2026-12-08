@@ -530,7 +530,7 @@ fun HomeScreen(
                     .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                NovaLogo(size = 64.dp)
+                NovaLogo(size = 56.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     val hour = java.util.Calendar.getInstance()
@@ -542,8 +542,10 @@ fun HomeScreen(
                             in 18..22 -> "Good evening"
                             else -> "Good night"
                         },
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         profile?.name ?: "Streamora",
@@ -552,29 +554,40 @@ fun HomeScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    (catalog?.account ?: state.homeAccount)?.takeIf { it.expDate > 0 }?.let { account ->
-                        val daysLeft = ((account.expDate * 1000L -
-                            System.currentTimeMillis()) / 86_400_000L).toInt()
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(NovaColors.accentGradient)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                when {
-                                    daysLeft < 0 -> "Account expired"
-                                    daysLeft == 0 -> "Expires today"
-                                    daysLeft == 1 -> "Expires tomorrow"
-                                    else -> "Expires in $daysLeft days"
-                                },
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
+                }
+                // Design 1: compact outline expires pill in the row,
+                // between greeting and the refresh/profile buttons.
+                (catalog?.account ?: state.homeAccount)?.takeIf { it.expDate > 0 }?.let { account ->
+                    val daysLeft = ((account.expDate * 1000L -
+                        System.currentTimeMillis()) / 86_400_000L).toInt()
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.04f))
+                            .border(
+                                1.5.dp,
+                                Brush.linearGradient(
+                                    listOf(NovaColors.Magenta, NovaColors.Cyan)
+                                ),
+                                RoundedCornerShape(50),
                             )
-                        }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            when {
+                                daysLeft < 0 -> "Expired"
+                                daysLeft == 0 -> "Expires today"
+                                daysLeft == 1 -> "Expires • 1d"
+                                else -> "Expires • ${daysLeft}d"
+                            },
+                            color = NovaColors.Magenta,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
                     }
+                    Spacer(Modifier.width(12.dp))
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
