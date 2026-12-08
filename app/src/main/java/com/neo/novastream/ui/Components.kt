@@ -305,14 +305,19 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
         label = "liquidPhase",
     )
     return this
+        .shadow(
+            10.dp, shape, clip = false,
+            ambientColor = LiquidCyan.copy(alpha = 0.55f),
+            spotColor = LiquidViolet.copy(alpha = 0.65f),
+        )
         .clip(shape)
         .background(
             Brush.verticalGradient(
                 if (dark) listOf(
-                    Color.White.copy(alpha = 0.30f),
-                    LiquidCyan.copy(alpha = 0.14f),
-                    Color(0xFF0B1026).copy(alpha = 0.38f),
-                    LiquidViolet.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.16f),
+                    Color(0xFF05070F).copy(alpha = 0.55f),
+                    Color(0xFF05070F).copy(alpha = 0.62f),
+                    LiquidViolet.copy(alpha = 0.18f),
                 ) else listOf(
                     Color.White.copy(alpha = 0.92f),
                     LiquidCyan.copy(alpha = 0.28f),
@@ -330,8 +335,8 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
             drawRoundRect(
                 brush = Brush.horizontalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = 0.18f),
+                        Color.White.copy(alpha = 0.75f),
+                        Color.White.copy(alpha = 0.28f),
                         Color.Transparent,
                     ),
                     startX = size.width * 0.04f,
@@ -355,6 +360,23 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                 topLeft = Offset(size.width * 0.04f, size.height * 0.68f),
                 size = Size(size.width * 0.78f, size.height * 0.26f),
                 cornerRadius = CornerRadius(size.height * 0.13f, size.height * 0.13f),
+            )
+            // Diagonal specular streak, like light through liquid glass.
+            val streak = Path().apply {
+                moveTo(size.width * 0.18f, size.height * 0.92f)
+                lineTo(size.width * 0.42f, size.height * 0.06f)
+                lineTo(size.width * 0.54f, size.height * 0.06f)
+                lineTo(size.width * 0.32f, size.height * 0.92f)
+                close()
+            }
+            drawPath(
+                streak,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.Transparent,
+                    )
+                ),
             )
             drawContent()
             // Animated aurora rim: shimmer travels around the edge.
@@ -382,8 +404,8 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                     (radius - glowInset).coerceAtLeast(0f),
                     (radius - glowInset).coerceAtLeast(0f),
                 ),
-                alpha = 0.30f,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx()),
+                alpha = 0.45f,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 9.dp.toPx()),
             )
             // The rim itself: thick and full-alpha so it actually glows.
             val rimWidth = 2.5.dp.toPx()
@@ -401,7 +423,13 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
             // Inner glass edge highlight.
             val innerInset = 4.5.dp.toPx()
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.45f),
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.85f),
+                        Color.White.copy(alpha = 0.10f),
+                        LiquidCyan.copy(alpha = 0.55f),
+                    )
+                ),
                 topLeft = Offset(innerInset, innerInset),
                 size = Size(size.width - innerInset * 2, size.height - innerInset * 2),
                 cornerRadius = CornerRadius(
