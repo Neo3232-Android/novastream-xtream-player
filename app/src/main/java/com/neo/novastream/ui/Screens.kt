@@ -2351,22 +2351,25 @@ fun HeroCarousel(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GradientButton(
                             text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
                             onClick = { onPlay(item) },
                             icon = Icons.Filled.PlayArrow,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1.05f),
+                            compact = true,
                         )
                         GlassButton(
                             text = "Details",
                             onClick = { onOpen(item) },
                             modifier = Modifier.weight(1f),
+                            compact = true,
                         )
                         GlassButton(
                             text = if (isInMyList(item)) "♥ My List" else "♡ My List",
                             onClick = { onToggleMyList(item) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1.2f),
+                            compact = true,
                         )
                     }
                 }

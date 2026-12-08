@@ -315,6 +315,7 @@ fun GradientButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -331,14 +332,14 @@ fun GradientButton(
                 enabled = enabled,
             ) { onClick() }
             .heightIn(min = 50.dp)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = if (compact) 6.dp else 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = Color.White,
                     modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
             }
             Text(
                 text,
@@ -347,7 +348,8 @@ fun GradientButton(
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = if (compact) TextOverflow.Visible else TextOverflow.Ellipsis,
+                softWrap = false,
             )
         }
     }
@@ -360,6 +362,7 @@ fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    compact: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -370,13 +373,13 @@ fun GlassButton(
             .classicButton(shape, dark)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 50.dp)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = if (compact) 6.dp else 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
             }
             Text(
                 text,
@@ -385,7 +388,8 @@ fun GlassButton(
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = if (compact) TextOverflow.Visible else TextOverflow.Ellipsis,
+                softWrap = false,
             )
         }
     }
