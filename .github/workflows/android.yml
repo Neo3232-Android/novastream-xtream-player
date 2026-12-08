@@ -36,6 +36,14 @@ jobs:
       - name: Lint
         run: gradle :app:lintDebug --stacktrace
 
+      - name: Upload lint report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
       - name: Assemble debug APK
         run: gradle :app:assembleDebug --stacktrace
 
