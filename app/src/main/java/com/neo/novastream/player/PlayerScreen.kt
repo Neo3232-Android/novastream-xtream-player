@@ -49,6 +49,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
@@ -138,6 +145,8 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onPlayRequest: (PlayRequest) -> Unit,
     onZap: (Int) -> Unit,
+    onZapIndex: (Int) -> Unit = {},
+    onLastChannel: () -> Unit = {},
     onEpisodeNav: (Int) -> Unit,
     onDownload: (PlayRequest) -> Unit,
     onSaveContinue: (positionMs: Long, durationMs: Long) -> Unit,
@@ -185,6 +194,15 @@ fun PlayerScreen(
     var showInfoDialog by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<Tracks?>(null) }
     var gestureHint by remember { mutableStateOf<String?>(null) }
+    var showMoreDialog by remember { mutableStateOf(false) }
+    var showKeypad by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var showEqDialog by remember { mutableStateOf(false) }
+    var sleepEndsAt by remember { mutableLongStateOf(0L) }
+    var statsOn by remember { mutableStateOf(settings.statsOverlay) }
+    var autoNextCountdown by remember { mutableIntStateOf(-1) }
+    var eqPreset by remember { mutableStateOf("Off") }
+    var equalizer by remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
 
@@ -202,6 +220,12 @@ fun PlayerScreen(
 
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_ENDED && settings.autoNextEpisode &&
+                    request.episodes.isNotEmpty() &&
+                    request.episodeIndex in 0 until request.episodes.lastIndex
+                ) {
+                    autoNextCountdown = 5
+                }
                 if (state == Player.STATE_READY) {
                     durationMs = player.duration.coerceAtLeast(0)
                 }
@@ -228,6 +252,16 @@ fun PlayerScreen(
             .setUri(request.url)
             .apply { if (mime != null) setMimeType(mime) }
             .build()
+        runCatching {
+            val builder = player.trackSelectionParameters.buildUpon()
+            if (settings.preferredAudioLanguage.isNotBlank()) {
+                builder.setPreferredAudioLanguage(settings.preferredAudioLanguage)
+            }
+            if (settings.preferredSubtitleLanguage.isNotBlank()) {
+                builder.setPreferredTextLanguage(settings.preferredSubtitleLanguage)
+            }
+            player.trackSelectionParameters = builder.build()
+        }
         player.setMediaItem(mediaItem)
         player.prepare()
         if (request.resumePositionMs > 0) player.seekTo(request.resumePositionMs)
@@ -305,6 +339,14 @@ fun PlayerScreen(
         }
     }
 
+    // Equalizer on the player's audio session (created lazily, released with player).
+    DisposableEffect(player) {
+        onDispose {
+            runCatching { equalizer?.release() }
+            equalizer = null
+        }
+    }
+
     // Auto-PiP: register params ahead of leaving (Android 12+ auto-enter).
     LaunchedEffect(isPlaying, settings.autoPip, tracks) {
         val act = activity ?: return@LaunchedEffect
@@ -331,6 +373,35 @@ fun PlayerScreen(
             showControls = false
         }
     }
+    LaunchedEffect(autoNextCountdown) {
+        if (autoNextCountdown > 0) {
+            delay(1000)
+            if (autoNextCountdown > 0) autoNextCountdown -= 1
+        } else if (autoNextCountdown == 0) {
+            autoNextCountdown = -1
+            onEpisodeNav(1)
+        }
+    }
+    LaunchedEffect(sleepEndsAt) {
+        if (sleepEndsAt <= 0) return@LaunchedEffect
+        val wait = sleepEndsAt - System.currentTimeMillis()
+        if (wait > 0) delay(wait)
+        if (sleepEndsAt > 0 && System.currentTimeMillis() >= sleepEndsAt) {
+            // Fade out then pause.
+            val original = player.volume
+            var step = 10
+            while (step > 0) {
+                player.volume = original * step / 10f
+                delay(200)
+                step--
+            }
+            player.pause()
+            player.volume = original
+            sleepEndsAt = 0
+            gestureHint = "Sleep timer: paused"
+            showControls = true
+        }
+    }
     LaunchedEffect(gestureHint) {
         if (gestureHint != null) {
             delay(900)
@@ -340,6 +411,89 @@ fun PlayerScreen(
 
     val audioManager = remember {
         context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    val subtitleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val name = uri.lastPathSegment?.lowercase().orEmpty()
+            val mime = when {
+                name.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+                name.endsWith(".ass") || name.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
+            val pos = player.currentPosition
+            val wasPlaying = player.isPlaying
+            val item = MediaItem.Builder()
+                .setUri(request.url)
+                .setSubtitleConfigurations(
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(uri)
+                            .setMimeType(mime)
+                            .setLanguage(settings.preferredSubtitleLanguage.ifBlank { "und" })
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build()
+                    )
+                )
+                .build()
+            player.setMediaItem(item)
+            player.prepare()
+            player.seekTo(pos)
+            player.playWhenReady = wasPlaying
+            gestureHint = "Subtitle loaded"
+        }
+    }
+
+    fun takeScreenshot() {
+        val window = activity?.window ?: return
+        val view = window.decorView
+        if (view.width <= 0 || view.height <= 0) return
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        runCatching {
+            android.view.PixelCopy.request(
+                window, bitmap,
+                { result ->
+                    if (result == android.view.PixelCopy.SUCCESS) {
+                        val name = "NovaStream_${System.currentTimeMillis()}.png"
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(
+                                    android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                                    "Pictures/NovaStream",
+                                )
+                            }
+                        }
+                        val uri = context.contentResolver.insert(
+                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            values,
+                        )
+                        if (uri != null) {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                bitmap.compress(
+                                    android.graphics.Bitmap.CompressFormat.PNG, 100, out,
+                                )
+                            }
+                            gestureHint = "Screenshot saved"
+                        } else {
+                            gestureHint = "Screenshot failed"
+                        }
+                    } else {
+                        gestureHint = "Screenshot failed"
+                    }
+                },
+                android.os.Handler(android.os.Looper.getMainLooper()),
+            )
+        }.onFailure { gestureHint = "Screenshot failed" }
     }
 
     Box(
@@ -358,6 +512,30 @@ fun PlayerScreen(
             update = { view ->
                 view.player = player
                 view.resizeMode = resizeMode
+                runCatching {
+                    val fg = when (settings.subtitleColor) {
+                        "Yellow" -> android.graphics.Color.YELLOW
+                        "Cyan" -> android.graphics.Color.CYAN
+                        "Green" -> android.graphics.Color.GREEN
+                        else -> android.graphics.Color.WHITE
+                    }
+                    view.subtitleView?.setStyle(
+                        androidx.media3.ui.CaptionStyleCompat(
+                            fg,
+                            if (settings.subtitleBackground) {
+                                android.graphics.Color.argb(160, 0, 0, 0)
+                            } else android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            null,
+                        )
+                    )
+                    view.subtitleView?.setFixedTextSize(
+                        android.util.TypedValue.COMPLEX_UNIT_SP,
+                        settings.subtitleSizeSp.toFloat(),
+                    )
+                }
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -440,6 +618,69 @@ fun PlayerScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (statsOn && !inPip) {
+            val vf = player.videoFormat
+            val af = player.audioFormat
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 64.dp, start = 12.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.6f),
+            ) {
+                Text(
+                    buildString {
+                        if (vf != null) {
+                            append("${vf.width}×${vf.height}")
+                            if (vf.frameRate > 0) append(" @ ${vf.frameRate}fps")
+                            if (vf.bitrate > 0) append(" · ${vf.bitrate / 1000} kbps")
+                            vf.codecs?.let { append(" · $it") }
+                            append("\n")
+                        }
+                        if (af != null) {
+                            append("Audio ${af.sampleRate}Hz ${af.channelCount}ch")
+                            af.codecs?.let { append(" · $it") }
+                            append("\n")
+                        }
+                        append("Buffered ${player.bufferedPercentage}% · ${speed}x")
+                        if (request.channelNumber > 0) {
+                            append(" · CH ${request.channelNumber}")
+                        }
+                    },
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        if (autoNextCountdown >= 0 && !inPip) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 96.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.75f),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Next episode in $autoNextCountdown…",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row {
+                        TextButton(onClick = { autoNextCountdown = -1 }) {
+                            Text("Cancel")
+                        }
+                        TextButton(onClick = {
+                            autoNextCountdown = -1
+                            onEpisodeNav(1)
+                        }) { Text("Play now") }
+                    }
                 }
             }
         }
@@ -719,6 +960,19 @@ fun PlayerScreen(
                     IconButton(onClick = { showSubtitleDialog = true }) {
                         Icon(Icons.Filled.Subtitles, "Subtitles", tint = Color.White)
                     }
+                    if (!isLive && positionMs < 180_000) {
+                        TextButton(onClick = {
+                            player.seekTo(
+                                player.currentPosition + settings.skipIntroSeconds * 1000L
+                            )
+                            gestureHint = "Skipped ${settings.skipIntroSeconds}s"
+                        }) {
+                            Text("Skip intro", color = Color.White)
+                        }
+                    }
+                    IconButton(onClick = { showMoreDialog = true }) {
+                        Icon(Icons.Filled.MoreVert, "More options", tint = Color.White)
+                    }
                 }
             }
           }
@@ -835,6 +1089,222 @@ fun PlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showInfoDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showMoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoreDialog = false },
+            title = { Text("More options") },
+            text = {
+                Column {
+                    if (request.liveSiblings.size > 1) {
+                        TextButton(onClick = {
+                            showMoreDialog = false
+                            showKeypad = true
+                        }) {
+                            Icon(Icons.Filled.Dialpad, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Go to channel number")
+                        }
+                        TextButton(onClick = {
+                            showMoreDialog = false
+                            onLastChannel()
+                        }) {
+                            Icon(Icons.Filled.History, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Last channel")
+                        }
+                    }
+                    TextButton(onClick = {
+                        showMoreDialog = false
+                        showSleepDialog = true
+                    }) {
+                        Icon(Icons.Filled.Bedtime, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (sleepEndsAt > 0) {
+                                val mins = ((sleepEndsAt - System.currentTimeMillis()) /
+                                    60_000).coerceAtLeast(0)
+                                "Sleep timer (${mins}m left)"
+                            } else "Sleep timer"
+                        )
+                    }
+                    TextButton(onClick = {
+                        showMoreDialog = false
+                        showEqDialog = true
+                    }) {
+                        Icon(Icons.Filled.GraphicEq, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Equalizer: $eqPreset")
+                    }
+                    TextButton(onClick = {
+                        showMoreDialog = false
+                        showControls = false
+                        takeScreenshot()
+                    }) {
+                        Icon(Icons.Filled.PhotoCamera, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Screenshot to gallery")
+                    }
+                    if (!isLive) {
+                        TextButton(onClick = {
+                            showMoreDialog = false
+                            runCatching {
+                                subtitleLauncher.launch(arrayOf("*/*"))
+                            }
+                        }) {
+                            Icon(Icons.Filled.ClosedCaption, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Load subtitle file (.srt/.vtt/.ass)")
+                        }
+                    }
+                    TextButton(onClick = {
+                        statsOn = !statsOn
+                        showMoreDialog = false
+                    }) {
+                        Icon(Icons.Filled.Info, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Stats overlay: " + if (statsOn) "On" else "Off")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMoreDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showKeypad) {
+        var entered by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showKeypad = false },
+            title = { Text("Channel number") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        entered.ifBlank { "—" },
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        "1 – ${request.liveSiblings.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    listOf(
+                        listOf("1", "2", "3"),
+                        listOf("4", "5", "6"),
+                        listOf("7", "8", "9"),
+                        listOf("⌫", "0", "Go"),
+                    ).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { key ->
+                                TextButton(
+                                    onClick = {
+                                        when (key) {
+                                            "⌫" -> entered = entered.dropLast(1)
+                                            "Go" -> {
+                                                entered.toIntOrNull()?.let { number ->
+                                                    if (number in 1..request.liveSiblings.size) {
+                                                        showKeypad = false
+                                                        onZapIndex(number)
+                                                    }
+                                                }
+                                            }
+                                            else -> if (entered.length < 6) entered += key
+                                        }
+                                    },
+                                    modifier = Modifier.size(width = 72.dp, height = 52.dp),
+                                ) {
+                                    Text(key, style = MaterialTheme.typography.titleLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showKeypad = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showSleepDialog) {
+        AlertDialog(
+            onDismissRequest = { showSleepDialog = false },
+            title = { Text("Sleep timer") },
+            text = {
+                Column {
+                    listOf(15, 30, 45, 60, 90).forEach { mins ->
+                        TextButton(onClick = {
+                            sleepEndsAt = System.currentTimeMillis() + mins * 60_000L
+                            gestureHint = "Sleep in ${mins}m"
+                            showSleepDialog = false
+                        }) { Text("$mins minutes") }
+                    }
+                    if (sleepEndsAt > 0) {
+                        TextButton(onClick = {
+                            sleepEndsAt = 0
+                            showSleepDialog = false
+                        }) { Text("Turn off timer") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSleepDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showEqDialog) {
+        val presets = remember {
+            runCatching {
+                val probe = android.media.audiofx.Equalizer(0, player.audioSessionId)
+                val names = (0 until probe.numberOfPresets).map {
+                    probe.getPresetName(it.toShort())
+                }
+                probe.release()
+                names
+            }.getOrDefault(emptyList())
+        }
+        AlertDialog(
+            onDismissRequest = { showEqDialog = false },
+            title = { Text("Equalizer") },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        runCatching { equalizer?.enabled = false }
+                        eqPreset = "Off"
+                        showEqDialog = false
+                    }) { Text("Off" + if (eqPreset == "Off") "  ✓" else "") }
+                    if (presets.isEmpty()) {
+                        Text("No equalizer presets on this device.")
+                    }
+                    presets.forEachIndexed { index, name ->
+                        TextButton(onClick = {
+                            runCatching {
+                                if (equalizer == null) {
+                                    equalizer = android.media.audiofx.Equalizer(
+                                        0, player.audioSessionId,
+                                    )
+                                }
+                                equalizer?.usePreset(index.toShort())
+                                equalizer?.enabled = true
+                                eqPreset = name
+                            }.onFailure {
+                                gestureHint = "Equalizer unavailable"
+                            }
+                            showEqDialog = false
+                        }) {
+                            Text(name + if (eqPreset == name) "  ✓" else "")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEqDialog = false }) { Text("Close") }
             },
         )
     }

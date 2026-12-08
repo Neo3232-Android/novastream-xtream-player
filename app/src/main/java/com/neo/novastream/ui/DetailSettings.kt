@@ -33,6 +33,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -107,6 +115,8 @@ fun ItemDetailScreen(
     siblings: List<StreamItem>,
     onBack: () -> Unit,
     onPlay: (PlayRequest) -> Unit,
+    onSearch: (String) -> Unit = {},
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var detail by remember(item.id) { mutableStateOf(item) }
@@ -118,6 +128,10 @@ fun ItemDetailScreen(
     var fullEpg by remember(item.id) { mutableStateOf<List<EpgProgram>?>(null) }
     var loadingGuide by remember(item.id) { mutableStateOf(false) }
     val isFavorite = vm.isFavorite(detail)
+    var showGroups by remember { mutableStateOf(false) }
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     LaunchedEffect(item.id) {
         when (item.type) {
@@ -270,6 +284,55 @@ fun ItemDetailScreen(
             }
         }
 
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NovaChip(
+                    label = if (vm.isInWatchlist(detail)) "In My List ✓" else "My List",
+                    selected = vm.isInWatchlist(detail),
+                    onClick = { vm.toggleWatchlist(detail) },
+                )
+                NovaChip(
+                    label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
+                    selected = vm.isWatched(detail),
+                    onClick = { vm.toggleWatched(detail) },
+                )
+                NovaChip(label = "Add to group", selected = false, onClick = {
+                    showGroups = true
+                })
+                NovaChip(label = "Share", selected = false, onClick = {
+                    // Text info card only — never stream URL or credentials.
+                    val text = buildString {
+                        append(detail.name)
+                        val meta = listOf(
+                            detail.releaseDate.take(4), detail.genre,
+                            if (detail.rating > 0) {
+                                "★ %.1f".format(
+                                    java.util.Locale.US,
+                                    CatalogQuery.normalizeRating(detail.rating),
+                                )
+                            } else "",
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                        if (meta.isNotBlank()) append("\n").append(meta)
+                        if (detail.plot.isNotBlank()) append("\n\n").append(detail.plot)
+                        append("\n\nShared from NovaStream")
+                    }
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, "Share title"))
+                    }
+                })
+            }
+        }
+
         if (loadingDetail) {
             item {
                 Row(
@@ -292,13 +355,32 @@ fun ItemDetailScreen(
                 )
             }
         }
+        if (detail.genre.isNotBlank()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    detail.genre.split(",").map { it.trim() }
+                        .filter { it.isNotBlank() }.take(6).forEach { genre ->
+                            NovaChip(genre, false) { onSearch(genre) }
+                        }
+                }
+            }
+        }
         if (detail.cast.isNotBlank()) {
             item {
                 Text(
                     "Cast: ${detail.cast}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clickable {
+                            onSearch(detail.cast.substringBefore(",").trim())
+                        },
                 )
             }
         }
@@ -325,6 +407,22 @@ fun ItemDetailScreen(
                         onCatchup = {
                             vm.catchupRequest(detail, program)?.let(onPlay)
                         },
+                        onRemind = if (program.start > System.currentTimeMillis() / 1000) {
+                            {
+                                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                    notifPermission.launch(
+                                        android.Manifest.permission.POST_NOTIFICATIONS
+                                    )
+                                }
+                                val ok = vm.addReminder(detail, program)
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "Reminder set for ${program.title}"
+                                    else "Too late for a reminder",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        } else null,
                     )
                 }
             } else {
@@ -439,12 +537,63 @@ fun ItemDetailScreen(
             }
         }
 
+        // Similar titles (computed off-main)
+        val catalog = state.catalog
+        if (catalog != null && detail.type != ContentType.LIVE) {
+            item { SectionHeader("Similar titles") }
+            item {
+                val similar by androidx.compose.runtime.produceState(
+                    initialValue = emptyList<StreamItem>(), detail.id, catalog,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        val pool = when (detail.type) {
+                            ContentType.VOD -> catalog.vod
+                            ContentType.SERIES -> catalog.series
+                            ContentType.LIVE -> catalog.live
+                        }
+                        CatalogQuery.similar(detail, pool)
+                    }
+                }
+                if (similar.isEmpty()) {
+                    Text(
+                        "No similar titles found.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                } else {
+                    androidx.compose.foundation.lazy.LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(similar, key = { "sim_${it.type}_${it.id}" }) { sim ->
+                            ItemGridCard(
+                                item = sim,
+                                isFavorite = "${sim.type}_${sim.id}" in state.favoriteKeys,
+                                onClick = { onOpenItem(sim, similar) },
+                                onToggleFavorite = { vm.toggleFavorite(sim) },
+                                modifier = Modifier.width(130.dp),
+                                watched = "${sim.type}_${sim.id}" in state.watchedKeys,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(32.dp)) }
+    }
+    if (showGroups) {
+        FavGroupsDialog(vm, state, item = detail, onDismiss = { showGroups = false })
     }
 }
 
 @Composable
-private fun EpgRow(program: EpgProgram, canCatchup: Boolean, onCatchup: () -> Unit) {
+private fun EpgRow(
+    program: EpgProgram,
+    canCatchup: Boolean,
+    onCatchup: () -> Unit,
+    onRemind: (() -> Unit)? = null,
+) {
     val now = System.currentTimeMillis() / 1000
     val isNow = program.start <= now && now < program.end
     GlassCard(
@@ -480,7 +629,21 @@ private fun EpgRow(program: EpgProgram, canCatchup: Boolean, onCatchup: () -> Un
                     )
                 }
             }
-            Text(program.title, style = MaterialTheme.typography.bodyLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    program.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onRemind != null) {
+                    IconButton(onClick = onRemind, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            Icons.Filled.Notifications,
+                            contentDescription = "Remind me 5 minutes before",
+                        )
+                    }
+                }
+            }
             if (program.description.isNotBlank()) {
                 Text(
                     program.description,
@@ -742,6 +905,7 @@ private fun ProfileEditorDialog(
         mutableStateOf(existing?.let { vm.passwordFor(it) } ?: "")
     }
     var m3uUrl by remember { mutableStateOf(existing?.m3uUrl ?: "") }
+    var backupServer by remember { mutableStateOf(existing?.backupServer ?: "") }
     var showPassword by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -755,6 +919,7 @@ private fun ProfileEditorDialog(
         username = username.trim(),
         passwordEnc = existing?.passwordEnc ?: "",
         m3uUrl = m3uUrl.trim(),
+        backupServer = backupServer.trim(),
     )
 
     val valid = when (type) {
@@ -797,6 +962,14 @@ private fun ProfileEditorDialog(
                         onValueChange = { username = it },
                         label = { Text("Username") },
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = backupServer,
+                        onValueChange = { backupServer = it },
+                        label = { Text("Backup server (optional, auto-failover)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -890,7 +1063,11 @@ private fun ProfileEditorDialog(
 @Composable
 fun DownloadsScreen(vm: AppViewModel, state: UiState) {
     val context = LocalContext.current
-    var statuses by remember { mutableStateOf<Map<Long, Pair<Int, Int>>>(emptyMap()) }
+    // downloadId -> (status, progress%, speedText)
+    var statuses by remember {
+        mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
+    }
+    val prevSamples = remember { mutableMapOf<Long, Pair<Long, Long>>() }
 
     LaunchedEffect(state.downloads) {
         while (true) {
@@ -902,6 +1079,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                     )
                     var status = -1
                     var progress = 0
+                    var detail = ""
                     if (cursor.moveToFirst()) {
                         status = cursor.getInt(
                             cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
@@ -915,9 +1093,30 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                             )
                         )
                         progress = if (total > 0) ((done * 100) / total).toInt() else 0
+                        val now = System.currentTimeMillis()
+                        val prev = prevSamples[entry.downloadId]
+                        val speed = if (prev != null) {
+                            CatalogQuery.downloadSpeedBps(prev.first, prev.second, done, now)
+                        } else 0L
+                        prevSamples[entry.downloadId] = done to now
+                        fun mb(bytes: Long) = "%.1f MB".format(
+                            java.util.Locale.US, bytes / 1_048_576.0
+                        )
+                        detail = when {
+                            status == DownloadManager.STATUS_RUNNING && total > 0 ->
+                                "${mb(done)} / ${mb(total)}" +
+                                    if (speed > 0) {
+                                        " · %.1f MB/s".format(
+                                            java.util.Locale.US, speed / 1_048_576.0
+                                        )
+                                    } else ""
+                            status == DownloadManager.STATUS_SUCCESSFUL && total > 0 ->
+                                mb(total)
+                            else -> ""
+                        }
                     }
                     cursor.close()
-                    entry.downloadId to (status to progress)
+                    entry.downloadId to Triple(status, progress, detail)
                 }
             }
             delay(1500)
@@ -942,7 +1141,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(state.downloads, key = { it.downloadId }) { entry ->
-                val (status, progress) = statuses[entry.downloadId] ?: (-1 to 0)
+                val (status, progress, detail) =
+                    statuses[entry.downloadId] ?: Triple(-1, 0, "")
                 GlassCard(
                     onClick = {
                         if (status == DownloadManager.STATUS_SUCCESSFUL) {
@@ -975,9 +1175,11 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                             Text(
                                 when (status) {
                                     DownloadManager.STATUS_SUCCESSFUL ->
-                                        "Downloaded — tap to play"
+                                        "Downloaded — tap to play" +
+                                            if (detail.isNotBlank()) " · $detail" else ""
                                     DownloadManager.STATUS_RUNNING ->
-                                        "Downloading… $progress%"
+                                        "Downloading… $progress%" +
+                                            if (detail.isNotBlank()) " · $detail" else ""
                                     DownloadManager.STATUS_PENDING -> "Waiting…"
                                     DownloadManager.STATUS_PAUSED -> "Paused"
                                     DownloadManager.STATUS_FAILED -> "Failed"
@@ -1012,6 +1214,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     val settings = state.settings
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
+    var showAppLockSetup by remember { mutableStateOf(false) }
+    var showAppLockDisable by remember { mutableStateOf(false) }
+    var healthResult by remember { mutableStateOf<String?>(null) }
+    var healthChecking by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
     var customUa by remember(settings.userAgentCustom) {
         mutableStateOf(settings.userAgentCustom)
     }
@@ -1131,6 +1338,42 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
                 )
                 Spacer(Modifier.height(8.dp))
+                Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                ) {
+                    AppSettings.THEME_PACKS.forEach { pack ->
+                        NovaChip(pack, settings.themePack == pack) {
+                            vm.updateSettings { it.copy(themePack = pack) }
+                        }
+                    }
+                }
+                SettingsSwitch(
+                    title = "AMOLED pure black",
+                    subtitle = "True-black background for OLED screens",
+                    checked = settings.amoledBlack,
+                    onChecked = { v -> vm.updateSettings { it.copy(amoledBlack = v) } },
+                )
+                SettingsSwitch(
+                    title = "Data saver",
+                    subtitle = "Smaller posters, no hero auto-play or bouncy motion",
+                    checked = settings.dataSaver,
+                    onChecked = { v -> vm.updateSettings { it.copy(dataSaver = v) } },
+                )
+                Text(
+                    "Font size: ${(settings.fontScale * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Slider(
+                    value = settings.fontScale,
+                    onValueChange = { v ->
+                        vm.updateSettings { it.copy(fontScale = v) }
+                    },
+                    valueRange = 0.85f..1.3f,
+                )
                 Text(
                     "Grid columns: ${settings.gridColumns}",
                     style = MaterialTheme.typography.bodyLarge,
@@ -1206,6 +1449,209 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     subtitle = "Prevent the screen sleeping during playback",
                     checked = settings.keepScreenOn,
                     onChecked = { v -> vm.updateSettings { it.copy(keepScreenOn = v) } },
+                )
+            }
+        }
+
+        item { SectionHeader("Catalog refresh") }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                Text(
+                    "Automatic refresh",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    "Manual Refresh is always available. Auto-refresh never " +
+                        "interrupts playback — it waits until you exit the player, " +
+                        "and updates quietly in the background while you browse.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                ) {
+                    AppSettings.AUTO_REFRESH_OPTIONS.forEach { option ->
+                        NovaChip(option, settings.autoRefresh == option) {
+                            vm.updateSettings { it.copy(autoRefresh = option) }
+                        }
+                    }
+                }
+                val fetchedAt = state.catalog?.fetchedAt ?: 0L
+                if (fetchedAt > 0) {
+                    val nextAuto = CatalogQuery.nextAutoRefreshAt(
+                        settings.autoRefresh, fetchedAt
+                    )
+                    Text(
+                        "Catalog updated " + formatCatalogTimestamp(fetchedAt) +
+                            if (nextAuto != null) {
+                                " · Next auto-refresh " + formatCatalogTimestamp(nextAuto)
+                            } else " · Manual refresh only",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                SettingsRow(
+                    title = "Refresh catalog now",
+                    subtitle = "Live TV, then Movies, then Series",
+                    onClick = { vm.refreshCatalog() },
+                )
+                SettingsRow(
+                    title = "Server health check",
+                    subtitle = healthResult ?: "Ping your server and check account status",
+                    onClick = {
+                        if (!healthChecking) {
+                            healthChecking = true
+                            healthResult = "Checking…"
+                            settingsScope.launch {
+                                vm.serverHealth()
+                                    .onSuccess { healthResult = it }
+                                    .onFailure {
+                                        healthResult = it.message ?: "Server unreachable"
+                                    }
+                                healthChecking = false
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        item { SectionHeader("Player extras") }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                SettingsSwitch(
+                    title = "Auto-play next episode",
+                    subtitle = "Countdown at the end of an episode, tap to cancel",
+                    checked = settings.autoNextEpisode,
+                    onChecked = { v -> vm.updateSettings { it.copy(autoNextEpisode = v) } },
+                )
+                Text(
+                    "Skip intro: ${settings.skipIntroSeconds}s",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Slider(
+                    value = settings.skipIntroSeconds.toFloat(),
+                    onValueChange = { v ->
+                        vm.updateSettings { it.copy(skipIntroSeconds = v.toInt()) }
+                    },
+                    valueRange = 10f..180f,
+                )
+                SettingsSwitch(
+                    title = "Playback stats overlay",
+                    subtitle = "Resolution, bitrate, codec and buffer health on video",
+                    checked = settings.statsOverlay,
+                    onChecked = { v -> vm.updateSettings { it.copy(statsOverlay = v) } },
+                )
+                SettingsSwitch(
+                    title = "Resume last live channel",
+                    subtitle = "Reopen your last channel when the app starts",
+                    checked = settings.resumeLastLive,
+                    onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Subtitle size: ${settings.subtitleSizeSp}sp",
+                    style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = settings.subtitleSizeSp.toFloat(),
+                    onValueChange = { v ->
+                        vm.updateSettings { it.copy(subtitleSizeSp = v.toInt()) }
+                    },
+                    valueRange = 12f..32f,
+                )
+                Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppSettings.SUBTITLE_COLORS.forEach { color ->
+                        NovaChip(color, settings.subtitleColor == color) {
+                            vm.updateSettings { it.copy(subtitleColor = color) }
+                        }
+                    }
+                }
+                SettingsSwitch(
+                    title = "Subtitle background",
+                    subtitle = "Dark box behind subtitle text",
+                    checked = settings.subtitleBackground,
+                    onChecked = { v ->
+                        vm.updateSettings { it.copy(subtitleBackground = v) }
+                    },
+                )
+                Text("Preferred audio language",
+                    style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    AppSettings.LANGUAGES.forEach { lang ->
+                        NovaChip(
+                            if (lang.isBlank()) "Auto" else lang.uppercase(),
+                            settings.preferredAudioLanguage == lang,
+                        ) {
+                            vm.updateSettings { it.copy(preferredAudioLanguage = lang) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Preferred subtitle language",
+                    style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    AppSettings.LANGUAGES.forEach { lang ->
+                        NovaChip(
+                            if (lang.isBlank()) "Auto" else lang.uppercase(),
+                            settings.preferredSubtitleLanguage == lang,
+                        ) {
+                            vm.updateSettings { it.copy(preferredSubtitleLanguage = lang) }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { SectionHeader("Security & kids") }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                if (settings.appLockEnabled) {
+                    Text(
+                        "App lock is on (PIN + fingerprint/face when available).",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row {
+                        TextButton(onClick = { showAppLockSetup = true }) {
+                            Text("Change PIN")
+                        }
+                        TextButton(onClick = { showAppLockDisable = true }) {
+                            Text("Turn off")
+                        }
+                    }
+                } else {
+                    TextButton(onClick = { showAppLockSetup = true }) {
+                        Text("Set app lock PIN")
+                    }
+                }
+                SettingsSwitch(
+                    title = "Kids mode",
+                    subtitle = if (settings.parentalEnabled) {
+                        "Only favorites are shown; exit needs the parental PIN"
+                    } else {
+                        "Set a parental PIN first (below), then enable kids mode"
+                    },
+                    checked = settings.kidsMode,
+                    onChecked = { v ->
+                        if (!v || settings.parentalEnabled) {
+                            vm.updateSettings { it.copy(kidsMode = v) }
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Set a parental PIN first",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
                 )
             }
         }
@@ -1290,7 +1736,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About") }
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text("NovaStream 1.0.0", style = MaterialTheme.typography.bodyLarge)
+                Text("NovaStream 1.2.0", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
                         "NovaStream includes no content, playlists, servers or credentials — " +
@@ -1312,6 +1758,32 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 showPinSetup = false
                 Toast.makeText(context, "Parental control on", Toast.LENGTH_SHORT).show()
                 true
+            },
+        )
+    }
+    if (showAppLockSetup) {
+        PinDialog(
+            title = "Set app lock PIN",
+            onDismiss = { showAppLockSetup = false },
+            onSubmit = { pin ->
+                vm.setAppLockPin(pin)
+                showAppLockSetup = false
+                Toast.makeText(context, "App lock on", Toast.LENGTH_SHORT).show()
+                true
+            },
+        )
+    }
+    if (showAppLockDisable) {
+        PinDialog(
+            title = "Enter app PIN to turn off",
+            onDismiss = { showAppLockDisable = false },
+            onSubmit = { pin ->
+                val ok = vm.tryAppLock(pin)
+                if (ok) {
+                    vm.disableAppLock()
+                    showAppLockDisable = false
+                }
+                ok
             },
         )
     }

@@ -200,27 +200,39 @@ class XtreamApi(private val userAgent: String) {
             )
         }.distinctBy { it.id }
 
-    /** Fetch the whole catalog (categories + streams for live/VOD/series). */
-    suspend fun fetchCatalog(profile: Profile, password: String): Catalog {
+    /**
+     * Fetch the whole catalog sequentially — Live TV first, then Movies,
+     * then Series — reporting each finished section via [onProgress]
+     * (step name, item count) so the loading screen can show real progress.
+     */
+    suspend fun fetchCatalog(
+        profile: Profile,
+        password: String,
+        onProgress: (step: String, count: Int) -> Unit = { _, _ -> },
+    ): Catalog {
         val account = authenticate(profile, password)
+        onProgress("account", 0)
         val liveCats = parseCategories(
             apiJson(profile, password, "get_live_categories").arr(), ContentType.LIVE
-        )
-        val vodCats = parseCategories(
-            apiJson(profile, password, "get_vod_categories").arr(), ContentType.VOD
-        )
-        val seriesCats = parseCategories(
-            apiJson(profile, password, "get_series_categories").arr(), ContentType.SERIES
         )
         val live = parseStreams(
             apiJson(profile, password, "get_live_streams").arr(), ContentType.LIVE
         )
+        onProgress("live", live.size)
+        val vodCats = parseCategories(
+            apiJson(profile, password, "get_vod_categories").arr(), ContentType.VOD
+        )
         val vod = parseStreams(
             apiJson(profile, password, "get_vod_streams").arr(), ContentType.VOD
+        )
+        onProgress("vod", vod.size)
+        val seriesCats = parseCategories(
+            apiJson(profile, password, "get_series_categories").arr(), ContentType.SERIES
         )
         val series = parseStreams(
             apiJson(profile, password, "get_series").arr(), ContentType.SERIES
         )
+        onProgress("series", series.size)
         return Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,

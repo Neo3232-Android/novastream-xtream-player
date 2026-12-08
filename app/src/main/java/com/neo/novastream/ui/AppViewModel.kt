@@ -1,7 +1,10 @@
 package com.neo.novastream.ui
 
 import android.app.Application
+import android.app.AlarmManager
 import android.app.DownloadManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -18,6 +21,10 @@ import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.Episode
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.FavItem
+import com.neo.novastream.data.ReminderReceiver
+import com.neo.novastream.data.EpgReminder
+import com.neo.novastream.data.HiddenCategory
+import com.neo.novastream.data.FavGroup
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.PlayRequest
@@ -60,6 +67,27 @@ data class UiState(
     val visibleCounts: Triple<Int, Int, Int> = Triple(0, 0, 0),
     /** O(1) item lookup by "TYPE_id" (favorites/history rows). */
     val itemIndex: Map<String, StreamItem> = emptyMap(),
+    // ---- v1.2.0 ----
+    val watchlist: List<FavItem> = emptyList(),
+    val watchlistKeys: Set<String> = emptySet(),
+    val favGroups: List<FavGroup> = emptyList(),
+    val hiddenCategories: List<HiddenCategory> = emptyList(),
+    val searchHistory: List<String> = emptyList(),
+    val watched: List<FavItem> = emptyList(),
+    val watchedKeys: Set<String> = emptySet(),
+    val reminders: List<EpgReminder> = emptyList(),
+    val lastLiveKey: String = "",
+    val recentlyAdded: List<StreamItem> = emptyList(),
+    val topRated: List<StreamItem> = emptyList(),
+    val serverNotice: String? = null,
+    /** Dedicated loading screen state (manual refresh / first load). */
+    val showLoadingScreen: Boolean = false,
+    val loadStep: String = "",
+    val loadedLiveCount: Int = -1,
+    val loadedVodCount: Int = -1,
+    val loadedSeriesCount: Int = -1,
+    val catalogUpdating: Boolean = false,
+    val pendingAutoRefresh: Boolean = false,
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
@@ -106,13 +134,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             .map { "${it.type}_${it.itemId}" }
                             .toSet(),
                         history = q.e,
+                        watchlistKeys = it.watchlist.asSequence()
+                            .filter { w -> w.profileId == q.b }
+                            .map { w -> "${w.type}_${w.itemId}" }.toSet(),
+                        watchedKeys = it.watched.asSequence()
+                            .filter { w -> w.profileId == q.b }
+                            .map { w -> "${w.type}_${w.itemId}" }.toSet(),
                         ready = true,
                     )
                 }
                 val active = q.a.firstOrNull { it.id == q.b }
                 if (active != null && active.id != loadedProfileId) {
                     loadedProfileId = active.id
-                    loadCatalog(active, refreshAfterCache = true)
+                    loadCatalog(active)
                 } else if (active == null) {
                     loadedProfileId = ""
                     _state.update { it.copy(catalog = null, catalogError = null) }
@@ -128,6 +162,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.downloads.collect { list ->
                 _state.update { it.copy(downloads = list) }
             }
+        }
+        viewModelScope.launch {
+            store.watchlist.collect { list ->
+                _state.update { st ->
+                    st.copy(
+                        watchlist = list,
+                        watchlistKeys = list.asSequence()
+                            .filter { it.profileId == st.activeProfileId }
+                            .map { "${it.type}_${it.itemId}" }.toSet(),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            store.favGroups.collect { list -> _state.update { it.copy(favGroups = list) } }
+        }
+        viewModelScope.launch {
+            store.hiddenCategories.collect { list ->
+                _state.update { it.copy(hiddenCategories = list) }
+            }
+        }
+        viewModelScope.launch {
+            store.searchHistory.collect { list -> _state.update { it.copy(searchHistory = list) } }
+        }
+        viewModelScope.launch {
+            store.watched.collect { list ->
+                _state.update { st ->
+                    st.copy(
+                        watched = list,
+                        watchedKeys = list.asSequence()
+                            .filter { it.profileId == st.activeProfileId }
+                            .map { "${it.type}_${it.itemId}" }.toSet(),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            store.reminders.collect { list -> _state.update { it.copy(reminders = list) } }
+        }
+        viewModelScope.launch {
+            store.lastLiveKey.collect { key -> _state.update { it.copy(lastLiveKey = key) } }
         }
     }
 
@@ -178,7 +253,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (toSave.id == _state.value.activeProfileId) {
                 loadedProfileId = ""
-                loadCatalog(toSave, refreshAfterCache = false)
+                loadCatalog(toSave, profileEdited = true)
             }
         }
     }
@@ -213,18 +288,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val hideAdult = adultHiddenNow()
             val derived = withContext(Dispatchers.Default) {
-                Triple(
+                listOf<Any>(
                     CatalogQuery.heroItems(catalog, hideAdult),
                     CatalogQuery.visibleCounts(catalog, hideAdult),
                     CatalogQuery.itemIndex(catalog),
+                    CatalogQuery.recentlyAdded(catalog, hideAdult),
+                    CatalogQuery.topRated(catalog, hideAdult),
                 )
             }
             if (_state.value.catalog === catalog) {
                 _state.update {
+                    @Suppress("UNCHECKED_CAST")
                     it.copy(
-                        heroItems = derived.first,
-                        visibleCounts = derived.second,
-                        itemIndex = derived.third,
+                        heroItems = derived[0] as List<StreamItem>,
+                        visibleCounts = derived[1] as Triple<Int, Int, Int>,
+                        itemIndex = derived[2] as Map<String, StreamItem>,
+                        recentlyAdded = derived[3] as List<StreamItem>,
+                        topRated = derived[4] as List<StreamItem>,
                     )
                 }
             }
@@ -238,36 +318,142 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Catalog ----
 
+    /** Manual refresh — always available; auto-refresh interval is in Settings. */
     fun refreshCatalog() {
         val profile = _state.value.activeProfile ?: return
-        loadCatalog(profile, refreshAfterCache = false)
+        loadCatalog(profile, manualRefresh = true)
     }
 
-    private fun loadCatalog(profile: Profile, refreshAfterCache: Boolean) {
+    /**
+     * Periodic due-check while the app is open. Watching -> defer until the
+     * player exits; browsing -> quiet background update with indicator.
+     */
+    fun checkAutoRefresh(watching: Boolean) {
+        val st = _state.value
+        val profile = st.activeProfile ?: return
+        if (st.catalogLoading || st.showLoadingScreen) return
+        val due = CatalogQuery.shouldFetchCatalog(
+            hasCache = st.catalog != null,
+            manualRefresh = false,
+            profileEdited = false,
+            autoRefreshOption = st.settings.autoRefresh,
+            cacheFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
+        )
+        when (CatalogQuery.refreshAction(due, watching, manual = false, atLaunch = false)) {
+            CatalogQuery.RefreshAction.DEFER_UNTIL_PLAYER_EXIT ->
+                _state.update { it.copy(pendingAutoRefresh = true) }
+            CatalogQuery.RefreshAction.BACKGROUND ->
+                loadCatalog(profile, manualRefresh = true, background = true)
+            else -> Unit
+        }
+    }
+
+    fun onPlayerExited() {
+        if (_state.value.pendingAutoRefresh) {
+            _state.update { it.copy(pendingAutoRefresh = false) }
+            val profile = _state.value.activeProfile ?: return
+            loadCatalog(profile, manualRefresh = true, background = true)
+        }
+    }
+
+    fun cancelRefresh() {
+        catalogJob?.cancel()
+        _state.update {
+            it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+        }
+    }
+
+    private fun loadCatalog(
+        profile: Profile,
+        manualRefresh: Boolean = false,
+        profileEdited: Boolean = false,
+        background: Boolean = false,
+    ) {
         catalogJob?.cancel()
         catalogJob = viewModelScope.launch {
             val cached = store.loadCatalogCache(profile.id)
             if (cached != null && _state.value.activeProfileId == profile.id) {
                 publishCatalog(cached)
             }
-            _state.update { it.copy(catalogLoading = true) }
+            // Manual-refresh policy: cache present + no manual action = done.
+            if (!CatalogQuery.shouldFetchCatalog(
+                    hasCache = cached != null,
+                    manualRefresh = manualRefresh,
+                    profileEdited = profileEdited,
+                )
+            ) {
+                _state.update { it.copy(catalogLoading = false, showLoadingScreen = false) }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    catalogLoading = true,
+                    showLoadingScreen = !background,
+                    catalogUpdating = background,
+                    loadStep = "account",
+                    loadedLiveCount = -1,
+                    loadedVodCount = -1,
+                    loadedSeriesCount = -1,
+                    serverNotice = null,
+                )
+            }
+            val onProgress: (String, Int) -> Unit = { step, count ->
+                _state.update { st ->
+                    when (step) {
+                        "live" -> st.copy(loadStep = "vod", loadedLiveCount = count)
+                        "vod" -> st.copy(loadStep = "series", loadedVodCount = count)
+                        "series" -> st.copy(loadStep = "done", loadedSeriesCount = count)
+                        else -> st.copy(loadStep = "live")
+                    }
+                }
+            }
+            suspend fun fetch(p: Profile): Catalog = when (p.type) {
+                ProfileType.XTREAM -> api().fetchCatalog(p, passwordFor(p), onProgress)
+                ProfileType.M3U -> api().fetchM3u(p.m3uUrl).also { c ->
+                    onProgress("live", c.live.size)
+                    onProgress("vod", c.vod.size)
+                    onProgress("series", c.series.size)
+                }
+            }
             try {
-                val fresh = when (profile.type) {
-                    ProfileType.XTREAM -> api().fetchCatalog(profile, passwordFor(profile))
-                    ProfileType.M3U -> api().fetchM3u(profile.m3uUrl)
+                val fresh = try {
+                    fetch(profile)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (CatalogQuery.shouldFailover(
+                            primaryFailed = true,
+                            backupServer = profile.backupServer,
+                            alreadyTriedBackup = false,
+                        ) && profile.type == ProfileType.XTREAM
+                    ) {
+                        val backupCatalog = fetch(profile.copy(server = profile.backupServer))
+                        _state.update {
+                            it.copy(serverNotice = "Primary server failed — loaded from your backup server.")
+                        }
+                        backupCatalog
+                    } else throw e
                 }
                 store.saveCatalogCache(profile.id, fresh)
                 if (_state.value.activeProfileId == profile.id) {
-                    _state.update { it.copy(catalogLoading = false) }
+                    _state.update {
+                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+                    }
                     publishCatalog(fresh)
                 }
             } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+                }
                 throw e
             } catch (e: Exception) {
                 if (_state.value.activeProfileId == profile.id) {
                     _state.update {
                         it.copy(
                             catalogLoading = false,
+                            showLoadingScreen = false,
+                            catalogUpdating = false,
+                            loadStep = "",
                             catalogError = if (it.catalog == null) {
                                 e.message ?: "Could not load from server"
                             } else null,
@@ -337,7 +523,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             directUrl = item.directUrl,
             resumePositionMs = if (item.type == ContentType.VOD) resume else 0L,
             liveSiblings = if (item.type == ContentType.LIVE) siblings else emptyList(),
-        )
+            channelNumber = if (item.type == ContentType.LIVE) {
+                siblings.indexOfFirst { it.id == item.id } + 1
+            } else 0,
+        ).also {
+            if (item.type == ContentType.LIVE) {
+                viewModelScope.launch {
+                    store.setLastLiveKey("${_state.value.activeProfileId}|${item.id}")
+                }
+            }
+        }
     }
 
     fun playRequestForEpisode(
@@ -576,6 +771,220 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.saveContinue(emptyList()) }
     }
 
+
+    // ---- v1.2.0 features ----
+
+    private fun favItemOf(item: StreamItem) = FavItem(
+        profileId = _state.value.activeProfileId, type = item.type, itemId = item.id,
+        name = item.name, icon = item.icon, ext = item.ext,
+        directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
+    )
+
+    fun isInWatchlist(item: StreamItem): Boolean =
+        "${item.type}_${item.id}" in _state.value.watchlistKeys
+
+    fun toggleWatchlist(item: StreamItem) {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            val current = _state.value.watchlist.toMutableList()
+            val idx = current.indexOfFirst {
+                it.profileId == pid && it.type == item.type && it.itemId == item.id
+            }
+            if (idx >= 0) current.removeAt(idx) else current.add(favItemOf(item))
+            store.saveWatchlist(current)
+        }
+    }
+
+    fun isWatched(item: StreamItem): Boolean =
+        "${item.type}_${item.id}" in _state.value.watchedKeys
+
+    fun toggleWatched(item: StreamItem) {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            val current = _state.value.watched.toMutableList()
+            val idx = current.indexOfFirst {
+                it.profileId == pid && it.type == item.type && it.itemId == item.id
+            }
+            if (idx >= 0) current.removeAt(idx) else current.add(favItemOf(item))
+            store.saveWatched(current)
+        }
+    }
+
+    fun createFavGroup(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            store.saveFavGroups(
+                _state.value.favGroups + FavGroup(
+                    id = UUID.randomUUID().toString(),
+                    profileId = _state.value.activeProfileId,
+                    name = name.trim(),
+                )
+            )
+        }
+    }
+
+    fun renameFavGroup(id: String, name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            store.saveFavGroups(_state.value.favGroups.map {
+                if (it.id == id) it.copy(name = name.trim()) else it
+            })
+        }
+    }
+
+    fun deleteFavGroup(id: String) {
+        viewModelScope.launch {
+            store.saveFavGroups(_state.value.favGroups.filterNot { it.id == id })
+        }
+    }
+
+    fun toggleItemInGroup(groupId: String, item: StreamItem) {
+        viewModelScope.launch {
+            store.saveFavGroups(
+                CatalogQuery.toggleGroupItem(
+                    _state.value.favGroups, groupId, "${item.type}_${item.id}"
+                )
+            )
+        }
+    }
+
+    fun isCategoryHidden(type: ContentType, categoryId: String): Boolean =
+        _state.value.hiddenCategories.any {
+            it.profileId == _state.value.activeProfileId &&
+                it.type == type && it.categoryId == categoryId
+        }
+
+    fun toggleCategoryHidden(type: ContentType, categoryId: String) {
+        viewModelScope.launch {
+            val pid = _state.value.activeProfileId
+            val current = _state.value.hiddenCategories.toMutableList()
+            val idx = current.indexOfFirst {
+                it.profileId == pid && it.type == type && it.categoryId == categoryId
+            }
+            if (idx >= 0) current.removeAt(idx)
+            else current.add(HiddenCategory(pid, type, categoryId))
+            store.saveHiddenCategories(current)
+        }
+    }
+
+    fun recordSearch(query: String) {
+        viewModelScope.launch {
+            store.saveSearchHistory(
+                CatalogQuery.updatedSearchHistory(_state.value.searchHistory, query)
+            )
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch { store.saveSearchHistory(emptyList()) }
+    }
+
+    /** Schedule an EPG reminder 5 minutes before the programme. False if too late. */
+    fun addReminder(channel: StreamItem, program: EpgProgram): Boolean {
+        val trigger = CatalogQuery.reminderTriggerMs(
+            program.start, System.currentTimeMillis()
+        ) ?: return false
+        val reminder = EpgReminder(
+            id = UUID.randomUUID().toString(),
+            profileId = _state.value.activeProfileId,
+            channelId = channel.id,
+            channelName = channel.name,
+            programTitle = program.title,
+            startEpochSec = program.start,
+        )
+        val context = getApplication<Application>()
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            putExtra(ReminderReceiver.EXTRA_CHANNEL, channel.name)
+            putExtra(ReminderReceiver.EXTRA_TITLE, program.title)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context, reminder.id.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        runCatching {
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
+        }
+        viewModelScope.launch {
+            store.saveReminders(
+                (_state.value.reminders + reminder)
+                    .filter { it.startEpochSec * 1000 > System.currentTimeMillis() }
+            )
+        }
+        return true
+    }
+
+    fun removeReminder(reminder: EpgReminder) {
+        val context = getApplication<Application>()
+        val intent = Intent(context, ReminderReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context, reminder.id.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        runCatching { alarm.cancel(pending) }
+        viewModelScope.launch {
+            store.saveReminders(_state.value.reminders.filterNot { it.id == reminder.id })
+        }
+    }
+
+    /** Server health: latency + account status for the active profile. */
+    suspend fun serverHealth(): Result<String> {
+        val profile = _state.value.activeProfile
+            ?: return Result.failure(Exception("No active profile"))
+        return try {
+            val started = System.currentTimeMillis()
+            val account = when (profile.type) {
+                ProfileType.XTREAM -> api().authenticate(profile, passwordFor(profile))
+                ProfileType.M3U -> {
+                    api().fetchM3u(profile.m3uUrl)
+                    null
+                }
+            }
+            val ms = System.currentTimeMillis() - started
+            Result.success(
+                buildString {
+                    append("Server responded in ${ms} ms")
+                    if (account != null) {
+                        append(" · Status: ${account.status.ifBlank { "Unknown" }}")
+                        append(" · Connections: ${account.activeConnections}/${account.maxConnections}")
+                    }
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun surprisePick(type: ContentType? = null): StreamItem? {
+        val catalog = _state.value.catalog ?: return null
+        return CatalogQuery.shufflePick(
+            catalog, adultHiddenNow(), System.nanoTime(), type
+        )
+    }
+
+    fun setAppLockPin(pin: String) {
+        updateSettings {
+            it.copy(appLockEnabled = true, appLockPinHash = Crypto.sha256("novastream-lock:$pin"))
+        }
+    }
+
+    fun disableAppLock() {
+        updateSettings { it.copy(appLockEnabled = false, appLockPinHash = "") }
+    }
+
+    fun tryAppLock(pin: String): Boolean =
+        Crypto.sha256("novastream-lock:$pin") == _state.value.settings.appLockPinHash
+
+    fun lastLiveItem(): StreamItem? {
+        val key = _state.value.lastLiveKey
+        val parts = key.split("|", limit = 2)
+        if (parts.size != 2 || parts[0] != _state.value.activeProfileId) return null
+        return _state.value.itemIndex["${ContentType.LIVE}_${parts[1]}"]
+    }
+
     // ---- Backup (passwords are NEVER exported) ----
 
     /** Strip credential query params / userinfo from URLs before export. */
@@ -592,7 +1001,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             profiles = s.profiles.map {
                 it.copy(passwordEnc = "", m3uUrl = redactUrl(it.m3uUrl))
             },
-            settings = s.settings.copy(parentalPinHash = "", parentalEnabled = false),
+            settings = s.settings.copy(parentalPinHash = "", parentalEnabled = false, appLockPinHash = "", appLockEnabled = false, kidsMode = false),
             favorites = s.favorites.map { it.copy(directUrl = redactUrl(it.directUrl)) },
             history = s.history.map { it.copy(directUrl = redactUrl(it.directUrl)) },
         )
@@ -619,6 +1028,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     backup.settings.copy(
                         parentalPinHash = _state.value.settings.parentalPinHash,
                         parentalEnabled = _state.value.settings.parentalEnabled,
+                        appLockPinHash = _state.value.settings.appLockPinHash,
+                        appLockEnabled = _state.value.settings.appLockEnabled,
+                        kidsMode = _state.value.settings.kidsMode,
                     )
                 )
                 if (backup.favorites.isNotEmpty()) {

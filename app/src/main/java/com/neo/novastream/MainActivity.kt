@@ -3,7 +3,7 @@ package com.neo.novastream
 import android.app.PictureInPictureParams
 import android.os.Bundle
 import android.util.Rational
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -12,7 +12,7 @@ import com.neo.novastream.ui.AppViewModel
 import com.neo.novastream.ui.NovaApp
 
 @androidx.media3.common.util.UnstableApi
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

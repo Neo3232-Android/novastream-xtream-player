@@ -20,6 +20,8 @@ data class Profile(
     /** AES-GCM encrypted (Base64) password. Never stored or logged in plain text. */
     val passwordEnc: String = "",
     val m3uUrl: String = "",
+    /** Optional backup Xtream server used if the primary fails to load. */
+    val backupServer: String = "",
 )
 
 @Serializable
@@ -169,6 +171,24 @@ data class AppSettings(
     val parentalEnabled: Boolean = false,
     /** SHA-256 hash of the parental PIN (never the PIN itself). */
     val parentalPinHash: String = "",
+    // ---- v1.2.0 ----
+    val themePack: String = "Nova",
+    val amoledBlack: Boolean = false,
+    val fontScale: Float = 1f,
+    val dataSaver: Boolean = false,
+    val kidsMode: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val appLockPinHash: String = "",
+    val resumeLastLive: Boolean = false,
+    val autoNextEpisode: Boolean = true,
+    val skipIntroSeconds: Int = 85,
+    val subtitleSizeSp: Int = 18,
+    val subtitleColor: String = "White",
+    val subtitleBackground: Boolean = true,
+    val preferredAudioLanguage: String = "",
+    val preferredSubtitleLanguage: String = "",
+    val statsOverlay: Boolean = false,
+    val autoRefresh: String = "Daily",
 ) {
     fun effectiveUserAgent(): String = when (userAgentPreset) {
         "Custom" -> userAgentCustom.ifBlank { DEFAULT_UA }
@@ -179,9 +199,13 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "NovaStream/1.1.0 (Android)"
+        const val DEFAULT_UA = "NovaStream/1.2.0 (Android)"
         val UA_PRESETS = listOf("NovaStream", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
+        val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")
+        val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green")
+        val AUTO_REFRESH_OPTIONS = listOf("Manual only", "Every 12 hours", "Daily", "Every 3 days", "Weekly")
+        val LANGUAGES = listOf("", "en", "ar", "fr", "es", "de", "tr", "hi", "ur")
     }
 }
 
@@ -202,6 +226,33 @@ data class PlayRequest(
     val episodeIndex: Int = -1,
     val seriesId: String = "",
     val isCatchup: Boolean = false,
+    /** 1-based position inside liveSiblings, for channel-number display. */
+    val channelNumber: Int = 0,
+)
+
+@Serializable
+data class FavGroup(
+    val id: String,
+    val profileId: String,
+    val name: String,
+    val itemKeys: List<String> = emptyList(),
+)
+
+@Serializable
+data class HiddenCategory(
+    val profileId: String,
+    val type: ContentType,
+    val categoryId: String,
+)
+
+@Serializable
+data class EpgReminder(
+    val id: String,
+    val profileId: String,
+    val channelId: String,
+    val channelName: String,
+    val programTitle: String,
+    val startEpochSec: Long,
 )
 
 object AdultFilter {

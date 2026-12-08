@@ -432,6 +432,23 @@ fun LiveBadge(modifier: Modifier = Modifier) {
 
 /** Category / filter chip: gradient when selected, glass otherwise. */
 @Composable
+fun WatchedBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF059669).copy(alpha = 0.9f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            "WATCHED",
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+@Composable
 fun NovaChip(
     label: String,
     selected: Boolean,
@@ -591,10 +608,13 @@ fun PosterImage(
             val context = LocalContext.current
             // Decode at card size, not full poster size: full-size bitmaps
             // for thousands of posters are a major scroll-jank source.
-            val request = remember(url, fitLogo) {
+            val request = remember(url, fitLogo, DataSaverPrefs.enabled) {
                 ImageRequest.Builder(context)
                     .data(url)
-                    .size(if (fitLogo) 320 else 360, if (fitLogo) 200 else 540)
+                    .size(
+                        if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 360,
+                        if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 540,
+                    )
                     .crossfade(false)
                     .build()
             }
@@ -622,6 +642,7 @@ fun ItemGridCard(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
     index: Int = 0,
+    watched: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val dark = LocalNovaDark.current
@@ -668,6 +689,7 @@ fun ItemGridCard(
                 ) {
                     if (isLive) LiveBadge()
                     if (item.rating > 0) RatingBadge(item.rating)
+                    if (watched) WatchedBadge()
                 }
                 Box(
                     modifier = Modifier
@@ -719,6 +741,7 @@ fun ItemListRow(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
     index: Int = 0,
+    watched: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isLive = item.type == ContentType.LIVE
@@ -757,6 +780,7 @@ fun ItemListRow(
                 ) {
                     if (isLive) LiveBadge()
                     if (item.rating > 0) RatingBadge(item.rating)
+                    if (watched) WatchedBadge()
                     val meta = listOf(
                         item.releaseDate.take(4),
                         item.genre.substringBefore(",").trim(),

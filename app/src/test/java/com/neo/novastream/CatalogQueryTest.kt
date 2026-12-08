@@ -6,7 +6,10 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.StreamItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class CatalogQueryTest {
@@ -69,5 +72,172 @@ class CatalogQueryTest {
         assertEquals(Triple(0, 5_000, 0), CatalogQuery.visibleCounts(catalog, true))
         assertEquals(Triple(1, 5_000, 0), CatalogQuery.visibleCounts(catalog, false))
         assertEquals(5_001, CatalogQuery.itemIndex(catalog).size)
+    }
+
+    @Test
+    fun `search filters by rating and year`() {
+        val items = listOf(
+            item(1, "Alpha 2024", rating = 85.0),
+            item(2, "Alpha 2020", rating = 5.0),
+            item(3, "Beta", rating = 9.0).copy(releaseDate = "2024-05-01"),
+        )
+        assertEquals(2024, CatalogQuery.yearOf(items[0]))
+        assertEquals(2024, CatalogQuery.yearOf(items[2]))
+        assertEquals(
+            listOf("1"),
+            CatalogQuery.searchFiltered(items, "alpha", false, minRating = 7.0)
+                .map { it.id },
+        )
+        assertEquals(
+            setOf("1", "3"),
+            CatalogQuery.searchFiltered(items, "", false, year = 2024)
+                .map { it.id }.toSet(),
+        )
+    }
+
+    @Test
+    fun `recently added and top rated rows`() {
+        val vod = (1..100).map { item(it, "M$it", rating = (it % 50).toDouble()) }
+        val catalog = Catalog(vod = vod)
+        val recent = CatalogQuery.recentlyAdded(catalog, false, limit = 5)
+        assertEquals(listOf("100", "99", "98", "97", "96"), recent.map { it.id })
+        val top = CatalogQuery.topRated(catalog, false, limit = 3)
+        assertTrue(top.all { CatalogQuery.normalizeRating(it.rating) >= 4.7 })
+    }
+
+    @Test
+    fun `similar titles prefer same category genre and cast`() {
+        val base = item(1, "Base", cat = "7").copy(genre = "Action, Drama", cast = "Jane Doe")
+        val pool = listOf(
+            base,
+            item(2, "Same Cat", cat = "7"),
+            item(3, "Same Cast", cat = "9").copy(cast = "Jane Doe, John Roe"),
+            item(4, "Unrelated", cat = "9").copy(genre = "Comedy"),
+        )
+        val similar = CatalogQuery.similar(base, pool)
+        assertEquals(listOf("3", "2"), similar.map { it.id })
+    }
+
+    @Test
+    fun `shuffle pick is seeded and respects type`() {
+        val catalog = Catalog(
+            vod = (1..50).map { item(it, "M$it") },
+            live = listOf(item(1, "Channel").copy(type = ContentType.LIVE)),
+        )
+        val a = CatalogQuery.shufflePick(catalog, false, seed = 42)
+        val b = CatalogQuery.shufflePick(catalog, false, seed = 42)
+        assertNotNull(a)
+        assertEquals(a?.id, b?.id)
+        assertEquals(
+            ContentType.LIVE,
+            CatalogQuery.shufflePick(catalog, false, 1, ContentType.LIVE)?.type,
+        )
+        assertNull(CatalogQuery.shufflePick(Catalog(), false, 1))
+    }
+
+    @Test
+    fun `reminder trigger is five minutes before start`() {
+        val startSec = 1_000_000L
+        assertEquals(
+            startSec * 1000 - 300_000,
+            CatalogQuery.reminderTriggerMs(startSec, nowMs = 0),
+        )
+        assertNull(CatalogQuery.reminderTriggerMs(startSec, nowMs = startSec * 1000))
+    }
+
+    @Test
+    fun `failover only with backup and once`() {
+        assertTrue(CatalogQuery.shouldFailover(true, "http://backup", false))
+        assertFalse(CatalogQuery.shouldFailover(true, "", false))
+        assertFalse(CatalogQuery.shouldFailover(true, "http://backup", true))
+        assertFalse(CatalogQuery.shouldFailover(false, "http://backup", false))
+    }
+
+    @Test
+    fun `favorite groups toggle membership`() {
+        val groups = listOf(
+            com.neo.novastream.data.FavGroup("g1", "p1", "Kids"),
+            com.neo.novastream.data.FavGroup("g2", "p1", "Sports", listOf("LIVE_1")),
+        )
+        val added = CatalogQuery.toggleGroupItem(groups, "g1", "VOD_9")
+        assertEquals(listOf("VOD_9"), added[0].itemKeys)
+        val removed = CatalogQuery.toggleGroupItem(added, "g1", "VOD_9")
+        assertTrue(removed[0].itemKeys.isEmpty())
+        assertEquals(listOf("LIVE_1"), removed[1].itemKeys)
+    }
+
+    @Test
+    fun `search history dedupes and caps`() {
+        var history = emptyList<String>()
+        history = CatalogQuery.updatedSearchHistory(history, "Dune")
+        history = CatalogQuery.updatedSearchHistory(history, "dune")
+        history = CatalogQuery.updatedSearchHistory(history, "  ")
+        assertEquals(listOf("dune"), history)
+        repeat(20) { history = CatalogQuery.updatedSearchHistory(history, "q$it") }
+        assertEquals(12, history.size)
+        assertEquals("q19", history.first())
+    }
+
+    @Test
+    fun `download speed math`() {
+        assertEquals(1000L, CatalogQuery.downloadSpeedBps(0, 0, 1000, 1000))
+        assertEquals(0L, CatalogQuery.downloadSpeedBps(1000, 1000, 500, 2000))
+        assertEquals(0L, CatalogQuery.downloadSpeedBps(0, 1000, 1000, 1000))
+    }
+
+    @Test
+    fun `auto refresh due logic for every option`() {
+        val fetched = 1_000_000_000L
+        val hour = 60L * 60 * 1000
+        fun due(option: String, now: Long) = CatalogQuery.shouldFetchCatalog(
+            hasCache = true, manualRefresh = false, profileEdited = false,
+            autoRefreshOption = option, cacheFetchedAtMs = fetched, nowMs = now,
+        )
+        // Manual only: never auto
+        assertFalse(due("Manual only", fetched + 365 * 24 * hour))
+        // 12h
+        assertFalse(due("Every 12 hours", fetched + 11 * hour))
+        assertTrue(due("Every 12 hours", fetched + 12 * hour))
+        // Daily
+        assertFalse(due("Daily", fetched + 23 * hour))
+        assertTrue(due("Daily", fetched + 24 * hour))
+        // 3 days
+        assertFalse(due("Every 3 days", fetched + 71 * hour))
+        assertTrue(due("Every 3 days", fetched + 72 * hour))
+        // Weekly
+        assertFalse(due("Weekly", fetched + 6 * 24 * hour))
+        assertTrue(due("Weekly", fetched + 7 * 24 * hour))
+        // Manual / edit / no cache always fetch
+        assertTrue(
+            CatalogQuery.shouldFetchCatalog(
+                hasCache = true, manualRefresh = true, profileEdited = false,
+                autoRefreshOption = "Manual only",
+                cacheFetchedAtMs = fetched, nowMs = fetched,
+            )
+        )
+        assertTrue(
+            CatalogQuery.shouldFetchCatalog(
+                hasCache = false, manualRefresh = false, profileEdited = false,
+                autoRefreshOption = "Manual only",
+            )
+        )
+        assertEquals(
+            fetched + 72 * hour,
+            CatalogQuery.nextAutoRefreshAt("Every 3 days", fetched),
+        )
+        assertNull(CatalogQuery.nextAutoRefreshAt("Manual only", fetched))
+    }
+
+    @Test
+    fun `refresh action never interrupts playback`() {
+        val a = CatalogQuery.RefreshAction.LOADING_SCREEN
+        val b = CatalogQuery.RefreshAction.BACKGROUND
+        val d = CatalogQuery.RefreshAction.DEFER_UNTIL_PLAYER_EXIT
+        val n = CatalogQuery.RefreshAction.NONE
+        assertEquals(d, CatalogQuery.refreshAction(due = true, watching = true, manual = false, atLaunch = false))
+        assertEquals(b, CatalogQuery.refreshAction(due = true, watching = false, manual = false, atLaunch = false))
+        assertEquals(a, CatalogQuery.refreshAction(due = true, watching = false, manual = false, atLaunch = true))
+        assertEquals(a, CatalogQuery.refreshAction(due = false, watching = false, manual = true, atLaunch = false))
+        assertEquals(n, CatalogQuery.refreshAction(due = false, watching = false, manual = false, atLaunch = true))
     }
 }

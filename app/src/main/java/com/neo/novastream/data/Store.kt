@@ -41,6 +41,13 @@ class Store(private val context: Context) {
         val HISTORY = stringPreferencesKey("history")
         val CONTINUE = stringPreferencesKey("continue_watching")
         val DOWNLOADS = stringPreferencesKey("downloads")
+        val WATCHLIST = stringPreferencesKey("watchlist")
+        val FAV_GROUPS = stringPreferencesKey("fav_groups")
+        val HIDDEN_CATEGORIES = stringPreferencesKey("hidden_categories")
+        val SEARCH_HISTORY = stringPreferencesKey("search_history")
+        val WATCHED = stringPreferencesKey("watched")
+        val REMINDERS = stringPreferencesKey("epg_reminders")
+        val LAST_LIVE = stringPreferencesKey("last_live")
     }
 
     private val json = JsonUtil.json
@@ -66,6 +73,25 @@ class Store(private val context: Context) {
     val downloads: Flow<List<DownloadEntry>> = context.safeData.map {
         decodeList(it[Keys.DOWNLOADS], DownloadEntry.serializer())
     }
+    val watchlist: Flow<List<FavItem>> = context.safeData.map {
+        decodeList(it[Keys.WATCHLIST], FavItem.serializer())
+    }
+    val favGroups: Flow<List<FavGroup>> = context.safeData.map {
+        decodeList(it[Keys.FAV_GROUPS], FavGroup.serializer())
+    }
+    val hiddenCategories: Flow<List<HiddenCategory>> = context.safeData.map {
+        decodeList(it[Keys.HIDDEN_CATEGORIES], HiddenCategory.serializer())
+    }
+    val searchHistory: Flow<List<String>> = context.safeData.map {
+        decodeList(it[Keys.SEARCH_HISTORY], kotlinx.serialization.serializer<String>())
+    }
+    val watched: Flow<List<FavItem>> = context.safeData.map {
+        decodeList(it[Keys.WATCHED], FavItem.serializer())
+    }
+    val reminders: Flow<List<EpgReminder>> = context.safeData.map {
+        decodeList(it[Keys.REMINDERS], EpgReminder.serializer())
+    }
+    val lastLiveKey: Flow<String> = context.safeData.map { it[Keys.LAST_LIVE] ?: "" }
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -86,6 +112,17 @@ class Store(private val context: Context) {
     suspend fun saveHistory(list: List<HistoryItem>) = saveList(Keys.HISTORY, list, HistoryItem.serializer())
     suspend fun saveContinue(list: List<ContinueItem>) = saveList(Keys.CONTINUE, list, ContinueItem.serializer())
     suspend fun saveDownloads(list: List<DownloadEntry>) = saveList(Keys.DOWNLOADS, list, DownloadEntry.serializer())
+    suspend fun saveWatchlist(list: List<FavItem>) = saveList(Keys.WATCHLIST, list, FavItem.serializer())
+    suspend fun saveFavGroups(list: List<FavGroup>) = saveList(Keys.FAV_GROUPS, list, FavGroup.serializer())
+    suspend fun saveHiddenCategories(list: List<HiddenCategory>) =
+        saveList(Keys.HIDDEN_CATEGORIES, list, HiddenCategory.serializer())
+    suspend fun saveSearchHistory(list: List<String>) =
+        saveList(Keys.SEARCH_HISTORY, list, kotlinx.serialization.serializer<String>())
+    suspend fun saveWatched(list: List<FavItem>) = saveList(Keys.WATCHED, list, FavItem.serializer())
+    suspend fun saveReminders(list: List<EpgReminder>) = saveList(Keys.REMINDERS, list, EpgReminder.serializer())
+    suspend fun setLastLiveKey(key: String) {
+        context.dataStore.edit { it[Keys.LAST_LIVE] = key }
+    }
 
     suspend fun setActiveProfile(id: String) {
         context.dataStore.edit { it[Keys.ACTIVE_PROFILE] = id }

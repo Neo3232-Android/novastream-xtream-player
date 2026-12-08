@@ -36,6 +36,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
@@ -78,6 +86,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +124,36 @@ fun NovaApp(vm: AppViewModel) {
     var detailSiblings by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var playRequest by remember { mutableStateOf<PlayRequest?>(null) }
     var showProfiles by remember { mutableStateOf(false) }
+    var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide"
+    var searchSeed by remember { mutableStateOf("") }
+    var appUnlocked by remember { mutableStateOf(false) }
+    var kidsUnlocked by remember { mutableStateOf(false) }
+    var lastChannel by remember { mutableStateOf<StreamItem?>(null) }
+    var resumedLastLive by remember { mutableStateOf(false) }
+    val playState = rememberUpdatedState(playRequest)
+
+    // Auto-refresh due-check while open: defer while watching, background while browsing.
+    LaunchedEffect(state.ready) {
+        if (!state.ready) return@LaunchedEffect
+        while (true) {
+            delay(60_000)
+            vm.checkAutoRefresh(watching = playState.value != null)
+        }
+    }
+    LaunchedEffect(playRequest) {
+        if (playRequest == null) vm.onPlayerExited()
+    }
+    // Resume last live channel on launch (opt-in setting).
+    LaunchedEffect(state.catalog, state.settings.resumeLastLive) {
+        if (!resumedLastLive && state.settings.resumeLastLive &&
+            state.catalog != null && playRequest == null
+        ) {
+            resumedLastLive = true
+            vm.lastLiveItem()?.let { item ->
+                playRequest = vm.playRequestFor(item, state.catalog?.live ?: emptyList())
+            }
+        }
+    }
 
     LaunchedEffect(state.ready, state.settings.startSection) {
         if (state.ready && section == null) {
@@ -128,6 +167,16 @@ fun NovaApp(vm: AppViewModel) {
     }
 
     NovaStreamTheme(state.settings) {
+        if (state.ready && state.settings.appLockEnabled && !appUnlocked &&
+            playRequest == null
+        ) {
+            AppLockScreen(vm) { appUnlocked = true }
+            return@NovaStreamTheme
+        }
+        if (state.showLoadingScreen && playRequest == null) {
+            CatalogLoadingScreen(vm, state)
+            return@NovaStreamTheme
+        }
         val currentPlay = playRequest
         if (currentPlay != null) {
             key(currentPlay.url + currentPlay.title) {
@@ -140,6 +189,7 @@ fun NovaApp(vm: AppViewModel) {
                         val siblings = currentPlay.liveSiblings
                         val idx = siblings.indexOfFirst { it.id == currentPlay.itemId }
                         if (siblings.isNotEmpty() && idx >= 0) {
+                            lastChannel = siblings[idx]
                             val next = siblings[(idx + delta + siblings.size) % siblings.size]
                             playRequest = vm.playRequestFor(next, siblings)
                         }
@@ -157,6 +207,20 @@ fun NovaApp(vm: AppViewModel) {
                             playRequest = vm.playRequestForEpisode(
                                 seriesStub, episodes[nextIdx], episodes
                             )
+                        }
+                    },
+                    onZapIndex = { number ->
+                        val siblings = currentPlay.liveSiblings
+                        siblings.getOrNull(number - 1)?.let { next ->
+                            lastChannel = siblings.firstOrNull { it.id == currentPlay.itemId }
+                            playRequest = vm.playRequestFor(next, siblings)
+                        }
+                    },
+                    onLastChannel = {
+                        lastChannel?.let { prev ->
+                            val siblings = currentPlay.liveSiblings
+                            lastChannel = siblings.firstOrNull { it.id == currentPlay.itemId }
+                            playRequest = vm.playRequestFor(prev, siblings)
                         }
                     },
                     onDownload = { vm.download(it) },
@@ -184,6 +248,34 @@ fun NovaApp(vm: AppViewModel) {
                 onBack = { showProfiles = false },
                 onDone = { showProfiles = false },
             )
+            return@NovaStreamTheme
+        }
+
+        if (state.settings.kidsMode && !kidsUnlocked) {
+            KidsScreen(
+                vm = vm,
+                state = state,
+                onOpenItem = { item, siblings ->
+                    detailItem = item; detailSiblings = siblings
+                },
+                onPlay = { playRequest = it },
+                onExitKids = { kidsUnlocked = true },
+            )
+            // Detail/player still work from kids favorites via playRequest above;
+            // detail opens over kids home:
+            detailItem?.let { detail ->
+                BackHandler { detailItem = null }
+                ItemDetailScreen(
+                    vm = vm, state = state, item = detail,
+                    siblings = detailSiblings,
+                    onBack = { detailItem = null },
+                    onPlay = { playRequest = it },
+                    onSearch = { },
+                    onOpenItem = { item, siblings ->
+                        detailItem = item; detailSiblings = siblings
+                    },
+                )
+            }
             return@NovaStreamTheme
         }
 
@@ -215,6 +307,29 @@ fun NovaApp(vm: AppViewModel) {
                         )
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
+                        if (state.catalogUpdating) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 10.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.width(60.dp),
+                                    color = NovaColors.Magenta,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "Updating catalog…",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                         val detail = detailItem
                         if (detail != null) {
                             BackHandler { detailItem = null }
@@ -225,7 +340,29 @@ fun NovaApp(vm: AppViewModel) {
                                 siblings = detailSiblings,
                                 onBack = { detailItem = null },
                                 onPlay = { playRequest = it },
+                                onSearch = { q ->
+                                    detailItem = null
+                                    searchSeed = q
+                                    section = Section.SEARCH
+                                },
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
+                                },
                             )
+                        } else if (overlay == "mylist") {
+                            BackHandler { overlay = null }
+                            MyListScreen(vm, state, onBack = { overlay = null },
+                                onOpenItem = { item, siblings ->
+                                    overlay = null
+                                    detailItem = item; detailSiblings = siblings
+                                })
+                        } else if (overlay == "guide") {
+                            BackHandler { overlay = null }
+                            TvGuideScreen(vm, state, onBack = { overlay = null },
+                                onOpenItem = { item, siblings ->
+                                    overlay = null
+                                    detailItem = item; detailSiblings = siblings
+                                })
                         } else {
                         when (currentSection) {
                             Section.HOME -> HomeScreen(
@@ -237,6 +374,8 @@ fun NovaApp(vm: AppViewModel) {
                                 onPlay = { playRequest = it },
                                 onSection = { section = it },
                                 onProfiles = { showProfiles = true },
+                                onMyList = { overlay = "mylist" },
+                                onGuide = { overlay = "guide" },
                             )
                             Section.LIVE -> BrowseScreen(
                                 vm, state, ContentType.LIVE,
@@ -257,7 +396,7 @@ fun NovaApp(vm: AppViewModel) {
                                 },
                             )
                             Section.SEARCH -> SearchScreen(
-                                vm, state,
+                                vm, state, seedQuery = searchSeed,
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
@@ -288,8 +427,12 @@ fun HomeScreen(
     onPlay: (PlayRequest) -> Unit,
     onSection: (Section) -> Unit,
     onProfiles: () -> Unit,
+    onMyList: () -> Unit = {},
+    onGuide: () -> Unit = {},
 ) {
     val profile = state.activeProfile
+    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var showGroups by remember { mutableStateOf(false) }
     val catalog = state.catalog
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -327,6 +470,42 @@ fun HomeScreen(
                     contentDescription = "Profiles",
                     onClick = onProfiles,
                     tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 8.dp),
+            ) {
+                item {
+                    GlassButton(text = "Surprise Me", icon = Icons.Filled.Shuffle, onClick = {
+                        vm.surprisePick()?.let { pick -> onOpenItem(pick, emptyList()) }
+                    })
+                }
+                item {
+                    GlassButton(text = "My List", icon = Icons.Filled.Bookmark, onClick = onMyList)
+                }
+                item {
+                    GlassButton(text = "TV Guide", icon = Icons.Filled.CalendarMonth, onClick = onGuide)
+                }
+                item {
+                    GlassButton(text = "Refresh", icon = Icons.Filled.Refresh, onClick = {
+                        vm.refreshCatalog()
+                    })
+                }
+            }
+        }
+        state.serverNotice?.let { notice ->
+            item {
+                Text(
+                    notice,
+                    color = NovaColors.Gold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 )
             }
         }
@@ -426,8 +605,14 @@ fun HomeScreen(
                     ) { onSection(Section.SERIES) }
                 }
                 if (catalog.fetchedAt > 0) {
+                    val nextAuto = CatalogQuery.nextAutoRefreshAt(
+                        state.settings.autoRefresh, catalog.fetchedAt
+                    )
                     Text(
-                        "Catalog updated " + formatCatalogTimestamp(catalog.fetchedAt),
+                        "Catalog updated " + formatCatalogTimestamp(catalog.fetchedAt) +
+                            if (nextAuto != null) {
+                                " · Auto-refresh " + formatCatalogTimestamp(nextAuto)
+                            } else " · Manual refresh only",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -500,9 +685,37 @@ fun HomeScreen(
             }
         }
 
-        val favorites = state.favorites.filter { it.profileId == state.activeProfileId }
-        if (favorites.isNotEmpty() && catalog != null) {
-            item { SectionHeader("Favorites") }
+        val allFavorites = state.favorites.filter { it.profileId == state.activeProfileId }
+        val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
+        val favorites = if (selectedGroupId == null) allFavorites else {
+            val keys = groups.firstOrNull { it.id == selectedGroupId }?.itemKeys?.toSet()
+                ?: emptySet()
+            allFavorites.filter { "${it.type}_${it.itemId}" in keys }
+        }
+        if (allFavorites.isNotEmpty() && catalog != null) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) { SectionHeader("Favorites") }
+                    TextButton(onClick = { showGroups = true }) { Text("Groups") }
+                }
+                if (groups.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item {
+                            NovaChip("All", selectedGroupId == null) { selectedGroupId = null }
+                        }
+                        items(groups, key = { it.id }) { group ->
+                            NovaChip(group.name, selectedGroupId == group.id) {
+                                selectedGroupId =
+                                    if (selectedGroupId == group.id) null else group.id
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -520,6 +733,7 @@ fun HomeScreen(
                             onClick = { onOpenItem(streamItem, emptyList()) },
                             onToggleFavorite = { vm.toggleFavorite(streamItem) },
                             modifier = Modifier.width(130.dp),
+                            watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
                         )
                     }
                 }
@@ -546,6 +760,77 @@ fun HomeScreen(
                             onClick = { onOpenItem(streamItem, emptyList()) },
                             onToggleFavorite = { vm.toggleFavorite(streamItem) },
                             modifier = Modifier.width(130.dp),
+                            watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+
+        // My List row
+        val myList = state.watchlist.filter { it.profileId == state.activeProfileId }
+        if (myList.isNotEmpty() && catalog != null) {
+            item { SectionHeader("My List") }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(myList.take(20), key = { "ml_${it.type}_${it.itemId}" }) { entry ->
+                        val streamItem = state.itemIndex["${entry.type}_${entry.itemId}"]
+                            ?: StreamItem(
+                                id = entry.itemId, name = entry.name, icon = entry.icon,
+                                type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
+                            )
+                        ItemGridCard(
+                            item = streamItem,
+                            isFavorite = "${entry.type}_${entry.itemId}" in state.favoriteKeys,
+                            onClick = { onOpenItem(streamItem, emptyList()) },
+                            onToggleFavorite = { vm.toggleFavorite(streamItem) },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${entry.type}_${entry.itemId}" in state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Recently Added + Top Rated (precomputed off-main)
+        if (state.recentlyAdded.isNotEmpty()) {
+            item { SectionHeader("Recently Added") }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(state.recentlyAdded, key = { "ra_${it.type}_${it.id}" }) { item ->
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                            onClick = { onOpenItem(item, state.recentlyAdded) },
+                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+        if (state.topRated.isNotEmpty()) {
+            item { SectionHeader("Top Rated") }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(state.topRated, key = { "tr_${it.type}_${it.id}" }) { item ->
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                            onClick = { onOpenItem(item, state.topRated) },
+                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${item.type}_${item.id}" in state.watchedKeys,
                         )
                     }
                 }
@@ -553,6 +838,9 @@ fun HomeScreen(
         }
 
         item { Spacer(Modifier.height(24.dp)) }
+    }
+    if (showGroups) {
+        FavGroupsDialog(vm, state, item = null, onDismiss = { showGroups = false })
     }
 }
 
@@ -602,6 +890,7 @@ fun BrowseScreen(
     var grid by remember(type) { mutableStateOf(true) }
     var showSortDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
+    var showCategoryManager by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -640,6 +929,13 @@ fun BrowseScreen(
                     contentDescription = "Toggle layout", tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
+            IconButton(onClick = { showCategoryManager = true }) {
+                Icon(
+                    Icons.Filled.VisibilityOff,
+                    contentDescription = "Hide/show categories",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             IconButton(onClick = { vm.refreshCatalog() }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
             }
@@ -666,12 +962,20 @@ fun BrowseScreen(
         }
 
         val hideAdult = adultHidden(state)
-        val categories = remember(catalog, type, hideAdult) {
+        val hiddenIds = remember(state.hiddenCategories, state.activeProfileId, type) {
+            state.hiddenCategories
+                .filter { it.profileId == state.activeProfileId && it.type == type }
+                .map { it.categoryId }.toSet()
+        }
+        val allCategories = remember(catalog, type, hideAdult) {
             when (type) {
                 ContentType.LIVE -> catalog.liveCategories
                 ContentType.VOD -> catalog.vodCategories
                 ContentType.SERIES -> catalog.seriesCategories
             }.filterNot { hideAdult && AdultFilter.isAdult(it.name) }
+        }
+        val categories = remember(allCategories, hiddenIds) {
+            allCategories.filterNot { it.id in hiddenIds }
         }
 
         // LazyRow: category lists can hold hundreds of chips — composing
@@ -700,10 +1004,12 @@ fun BrowseScreen(
         }
         Spacer(Modifier.height(8.dp))
 
-        val allItems = when (type) {
-            ContentType.LIVE -> catalog.live
-            ContentType.VOD -> catalog.vod
-            ContentType.SERIES -> catalog.series
+        val allItems = remember(catalog, type, hiddenIds) {
+            when (type) {
+                ContentType.LIVE -> catalog.live
+                ContentType.VOD -> catalog.vod
+                ContentType.SERIES -> catalog.series
+            }.filterNot { it.categoryId in hiddenIds }
         }
         // Filter + sort ~32k items OFF the main thread, debounced for typing.
         // Previous list stays on screen while the new one computes.
@@ -766,6 +1072,7 @@ fun BrowseScreen(
                         onClick = { onOpenItem(item, sorted) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         index = index,
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
                     )
                 }
             }
@@ -796,10 +1103,61 @@ fun BrowseScreen(
                         onClick = { onOpenItem(item, sorted) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         index = index,
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
                     )
                 }
             }
         }
+    }
+
+    if (showCategoryManager) {
+        val catalogNow = state.catalog
+        AlertDialog(
+            onDismissRequest = { showCategoryManager = false },
+            title = { Text("Hide / show categories") },
+            text = {
+                if (catalogNow == null) {
+                    Text("Catalog not loaded yet.")
+                } else {
+                    val cats = when (type) {
+                        ContentType.LIVE -> catalogNow.liveCategories
+                        ContentType.VOD -> catalogNow.vodCategories
+                        ContentType.SERIES -> catalogNow.seriesCategories
+                    }
+                    LazyColumn(modifier = Modifier.height(420.dp)) {
+                        items(cats, key = { it.id }) { cat ->
+                            val hidden = vm.isCategoryHidden(type, cat.id)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { vm.toggleCategoryHidden(type, cat.id) }
+                                    .padding(vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    if (hidden) Icons.Filled.VisibilityOff
+                                    else Icons.Filled.Visibility,
+                                    contentDescription = if (hidden) "Hidden" else "Shown",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    cat.name,
+                                    color = if (hidden) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCategoryManager = false }) { Text("Done") }
+            },
+        )
     }
 
     if (showSortDialog) {
@@ -873,10 +1231,26 @@ fun SkeletonGrid(columns: Int) {
 fun SearchScreen(
     vm: AppViewModel,
     state: UiState,
+    seedQuery: String = "",
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember(seedQuery) { mutableStateOf(seedQuery) }
+    var typeFilter by remember { mutableStateOf<ContentType?>(null) }
+    var minRating by remember { mutableStateOf(0.0) }
+    var yearText by remember { mutableStateOf("") }
     val catalog = state.catalog
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val voiceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data
+            ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+        if (!spoken.isNullOrBlank()) {
+            query = spoken
+            vm.recordSearch(spoken)
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             "Search",
@@ -885,71 +1259,178 @@ fun SearchScreen(
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 12.dp),
         )
-        NovaSearchField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = "Search live, movies and series…",
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NovaSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search live, movies and series…",
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            GlassIconButton(
+                icon = Icons.Filled.Mic,
+                contentDescription = "Voice search",
+                onClick = {
+                    val intent = android.content.Intent(
+                        android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+                    ).apply {
+                        putExtra(
+                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                        )
+                        putExtra(
+                            android.speech.RecognizerIntent.EXTRA_PROMPT,
+                            "Say a title…",
+                        )
+                    }
+                    runCatching { voiceLauncher.launch(intent) }.onFailure {
+                        android.widget.Toast.makeText(
+                            context, "Voice search is not available on this device",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        // Filters: type + minimum rating + year
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 12.dp),
+        ) {
+            item { NovaChip("All", typeFilter == null) { typeFilter = null } }
+            item {
+                NovaChip("Live", typeFilter == ContentType.LIVE) {
+                    typeFilter = ContentType.LIVE
+                }
+            }
+            item {
+                NovaChip("Movies", typeFilter == ContentType.VOD) {
+                    typeFilter = ContentType.VOD
+                }
+            }
+            item {
+                NovaChip("Series", typeFilter == ContentType.SERIES) {
+                    typeFilter = ContentType.SERIES
+                }
+            }
+            item { NovaChip("Any rating", minRating == 0.0) { minRating = 0.0 } }
+            item { NovaChip("★ 6+", minRating == 6.0) { minRating = 6.0 } }
+            item { NovaChip("★ 7+", minRating == 7.0) { minRating = 7.0 } }
+            item { NovaChip("★ 8+", minRating == 8.0) { minRating = 8.0 } }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = yearText,
+                onValueChange = { yearText = it.filter { c -> c.isDigit() }.take(4) },
+                label = { Text("Year (optional)") },
+                singleLine = true,
+                modifier = Modifier.width(170.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            TextButton(
+                onClick = { vm.recordSearch(query) },
+                enabled = query.isNotBlank(),
+            ) { Text("Save search") }
+        }
         if (catalog == null) {
             EmptyState("Catalog not loaded yet.")
             return@Column
         }
-        if (query.isBlank()) {
-            EmptyState("Type to search everything in your catalog.")
+        if (query.isBlank() && minRating == 0.0 && yearText.isBlank()) {
+            if (state.searchHistory.isNotEmpty()) {
+                SectionHeader("Recent searches")
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(state.searchHistory, key = { it }) { past ->
+                        NovaChip(past, false) { query = past }
+                    }
+                    item {
+                        TextButton(onClick = { vm.clearSearchHistory() }) {
+                            Text("Clear")
+                        }
+                    }
+                }
+            } else {
+                EmptyState("Type to search everything in your catalog.")
+            }
             return@Column
         }
-        // Search ~60k items off-main, debounced.
         val hideAdult = adultHidden(state)
+        val year = yearText.toIntOrNull()
         val results by produceState(
             initialValue = Triple(
                 emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>()
             ),
-            catalog, query, hideAdult,
+            catalog, query, hideAdult, typeFilter, minRating, year,
         ) {
             delay(180)
             value = withContext(Dispatchers.Default) {
                 Triple(
-                    CatalogQuery.search(catalog.live, query, hideAdult),
-                    CatalogQuery.search(catalog.vod, query, hideAdult),
-                    CatalogQuery.search(catalog.series, query, hideAdult),
+                    if (typeFilter == null || typeFilter == ContentType.LIVE) {
+                        CatalogQuery.searchFiltered(catalog.live, query, hideAdult, minRating, year)
+                    } else emptyList(),
+                    if (typeFilter == null || typeFilter == ContentType.VOD) {
+                        CatalogQuery.searchFiltered(catalog.vod, query, hideAdult, minRating, year)
+                    } else emptyList(),
+                    if (typeFilter == null || typeFilter == ContentType.SERIES) {
+                        CatalogQuery.searchFiltered(catalog.series, query, hideAdult, minRating, year)
+                    } else emptyList(),
                 )
             }
         }
         val (live, vod, series) = results
-
         LazyColumn(
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             if (live.isEmpty() && vod.isEmpty() && series.isEmpty()) {
-                item { Text("No results for \"$query\"", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item {
+                    Text(
+                        "No results for \"$query\"",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (live.isNotEmpty()) {
                 item { SectionHeader("Live (${live.size})") }
                 items(live.take(50), key = { "live_${it.id}" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, live) },
-                        onToggleFavorite = { vm.toggleFavorite(item) })
+                        onClick = { vm.recordSearch(query); onOpenItem(item, live) },
+                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        watched = "${item.type}_${item.id}" in state.watchedKeys)
                 }
             }
             if (vod.isNotEmpty()) {
                 item { SectionHeader("Movies (${vod.size})") }
                 items(vod.take(50), key = { "vod_${it.id}" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, vod) },
-                        onToggleFavorite = { vm.toggleFavorite(item) })
+                        onClick = { vm.recordSearch(query); onOpenItem(item, vod) },
+                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        watched = "${item.type}_${item.id}" in state.watchedKeys)
                 }
             }
             if (series.isNotEmpty()) {
                 item { SectionHeader("Series (${series.size})") }
                 items(series.take(50), key = { "series_${it.id}" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, series) },
-                        onToggleFavorite = { vm.toggleFavorite(item) })
+                        onClick = { vm.recordSearch(query); onOpenItem(item, series) },
+                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        watched = "${item.type}_${item.id}" in state.watchedKeys)
                 }
             }
         }
@@ -1147,7 +1628,7 @@ fun HeroCarousel(
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
     LaunchedEffect(items.size) {
-        if (items.size > 1) {
+        if (items.size > 1 && !DataSaverPrefs.enabled) {
             while (true) {
                 kotlinx.coroutines.delay(5200)
                 val next = (pagerState.currentPage + 1) % items.size
