@@ -577,6 +577,203 @@ object CatalogQuery {
         else -> RefreshAction.BACKGROUND
     }
 
+    // ---- External filmography title matching (pure, unit-tested) ----
+
+    private val qualityTokens = setOf(
+        "4k", "uhd", "hd", "fhd", "sd", "hevc", "x265", "x264", "h265", "h264",
+        "1080p", "720p", "2160p", "480p", "bluray", "blu", "ray", "webdl", "web",
+        "webrip", "hdtv", "dvdrip", "remux", "proper", "repack", "cam", "ts",
+        "extended", "unrated", "dubbed", "subbed", "multi", "arabic", "english",
+        "hindi", "tamil", "telugu", "korean", "french", "german", "spanish",
+        "italian", "turkish", "quality", "poster", "final",
+    )
+    private val articleTokens = setOf("the", "a", "an")
+    private val langPrefixTokens = setOf(
+        "en", "ar", "eng", "ara", "us", "uk", "fr", "de", "es", "it", "tr",
+        "hi", "ko", "ja", "dub", "sub",
+    )
+
+    /**
+     * Normalized title key for matching an external filmography title
+     * against messy Xtream catalog names: strips quality tags (4K/HD/
+     * HEVC...), trailing/bracketed years, language prefixes, punctuation
+     * and articles. "Ghosted 4K 2023" -> "ghosted",
+     * "Marvel's The Avengers" -> "marvels avengers",
+     * "Captain America: The First Avenger" -> "captain america first avenger".
+     */
+    fun titleKey(raw: String): String {
+        var text = raw.trim()
+        // Drop bracketed segments that are only year/quality, e.g. [4K] (2023).
+        text = text.replace(Regex("""[\[\(][^\]\)]*[\]\)]""")) { m ->
+            val inner = personKey(m.value)
+            val innerTokens = inner.split(' ').filter { it.isNotBlank() }
+            if (innerTokens.all {
+                    it in qualityTokens || it.matches(Regex("""(19|20)\d{2}"""))
+                }
+            ) " " else " ${m.value} "
+        }
+        val tokens = personKey(text.replace("&", " and "))
+            .split(' ').filter { it.isNotBlank() }.toMutableList()
+        // Language prefix like "EN - Title" / "AR Title" (only when more follows).
+        while (tokens.size > 2 && tokens.first() in langPrefixTokens) {
+            tokens.removeAt(0)
+        }
+        // Trailing year suffix, but keep a title that IS a year ("1917").
+        while (tokens.size > 1 && tokens.last().matches(Regex("""(19|20)\d{2}"""))) {
+            tokens.removeAt(tokens.lastIndex)
+        }
+        return tokens
+            .filter { it !in qualityTokens && it !in articleTokens }
+            .joinToString(" ")
+            .ifBlank { personKey(raw) }
+    }
+
+    /**
+     * Catalog title index for instant filmography matching: exact
+     * normalized key -> items, plus token -> keys for fuzzy candidates.
+     * Built once per catalog load off-main (movies+series only).
+     */
+    class TitleIndex internal constructor(
+        private val byKey: Map<String, List<StreamItem>>,
+        private val byToken: Map<String, List<String>>,
+    ) {
+        val titleCount: Int get() = byKey.size
+
+        /** Best catalog item for one filmography credit, or null. */
+        fun match(entry: FilmographyEntry, hideAdult: Boolean): StreamItem? {
+            val key = titleKey(entry.title)
+            if (key.isBlank()) return null
+            val exact = byKey[key].orEmpty()
+                .filter { !hideAdult || !AdultFilter.isAdult(it.name) }
+            pickByYear(exact, entry.year)?.let { return it }
+            // Fuzzy: candidates sharing at least one token.
+            val keyTokens = key.split(' ').toSet()
+            val candidateKeys = LinkedHashSet<String>()
+            for (token in keyTokens) {
+                if (token.length < 3) continue
+                byToken[token]?.let { candidateKeys.addAll(it) }
+            }
+            var best: StreamItem? = null
+            var bestScore = 0.0
+            for (candidateKey in candidateKeys) {
+                if (candidateKey == key) continue
+                val score = titleMatchScore(key, candidateKey) ?: continue
+                for (item in byKey[candidateKey].orEmpty()) {
+                    if (hideAdult && AdultFilter.isAdult(item.name)) continue
+                    if (!yearCompatible(yearOf(item), entry.year)) continue
+                    val total = score + normalizeRating(item.rating) * 0.01
+                    if (total > bestScore) {
+                        bestScore = total
+                        best = item
+                    }
+                }
+            }
+            return best
+        }
+
+        private fun yearCompatible(itemYear: Int?, entryYear: Int?): Boolean =
+            itemYear == null || entryYear == null ||
+                kotlin.math.abs(itemYear - entryYear) <= 1
+
+        private fun pickByYear(items: List<StreamItem>, entryYear: Int?): StreamItem? {
+            if (items.isEmpty()) return null
+            val compatible = items.filter { yearCompatible(yearOf(it), entryYear) }
+            val pool = compatible.ifEmpty { return null }
+            return pool.sortedWith(
+                compareBy<StreamItem> {
+                    if (entryYear == null) 0
+                    else kotlin.math.abs((yearOf(it) ?: entryYear) - entryYear)
+                }.thenByDescending { normalizeRating(it.rating) }
+                    .thenBy { it.name.lowercase() }
+            ).first()
+        }
+    }
+
+    /**
+     * Score a fuzzy title pair, null when not a plausible same title.
+     * Handles token-subset variants ("avengers" vs "marvels avengers",
+     * extra studio/edition words) and small misspellings.
+     */
+    fun titleMatchScore(queryKey: String, candidateKey: String): Double? {
+        if (queryKey == candidateKey) return 100.0
+        val q = queryKey.split(' ').filter { it.isNotBlank() }
+        val c = candidateKey.split(' ').filter { it.isNotBlank() }
+        if (q.isEmpty() || c.isEmpty()) return null
+        val qSet = q.toSet(); val cSet = c.toSet()
+        val shared = qSet.intersect(cSet).size
+        // One title fully inside the other with only a couple of extra
+        // words (studio prefix, "part", edition words...).
+        if (shared == minOf(qSet.size, cSet.size) &&
+            kotlin.math.abs(qSet.size - cSet.size) <= 2 &&
+            minOf(qSet.size, cSet.size) >= 1
+        ) {
+            // Single-word titles need the extra words to be studio-ish,
+            // otherwise "Ghosted" would match "Ghosted Love Story".
+            val extra = (qSet union cSet) - (qSet intersect cSet)
+            val studioWords = setOf(
+                "marvel", "marvels", "disney", "pixar", "dc", "warner",
+                "part", "movie", "film", "series", "season",
+            )
+            if (minOf(qSet.size, cSet.size) >= 2 || extra.all { it in studioWords }) {
+                return 80.0 - extra.size * 5.0
+            }
+        }
+        val jaccard = shared.toDouble() / (qSet union cSet).size
+        if (jaccard >= 0.6) return 60.0 + jaccard * 20.0
+        val maxDist = if (minOf(queryKey.length, candidateKey.length) < 10) 1 else 2
+        if (editDistance(queryKey, candidateKey, maxDist) <= maxDist) return 55.0
+        return null
+    }
+
+    fun buildTitleIndex(catalog: Catalog): TitleIndex {
+        val byKey = HashMap<String, MutableList<StreamItem>>()
+        fun add(item: StreamItem) {
+            val key = titleKey(item.name)
+            if (key.isNotBlank()) byKey.getOrPut(key) { ArrayList() }.add(item)
+        }
+        catalog.vod.forEach(::add)
+        catalog.series.forEach(::add)
+        val byToken = HashMap<String, MutableList<String>>()
+        for (key in byKey.keys) {
+            for (token in key.split(' ').toSet()) {
+                if (token.length >= 3) byToken.getOrPut(token) { ArrayList() }.add(key)
+            }
+        }
+        return TitleIndex(byKey, byToken)
+    }
+
+    /** Match a whole external filmography against the catalog, deduped. */
+    fun matchFilmography(
+        entries: List<FilmographyEntry>,
+        titleIndex: TitleIndex,
+        hideAdult: Boolean,
+    ): List<StreamItem> {
+        val byItem = LinkedHashMap<String, StreamItem>()
+        for (entry in entries) {
+            val item = titleIndex.match(entry, hideAdult) ?: continue
+            byItem["${item.type}_${item.id}"] = item
+        }
+        return sortActorTitles(byItem.values.toList())
+    }
+
+    /** Actor-page order: newest first, then rating, then name. */
+    fun sortActorTitles(items: List<StreamItem>): List<StreamItem> =
+        items.sortedWith(
+            compareByDescending<StreamItem> { yearOf(it) ?: 0 }
+                .thenByDescending { normalizeRating(it.rating) }
+                .thenBy { it.name.lowercase() }
+        )
+
+    /** Merge local-index titles with external filmography matches. */
+    fun mergeActorTitles(
+        local: List<StreamItem>,
+        external: List<StreamItem>,
+    ): List<StreamItem> {
+        val byItem = LinkedHashMap<String, StreamItem>()
+        for (item in local + external) byItem["${item.type}_${item.id}"] = item
+        return sortActorTitles(byItem.values.toList())
+    }
+
     // ---- PiP policy (pure, unit-tested) ----
 
     /** Auto-PiP only while the player is open, actually playing, and enabled. */

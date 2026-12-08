@@ -1913,7 +1913,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About") }
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text("Streamora 1.2.3", style = MaterialTheme.typography.bodyLarge)
+                Text("Streamora 1.2.4", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
                         "Streamora includes no content, playlists, servers or credentials — " +

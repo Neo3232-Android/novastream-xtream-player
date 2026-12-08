@@ -56,7 +56,10 @@ class Store(private val context: Context) {
         val REMINDERS = stringPreferencesKey("epg_reminders")
         val LAST_LIVE = stringPreferencesKey("last_live")
         val CAST_INDEX = stringPreferencesKey("cast_index")
-        val PERSON_PHOTOS = stringPreferencesKey("person_photos")
+        // v2: v1.2.3 cached photo misses (e.g. Chris Evans, whose
+        // Wikipedia page is a disambiguation) must retry Wikidata-first.
+        val PERSON_PHOTOS = stringPreferencesKey("person_photos_v2")
+        val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
     }
 
     private val json = JsonUtil.json
@@ -116,6 +119,34 @@ class Store(private val context: Context) {
                 )
             }.getOrDefault(emptyMap())
         } ?: emptyMap()
+    }
+
+    /** personKey -> cached external filmography (Wikidata credits). */
+    val filmography: Flow<Map<String, FilmographyCacheEntry>> =
+        context.safeData.map { prefs ->
+            prefs[Keys.FILMOGRAPHY]?.let { raw ->
+                runCatching {
+                    json.decodeFromString(
+                        kotlinx.serialization.builtins.MapSerializer(
+                            kotlinx.serialization.serializer<String>(),
+                            FilmographyCacheEntry.serializer(),
+                        ), raw,
+                    )
+                }.getOrDefault(emptyMap())
+            } ?: emptyMap()
+        }
+
+    suspend fun saveFilmography(map: Map<String, FilmographyCacheEntry>) {
+        val capped = if (map.size > 500) map.entries.drop(map.size - 500)
+            .associate { it.key to it.value } else map
+        context.dataStore.edit {
+            it[Keys.FILMOGRAPHY] = json.encodeToString(
+                kotlinx.serialization.builtins.MapSerializer(
+                    kotlinx.serialization.serializer<String>(),
+                    FilmographyCacheEntry.serializer(),
+                ), capped,
+            )
+        }
     }
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {

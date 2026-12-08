@@ -24,6 +24,7 @@ import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.FavItem
 import com.neo.novastream.data.ReminderReceiver
 import com.neo.novastream.data.EpgReminder
+import com.neo.novastream.data.FilmographyCacheEntry
 import com.neo.novastream.data.HiddenCategory
 import com.neo.novastream.data.FavGroup
 import com.neo.novastream.data.HistoryItem
@@ -103,6 +104,14 @@ data class UiState(
     val peopleIndex: CatalogQuery.PeopleIndex? = null,
     /** personKey -> Wikipedia/Wikidata photo URL (cached misses prefixed "!"). */
     val personPhotos: Map<String, String> = emptyMap(),
+    /** Catalog title index for instant filmography matching, off-main. */
+    val titleIndex: CatalogQuery.TitleIndex? = null,
+    /** personKey -> cached external filmography credits. */
+    val filmographyCache: Map<String, FilmographyCacheEntry> = emptyMap(),
+    /** personKey -> catalog titles matched from external filmography. */
+    val externalActorTitles: Map<String, List<StreamItem>> = emptyMap(),
+    /** personKeys whose external filmography is currently loading. */
+    val filmographyLoading: Set<String> = emptySet(),
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
@@ -229,6 +238,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(personPhotos = map) }
             }
         }
+        viewModelScope.launch {
+            store.filmography.collect { map ->
+                _state.update { it.copy(filmographyCache = map) }
+            }
+        }
     }
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -326,6 +340,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         java.util.Calendar.getInstance()
                             .get(java.util.Calendar.DAY_OF_YEAR),
                     ),
+                    CatalogQuery.buildTitleIndex(catalog),
                 )
             }
             if (_state.value.catalog === catalog) {
@@ -340,6 +355,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         peopleIndex = derived[5] as CatalogQuery.PeopleIndex,
                         spotlightTitle = (derived[6] as Pair<String, List<StreamItem>>).first,
                         spotlightItems = (derived[6] as Pair<String, List<StreamItem>>).second,
+                        titleIndex = derived[7] as CatalogQuery.TitleIndex,
                         derivedReady = true,
                     )
                 }
@@ -450,6 +466,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     spotlightTitle = "",
                     spotlightItems = emptyList(),
                     peopleIndex = null,
+                    titleIndex = null,
+                    externalActorTitles = emptyMap(),
                     derivedReady = false,
                 )
             }
@@ -600,6 +618,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun personPhotoUrl(name: String): String =
         _state.value.personPhotos[CatalogQuery.personKey(name)]
             ?.takeUnless { it.startsWith("!") }.orEmpty()
+
+    private val filmographyInFlight =
+        java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Load the person's FULL external filmography (Wikidata cast/director
+     * credits) and match it against the catalog. The local cast index
+     * only knows a couple of titles per actor on Mohammed's server
+     * (Chris Evans showed 2, missing all Marvel), so actor pages call
+     * this on open: local results show instantly, external matches fill
+     * in. Credits are cached persistently (30-day freshness); matching
+     * runs off-main against the prebuilt title index. Offline/unresolved
+     * degrades silently to the local index.
+     */
+    fun loadActorFilmography(name: String) {
+        val key = CatalogQuery.personKey(name)
+        if (key.isBlank()) return
+        if (!filmographyInFlight.add(key)) return
+        _state.update { it.copy(filmographyLoading = it.filmographyLoading + key) }
+        viewModelScope.launch {
+            try {
+                val cached = _state.value.filmographyCache[key]
+                val freshMs = 30L * 86_400_000L
+                val entry = if (cached != null && cached.entries.isNotEmpty() &&
+                    System.currentTimeMillis() - cached.fetchedAt < freshMs
+                ) {
+                    cached
+                } else {
+                    val fetched = PersonPhoto.fetchFilmography(name)
+                    if (fetched.entries.isNotEmpty()) {
+                        val updated = _state.value.filmographyCache + (key to fetched)
+                        _state.update { it.copy(filmographyCache = updated) }
+                        store.saveFilmography(updated)
+                        fetched
+                    } else {
+                        cached ?: fetched
+                    }
+                }
+                val index = _state.value.titleIndex
+                if (index != null && entry.entries.isNotEmpty()) {
+                    val hideAdult = adultHiddenNow()
+                    val matched = withContext(Dispatchers.Default) {
+                        CatalogQuery.matchFilmography(entry.entries, index, hideAdult)
+                    }
+                    _state.update {
+                        it.copy(
+                            externalActorTitles =
+                                it.externalActorTitles + (key to matched),
+                        )
+                    }
+                }
+            } finally {
+                filmographyInFlight.remove(key)
+                _state.update {
+                    it.copy(filmographyLoading = it.filmographyLoading - key)
+                }
+            }
+        }
+    }
 
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {
         val profile = _state.value.activeProfile ?: return item

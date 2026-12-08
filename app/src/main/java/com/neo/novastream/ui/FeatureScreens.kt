@@ -138,7 +138,13 @@ fun ActorScreen(
     }
     LaunchedEffect(person.name) {
         if (person.photoUrl.isBlank()) vm.resolvePersonPhoto(person.name)
+        // Full external filmography matched against the catalog; local
+        // index results below show instantly while this fills in.
+        vm.loadActorFilmography(person.name)
     }
+    val personKey = CatalogQuery.personKey(person.name)
+    val externalTitles = state.externalActorTitles[personKey].orEmpty()
+    val filmographyLoading = personKey in state.filmographyLoading
     val knownPhoto = person.photoUrl.ifBlank {
         state.personPhotos[CatalogQuery.personKey(person.name)]
             ?.takeUnless { it.startsWith("!") }.orEmpty()
@@ -147,7 +153,7 @@ fun ActorScreen(
             it.personKey == CatalogQuery.personKey(person.name) && it.photoUrl.isNotBlank()
         }?.photoUrl.orEmpty()
     }
-    val allTitles = titles.orEmpty()
+    val allTitles = CatalogQuery.mergeActorTitles(titles.orEmpty(), externalTitles)
     val filtered = if (query.isBlank()) allTitles
     else allTitles.filter { it.name.contains(query.trim(), ignoreCase = true) }
 
@@ -178,14 +184,31 @@ fun ActorScreen(
             Spacer(Modifier.height(6.dp))
             Text(
                 when {
-                    titles == null -> "Finding titles on your server…"
+                    titles == null && allTitles.isEmpty() ->
+                        "Finding titles on your server…"
                     allTitles.size == 1 -> "1 title on your server"
                     else -> "${allTitles.size} titles on your server"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (titles != null && allTitles.size <= 1) {
+            if (filmographyLoading) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        color = NovaColors.Magenta,
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Checking full filmography…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (titles != null && !filmographyLoading && allTitles.size <= 1) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "No other titles with ${person.name} were found in your " +
@@ -209,7 +232,7 @@ fun ActorScreen(
             Spacer(Modifier.height(12.dp))
         }
         when {
-            titles == null -> Box(
+            titles == null && allTitles.isEmpty() -> Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(160.dp),

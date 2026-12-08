@@ -55,6 +55,22 @@ data class CastIndexEntry(
     val updatedAt: Long = 0L,
 )
 
+/** One external (Wikidata) filmography credit: title + release year. */
+@Serializable
+data class FilmographyEntry(
+    val title: String,
+    val year: Int? = null,
+    val qid: String = "",
+)
+
+/** Persisted filmography cache for one person (keyed by personKey). */
+@Serializable
+data class FilmographyCacheEntry(
+    val qid: String = "",
+    val fetchedAt: Long = 0L,
+    val entries: List<FilmographyEntry> = emptyList(),
+)
+
 @Serializable
 data class Category(
     val id: String,
@@ -223,7 +239,7 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "Streamora/1.2.3 (Android)"
+        const val DEFAULT_UA = "Streamora/1.2.4 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")
