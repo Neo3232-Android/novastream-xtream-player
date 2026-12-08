@@ -18,9 +18,12 @@ built with Kotlin and Jetpack Compose (Material 3), Media3 ExoPlayer, Coil and O
   episodes, short EPG (now/next), full programme guide, and catch-up
   (timeshift) playback for archive channels. Tolerant parsing for messy
   server JSON (numbers as strings, nulls, HTML error pages).
-- **Browse** — cinematic dark-first design with bouncy spring animations
-  (can be turned off in Settings), home dashboard (account card, counts,
-  continue watching, favorites, recently watched), category chips,
+- **Browse** — premium cinematic design: near-black surfaces, ambient
+  violet/magenta/cyan glows, glassmorphism cards and floating glass
+  navigation, gradient hero carousel, poster art with rating badges, and
+  bouncy spring animations (can be turned off in Settings). Home dashboard
+  (hero, account card, counts, continue watching, favorites, recently
+  watched), category chips,
   grid/list toggle, global search, sorting (name / recently added / rating),
   offline catalog cache with refresh, skeleton loading, empty/error states
   with retry.
@@ -40,7 +43,8 @@ built with Kotlin and Jetpack Compose (Material 3), Media3 ExoPlayer, Coil and O
   bouncy animations toggle, grid density, start section, live stream format
   (HLS/TS), buffer profile, user-agent presets + custom, auto-PiP,
   keep-screen-on, clear cache/history/favorites, backup export/import as JSON
-  via the Storage Access Framework (**passwords are excluded from backups**).
+  via the Storage Access Framework (**passwords and credential-bearing URL
+  parameters are excluded/redacted from backups**).
 - **Adaptive layout** — bottom navigation on phones, navigation rail on wide
   / TV widths, focusable cards for D-pad, adaptive app icon, splash theme.
 

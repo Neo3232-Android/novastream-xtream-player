@@ -1,21 +1,36 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Nova ring -->
+    <!-- Premium gradient squircle -->
+    <path android:pathData="M24,14 h60 a10,10 0 0 1 10,10 v60 a10,10 0 0 1 -10,10 h-60 a10,10 0 0 1 -10,-10 v-60 a10,10 0 0 1 10,-10 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="14"
+                android:startY="14"
+                android:endX="94"
+                android:endY="94"
+                android:type="linear">
+                <item android:offset="0" android:color="#8B5CF6" />
+                <item android:offset="0.55" android:color="#EC4899" />
+                <item android:offset="1" android:color="#22D3EE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Orbit ring -->
     <path
-        android:fillColor="#1E2A5A"
-        android:pathData="M54,14 a40,40 0 1,0 0.1,0 Z" />
-    <path
-        android:fillColor="#3D5AFE"
-        android:pathData="M54,20 a34,34 0 1,0 0.1,0 Z" />
+        android:strokeColor="#59FFFFFF"
+        android:strokeWidth="2.4"
+        android:fillColor="#00000000"
+        android:pathData="M54,27 a27,27 0 1,0 0.1,0 Z" />
     <!-- Play triangle -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M44,36 L76,54 L44,72 Z" />
-    <!-- Star spark -->
+        android:pathData="M45,38 L72,54 L45,70 Z" />
+    <!-- Spark -->
     <path
-        android:fillColor="#FFD54F"
-        android:pathData="M82,18 L84.5,25 L92,27.5 L84.5,30 L82,37 L79.5,30 L72,27.5 L79.5,25 Z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,20 a3.2,3.2 0 1,0 0.1,0 Z" />
 </vector>

@@ -14,6 +14,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -97,6 +103,10 @@ import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.ui.AnimationPrefs
+import com.neo.novastream.ui.LiveBadge
+import com.neo.novastream.ui.NovaColors
+import com.neo.novastream.ui.pressBounce
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -253,6 +263,25 @@ fun PlayerScreen(
         }
     }
 
+    // Auto-PiP: register params ahead of leaving (Android 12+ auto-enter).
+    LaunchedEffect(isPlaying, settings.autoPip, tracks) {
+        val act = activity ?: return@LaunchedEffect
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            val vf = player.videoFormat
+            val ratio = if (vf != null && vf.width > 0 && vf.height > 0) {
+                Rational(vf.width, vf.height)
+            } else Rational(16, 9)
+            runCatching {
+                act.setPictureInPictureParams(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(ratio)
+                        .setAutoEnterEnabled(settings.autoPip && isPlaying)
+                        .build()
+                )
+            }
+        }
+    }
+
     // Auto-hide controls
     LaunchedEffect(showControls, isPlaying, locked) {
         if (showControls && isPlaying && !locked) {
@@ -347,7 +376,7 @@ fun PlayerScreen(
         if (isBuffering && errorText == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
-                color = Color.White,
+                color = NovaColors.Magenta,
             )
         }
 
@@ -419,8 +448,12 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
@@ -432,19 +465,14 @@ fun PlayerScreen(
                 Text(
                     request.title,
                     color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (isLive) {
-                    Surface(color = Color(0xFFD32F2F), shape = RoundedCornerShape(4.dp)) {
-                        Text(
-                            "LIVE",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
+                    LiveBadge()
                     Spacer(Modifier.width(4.dp))
                 }
                 IconButton(onClick = { showInfoDialog = true }) {
@@ -508,17 +536,25 @@ fun PlayerScreen(
                         )
                     }
                 }
-                IconButton(
-                    onClick = { if (player.isPlaying) player.pause() else player.play() },
+                val playInteraction = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(50)),
+                        .size(80.dp)
+                        .pressBounce(playInteraction, 0.9f)
+                        .shadow(18.dp, CircleShape, clip = false)
+                        .clip(CircleShape)
+                        .background(NovaColors.accentGradientDiagonal)
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                        .clickable(interactionSource = playInteraction, indication = null) {
+                            if (player.isPlaying) player.pause() else player.play()
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(44.dp),
                     )
                 }
                 if (!isLive) {
@@ -578,8 +614,12 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        )
+                    )
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 if (!isLive && durationMs > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -596,6 +636,11 @@ fun PlayerScreen(
                                 scrubbing = false
                             },
                             modifier = Modifier.weight(1f),
+                            colors = androidx.compose.material3.SliderDefaults.colors(
+                                thumbColor = NovaColors.Magenta,
+                                activeTrackColor = NovaColors.Magenta,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                            ),
                         )
                         Text(formatTime(durationMs), color = Color.White)
                     }

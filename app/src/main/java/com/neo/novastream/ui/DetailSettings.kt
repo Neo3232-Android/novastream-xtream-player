@@ -46,7 +46,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -148,31 +147,31 @@ fun ItemDetailScreen(
                     type = detail.type,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
+                        .aspectRatio(4f / 3f),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
+                        .aspectRatio(4f / 3f)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
+                                listOf(
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.55f),
+                                    NovaColors.Ink,
+                                )
                             )
                         )
                 )
-                IconButton(
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
                     onClick = onBack,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .background(Color.Black.copy(alpha = 0.45f), CircleShape),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White,
-                    )
-                }
+                        .padding(16.dp),
+                )
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -180,8 +179,8 @@ fun ItemDetailScreen(
                 ) {
                     Text(
                         detail.name,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,41 +217,53 @@ fun ItemDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (detail.type != ContentType.SERIES) {
-                    Button(
+                    GradientButton(
+                        text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
                         onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
+                        icon = Icons.Filled.PlayArrow,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (detail.type == ContentType.LIVE) "Watch live" else "Play")
-                    }
-                }
-                IconButton(onClick = { vm.toggleFavorite(detail) }) {
-                    Icon(
-                        if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = "Favorite",
-                        tint = if (isFavorite) Color(0xFFE91E63)
-                        else MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .clickable { vm.toggleFavorite(detail) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp))
+                }
                 if (detail.type == ContentType.VOD) {
-                    IconButton(onClick = {
-                        vm.download(vm.playRequestFor(detail))
-                        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Icon(Icons.Filled.Download, contentDescription = "Download")
-                    }
+                    GlassIconButton(
+                        icon = Icons.Filled.Download,
+                        contentDescription = "Download",
+                        onClick = {
+                            val ok = vm.download(vm.playRequestFor(detail))
+                            Toast.makeText(
+                                context,
+                                if (ok) "Download started" else "This stream can't be downloaded",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        size = 50.dp,
+                        iconSize = 24.dp,
+                    )
                 }
                 if (detail.trailer.isNotBlank()) {
-                    OutlinedButton(onClick = {
-                        val trailerId = detail.trailer.substringAfterLast("v=")
-                            .substringAfterLast("/")
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://www.youtube.com/watch?v=$trailerId")
-                        )
-                        runCatching { context.startActivity(intent) }
-                    }) { Text("Trailer") }
+                    GlassButton(
+                        text = "Trailer",
+                        onClick = {
+                            val trailerId = detail.trailer.substringAfterLast("v=")
+                                .substringAfterLast("/")
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://www.youtube.com/watch?v=$trailerId")
+                            )
+                            runCatching { context.startActivity(intent) }
+                        },
+                    )
                 }
             }
         }
@@ -275,7 +286,7 @@ fun ItemDetailScreen(
                 Text(
                     detail.plot,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
         }
@@ -392,11 +403,7 @@ fun ItemDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         sd.seasons.forEach { season ->
-                            FilterChip(
-                                selected = selectedSeason == season,
-                                onClick = { selectedSeason = season },
-                                label = { Text("Season $season") },
-                            )
+                            NovaChip(label = "Season $season", selected = selectedSeason == season, onClick = { selectedSeason = season })
                         }
                     }
                 }
@@ -416,11 +423,13 @@ fun ItemDetailScreen(
                             onPlay(vm.playRequestForEpisode(detail, episode, sd.episodes))
                         },
                         onDownload = {
-                            vm.download(
+                            val ok = vm.download(
                                 vm.playRequestForEpisode(detail, episode, sd.episodes)
                             )
                             Toast.makeText(
-                                context, "Download started", Toast.LENGTH_SHORT
+                                context,
+                                if (ok) "Download started" else "This stream can't be downloaded",
+                                Toast.LENGTH_SHORT,
                             ).show()
                         },
                     )
@@ -436,13 +445,15 @@ fun ItemDetailScreen(
 private fun EpgRow(program: EpgProgram, canCatchup: Boolean, onCatchup: () -> Unit) {
     val now = System.currentTimeMillis() / 1000
     val isNow = program.start <= now && now < program.end
-    Card(
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .then(if (canCatchup) Modifier.clickable { onCatchup() } else Modifier),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        cornerRadius = 18.dp,
+        onClick = if (canCatchup) onCatchup else null,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${formatEpochTime(program.start)} – ${formatEpochTime(program.end)}",
@@ -493,14 +504,15 @@ private fun EpgRow(program: EpgProgram, canCatchup: Boolean, onCatchup: () -> Un
 
 @Composable
 private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> Unit) {
-    Card(
+    GlassCard(
         onClick = onPlay,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(10.dp),
     ) {
         Row(
-            modifier = Modifier.padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PosterImage(
@@ -542,7 +554,19 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
             IconButton(onClick = onDownload) {
                 Icon(Icons.Filled.Download, contentDescription = "Download episode")
             }
-            Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode")
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradientDiagonal),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = "Play episode",
+                    tint = Color.White,
+                )
+            }
         }
     }
 }
@@ -573,11 +597,13 @@ fun ProfilesScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
+            NovaLogo(size = 52.dp)
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "NovaStream",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
                 )
                 Text(
                     "Player only — add your own Xtream Codes account or M3U playlist. " +
@@ -595,15 +621,15 @@ fun ProfilesScreen(
         ) {
             items(state.profiles, key = { it.id }) { profile ->
                 val isActive = profile.id == state.activeProfileId
-                Card(
+                GlassCard(
                     onClick = {
                         vm.switchProfile(profile.id)
                         onDone()
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 22.dp,
                 ) {
                     Row(
-                        modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -648,17 +674,15 @@ fun ProfilesScreen(
                 }
             }
             item {
-                Button(
+                GradientButton(
+                    text = "Add profile",
                     onClick = {
                         editing = null
                         showEditor = true
                     },
+                    icon = Icons.Filled.Add,
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add profile")
-                }
+                )
             }
         }
     }
@@ -740,16 +764,8 @@ private fun ProfileEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = type == ProfileType.XTREAM,
-                        onClick = { type = ProfileType.XTREAM },
-                        label = { Text("Xtream Codes") },
-                    )
-                    FilterChip(
-                        selected = type == ProfileType.M3U,
-                        onClick = { type = ProfileType.M3U },
-                        label = { Text("M3U playlist") },
-                    )
+                    NovaChip(label = "Xtream Codes", selected = type == ProfileType.XTREAM, onClick = { type = ProfileType.XTREAM })
+                    NovaChip(label = "M3U playlist", selected = type == ProfileType.M3U, onClick = { type = ProfileType.M3U })
                 }
                 OutlinedTextField(
                     value = name,
@@ -902,9 +918,9 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             "Downloads",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
         )
         if (state.downloads.isEmpty()) {
             EmptyState(
@@ -918,7 +934,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
         ) {
             items(state.downloads, key = { it.downloadId }) { entry ->
                 val (status, progress) = statuses[entry.downloadId] ?: (-1 to 0)
-                Card(
+                GlassCard(
                     onClick = {
                         if (status == DownloadManager.STATUS_SUCCESSFUL) {
                             val dm = context.getSystemService(
@@ -935,11 +951,11 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconTile(Icons.Filled.Download, size = 46.dp)
+                        Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 entry.title,
@@ -1033,9 +1049,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item {
             Text(
                 "Settings",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(16.dp),
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
             )
         }
 
@@ -1050,20 +1066,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
         item { SectionHeader("Appearance") }
         item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text("Theme", style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { vm.updateSettings { it.copy(themeMode = mode) } },
-                            label = {
-                                Text(
-                                    mode.name.lowercase()
-                                        .replaceFirstChar { c -> c.uppercase() }
-                                )
-                            },
-                        )
+                        NovaChip(label = mode.name.lowercase()
+                                        .replaceFirstChar { c -> c.uppercase() }, selected = settings.themeMode == mode, onClick = { vm.updateSettings { it.copy(themeMode = mode) } })
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -1074,12 +1082,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 ) {
                     AppSettings.ACCENTS.forEach { accent ->
                         val color = when (accent) {
-                            "teal" -> Color(0xFF00897B)
-                            "violet" -> Color(0xFF7C4DFF)
-                            "amber" -> Color(0xFFFF8F00)
-                            "rose" -> Color(0xFFE91E63)
-                            "green" -> Color(0xFF2E7D32)
-                            else -> Color(0xFF3D5AFE)
+                            "teal" -> Color(0xFF2DD4BF)
+                            "violet" -> Color(0xFF8B5CF6)
+                            "amber" -> Color(0xFFF59E0B)
+                            "rose" -> Color(0xFFEC4899)
+                            "green" -> Color(0xFF34D399)
+                            else -> Color(0xFF818CF8)
                         }
                         Box(
                             modifier = Modifier
@@ -1132,18 +1140,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     StartSection.entries.forEach { section ->
-                        FilterChip(
-                            selected = settings.startSection == section,
-                            onClick = {
-                                vm.updateSettings { it.copy(startSection = section) }
-                            },
-                            label = {
-                                Text(
-                                    section.name.lowercase()
-                                        .replaceFirstChar { c -> c.uppercase() }
-                                )
-                            },
-                        )
+                        NovaChip(label = section.name.lowercase()
+                                        .replaceFirstChar { c -> c.uppercase() }, selected = settings.startSection == section, onClick = { vm.updateSettings { it.copy(startSection = section) } })
                     }
                 }
             }
@@ -1151,40 +1149,18 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
         item { SectionHeader("Playback") }
         item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text("Live stream format", style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.streamFormat == StreamFormat.HLS,
-                        onClick = {
-                            vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) }
-                        },
-                        label = { Text("HLS (.m3u8)") },
-                    )
-                    FilterChip(
-                        selected = settings.streamFormat == StreamFormat.TS,
-                        onClick = {
-                            vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) }
-                        },
-                        label = { Text("MPEG-TS (.ts)") },
-                    )
+                    NovaChip(label = "HLS (.m3u8)", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
+                    NovaChip(label = "MPEG-TS (.ts)", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Buffer profile", style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BufferProfile.entries.forEach { profile ->
-                        FilterChip(
-                            selected = settings.bufferProfile == profile,
-                            onClick = {
-                                vm.updateSettings { it.copy(bufferProfile = profile) }
-                            },
-                            label = {
-                                Text(
-                                    profile.name.lowercase()
-                                        .replaceFirstChar { c -> c.uppercase() }
-                                )
-                            },
-                        )
+                        NovaChip(label = profile.name.lowercase()
+                                        .replaceFirstChar { c -> c.uppercase() }, selected = settings.bufferProfile == profile, onClick = { vm.updateSettings { it.copy(bufferProfile = profile) } })
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -1194,13 +1170,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     AppSettings.UA_PRESETS.forEach { preset ->
-                        FilterChip(
-                            selected = settings.userAgentPreset == preset,
-                            onClick = {
-                                vm.updateSettings { it.copy(userAgentPreset = preset) }
-                            },
-                            label = { Text(preset) },
-                        )
+                        NovaChip(label = preset, selected = settings.userAgentPreset == preset, onClick = { vm.updateSettings { it.copy(userAgentPreset = preset) } })
                     }
                 }
                 if (settings.userAgentPreset == "Custom") {
@@ -1233,7 +1203,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
         item { SectionHeader("Parental control") }
         item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 if (settings.parentalEnabled) {
                     Text(
                         "Adult categories are hidden behind your PIN.",
@@ -1310,7 +1280,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
         item { SectionHeader("About") }
         item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text("NovaStream 1.0.0", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
@@ -1354,18 +1324,23 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
 @Composable
 private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Column(
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        cornerRadius = 18.dp,
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

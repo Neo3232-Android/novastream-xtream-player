@@ -8,7 +8,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +50,8 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -50,15 +61,10 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -181,19 +187,15 @@ fun NovaApp(vm: AppViewModel) {
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
+            AmbientBackdrop(modifier = Modifier.fillMaxSize())
             Scaffold(
+                containerColor = Color.Transparent,
                 bottomBar = {
                     if (!wide && detailItem == null) {
-                        NavigationBar {
-                            Section.entries.forEach { s ->
-                                NavigationBarItem(
-                                    selected = currentSection == s,
-                                    onClick = { section = s },
-                                    icon = { Icon(s.icon, contentDescription = s.label) },
-                                    label = { Text(s.label, maxLines = 1) },
-                                )
-                            }
-                        }
+                        FloatingGlassNav(
+                            current = currentSection,
+                            onSelect = { section = it },
+                        )
                     }
                 },
             ) { padding ->
@@ -203,16 +205,10 @@ fun NovaApp(vm: AppViewModel) {
                         .padding(padding)
                 ) {
                     if (wide && detailItem == null) {
-                        NavigationRail {
-                            Section.entries.forEach { s ->
-                                NavigationRailItem(
-                                    selected = currentSection == s,
-                                    onClick = { section = s },
-                                    icon = { Icon(s.icon, contentDescription = s.label) },
-                                    label = { Text(s.label) },
-                                )
-                            }
-                        }
+                        GlassRail(
+                            current = currentSection,
+                            onSelect = { section = it },
+                        )
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
                         val detail = detailItem
@@ -314,27 +310,55 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NovaColors.backdropGradient)
-                    .padding(16.dp),
+                    .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                NovaLogo(size = 44.dp)
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "NovaStream",
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
                         profile?.name ?: "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = { vm.refreshCatalog() }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                GlassIconButton(
+                    icon = Icons.Filled.Refresh,
+                    contentDescription = "Refresh catalog",
+                    onClick = { vm.refreshCatalog() },
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(
+                    icon = Icons.Filled.Person,
+                    contentDescription = "Profiles",
+                    onClick = onProfiles,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        // Hero carousel: top-rated movies/series (falls back to live channels)
+        if (catalog != null) {
+            val heroItems = (visibleItems(state, catalog.vod) + visibleItems(state, catalog.series))
+                .sortedByDescending { it.rating }
+                .take(5)
+                .ifEmpty { visibleItems(state, catalog.live).take(5) }
+            if (heroItems.isNotEmpty()) {
+                item {
+                    HeroCarousel(
+                        items = heroItems,
+                        onOpen = { item -> onOpenItem(item, heroItems) },
+                        onPlay = { item -> onPlay(vm.playRequestFor(item, heroItems)) },
+                    )
                 }
-                TextButton(onClick = onProfiles) { Text("Profiles") }
             }
         }
 
@@ -362,14 +386,14 @@ fun HomeScreen(
 
         catalog?.account?.let { account ->
             item {
-                Card(
+                GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Account", style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold)
+                    Column {
+                        Text("ACCOUNT", style = MaterialTheme.typography.labelSmall,
+                            color = NovaColors.Magenta, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(4.dp))
                         Text("Status: ${account.status.ifBlank { "Unknown" }}" +
                             if (account.isTrial) " (trial)" else "")
@@ -393,20 +417,20 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     CountCard(
                         "Live", visibleItems(state, catalog.live).size,
-                        Modifier.weight(1f),
+                        Icons.Filled.LiveTv, Modifier.weight(1f),
                     ) { onSection(Section.LIVE) }
                     CountCard(
                         "Movies", visibleItems(state, catalog.vod).size,
-                        Modifier.weight(1f),
+                        Icons.Filled.Movie, Modifier.weight(1f),
                     ) { onSection(Section.VOD) }
                     CountCard(
                         "Series", visibleItems(state, catalog.series).size,
-                        Modifier.weight(1f),
+                        Icons.Filled.Tv, Modifier.weight(1f),
                     ) { onSection(Section.SERIES) }
                 }
                 if (catalog.fetchedAt > 0) {
@@ -430,15 +454,17 @@ fun HomeScreen(
             item { SectionHeader("Continue watching") }
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(continueItems, key = { it.key }) { item ->
-                        Card(
+                        GlassCard(
                             onClick = {
                                 vm.playRequestForContinue(item)?.let(onPlay)
                             },
-                            modifier = Modifier.width(180.dp),
+                            modifier = Modifier.width(200.dp),
+                            cornerRadius = 20.dp,
+                            contentPadding = PaddingValues(0.dp),
                         ) {
                             Column {
                                 PosterImage(
@@ -490,7 +516,7 @@ fun HomeScreen(
             item { SectionHeader("Favorites") }
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(favorites, key = { "${it.type}_${it.itemId}" }) { fav ->
@@ -516,7 +542,7 @@ fun HomeScreen(
             item { SectionHeader("Recently watched") }
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }) { hist ->
@@ -542,18 +568,27 @@ fun HomeScreen(
 }
 
 @Composable
-private fun CountCard(label: String, count: Int, modifier: Modifier, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = modifier) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+private fun CountCard(
+    label: String,
+    count: Int,
+    icon: ImageVector,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    GlassCard(modifier = modifier, cornerRadius = 22.dp, onClick = onClick) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconTile(icon, size = 46.dp)
+            Spacer(Modifier.height(10.dp))
             Text(
-                count.toString(),
+                "%,d".format(count),
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
             )
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                label.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -596,8 +631,8 @@ fun BrowseScreen(
                     ContentType.VOD -> "Movies"
                     ContentType.SERIES -> "Series"
                 },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.weight(1f),
             )
             if (state.settings.parentalEnabled) {
@@ -624,15 +659,13 @@ fun BrowseScreen(
             }
         }
 
-        OutlinedTextField(
+        NovaSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search…") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            singleLine = true,
+            placeholder = "Search…",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
         )
 
         if (catalog == null) {
@@ -656,21 +689,21 @@ fun BrowseScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
+            NovaChip(
+                label = "All",
                 selected = selectedCategory == null,
                 onClick = { selectedCategory = null },
-                label = { Text("All") },
             )
             categories.forEach { cat ->
-                FilterChip(
+                NovaChip(
+                    label = cat.name,
                     selected = selectedCategory == cat.id,
                     onClick = {
                         selectedCategory = if (selectedCategory == cat.id) null else cat.id
                     },
-                    label = { Text(cat.name, maxLines = 1) },
                 )
             }
         }
@@ -702,7 +735,7 @@ fun BrowseScreen(
         } else if (grid) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -719,7 +752,7 @@ fun BrowseScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -779,7 +812,7 @@ fun BrowseScreen(
 fun SkeletonGrid(columns: Int) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns.coerceIn(2, 6)),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(20.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
@@ -814,19 +847,17 @@ fun SearchScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             "Search",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 12.dp),
         )
-        OutlinedTextField(
+        NovaSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search live, movies and series…") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            singleLine = true,
+            placeholder = "Search live, movies and series…",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 20.dp),
         )
         if (catalog == null) {
             EmptyState("Catalog not loaded yet.")
@@ -844,7 +875,7 @@ fun SearchScreen(
             .filter { it.name.contains(query, ignoreCase = true) }
 
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -924,4 +955,272 @@ fun PinDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+// ------------------------------------------------------------ premium chrome
+
+/** Floating glass bottom navigation with a springy gradient pill. */
+@Composable
+fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
+    val dark = LocalNovaDark.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .shadow(20.dp, RoundedCornerShape(30.dp), clip = false)
+            .clip(RoundedCornerShape(30.dp))
+            .background(
+                if (dark) Brush.verticalGradient(
+                    listOf(Color(0xFF1B1B2E).copy(alpha = 0.92f), Color(0xFF0D0D1A).copy(alpha = 0.95f))
+                ) else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+            )
+            .border(
+                1.dp,
+                if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2),
+                RoundedCornerShape(30.dp),
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Section.entries.forEach { s ->
+                val selected = current == s
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .animateContentSize(animationSpec = AnimationPrefs.springSpec())
+                        .pressBounce(interaction, 0.88f)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (selected) NovaColors.accentGradient
+                            else Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color.Transparent)
+                            )
+                        )
+                        .clickable(interactionSource = interaction, indication = null) {
+                            onSelect(s)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        s.icon,
+                        contentDescription = s.label,
+                        tint = if (selected) Color.White
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    if (selected) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            s.label,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Glass navigation rail for wide / TV layouts. */
+@Composable
+fun GlassRail(current: Section, onSelect: (Section) -> Unit) {
+    val dark = LocalNovaDark.current
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .padding(12.dp)
+            .width(92.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(
+                if (dark) NovaColors.glassFill
+                else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+            )
+            .border(
+                1.dp,
+                if (dark) NovaColors.glassBorderSoft else Color(0xFFE2E2F2),
+                RoundedCornerShape(28.dp),
+            )
+            .padding(vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        NovaLogo(size = 46.dp)
+        Spacer(Modifier.height(14.dp))
+        Section.entries.forEach { s ->
+            val selected = current == s
+            val interaction = remember { MutableInteractionSource() }
+            Column(
+                modifier = Modifier
+                    .pressBounce(interaction, 0.9f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (selected) NovaColors.accentGradient
+                        else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                    )
+                    .clickable(interactionSource = interaction, indication = null) {
+                        onSelect(s)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    s.icon,
+                    contentDescription = s.label,
+                    tint = if (selected) Color.White
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    s.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (selected) Color.White
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Home hero carousel with auto-advance, gradient scrim and dots. */
+@Composable
+fun HeroCarousel(
+    items: List<StreamItem>,
+    onOpen: (StreamItem) -> Unit,
+    onPlay: (StreamItem) -> Unit,
+) {
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    LaunchedEffect(items.size) {
+        if (items.size > 1) {
+            while (true) {
+                kotlinx.coroutines.delay(5200)
+                val next = (pagerState.currentPage + 1) % items.size
+                runCatching {
+                    pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())
+                }
+            }
+        }
+    }
+    Column(modifier = Modifier.padding(top = 10.dp)) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            pageSpacing = 14.dp,
+        ) { page ->
+            val item = items[page]
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(300.dp)
+                    .pressBounce(interaction, 0.98f)
+                    .shadow(20.dp, RoundedCornerShape(28.dp), clip = false)
+                    .clip(RoundedCornerShape(28.dp))
+                    .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))
+                    .clickable(interactionSource = interaction, indication = null) {
+                        onOpen(item)
+                    }
+            ) {
+                PosterImage(
+                    url = item.icon,
+                    type = item.type,
+                    title = item.name,
+                    fitLogo = item.type == ContentType.LIVE,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Black.copy(alpha = 0.88f),
+                                )
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(20.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (item.type == ContentType.LIVE) LiveBadge()
+                        if (item.rating > 0) RatingBadge(item.rating)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        item.name,
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = listOf(
+                        item.releaseDate.take(4),
+                        item.genre,
+                        formatDuration(item.durationSecs),
+                    ).filter { it.isNotBlank() }.joinToString("  ·  ")
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            meta,
+                            color = Color.White.copy(alpha = 0.82f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    GradientButton(
+                        text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
+                        onClick = { onPlay(item) },
+                        icon = Icons.Filled.PlayArrow,
+                    )
+                }
+            }
+        }
+        if (items.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                items.indices.forEach { i ->
+                    val selected = pagerState.currentPage == i
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .animateContentSize(animationSpec = AnimationPrefs.springSpec())
+                            .width(if (selected) 22.dp else 7.dp)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) NovaColors.accentGradient
+                                else Brush.horizontalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.25f),
+                                        Color.White.copy(alpha = 0.25f),
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
+        }
+    }
 }

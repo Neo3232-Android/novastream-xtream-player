@@ -199,4 +199,34 @@ class XtreamParsingTest {
         assertFalse(AdultFilter.isAdult("Kids Movies"))
         assertFalse(AdultFilter.isAdult("Sports Live"))
     }
+
+    @Test
+    fun `plain epg word that is valid base64 is not mangled`() {
+        assertEquals("News", api.decodeEpgText("News"))
+        assertEquals("Evening News at Nine", api.decodeEpgText("Evening News at Nine"))
+    }
+
+    @Test
+    fun `duplicate stream ids are deduped`() {
+        val arr = JsonUtil.parseOrNull(
+            """[{"stream_id":"1","name":"A"},{"stream_id":"1","name":"A again"}]"""
+        ).arr()
+        assertEquals(1, api.parseStreams(arr, ContentType.LIVE).size)
+    }
+
+    @Test
+    fun `m3u html page is rejected and comma names survive`() {
+        try {
+            api.parseM3u("<html><body>login</body></html>")
+            throw AssertionError("expected ApiException")
+        } catch (e: com.neo.novastream.data.ApiException) {
+            // expected
+        }
+        val catalog = api.parseM3u(
+            "#EXTM3U\n#EXTINF:-1 group-title=\"News, World\",Channel, One\nhttp://example.com/a.m3u8\n"
+        )
+        assertEquals(1, catalog.live.size)
+        assertEquals("Channel, One", catalog.live[0].name)
+        assertEquals("News, World", catalog.live[0].categoryId)
+    }
 }

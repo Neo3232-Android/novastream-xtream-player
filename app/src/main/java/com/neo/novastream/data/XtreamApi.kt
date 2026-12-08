@@ -34,10 +34,14 @@ class XtreamApi(private val userAgent: String) {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
-        .followSslRedirects(true)
+        // Never let an https server downgrade credential-bearing URLs to http.
+        .followSslRedirects(false)
+        .callTimeout(120, TimeUnit.SECONDS)
         .build()
 
     companion object {
+        private const val MAX_BODY_BYTES = 64L * 1024 * 1024
+
         /** Normalize a user-entered server into scheme://host[:port] with no trailing slash. */
         fun normalizeServer(raw: String): String {
             var s = raw.trim().trimEnd('/')
@@ -50,19 +54,24 @@ class XtreamApi(private val userAgent: String) {
             val portPart = if ((url.scheme == "http" && url.port != 80) ||
                 (url.scheme == "https" && url.port != 443)
             ) ":${url.port}" else ""
-            return "${url.scheme}://${url.host}$portPart"
+            val host = if (url.host.contains(':')) "[${url.host}]" else url.host
+            return "${url.scheme}://$host$portPart"
         }
 
         fun liveUrl(profile: Profile, password: String, streamId: String, format: StreamFormat): String {
             val ext = if (format == StreamFormat.TS) "ts" else "m3u8"
-            return "${normalizeServer(profile.server)}/live/${enc(profile.username)}/${enc(password)}/$streamId.$ext"
+            return "${normalizeServer(profile.server)}/live/${enc(profile.username)}/${enc(password)}/${enc(streamId)}.$ext"
         }
 
         fun movieUrl(profile: Profile, password: String, streamId: String, ext: String): String =
-            "${normalizeServer(profile.server)}/movie/${enc(profile.username)}/${enc(password)}/$streamId.${ext.ifBlank { "mp4" }}"
+            "${normalizeServer(profile.server)}/movie/${enc(profile.username)}/${enc(password)}/${enc(streamId)}.${safeExt(ext)}"
 
         fun episodeUrl(profile: Profile, password: String, episodeId: String, ext: String): String =
-            "${normalizeServer(profile.server)}/series/${enc(profile.username)}/${enc(password)}/$episodeId.${ext.ifBlank { "mp4" }}"
+            "${normalizeServer(profile.server)}/series/${enc(profile.username)}/${enc(password)}/${enc(episodeId)}.${safeExt(ext)}"
+
+        /** Server-supplied container extension, sanitized for URL/path use. */
+        fun safeExt(ext: String): String =
+            ext.lowercase().filter { it.isLetterOrDigit() }.take(5).ifBlank { "mp4" }
 
         /** Catch-up (timeshift) URL for archive channels. */
         fun timeshiftUrl(
@@ -75,7 +84,7 @@ class XtreamApi(private val userAgent: String) {
             val fmt = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US)
             fmt.timeZone = TimeZone.getDefault()
             val start = fmt.format(Date(startEpochSec * 1000))
-            return "${normalizeServer(profile.server)}/timeshift/${enc(profile.username)}/${enc(password)}/$durationMinutes/$start/$streamId.ts"
+            return "${normalizeServer(profile.server)}/timeshift/${enc(profile.username)}/${enc(password)}/$durationMinutes/$start/${enc(streamId)}.ts"
         }
 
         private fun enc(s: String): String =
@@ -89,11 +98,27 @@ class XtreamApi(private val userAgent: String) {
             .header("Accept", "application/json, text/plain, */*")
             .build()
         client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw ApiException("Server returned HTTP ${response.code}")
             }
-            body
+            val body = response.body ?: return@use ""
+            if (body.contentLength() > MAX_BODY_BYTES) {
+                throw ApiException("Server response is too large")
+            }
+            // Stream with a hard cap so a broken/huge catalog can't OOM the app.
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    if (out.size() > MAX_BODY_BYTES) {
+                        throw ApiException("Server response is too large")
+                    }
+                }
+            }
+            out.toString(Charsets.UTF_8.name())
         }
     }
 
@@ -105,9 +130,11 @@ class XtreamApi(private val userAgent: String) {
         return sb.toString()
     }
 
-    private suspend fun apiJson(profile: Profile, password: String, action: String?, extra: Map<String, String> = emptyMap()) =
-        JsonUtil.parseOrNull(getText(apiUrl(profile, password, action, extra)))
+    private suspend fun apiJson(profile: Profile, password: String, action: String?, extra: Map<String, String> = emptyMap()): kotlinx.serialization.json.JsonElement {
+        val text = getText(apiUrl(profile, password, action, extra))
+        return withContext(Dispatchers.Default) { JsonUtil.parseOrNull(text) }
             ?: throw ApiException("Server did not return valid data. Check the server address.")
+    }
 
     /** Authenticate and return account info. Throws ApiException with a readable message. */
     suspend fun authenticate(profile: Profile, password: String): AccountInfo {
@@ -117,6 +144,10 @@ class XtreamApi(private val userAgent: String) {
             ?: throw ApiException("Login failed — check username and password")
         val auth = userInfo.int("auth")
         if (auth == 0) throw ApiException("Login failed — check username and password")
+        when (userInfo.str("status").lowercase()) {
+            "expired" -> throw ApiException("This account has expired")
+            "banned", "disabled" -> throw ApiException("This account is disabled by the provider")
+        }
         return AccountInfo(
             status = userInfo.str("status"),
             expDate = userInfo.long("exp_date"),
@@ -148,7 +179,11 @@ class XtreamApi(private val userAgent: String) {
                 id = id,
                 name = name,
                 icon = o.firstStr("stream_icon", "cover", "movie_image"),
-                categoryId = o.str("category_id"),
+                categoryId = o.str("category_id").ifBlank {
+                    o["category_ids"].arr().firstOrNull()
+                        ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                        .orEmpty()
+                },
                 type = type,
                 ext = o.str("container_extension"),
                 rating = o.double("rating"),
@@ -163,7 +198,7 @@ class XtreamApi(private val userAgent: String) {
                 archiveDurationDays = o.int("tv_archive_duration"),
                 epgChannelId = o.str("epg_channel_id"),
             )
-        }
+        }.distinctBy { it.id }
 
     /** Fetch the whole catalog (categories + streams for live/VOD/series). */
     suspend fun fetchCatalog(profile: Profile, password: String): Catalog {
@@ -234,12 +269,21 @@ class XtreamApi(private val userAgent: String) {
         val episodes = mutableListOf<Episode>()
         val seasonsSet = sortedSetOf<Int>()
         val episodesObj = root["episodes"].obj()
-        if (episodesObj != null) {
-            for ((seasonKey, seasonEl) in episodesObj) {
-                val seasonNum = seasonKey.toIntOrNull() ?: continue
+        val episodeGroups: List<Pair<Int, JsonArray>> = when {
+            episodesObj != null -> episodesObj.entries.mapNotNull { (seasonKey, seasonEl) ->
+                val seasonNum = seasonKey.filter { it.isDigit() }.toIntOrNull()
+                    ?: return@mapNotNull null
+                seasonNum to seasonEl.arr()
+            }
+            root["episodes"] is JsonArray -> listOf(1 to root["episodes"].arr())
+            else -> emptyList()
+        }
+        run {
+            for ((seasonNum, seasonArr) in episodeGroups) {
                 seasonsSet.add(seasonNum)
-                for (epEl in seasonEl.arr()) {
+                for (epEl in seasonArr) {
                     val o = epEl.obj() ?: continue
+                    if (o.str("id").isBlank()) continue
                     val epInfo = o["info"].obj()
                     episodes.add(
                         Episode(
@@ -270,23 +314,39 @@ class XtreamApi(private val userAgent: String) {
     }
 
     internal fun decodeEpgText(raw: String): String {
-        if (raw.isBlank()) return ""
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        // Only attempt base64 when the whole string looks like base64; plain
+        // titles (with spaces/punctuation) pass through untouched.
+        val looksBase64 = trimmed.length >= 8 && trimmed.length % 4 == 0 &&
+            trimmed.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }
+        if (!looksBase64) return trimmed
         return try {
-            val decoded = String(java.util.Base64.getMimeDecoder().decode(raw), Charsets.UTF_8)
-            // Guard against plain (non-base64) text that happens to decode to garbage.
-            if (decoded.any { it.code < 9 }) raw else decoded.trim()
+            val bytes = java.util.Base64.getDecoder().decode(trimmed)
+            // Strict UTF-8: plain words that happen to be valid base64 usually
+            // decode to invalid UTF-8 and are rejected here.
+            val decoded = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            val printable = decoded.count { !it.isISOControl() }
+            if (decoded.isBlank() || printable < decoded.length * 0.95) trimmed
+            else decoded.trim()
         } catch (e: Exception) {
-            raw
+            trimmed
         }
     }
 
     internal fun parseEpg(listings: JsonArray): List<EpgProgram> =
         listings.mapNotNull { el ->
             val o = el.obj() ?: return@mapNotNull null
-            val start = o.long("start_timestamp").takeIf { it > 0 }
+            var start = o.long("start_timestamp").takeIf { it > 0 }
                 ?: parseEpgDate(o.str("start"))
-            val end = o.long("stop_timestamp").takeIf { it > 0 }
+            var end = o.long("stop_timestamp").takeIf { it > 0 }
                 ?: parseEpgDate(o.str("end"))
+            if (start > 10_000_000_000L) start /= 1000 // milliseconds, not seconds
+            if (end > 10_000_000_000L) end /= 1000
+            if (end <= start) return@mapNotNull null
             EpgProgram(
                 title = decodeEpgText(o.str("title")).ifBlank { "No information" },
                 description = decodeEpgText(o.str("description")),
@@ -331,34 +391,38 @@ class XtreamApi(private val userAgent: String) {
 
     suspend fun fetchM3u(url: String): Catalog {
         val text = getText(url)
-        return parseM3u(text)
+        return withContext(Dispatchers.Default) { parseM3u(text) }
     }
 
     fun parseM3u(text: String): Catalog {
+        if (!text.contains("#EXTINF", ignoreCase = true)) {
+            throw ApiException("That URL did not return an M3U playlist")
+        }
         val items = mutableListOf<StreamItem>()
         val categoryNames = linkedSetOf<String>()
         var pendingName = ""
         var pendingLogo = ""
         var pendingGroup = ""
         var pendingTvgId = ""
-        var index = 0
         for (rawLine in text.lineSequence()) {
             val line = rawLine.trim()
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    pendingName = line.substringAfterLast(',').trim()
+                    pendingName = extinfName(line)
                     pendingLogo = attr(line, "tvg-logo")
                     pendingGroup = attr(line, "group-title")
                     pendingTvgId = attr(line, "tvg-id")
                     if (pendingName.isBlank()) pendingName = attr(line, "tvg-name")
                 }
-                line.isNotEmpty() && !line.startsWith("#") -> {
+                line.isNotEmpty() && !line.startsWith("#") &&
+                    (line.startsWith("http://", true) || line.startsWith("https://", true) ||
+                        line.startsWith("rtmp://", true) || line.startsWith("rtsp://", true)) -> {
                     val group = pendingGroup.ifBlank { "Playlist" }
                     categoryNames.add(group)
                     items.add(
                         StreamItem(
-                            id = "m3u_${index++}",
-                            name = pendingName.ifBlank { "Channel $index" },
+                            id = "m3u_" + Integer.toHexString(line.hashCode()),
+                            name = pendingName.ifBlank { "Channel" },
                             icon = pendingLogo,
                             categoryId = group,
                             type = ContentType.LIVE,
@@ -378,8 +442,24 @@ class XtreamApi(private val userAgent: String) {
         )
     }
 
+    private val attrRegexes = mutableMapOf<String, Regex>()
+
     private fun attr(line: String, name: String): String {
-        val regex = Regex("""$name="([^"]*)"""", RegexOption.IGNORE_CASE)
+        val regex = attrRegexes.getOrPut(name) {
+            Regex("""$name="([^"]*)"""", RegexOption.IGNORE_CASE)
+        }
         return regex.find(line)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    }
+
+    /** EXTINF display name: text after the first comma outside quotes. */
+    private fun extinfName(line: String): String {
+        var inQuotes = false
+        for (i in line.indices) {
+            when (line[i]) {
+                '"' -> inQuotes = !inQuotes
+                ',' -> if (!inQuotes) return line.substring(i + 1).trim()
+            }
+        }
+        return ""
     }
 }

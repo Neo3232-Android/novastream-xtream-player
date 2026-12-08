@@ -21,9 +21,11 @@ object JsonUtil {
     }
 
     fun parseOrNull(text: String): JsonElement? = try {
-        val trimmed = text.trim()
+        val trimmed = text.trim().trimStart('\uFEFF').trim()
         if (trimmed.startsWith("<")) null else json.parseToJsonElement(trimmed)
     } catch (e: Exception) {
+        null
+    } catch (e: StackOverflowError) {
         null
     }
 
@@ -42,7 +44,8 @@ object JsonUtil {
         return s.toLongOrNull() ?: s.toDoubleOrNull()?.toLong() ?: 0L
     }
 
-    fun JsonObject?.int(key: String): Int = long(key).toInt()
+    fun JsonObject?.int(key: String): Int =
+        long(key).coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 
     fun JsonObject?.double(key: String): Double = str(key).toDoubleOrNull() ?: 0.0
 

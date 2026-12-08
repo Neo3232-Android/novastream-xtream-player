@@ -1,16 +1,21 @@
 package com.neo.novastream.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -20,22 +25,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,12 +53,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.neo.novastream.data.ContentType
@@ -60,6 +73,8 @@ import com.neo.novastream.data.StreamItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+// ------------------------------------------------------------ animation
 
 /** Staggered fade+rise entrance with spring overshoot (graphicsLayer only). */
 @Composable
@@ -94,6 +109,21 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
     }
 }
 
+/** Press scale with spring bounce-back. */
+@Composable
+fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Float = 0.94f): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
+        animationSpec = AnimationPrefs.springSpec(),
+        label = "pressScale",
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
 /** Heart icon that pops with spring overshoot when toggled. */
 @Composable
 fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
@@ -103,20 +133,390 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
         if (first) {
             first = false
         } else if (AnimationPrefs.bouncy) {
-            scale.snapTo(0.6f)
+            scale.snapTo(0.55f)
+            scale.animateTo(1.15f, AnimationPrefs.springSpec())
             scale.animateTo(1f, AnimationPrefs.springSpec())
         }
     }
     Icon(
         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
         contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
-        tint = if (isFavorite) Color(0xFFFF4081) else Color.White,
+        tint = if (isFavorite) NovaColors.HeartPink else Color.White,
         modifier = modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
         },
     )
 }
+
+// ------------------------------------------------------------ backdrop & logo
+
+/** Cinematic ambient backdrop: ink gradient + soft violet/cyan glows. */
+@Composable
+fun AmbientBackdrop(modifier: Modifier = Modifier) {
+    val dark = LocalNovaDark.current
+    Box(
+        modifier = modifier.background(
+            if (dark) NovaColors.backdropGradient
+            else Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
+        )
+    ) {
+        if (dark) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(NovaColors.Violet.copy(alpha = 0.28f), Color.Transparent)
+                    ),
+                    radius = size.width * 0.85f,
+                    center = Offset(size.width * 0.95f, -size.height * 0.05f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(NovaColors.Cyan.copy(alpha = 0.14f), Color.Transparent)
+                    ),
+                    radius = size.width * 0.7f,
+                    center = Offset(-size.width * 0.15f, size.height * 0.55f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(NovaColors.Magenta.copy(alpha = 0.12f), Color.Transparent)
+                    ),
+                    radius = size.width * 0.6f,
+                    center = Offset(size.width * 1.05f, size.height * 0.95f),
+                )
+            }
+        }
+    }
+}
+
+/** NovaStream logo mark: gradient squircle with a play triangle and orbit ring. */
+@Composable
+fun NovaLogo(size: Dp = 40.dp, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .shadow(10.dp, RoundedCornerShape(size * 0.3f), clip = false)
+    ) {
+        val w = this.size.width
+        val h = this.size.height
+        drawRoundRect(
+            brush = NovaColors.accentGradientDiagonal,
+            cornerRadius = CornerRadius(w * 0.3f, h * 0.3f),
+        )
+        // orbit ring
+        drawCircle(
+            color = Color.White.copy(alpha = 0.35f),
+            radius = w * 0.34f,
+            center = Offset(w * 0.5f, h * 0.5f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.045f),
+        )
+        // play triangle
+        val path = Path().apply {
+            moveTo(w * 0.42f, h * 0.33f)
+            lineTo(w * 0.70f, h * 0.5f)
+            lineTo(w * 0.42f, h * 0.67f)
+            close()
+        }
+        drawPath(path, Color.White)
+        // spark
+        drawCircle(Color.White, radius = w * 0.045f, center = Offset(w * 0.78f, h * 0.22f))
+    }
+}
+
+// ------------------------------------------------------------ glass surfaces
+
+/** Glass panel: translucent gradient fill + hairline border. */
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 20.dp,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable () -> Unit,
+) {
+    val dark = LocalNovaDark.current
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
+            .shadow(if (dark) 12.dp else 4.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                if (dark) NovaColors.glassFill
+                else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+            )
+            .border(1.dp, if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2), shape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(interactionSource = interaction, indication = null) {
+                        onClick()
+                    }
+                } else Modifier
+            )
+            .padding(contentPadding)
+    ) {
+        content()
+    }
+}
+
+/** Primary call-to-action with the signature accent gradient. */
+@Composable
+fun GradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .pressBounce(interaction, 0.96f)
+            .shadow(14.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                if (enabled) NovaColors.accentGradient
+                else Brush.horizontalGradient(listOf(Color.Gray, Color.DarkGray))
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+            ) { onClick() }
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = Color.White,
+                    modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text,
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/** Secondary glass button. */
+@Composable
+fun GlassButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
+    val dark = LocalNovaDark.current
+    Box(
+        modifier = modifier
+            .pressBounce(interaction, 0.96f)
+            .clip(shape)
+            .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.White)
+            .border(1.dp, if (dark) NovaColors.glassBorder else Color(0xFFDEDEEE), shape)
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Circular glass icon button (top bars, card overlays). */
+@Composable
+fun GlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(size)
+            .pressBounce(interaction, 0.88f)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.38f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint,
+            modifier = Modifier.size(iconSize))
+    }
+}
+
+/** Gradient icon tile used in settings rows / count cards. */
+@Composable
+fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 44.dp) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.32f))
+            .background(NovaColors.accentGradientDiagonal),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White,
+            modifier = Modifier.size(size * 0.52f))
+    }
+}
+
+// ------------------------------------------------------------ badges & chips
+
+@Composable
+fun RatingBadge(rating: Double, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.55f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Star, contentDescription = null, tint = NovaColors.Gold,
+            modifier = Modifier.size(12.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(
+            "%.1f".format(rating),
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+fun LiveBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(NovaColors.LiveRed)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            "LIVE",
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+/** Category / filter chip: gradient when selected, glass otherwise. */
+@Composable
+fun NovaChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .pressBounce(interaction, 0.92f)
+            .then(if (selected) Modifier.shadow(10.dp, shape, clip = false) else Modifier)
+            .clip(shape)
+            .background(
+                when {
+                    selected -> NovaColors.accentGradient
+                    dark -> Brush.horizontalGradient(
+                        listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.05f))
+                    )
+                    else -> Brush.horizontalGradient(listOf(Color.White, Color.White))
+                }
+            )
+            .border(
+                1.dp,
+                if (selected) Color.Transparent
+                else if (dark) NovaColors.glassBorderSoft else Color(0xFFDEDEEE),
+                shape,
+            )
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+    ) {
+        Text(
+            label,
+            maxLines = 1,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = when {
+                selected -> Color.White
+                dark -> NovaColors.TextSecondary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+/** Glass search field with rounded pill shape. */
+@Composable
+fun NovaSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val dark = LocalNovaDark.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = {
+            Text(
+                placeholder,
+                color = if (dark) NovaColors.TextTertiary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                Icons.Filled.Search, contentDescription = null,
+                tint = if (dark) NovaColors.TextSecondary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(50),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = if (dark) Color.White.copy(alpha = 0.08f) else Color.White,
+            unfocusedContainerColor = if (dark) Color.White.copy(alpha = 0.05f) else Color.White,
+            focusedBorderColor = NovaColors.Violet,
+            unfocusedBorderColor = if (dark) NovaColors.glassBorderSoft else Color(0xFFDEDEEE),
+            focusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
+            cursorColor = NovaColors.Magenta,
+        ),
+        modifier = modifier,
+    )
+}
+
+// ------------------------------------------------------------ poster art
 
 /** Shimmering skeleton placeholder while the catalog loads. */
 @Composable
@@ -128,11 +528,12 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(durationMillis = 1200)),
         label = "shimmerShift",
     )
-    val base = MaterialTheme.colorScheme.surfaceVariant
-    val highlight = MaterialTheme.colorScheme.surface
+    val dark = LocalNovaDark.current
+    val base = if (dark) NovaColors.InkCard else Color(0xFFE4E4F2)
+    val highlight = if (dark) NovaColors.InkCardSoft else Color.White
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(base, highlight, base),
@@ -143,44 +544,61 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * Poster / channel-logo art. Falls back to a cinematic gradient with the
+ * title initial when the server gives no (or a broken) image.
+ * Live logos are fitted (never cropped); posters fill the frame.
+ */
 @Composable
 fun PosterImage(
     url: String,
     type: ContentType,
     modifier: Modifier = Modifier,
+    title: String = "",
+    fitLogo: Boolean = false,
 ) {
     Box(
-        modifier = modifier.background(
-            Brush.linearGradient(
-                listOf(NovaColors.NavyCardSoft, NovaColors.NavySurface)
-            )
-        ),
+        modifier = modifier.background(NovaColors.posterGradient(title.ifBlank { url })),
         contentAlignment = Alignment.Center,
     ) {
+        // Fallback art behind the image (visible until/if the image loads).
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (title.isNotBlank()) {
+                Text(
+                    title.trim().firstOrNull()?.uppercase() ?: "",
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            } else {
+                Icon(
+                    imageVector = when (type) {
+                        ContentType.LIVE -> Icons.Filled.LiveTv
+                        ContentType.VOD -> Icons.Filled.Movie
+                        ContentType.SERIES -> Icons.Filled.Tv
+                    },
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+        }
         if (url.isNotBlank()) {
             AsyncImage(
                 model = url,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = if (fitLogo) ContentScale.Fit else ContentScale.Crop,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        if (url.isBlank()) {
-            Icon(
-                imageVector = when (type) {
-                    ContentType.LIVE -> Icons.Filled.LiveTv
-                    ContentType.VOD -> Icons.Filled.Movie
-                    ContentType.SERIES -> Icons.Filled.Tv
-                },
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (fitLogo) Modifier.padding(14.dp) else Modifier),
             )
         }
     }
 }
+
+// ------------------------------------------------------------ item cards
 
 @Composable
 fun ItemGridCard(
@@ -192,66 +610,86 @@ fun ItemGridCard(
     index: Int = 0,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && AnimationPrefs.bouncy) 0.94f else 1f,
-        animationSpec = AnimationPrefs.springSpec(),
-        label = "pressScale",
-    )
-    Card(
-        onClick = onClick,
-        interactionSource = interaction,
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(20.dp)
+    val isLive = item.type == ContentType.LIVE
+    Box(
         modifier = modifier
             .bouncyEntrance(index)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .shadow(8.dp, RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
+            .pressBounce(interaction, 0.94f)
+            .shadow(14.dp, shape, clip = false)
+            .clip(shape)
+            .background(if (dark) NovaColors.InkCard else Color.White)
+            .border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
     ) {
         Column {
             Box {
                 PosterImage(
                     url = item.icon,
                     type = item.type,
+                    title = item.name,
+                    fitLogo = isLive,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(if (item.type == ContentType.LIVE) 16f / 10f else 2f / 3f),
+                        .aspectRatio(if (isLive) 16f / 10f else 2f / 3f),
                 )
-                IconButton(
-                    onClick = onToggleFavorite,
+                // Bottom scrim for legibility
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isLive) LiveBadge()
+                    if (item.rating > 0) RatingBadge(item.rating)
+                }
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50)),
+                        .padding(6.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .clickable { onToggleFavorite() },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    FavoriteHeart(isFavorite)
+                    FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
                 }
             }
-            Column(modifier = Modifier.padding(8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
                 Text(
                     item.name,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (item.rating > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = Color(0xFFFFC107),
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            "%.1f".format(item.rating),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                val meta = listOf(
+                    item.releaseDate.take(4),
+                    item.genre.substringBefore(",").trim(),
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -268,91 +706,164 @@ fun ItemListRow(
     index: Int = 0,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && AnimationPrefs.bouncy) 0.97f else 1f,
-        animationSpec = AnimationPrefs.springSpec(),
-        label = "pressScaleRow",
-    )
-    Card(
-        onClick = onClick,
-        interactionSource = interaction,
+    val isLive = item.type == ContentType.LIVE
+    GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .bouncyEntrance(index)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .shadow(4.dp, RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
+            .bouncyEntrance(index),
+        cornerRadius = 18.dp,
+        onClick = onClick,
+        contentPadding = PaddingValues(10.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             PosterImage(
                 url = item.icon,
                 type = item.type,
+                title = item.name,
+                fitLogo = isLive,
                 modifier = Modifier
-                    .size(width = 72.dp, height = 48.dp)
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)),
+                    .size(width = 84.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(12.dp)),
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     item.name,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (item.rating > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = Color(0xFFFFC107),
-                            modifier = Modifier.size(14.dp),
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isLive) LiveBadge()
+                    if (item.rating > 0) RatingBadge(item.rating)
+                    val meta = listOf(
+                        item.releaseDate.take(4),
+                        item.genre.substringBefore(",").trim(),
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.width(2.dp))
-                        Text("%.1f".format(item.rating), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            IconButton(onClick = onToggleFavorite) {
-                FavoriteHeart(isFavorite)
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .clickable { onToggleFavorite() },
+                contentAlignment = Alignment.Center,
+            ) {
+                FavoriteHeart(isFavorite, modifier = Modifier.size(20.dp))
             }
         }
     }
 }
 
+// ------------------------------------------------------------ headers & states
+
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleLarge,
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    Row(
+        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(50))
+                .background(NovaColors.accentGradient)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }
 
 @Composable
 fun LoadingState(message: String = "Loading…") {
+    val transition = rememberInfiniteTransition(label = "logoPulse")
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = 700),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator()
-            Spacer(Modifier.height(12.dp))
-            Text(message)
+            NovaLogo(
+                size = 72.dp,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = pulse
+                    scaleY = pulse
+                },
+            )
+            Spacer(Modifier.height(20.dp))
+            CircularProgressIndicator(color = NovaColors.Magenta)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
-fun EmptyState(message: String) {
+fun EmptyState(message: String, icon: ImageVector = Icons.Filled.Movie) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(message, modifier = Modifier.padding(24.dp))
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(32.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .clip(CircleShape)
+                        .background(NovaColors.accentGradientDiagonal)
+                        .graphicsLayer { alpha = 0.18f }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .border(1.dp, NovaColors.glassBorderSoft, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        icon, contentDescription = null,
+                        tint = NovaColors.TextSecondary,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -361,18 +872,22 @@ fun ErrorState(message: String, onRetry: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(24.dp),
+            modifier = Modifier.padding(32.dp),
         ) {
-            Text(message, style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onRetry) {
-                Icon(Icons.Filled.Refresh, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Retry")
-            }
+            NovaLogo(size = 64.dp)
+            Spacer(Modifier.height(18.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Spacer(Modifier.height(18.dp))
+            GradientButton("Retry", onClick = onRetry, icon = Icons.Filled.Refresh)
         }
     }
 }
+
+// ------------------------------------------------------------ formatting
 
 fun formatEpochDate(epochSec: Long): String {
     if (epochSec <= 0) return "—"

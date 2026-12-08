@@ -32,7 +32,8 @@ object Crypto {
         return generator.generateKey()
     }
 
-    fun encrypt(plain: String): String {
+    /** Returns null on failure so callers never silently wipe a saved password. */
+    fun encrypt(plain: String): String? {
         if (plain.isEmpty()) return ""
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -41,7 +42,7 @@ object Crypto {
             val cipherText = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
             Base64.encodeToString(iv + cipherText, Base64.NO_WRAP)
         } catch (e: Exception) {
-            ""
+            null
         }
     }
 

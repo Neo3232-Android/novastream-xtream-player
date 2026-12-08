@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import java.util.UUID
@@ -69,6 +71,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var loadedProfileId: String = ""
+    private var catalogJob: Job? = null
+    private var cachedApi: Pair<String, XtreamApi>? = null
 
     init {
         viewModelScope.launch {
@@ -115,7 +119,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 
-    private fun api(): XtreamApi = XtreamApi(_state.value.settings.effectiveUserAgent())
+    /** One shared client (connection pool) per user-agent, not one per call. */
+    private fun api(): XtreamApi {
+        val ua = _state.value.settings.effectiveUserAgent()
+        val cached = cachedApi
+        if (cached != null && cached.first == ua) return cached.second
+        return XtreamApi(ua).also { cachedApi = ua to it }
+    }
 
     fun passwordFor(profile: Profile): String = Crypto.decrypt(profile.passwordEnc)
 
@@ -130,6 +140,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     Result.success(null)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -138,7 +150,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun saveProfile(profile: Profile, plainPassword: String?, makeActive: Boolean) {
         viewModelScope.launch {
             val toSave = if (plainPassword != null) {
-                profile.copy(passwordEnc = Crypto.encrypt(plainPassword))
+                // On encryption failure keep the previously saved password
+                // instead of silently wiping it.
+                val encrypted = Crypto.encrypt(plainPassword)
+                if (encrypted != null) profile.copy(passwordEnc = encrypted) else profile
             } else profile
             val current = _state.value.profiles.toMutableList()
             val idx = current.indexOfFirst { it.id == toSave.id }
@@ -160,6 +175,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val remaining = _state.value.profiles.filter { it.id != id }
             store.saveProfiles(remaining)
+            store.deleteCatalogCache(id)
             if (_state.value.activeProfileId == id) {
                 store.setActiveProfile(remaining.firstOrNull()?.id ?: "")
             }
@@ -178,7 +194,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadCatalog(profile: Profile, refreshAfterCache: Boolean) {
-        viewModelScope.launch {
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch {
             val cached = store.loadCatalogCache(profile.id)
             if (cached != null && _state.value.activeProfileId == profile.id) {
                 _state.update { it.copy(catalog = cached, catalogError = null) }
@@ -195,6 +212,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(catalog = fresh, catalogLoading = false, catalogError = null)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (_state.value.activeProfileId == profile.id) {
                     _state.update {
@@ -413,11 +432,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Downloads ----
 
-    fun download(request: PlayRequest) {
+    fun download(request: PlayRequest): Boolean {
+        val url = request.url
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
+            return false
+        }
+        if (url.contains(".m3u8", ignoreCase = true)) return false // playlist, not a file
         val context = getApplication<Application>()
-        val ext = request.ext.ifBlank { "mp4" }
-        val safeTitle = request.title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim()
-            .ifBlank { "NovaStream download" }
+        val ext = XtreamApi.safeExt(request.ext)
+        val safeTitle = request.title.replace(Regex("[\\/:*?\"<>|]"), "").trim()
+            .take(80).ifBlank { "NovaStream download" }
         val fileName = "$safeTitle.$ext"
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val dmRequest = DownloadManager.Request(Uri.parse(request.url))
@@ -426,13 +450,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName)
             .addRequestHeader("User-Agent", _state.value.settings.effectiveUserAgent())
-        val id = dm.enqueue(dmRequest)
+        val id = runCatching { dm.enqueue(dmRequest) }.getOrElse { return false }
         viewModelScope.launch {
             store.saveDownloads(
-                listOf(DownloadEntry(id, request.title, fileName, System.currentTimeMillis())) +
-                    _state.value.downloads
+                (listOf(DownloadEntry(id, request.title, fileName, System.currentTimeMillis())) +
+                    _state.value.downloads).take(100)
             )
         }
+        return true
     }
 
     fun removeDownload(entry: DownloadEntry) {
@@ -494,13 +519,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Backup (passwords are NEVER exported) ----
 
+    /** Strip credential query params / userinfo from URLs before export. */
+    private fun redactUrl(url: String): String {
+        if (url.isBlank()) return url
+        var out = url.replace(Regex("(?i)([?&](username|password|token)=)[^&]*"), "$1REDACTED")
+        out = out.replace(Regex("^(https?://)[^/@]+@"), "$1")
+        return out
+    }
+
     fun exportBackup(): String {
         val s = _state.value
         val backup = BackupData(
-            profiles = s.profiles.map { it.copy(passwordEnc = "") },
+            profiles = s.profiles.map {
+                it.copy(passwordEnc = "", m3uUrl = redactUrl(it.m3uUrl))
+            },
             settings = s.settings.copy(parentalPinHash = "", parentalEnabled = false),
-            favorites = s.favorites,
-            history = s.history,
+            favorites = s.favorites.map { it.copy(directUrl = redactUrl(it.directUrl)) },
+            history = s.history.map { it.copy(directUrl = redactUrl(it.directUrl)) },
         )
         return JsonUtil.json.encodeToString(BackupData.serializer(), backup)
     }
@@ -512,8 +547,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val existing = _state.value.profiles.toMutableList()
                 var added = 0
                 for (p in backup.profiles) {
-                    if (existing.none { it.id == p.id }) {
-                        existing.add(p.copy(passwordEnc = ""))
+                    // Never trust imported IDs (cache paths, collisions).
+                    val safeId = runCatching { UUID.fromString(p.id).toString() }
+                        .getOrElse { UUID.randomUUID().toString() }
+                    if (existing.none { it.id == safeId }) {
+                        existing.add(p.copy(id = safeId, passwordEnc = ""))
                         added++
                     }
                 }
@@ -524,8 +562,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         parentalEnabled = _state.value.settings.parentalEnabled,
                     )
                 )
-                if (backup.favorites.isNotEmpty()) store.saveFavorites(backup.favorites)
-                if (backup.history.isNotEmpty()) store.saveHistory(backup.history)
+                if (backup.favorites.isNotEmpty()) {
+                    store.saveFavorites(
+                        (_state.value.favorites + backup.favorites)
+                            .distinctBy { Triple(it.profileId, it.type, it.itemId) }
+                    )
+                }
+                if (backup.history.isNotEmpty()) {
+                    store.saveHistory(
+                        (_state.value.history + backup.history)
+                            .distinctBy { Triple(it.profileId, it.type, it.itemId) }
+                            .take(100)
+                    )
+                }
             }
             Result.success(backup.profiles.size)
         } catch (e: Exception) {

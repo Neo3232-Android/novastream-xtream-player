@@ -1,17 +1,31 @@
 package com.neo.novastream.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.security.MessageDigest
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import java.io.File
 
-private val Context.dataStore by preferencesDataStore(name = "novastream")
+private val Context.dataStore by preferencesDataStore(
+    name = "novastream",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+/** DataStore reads that degrade to empty instead of crashing on IO corruption. */
+private val Context.safeData
+    get() = dataStore.data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
 
 /**
  * All persistence: DataStore Preferences holding JSON blobs, plus per-profile
@@ -31,25 +45,25 @@ class Store(private val context: Context) {
 
     private val json = JsonUtil.json
 
-    val profiles: Flow<List<Profile>> = context.dataStore.data.map { prefs ->
+    val profiles: Flow<List<Profile>> = context.safeData.map { prefs ->
         decodeList(prefs[Keys.PROFILES], Profile.serializer())
     }
-    val activeProfileId: Flow<String> = context.dataStore.data.map { it[Keys.ACTIVE_PROFILE] ?: "" }
-    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    val activeProfileId: Flow<String> = context.safeData.map { it[Keys.ACTIVE_PROFILE] ?: "" }
+    val settings: Flow<AppSettings> = context.safeData.map { prefs ->
         prefs[Keys.SETTINGS]?.let {
             runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull()
         } ?: AppSettings()
     }
-    val favorites: Flow<List<FavItem>> = context.dataStore.data.map {
+    val favorites: Flow<List<FavItem>> = context.safeData.map {
         decodeList(it[Keys.FAVORITES], FavItem.serializer())
     }
-    val history: Flow<List<HistoryItem>> = context.dataStore.data.map {
+    val history: Flow<List<HistoryItem>> = context.safeData.map {
         decodeList(it[Keys.HISTORY], HistoryItem.serializer())
     }
-    val continueWatching: Flow<List<ContinueItem>> = context.dataStore.data.map {
+    val continueWatching: Flow<List<ContinueItem>> = context.safeData.map {
         decodeList(it[Keys.CONTINUE], ContinueItem.serializer())
     }
-    val downloads: Flow<List<DownloadEntry>> = context.dataStore.data.map {
+    val downloads: Flow<List<DownloadEntry>> = context.safeData.map {
         decodeList(it[Keys.DOWNLOADS], DownloadEntry.serializer())
     }
 
@@ -83,25 +97,40 @@ class Store(private val context: Context) {
         }
     }
 
-    suspend fun currentProfiles(): List<Profile> = profiles.first()
-    suspend fun currentSettings(): AppSettings = settings.first()
-
     // ---- Catalog cache (files, one per profile) ----
 
-    private fun cacheFile(profileId: String) = File(context.filesDir, "catalog_$profileId.json")
+    /** Hashed filename: profile IDs can come from imported backups (path traversal). */
+    private fun cacheFile(profileId: String): File {
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(profileId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(context.filesDir, "catalog_$hash.json")
+    }
 
-    fun loadCatalogCache(profileId: String): Catalog? {
+    suspend fun loadCatalogCache(profileId: String): Catalog? = withContext(Dispatchers.IO) {
         val file = cacheFile(profileId)
-        if (!file.exists()) return null
-        return runCatching {
+        if (!file.exists() || file.length() > MAX_CACHE_BYTES) return@withContext null
+        runCatching {
             json.decodeFromString(Catalog.serializer(), file.readText())
         }.getOrNull()
     }
 
-    fun saveCatalogCache(profileId: String, catalog: Catalog) {
-        runCatching {
-            cacheFile(profileId).writeText(json.encodeToString(Catalog.serializer(), catalog))
+    suspend fun saveCatalogCache(profileId: String, catalog: Catalog) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val target = cacheFile(profileId)
+                val tmp = File(context.filesDir, target.name + ".tmp")
+                tmp.writeText(json.encodeToString(Catalog.serializer(), catalog))
+                if (!tmp.renameTo(target)) {
+                    target.writeText(tmp.readText())
+                    tmp.delete()
+                }
+            }
         }
+    }
+
+    fun deleteCatalogCache(profileId: String) {
+        runCatching { cacheFile(profileId).delete() }
     }
 
     fun clearCatalogCaches() {
@@ -114,6 +143,6 @@ class Store(private val context: Context) {
             ?.sumOf { it.length() } ?: 0L
 
     companion object {
-        val stringListSerializer = ListSerializer(String.serializer())
+        private const val MAX_CACHE_BYTES = 96L * 1024 * 1024
     }
 }
