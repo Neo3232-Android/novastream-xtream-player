@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
  */
 object ImdbRatings {
 
-    /** "type|titleKey|year" -> "8.0" or "!epochDay" for a cached miss. */
+    /** "type|titleKey|year" -> "8.0|tt1234567" (rating|imdbId), or "!epochDay" miss. */
     val resolved = mutableStateMapOf<String, String>()
 
     @Volatile var persist: ((Map<String, String>) -> Unit)? = null
@@ -41,7 +41,7 @@ object ImdbRatings {
         .build()
 
     private const val UA =
-        "Streamora/1.2.7 (Android IPTV player; " +
+        "Streamora/1.2.8 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     fun cacheKey(item: StreamItem): String =
@@ -55,7 +55,12 @@ object ImdbRatings {
     /** Cached IMDb rating for an item, null when unknown/miss. */
     fun ratingFor(item: StreamItem): Double? =
         resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.toDoubleOrNull()?.takeIf { it > 0 }
+            ?.substringBefore('|')?.toDoubleOrNull()?.takeIf { it > 0 }
+
+    /** Cached IMDb ID for an item, null when unknown (old cache entries). */
+    fun imdbIdFor(item: StreamItem): String? =
+        resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+            ?.substringAfter('|', "")?.takeIf { it.startsWith("tt") }
 
     /** Rating to sort/filter by: IMDb when cached, else server rating. */
     fun effectiveRating(item: StreamItem, cache: Map<String, String>): Double {
@@ -63,7 +68,7 @@ object ImdbRatings {
         // when nothing is cached — this runs per item in Home derivation.
         if (cache.isEmpty()) return CatalogQuery.normalizeRating(item.rating)
         val imdb = cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.toDoubleOrNull()
+            ?.substringBefore('|')?.toDoubleOrNull()
         return if (imdb != null && imdb > 0) imdb
         else CatalogQuery.normalizeRating(item.rating)
     }
@@ -83,10 +88,11 @@ object ImdbRatings {
         scope.launch {
             try {
                 gate.withPermit {
-                    val rating = runCatching { fetchRating(item) }.getOrNull()
+                    val found = runCatching { fetchRating(item) }.getOrNull()
                     val today = System.currentTimeMillis() / 86_400_000L
-                    resolved[key] = rating?.let { "%.1f".format(java.util.Locale.US, it) }
-                        ?: "!$today"
+                    resolved[key] = found?.let { (rating, imdbId) ->
+                        "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
+                    } ?: "!$today"
                     persist?.invoke(resolved.toMap())
                 }
             } finally {
@@ -110,7 +116,33 @@ object ImdbRatings {
         }.getOrNull()
     }
 
-    private fun fetchRating(item: StreamItem): Double? {
+    /**
+     * IMDb ID for a detail title, fetching (and caching rating+id) when
+     * the cache has none — e.g. entries cached before IDs were stored.
+     * Null when the title is not on IMDb / offline. Never throws.
+     */
+    suspend fun ensureImdbId(item: StreamItem): String? {
+        imdbIdFor(item)?.let { return it }
+        if (item.type == ContentType.LIVE) return null
+        val key = cacheKey(item)
+        val cached = resolved[key]
+        if (cached != null && cached.startsWith("!")) {
+            val missDay = cached.drop(1).toLongOrNull() ?: 0L
+            val today = System.currentTimeMillis() / 86_400_000L
+            if (today - missDay < 30) return null
+        }
+        val found = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            gate.withPermit { runCatching { fetchRating(item) }.getOrNull() }
+        }
+        val today = System.currentTimeMillis() / 86_400_000L
+        resolved[key] = found?.let { (rating, imdbId) ->
+            "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
+        } ?: "!$today"
+        persist?.invoke(resolved.toMap())
+        return found?.second
+    }
+
+    private fun fetchRating(item: StreamItem): Pair<Double, String>? {
         val cleanTitle = CatalogQuery.titleKey(item.name)
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
@@ -124,7 +156,8 @@ object ImdbRatings {
         val meta = getJson(
             "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
         ) ?: return null
-        return parseImdbRating(meta)
+        val rating = parseImdbRating(meta) ?: return null
+        return rating to imdbId
     }
 
     // ---- Pure parsers / matching (unit-tested) ----

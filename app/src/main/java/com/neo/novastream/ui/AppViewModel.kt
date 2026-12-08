@@ -40,6 +40,8 @@ import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
+import com.neo.novastream.data.TmdbCast
+import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
 import com.neo.novastream.data.ReleaseInfo
@@ -116,6 +118,8 @@ data class UiState(
     val peopleIndex: CatalogQuery.PeopleIndex? = null,
     /** personKey -> Wikipedia/Wikidata photo URL (cached misses prefixed "!"). */
     val personPhotos: Map<String, String> = emptyMap(),
+    /** itemKey -> TMDB cast with photos (one request per title). */
+    val tmdbCast: Map<String, List<CastMember>> = emptyMap(),
     /** Catalog title index for instant filmography matching, off-main. */
     val titleIndex: CatalogQuery.TitleIndex? = null,
     /** personKey -> cached external filmography credits. */
@@ -274,6 +278,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.personPhotos.collect { map ->
                 _state.update { it.copy(personPhotos = map) }
+            }
+        }
+        viewModelScope.launch {
+            store.tmdbCast.collect { map ->
+                val decoded = map.mapValues { (_, raw) ->
+                    runCatching {
+                        JsonUtil.json.decodeFromString(
+                            kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()), raw,
+                        )
+                    }.getOrDefault(emptyList())
+                }.filterValues { it.isNotEmpty() }
+                _state.update { it.copy(tmdbCast = it.tmdbCast + decoded) }
             }
         }
         viewModelScope.launch {
@@ -952,6 +968,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun personPhotoUrl(name: String): String =
         _state.value.personPhotos[CatalogQuery.personKey(name)]
             ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
+
+    private val tmdbCastInFlight =
+        java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * TMDB cast photos for a detail title — ONE request for all cast.
+     * Chain: IMDb-ID meta -> TMDB title search (not on IMDb) -> server
+     * photos -> per-person TVmaze/Wikidata/Openverse -> initials.
+     * Photos also populate personPhotos so actor pages reuse them.
+     */
+    fun loadTmdbCast(item: StreamItem) {
+        if (item.type == ContentType.LIVE) return
+        val itemKey = "${item.type}_${item.id}"
+        if (_state.value.tmdbCast.containsKey(itemKey)) return
+        if (!tmdbCastInFlight.add(itemKey)) return
+        viewModelScope.launch {
+            try {
+                val imdbId = ImdbRatings.ensureImdbId(item)
+                val cast = TmdbCast.fetchCast(item, imdbId)
+                if (cast.isEmpty()) return@launch
+                val photos = _state.value.personPhotos.toMutableMap()
+                for (member in cast) {
+                    if (member.photoUrl.isNotBlank()) {
+                        photos[CatalogQuery.personKey(member.name)] = member.photoUrl
+                    }
+                }
+                val updatedCast = _state.value.tmdbCast + (itemKey to cast)
+                _state.update { it.copy(tmdbCast = updatedCast, personPhotos = photos) }
+                store.savePersonPhotos(photos)
+                val cacheKey = imdbId ?: ImdbRatings.cacheKey(item)
+                val raw = JsonUtil.json.encodeToString(
+                    kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()),
+                    cast.take(40),
+                )
+                val persisted = _state.value.tmdbCast.entries.associate { (k, v) ->
+                    k to JsonUtil.json.encodeToString(
+                        kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()),
+                        v.take(40),
+                    )
+                } + (cacheKey to raw) + (itemKey to raw)
+                store.saveTmdbCast(persisted)
+            } finally {
+                tmdbCastInFlight.remove(itemKey)
+            }
+        }
+    }
 
     private val filmographyInFlight =
         java.util.Collections.synchronizedSet(HashSet<String>())

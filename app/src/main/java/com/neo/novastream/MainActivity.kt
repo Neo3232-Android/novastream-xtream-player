@@ -40,7 +40,7 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                 chain.request().newBuilder()
                     .header(
                         "User-Agent",
-                        "Streamora/1.2.7 (Android IPTV player; " +
+                        "Streamora/1.2.8 (Android IPTV player; " +
                             "https://github.com/Neo3232-Android/novastream-xtream-player)",
                     )
                     .build()

@@ -44,7 +44,7 @@ object PersonPhoto {
 
     // Wikimedia asks API clients to identify themselves descriptively.
     private const val UA =
-        "Streamora/1.2.7 (Android IPTV player; " +
+        "Streamora/1.2.8 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     /** Resolved Wikidata identity for a person name. */
@@ -78,6 +78,15 @@ object PersonPhoto {
             var networkError = false
             fun note(stage: String, detail: String) =
                 Log.i("StreamoraPhoto", "$clean [$stage] $detail")
+            // 0) TVmaze people search (title-independent, no key,
+            //    static.tvmaze.com) — verified Chris Hemsworth photo.
+            val tvmaze = runCatching { tvmazePhoto(clean) }
+                .onFailure { networkError = true; note("tvmaze", "error ${it.javaClass.simpleName}") }
+                .getOrDefault("")
+            if (tvmaze.isNotBlank() && verifyImage(tvmaze)) {
+                note("tvmaze", "verified $tvmaze")
+                return@withPermit PhotoResult(tvmaze)
+            }
             // 1) Wikidata P18 -> direct upload.wikimedia.org original
             //    (md5 path, no redirect) + Special:FilePath fallback.
             val identity = runCatching { wikidataIdentity(clean) }
@@ -241,6 +250,37 @@ object PersonPhoto {
     }
 
     /** Openverse image search (api.openverse.org), title must match. */
+    /** TVmaze people search -> person.image.medium (exact name match). */
+    private fun tvmazePhoto(name: String): String {
+        val request = Request.Builder()
+            .url("https://api.tvmaze.com/search/people?q=" + enc(name))
+            .header("User-Agent", UA).build()
+        val body = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+            response.body?.string().orEmpty()
+        }
+        if (body.isBlank()) return ""
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonArray
+        }.getOrNull() ?: return ""
+        return parseTvmaze(root, name)
+    }
+
+    /** Best exact-name TVmaze hit's medium portrait, "" when none. */
+    internal fun parseTvmaze(root: JsonArray, name: String): String {
+        for (el in root) {
+            val person = (el as? JsonObject)?.get("person") as? JsonObject ?: continue
+            val personName = (person["name"] as? JsonPrimitive)?.content.orEmpty()
+            if (!CatalogQuery.personMatches(name, personName)) continue
+            val image = person["image"] as? JsonObject ?: continue
+            val medium = (image["medium"] as? JsonPrimitive)?.content.orEmpty()
+            if (medium.isNotBlank()) return medium
+            val original = (image["original"] as? JsonPrimitive)?.content.orEmpty()
+            if (original.isNotBlank()) return original
+        }
+        return ""
+    }
+
     private fun openversePhoto(name: String): String {
         val root = getJson(
             "https://api.openverse.org/v1/images/?q=" + enc(name) +

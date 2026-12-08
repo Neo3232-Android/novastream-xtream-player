@@ -102,6 +102,7 @@ import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamFormat
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.TmdbCast
 import com.neo.novastream.data.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -271,6 +272,7 @@ fun ItemDetailScreen(
     ) { }
 
     LaunchedEffect(item.id) {
+        vm.loadTmdbCast(item)
         when (item.type) {
             ContentType.VOD -> {
                 detail = vm.fetchVodDetail(item)
@@ -443,9 +445,16 @@ fun ItemDetailScreen(
         }
         // Cast row: photo (or initial avatar), name, character. Tap a
         // person to see their other titles on this server.
-        val castMembers = CatalogQuery.mergeCastMembers(
-            detail.castMembers,
-            CatalogQuery.parseCastNames(detail.cast).map { CastMember(it) },
+        // TMDB cast photos: one request per title (IMDb-ID meta, else
+        // TMDB title search). Server photos win; per-person fallback
+        // (TVmaze/Wikidata/Openverse) fills the rest.
+        val tmdbCast = state.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
+        val castMembers = TmdbCast.mergeCast(
+            CatalogQuery.mergeCastMembers(
+                detail.castMembers,
+                CatalogQuery.parseCastNames(detail.cast).map { CastMember(it) },
+            ),
+            tmdbCast,
         )
         if (castMembers.isNotEmpty()) {
             item {
@@ -514,7 +523,8 @@ fun ItemDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(directors, key = { CatalogQuery.personKey(it) }) { director ->
-                        val knownPhoto = state.personPhotos[
+                        val knownPhoto = TmdbCast.photoFor(director, tmdbCast).ifBlank {
+                            state.personPhotos[
                             CatalogQuery.personKey(director)
                         ]?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
                             .ifBlank {
@@ -523,6 +533,7 @@ fun ItemDetailScreen(
                                         it.photoUrl.isNotBlank()
                                 }?.photoUrl.orEmpty()
                             }
+                        }
                         Column(
                             modifier = Modifier
                                 .width(92.dp)
@@ -1920,7 +1931,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     onClick = { vm.openUpdateDialog() },
                 )
                 Spacer(Modifier.height(12.dp))
-                Text("Streamora 1.2.7", style = MaterialTheme.typography.bodyLarge)
+                Text("Streamora 1.2.8", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
                         "Streamora includes no content, playlists, servers or credentials — " +
