@@ -386,22 +386,6 @@ internal object CatalogStreamParser {
                 }
                 '['.code -> readCastArray()
                 '{'.code -> {
-                                val name = readNameFromObject()
-                                if (name.isNotBlank() && names.size < MAX_CAST_NAMES) {
-                                    names.add(name.take(80))
-                                }
-                            }
-                            else -> skipValue()
-                        }
-                        skipWhitespace()
-                        when (next()) {
-                            ','.code -> continue
-                            ']'.code, -1 -> return names
-                            else -> return names
-                        }
-                    }
-                }
-                '{'.code -> {
                     val name = readNameFromObject()
                     if (name.isBlank()) emptyList() else listOf(name.take(80))
                 }
