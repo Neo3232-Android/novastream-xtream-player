@@ -11,9 +11,70 @@ import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
 import com.neo.novastream.ui.NovaApp
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
 
 @androidx.media3.common.util.UnstableApi
-class MainActivity : FragmentActivity() {
+class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
+
+    /**
+     * Coil loader with a descriptive User-Agent for Wikimedia hosts.
+     * ROOT CAUSE of missing actor photos: Coil's default OkHttp UA
+     * ("okhttp/...") gets HTTP 403 from upload.wikimedia.org and
+     * commons.wikimedia.org (verified live), so every resolved
+     * Wikidata photo silently failed to load and initials showed.
+     */
+    override fun newImageLoader(context: android.content.Context): ImageLoader {
+        val uaInterceptor = Interceptor { chain ->
+            val host = chain.request().url.host
+            val request = if (
+                host.endsWith("wikimedia.org") || host.endsWith("wikipedia.org") ||
+                host.endsWith("openverse.org")
+            ) {
+                chain.request().newBuilder()
+                    .header(
+                        "User-Agent",
+                        "Streamora/1.2.6 (Android IPTV player; " +
+                            "https://github.com/Neo3232-Android/novastream-xtream-player)",
+                    )
+                    .build()
+            } else {
+                chain.request()
+            }
+            chain.proceed(request)
+        }
+        return ImageLoader.Builder(context)
+            .components {
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = {
+                            OkHttpClient.Builder()
+                                .addInterceptor(uaInterceptor)
+                                .build()
+                        },
+                    )
+                )
+            }
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(256L * 1024 * 1024)
+                    .build()
+            }
+            .build()
+    }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

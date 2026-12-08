@@ -58,7 +58,7 @@ class Store(private val context: Context) {
         val CAST_INDEX = stringPreferencesKey("cast_index")
         // v2: v1.2.3 cached photo misses (e.g. Chris Evans, whose
         // Wikipedia page is a disambiguation) must retry Wikidata-first.
-        val PERSON_PHOTOS = stringPreferencesKey("person_photos_v2")
+        val PERSON_PHOTOS = stringPreferencesKey("person_photos_v3")
         val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
@@ -111,7 +111,7 @@ class Store(private val context: Context) {
     val castIndex: Flow<List<CastIndexEntry>> = context.safeData.map {
         decodeList(it[Keys.CAST_INDEX], CastIndexEntry.serializer())
     }
-    /** personKey -> photo URL (""-prefixed "!epochDay" marks a cached miss). */
+    /** personKey -> photo URL; "!epochDay" = genuine miss, "~epochMs" = network error (retry soon). */
     val personPhotos: Flow<Map<String, String>> = context.safeData.map { prefs ->
         prefs[Keys.PERSON_PHOTOS]?.let { raw ->
             runCatching {

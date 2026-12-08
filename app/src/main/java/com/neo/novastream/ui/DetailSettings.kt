@@ -471,7 +471,7 @@ fun ItemDetailScreen(
                                 name = member.name,
                                 photoUrl = member.photoUrl.ifBlank {
                                     state.personPhotos[CatalogQuery.personKey(member.name)]
-                                        ?.takeUnless { it.startsWith("!") }.orEmpty()
+                                        ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
                                 },
                                 size = 76.dp,
                             )
@@ -516,7 +516,7 @@ fun ItemDetailScreen(
                     items(directors, key = { CatalogQuery.personKey(it) }) { director ->
                         val knownPhoto = state.personPhotos[
                             CatalogQuery.personKey(director)
-                        ]?.takeUnless { it.startsWith("!") }.orEmpty()
+                        ]?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
                             .ifBlank {
                                 state.castIndex.firstOrNull {
                                     it.personKey == CatalogQuery.personKey(director) &&
@@ -1906,7 +1906,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About") }
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text("Streamora 1.2.5", style = MaterialTheme.typography.bodyLarge)
+                Text("Streamora 1.2.6", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
                         "Streamora includes no content, playlists, servers or credentials — " +

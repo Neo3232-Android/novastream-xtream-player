@@ -752,18 +752,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (key.isBlank()) return
         val cached = _state.value.personPhotos[key]
         if (cached != null) {
-            if (!cached.startsWith("!")) return
-            val missDay = cached.drop(1).toLongOrNull() ?: 0L
-            val today = System.currentTimeMillis() / 86_400_000L
-            if (today - missDay < 30) return
+            when {
+                cached.startsWith("!") -> {
+                    // Genuine no-result: retry after a day (sources grow).
+                    val missDay = cached.drop(1).toLongOrNull() ?: 0L
+                    val today = System.currentTimeMillis() / 86_400_000L
+                    if (today - missDay < 1) return
+                }
+                cached.startsWith("~") -> {
+                    // Network failure: retry after an hour, never poison
+                    // the cache for 30 days like v1.2.4 did.
+                    val failAt = cached.drop(1).toLongOrNull() ?: 0L
+                    if (System.currentTimeMillis() - failAt < 3_600_000L) return
+                }
+                else -> return
+            }
         }
         if (!photoFetchInFlight.add(key)) return
         viewModelScope.launch {
             try {
-                val url = PersonPhoto.fetchPhotoUrl(name)
+                val result = PersonPhoto.fetchPhoto(name)
                 val today = System.currentTimeMillis() / 86_400_000L
-                val updated = _state.value.personPhotos +
-                    (key to url.ifBlank { "!$today" })
+                val stored = when {
+                    result.url.isNotBlank() -> result.url
+                    result.networkError -> "~${System.currentTimeMillis()}"
+                    else -> "!$today"
+                }
+                val updated = _state.value.personPhotos + (key to stored)
                 _state.update { it.copy(personPhotos = updated) }
                 store.savePersonPhotos(updated)
             } finally {
@@ -775,7 +790,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Cached photo URL for a person, "" when unknown/miss. */
     fun personPhotoUrl(name: String): String =
         _state.value.personPhotos[CatalogQuery.personKey(name)]
-            ?.takeUnless { it.startsWith("!") }.orEmpty()
+            ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
 
     private val filmographyInFlight =
         java.util.Collections.synchronizedSet(HashSet<String>())

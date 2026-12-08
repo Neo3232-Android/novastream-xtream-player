@@ -150,7 +150,7 @@ fun ActorScreen(
     val filmographyLoading = personKey in state.filmographyLoading
     val knownPhoto = person.photoUrl.ifBlank {
         state.personPhotos[CatalogQuery.personKey(person.name)]
-            ?.takeUnless { it.startsWith("!") }.orEmpty()
+            ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
     }.ifBlank {
         state.castIndex.firstOrNull {
             it.personKey == CatalogQuery.personKey(person.name) && it.photoUrl.isNotBlank()

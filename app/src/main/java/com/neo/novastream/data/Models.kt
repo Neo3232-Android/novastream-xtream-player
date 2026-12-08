@@ -257,7 +257,7 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "Streamora/1.2.5 (Android)"
+        const val DEFAULT_UA = "Streamora/1.2.6 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")

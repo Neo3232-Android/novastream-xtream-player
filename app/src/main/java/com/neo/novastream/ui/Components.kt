@@ -92,31 +92,20 @@ import java.util.Locale
 /** Staggered fade+rise entrance with spring overshoot (graphicsLayer only). */
 @Composable
 fun Modifier.bouncyEntrance(index: Int): Modifier {
-    var shown by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
-            kotlinx.coroutines.delay((index.coerceAtMost(12) * 28).toLong())
+            kotlinx.coroutines.delay((index.coerceAtMost(8) * 26).toLong())
+            progress.animateTo(1f, AnimationPrefs.springSpec())
+        } else {
+            progress.snapTo(1f)
         }
-        shown = true
     }
-    val alpha by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = AnimationPrefs.springSpec(),
-        label = "entranceAlpha",
-    )
-    val offsetY by animateFloatAsState(
-        targetValue = if (shown) 0f else 48f,
-        animationSpec = AnimationPrefs.springSpec(),
-        label = "entranceOffset",
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (shown) 1f else 0.92f,
-        animationSpec = AnimationPrefs.springSpec(),
-        label = "entranceScale",
-    )
     return this.graphicsLayer {
-        this.alpha = alpha
-        translationY = offsetY
+        val t = progress.value
+        alpha = t.coerceIn(0f, 1f)
+        translationY = (1f - t) * 44f
+        val scale = 0.92f + 0.08f * t
         scaleX = scale
         scaleY = scale
     }
@@ -170,20 +159,9 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
     val dark = LocalNovaDark.current
     // Gentle breathing glow for Home; alpha-only, no relayout. Static
     // everywhere else and when data-saver / reduced motion is on.
-    val glowAlpha = if (animated && dark) {
-        val transition = rememberInfiniteTransition(label = "ambientGlow")
-        transition.animateFloat(
-            initialValue = 0.75f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                tween(4_200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                androidx.compose.animation.core.RepeatMode.Reverse,
-            ),
-            label = "ambientAlpha",
-        ).value
-    } else {
-        1f
-    }
+    // Static glow: animating alpha forced a full-screen Canvas redraw
+    // of three radial gradients every frame — a real jank source.
+    val glowAlpha = 1f
     Box(
         modifier = modifier.background(
             if (dark) NovaColors.backdropGradient
@@ -458,7 +436,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             modifier = modifier
                 .clip(RoundedCornerShape(50))
                 .background(Color(0xFFF5C518))
-                .padding(horizontal = 7.dp, vertical = 3.dp),
+                .padding(horizontal = 5.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -467,11 +445,11 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
                 "%.1f".format(java.util.Locale.US, imdb),
                 color = Color.Black,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
             )
         }
@@ -482,16 +460,6 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
 
 @Composable
 fun LiveBadge(modifier: Modifier = Modifier) {
-    val pulse = rememberInfiniteTransition(label = "livePulse")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(650),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-        label = "liveDotAlpha",
-    )
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -503,7 +471,7 @@ fun LiveBadge(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = dotAlpha))
+                .background(Color.White)
         )
         Spacer(Modifier.width(4.dp))
         Text(
@@ -658,7 +626,9 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
  */
 /** Reserved poster aspects by URL so masonry cards don't jump on load. */
 object PosterAspects {
-    val byUrl = androidx.compose.runtime.mutableStateMapOf<String, Float>()
+    // Plain map on purpose: a snapshot-state map write on every poster
+    // load invalidated composing cards while scrolling.
+    val byUrl = java.util.concurrent.ConcurrentHashMap<String, Float>()
 }
 
 @Composable
@@ -705,8 +675,8 @@ fun PosterImage(
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
                     .size(
-                        if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 360,
-                        if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 540,
+                        if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 300,
+                        if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
                     )
                     .crossfade(false)
                     .build()
@@ -726,10 +696,12 @@ fun PosterImage(
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()
                     ) {
-                        PosterAspects.byUrl[effectiveUrl] =
-                            CatalogQuery.posterAspect(
-                                size.width.toInt(), size.height.toInt(),
-                            )
+                        val aspect = CatalogQuery.posterAspect(
+                            size.width.toInt(), size.height.toInt(),
+                        )
+                        if (PosterAspects.byUrl[effectiveUrl] != aspect) {
+                            PosterAspects.byUrl[effectiveUrl] = aspect
+                        }
                     }
                 },
                 modifier = Modifier
@@ -789,7 +761,7 @@ fun PersonAvatar(
     Box(
         modifier = modifier
             .size(size)
-            .shadow(6.dp, CircleShape, clip = false)
+            .shadow(2.dp, CircleShape, clip = false)
             .clip(CircleShape)
             .background(NovaColors.posterGradient(name.ifBlank { "?" }))
             .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
@@ -811,8 +783,8 @@ fun PersonAvatar(
             val request = remember(photoUrl) {
                 ImageRequest.Builder(context)
                     .data(photoUrl)
-                    .size(240, 240)
-                    .crossfade(false)
+                    .size(320, 320)
+                    .crossfade(250)
                     .build()
             }
             AsyncImage(
@@ -852,7 +824,6 @@ fun ItemGridCard(
         modifier = modifier
             .then(if (index < 12) Modifier.bouncyEntrance(index) else Modifier)
             .pressBounce(interaction, 0.94f)
-            .shadow(4.dp, shape, clip = false)
             .clip(shape)
             .background(if (dark) NovaColors.InkCard else Color.White)
             .border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
@@ -897,7 +868,6 @@ fun ItemGridCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isLive) LiveBadge()
-                    ImdbRatingBadge(item)
                     if (watched) WatchedBadge()
                 }
                 Box(
@@ -964,15 +934,22 @@ fun ItemGridCard(
                     item.releaseDate.take(4),
                     item.genre.substringBefore(",").trim(),
                 ).filter { it.isNotBlank() }.joinToString(" · ")
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    meta.ifBlank { " " },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.height(18.dp),
-                )
+                ) {
+                    // IMDb chip lives in the meta row — never covering art.
+                    ImdbRatingBadge(item)
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

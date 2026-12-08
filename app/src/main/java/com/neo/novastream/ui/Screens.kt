@@ -2005,14 +2005,14 @@ fun HeroCarousel(
         ) { page ->
             val item = items[page]
             val interaction = remember { MutableInteractionSource() }
-            val pageOffset = runCatching {
-                pagerState.getOffsetDistanceInPages(page)
-            }.getOrDefault(0f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(300.dp)
                     .graphicsLayer {
+                        val pageOffset = runCatching {
+                            pagerState.getOffsetDistanceInPages(page)
+                        }.getOrDefault(0f)
                         val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
                         scaleX = 1f - distance * 0.04f
                         scaleY = 1f - distance * 0.04f
@@ -2051,11 +2051,10 @@ fun HeroCarousel(
                         .align(Alignment.BottomStart)
                         .padding(20.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (item.type == ContentType.LIVE) LiveBadge()
-                        ImdbRatingBadge(item)
+                    if (item.type == ContentType.LIVE) {
+                        LiveBadge()
+                        Spacer(Modifier.height(10.dp))
                     }
-                    Spacer(Modifier.height(10.dp))
                     Text(
                         item.name,
                         color = Color.White,
@@ -2069,15 +2068,21 @@ fun HeroCarousel(
                         item.genre,
                         formatDuration(item.durationSecs),
                     ).filter { it.isNotBlank() }.joinToString("  ·  ")
-                    if (meta.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            meta,
-                            color = Color.White.copy(alpha = 0.82f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ImdbRatingBadge(item)
+                        if (meta.isNotBlank()) {
+                            Text(
+                                meta,
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import android.util.Log
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -43,22 +44,104 @@ object PersonPhoto {
 
     // Wikimedia asks API clients to identify themselves descriptively.
     private const val UA =
-        "Streamora/1.2.5 (Android IPTV player; " +
+        "Streamora/1.2.6 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     /** Resolved Wikidata identity for a person name. */
-    data class PersonIdentity(val qid: String, val photoUrl: String)
-
-    /** Photo URL for [name], or "" when no source has one. Never throws. */
-    suspend fun fetchPhotoUrl(name: String): String = withContext(Dispatchers.IO) {
-        val clean = name.trim()
-        if (clean.isBlank()) return@withContext ""
-        gate.withPermit {
-            runCatching { wikidataIdentity(clean)?.photoUrl.orEmpty() }
-                .getOrDefault("")
-                .ifBlank { runCatching { wikipediaSummaryThumb(clean) }.getOrDefault("") }
-                .ifBlank { runCatching { wikipediaSearchThumb(clean) }.getOrDefault("") }
+    data class PersonIdentity(val qid: String, val file: String) {
+        /** Direct original first (no redirect), Special:FilePath second. */
+        fun candidates(): List<String> {
+            if (file.isBlank()) return emptyList()
+            return listOf(commonsOriginalUrl(file), commonsSpecialUrl(file))
         }
+    }
+
+    /** Outcome of a photo lookup: URL, or why it failed. */
+    data class PhotoResult(val url: String = "", val networkError: Boolean = false)
+
+    /**
+     * Photo URL for [name] from multiple independent sources, each
+     * candidate verified to actually load as an image before it is
+     * returned (and cached by the caller). Distinguishes a network
+     * failure (retry soon) from a genuine no-result. Never throws.
+     *
+     * Root cause of "still no pics" (v1.2.4/v1.2.6): resolution worked,
+     * but Coil fetched the Commons URL with OkHttp's default
+     * "okhttp/..." User-Agent, which Wikimedia answers 403 — verified
+     * live. The Coil loader now sends a descriptive UA (MainActivity),
+     * and candidates here are verified with that same UA.
+     */
+    suspend fun fetchPhoto(name: String): PhotoResult = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isBlank()) return@withContext PhotoResult()
+        gate.withPermit {
+            var networkError = false
+            fun note(stage: String, detail: String) =
+                Log.i("StreamoraPhoto", "$clean [$stage] $detail")
+            // 1) Wikidata P18 -> direct upload.wikimedia.org original
+            //    (md5 path, no redirect) + Special:FilePath fallback.
+            val identity = runCatching { wikidataIdentity(clean) }
+                .onFailure { networkError = true; note("wikidata", "error ${it.javaClass.simpleName}") }
+                .getOrNull()
+            if (identity != null) {
+                note("wikidata", "qid=${identity.qid} file=${identity.file}")
+                for (candidate in identity.candidates()) {
+                    if (verifyImage(candidate)) {
+                        note("wikidata", "verified $candidate")
+                        return@withPermit PhotoResult(candidate)
+                    }
+                    networkError = true
+                    note("wikidata", "candidate failed $candidate")
+                }
+            }
+            // 2) Wikipedia pageimages / summary / search thumbnails.
+            for ((stage, fetch) in listOf<Pair<String, () -> String>>(
+                "pageimages" to { wikipediaPageImage(clean) },
+                "summary" to { wikipediaSummaryThumb(clean) },
+                "search" to { wikipediaSearchThumb(clean) },
+            )) {
+                val url = runCatching(fetch)
+                    .onFailure { networkError = true; note(stage, "error ${it.javaClass.simpleName}") }
+                    .getOrDefault("")
+                if (url.isNotBlank() && verifyImage(url)) {
+                    note(stage, "verified $url")
+                    return@withPermit PhotoResult(url)
+                }
+            }
+            // 3) Openverse (independent domain) image search.
+            val openverse = runCatching { openversePhoto(clean) }
+                .onFailure { networkError = true; note("openverse", "error ${it.javaClass.simpleName}") }
+                .getOrDefault("")
+            if (openverse.isNotBlank() && verifyImage(openverse)) {
+                note("openverse", "verified $openverse")
+                return@withPermit PhotoResult(openverse)
+            }
+            note("miss", "networkError=$networkError")
+            PhotoResult(networkError = networkError)
+        }
+    }
+
+    /** Back-compat wrapper. */
+    suspend fun fetchPhotoUrl(name: String): String = fetchPhoto(name).url
+
+    /**
+     * True when [url] loads as an image with our UA. HEAD first, then a
+     * 1-byte range GET for servers that reject HEAD.
+     */
+    private fun verifyImage(url: String): Boolean {
+        fun attempt(head: Boolean): Boolean? = runCatching {
+            val builder = Request.Builder().url(url).header("User-Agent", UA)
+            if (head) builder.head() else builder.header("Range", "bytes=0-0")
+            client.newCall(builder.build()).execute().use { response ->
+                val type = response.header("Content-Type").orEmpty()
+                when {
+                    response.isSuccessful && type.startsWith("image/") -> true
+                    response.code == 405 || response.code == 501 -> null // retry GET
+                    else -> false
+                }
+            }
+        }.getOrNull()
+        return attempt(head = true) ?: attempt(head = false) ?: false
     }
 
     /**
@@ -88,7 +171,7 @@ object PersonPhoto {
         val builder = Request.Builder().url(url).header("User-Agent", UA)
         if (accept != null) builder.header("Accept", accept)
         client.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
             val body = response.body?.string().orEmpty()
             if (body.isBlank()) return null
             return runCatching {
@@ -114,11 +197,78 @@ object PersonPhoto {
         val entity = getJson(
             "https://www.wikidata.org/wiki/Special:EntityData/$qid.json"
         ) ?: return PersonIdentity(qid, "")
-        val file = parseWikidataImageFile(entity, qid)
-        val photo = if (file.isNullOrBlank()) "" else
-            "https://commons.wikimedia.org/wiki/Special:FilePath/" +
-                enc(file) + "?width=400"
-        return PersonIdentity(qid, photo)
+        return PersonIdentity(qid, parseWikidataImageFile(entity, qid).orEmpty())
+    }
+
+    /** upload.wikimedia.org original via the md5 directory scheme. */
+    internal fun commonsOriginalUrl(file: String): String {
+        val name = file.replace(' ', '_')
+        val md5 = java.security.MessageDigest.getInstance("MD5")
+            .digest(name.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "https://upload.wikimedia.org/wikipedia/commons/" +
+            "${md5[0]}/${md5.substring(0, 2)}/" + encPath(name)
+    }
+
+    internal fun commonsSpecialUrl(file: String): String =
+        "https://commons.wikimedia.org/wiki/Special:FilePath/" +
+            enc(file) + "?width=400"
+
+    private fun encPath(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+            .replace("%28", "(").replace("%29", ")")
+
+    /** Wikipedia pageimages thumbnail for the exact title. */
+    private fun wikipediaPageImage(name: String): String {
+        val root = getJson(
+            "https://en.wikipedia.org/w/api.php?action=query&prop=pageimages" +
+                "&format=json&pithumbsize=400&titles=" + enc(name)
+        ) ?: return ""
+        return parsePageImage(root)
+    }
+
+    internal fun parsePageImage(root: JsonObject): String {
+        val pages = (root["query"] as? JsonObject)?.get("pages") as? JsonObject
+            ?: return ""
+        for ((_, page) in pages) {
+            val obj = page as? JsonObject ?: continue
+            if (obj.containsKey("missing")) continue
+            val thumb = ((obj["thumbnail"] as? JsonObject)
+                ?.get("source") as? JsonPrimitive)?.content.orEmpty()
+            if (thumb.isNotBlank()) return thumb
+        }
+        return ""
+    }
+
+    /** Openverse image search (api.openverse.org), title must match. */
+    private fun openversePhoto(name: String): String {
+        val root = getJson(
+            "https://api.openverse.org/v1/images/?q=" + enc(name) +
+                "&page_size=5&filter_dead=false"
+        ) ?: return ""
+        return parseOpenverse(root, name)
+    }
+
+    internal fun parseOpenverse(root: JsonObject, name: String): String {
+        val results = root["results"] as? JsonArray ?: return ""
+        for (el in results) {
+            val obj = el as? JsonObject ?: continue
+            if ((obj["mature"] as? JsonPrimitive)?.content == "true") continue
+            val title = (obj["title"] as? JsonPrimitive)?.content.orEmpty()
+            // Title usually "Leila Hatami Cannes 2014 2": every name
+            // token must appear in it.
+            val titleKey = CatalogQuery.personKey(title)
+            val nameTokens = CatalogQuery.personKey(name).split(' ')
+                .filter { it.isNotBlank() }
+            if (nameTokens.isEmpty() ||
+                !nameTokens.all { it in titleKey.split(' ') }
+            ) continue
+            val thumb = (obj["thumbnail"] as? JsonPrimitive)?.content.orEmpty()
+            if (thumb.isNotBlank()) return thumb
+            val url = (obj["url"] as? JsonPrimitive)?.content.orEmpty()
+            if (url.isNotBlank()) return url
+        }
+        return ""
     }
 
     private fun sparqlFilmography(qid: String): List<FilmographyEntry> {
