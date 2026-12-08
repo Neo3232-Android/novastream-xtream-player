@@ -1,0 +1,136 @@
+package com.neo.novastream
+
+import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.Category
+import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.HomeSnapshot
+import com.neo.novastream.data.JsonUtil
+import com.neo.novastream.data.StreamItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Regression test for the v1.2.4 "Home takes so long to load" hang:
+ * Home derivation over Mohammed's real catalog scale
+ * (11,395 live / 32,581 movies / 15,925 series) must be a bounded
+ * single pass, not full sorts + per-comparison title normalization.
+ */
+class HomePerfTest {
+
+    private fun syntheticCatalog(): Catalog {
+        val live = (1..11_395).map {
+            StreamItem(
+                id = it.toString(), name = "Channel $it FHD",
+                type = ContentType.LIVE, categoryId = "${it % 40}",
+            )
+        }
+        val vod = (1..32_581).map {
+            StreamItem(
+                id = it.toString(),
+                name = "Movie Number $it 4K ${1990 + it % 35}",
+                type = ContentType.VOD,
+                categoryId = "${it % 60}",
+                rating = (it % 100) / 10.0,
+                added = 1_700_000_000L + it,
+                cast = "Actor ${it % 5000}, Actress ${it % 7000}",
+            )
+        }
+        val series = (1..15_925).map {
+            StreamItem(
+                id = it.toString(),
+                name = "Series Number $it ${2000 + it % 25}",
+                type = ContentType.SERIES,
+                categoryId = "${it % 30}",
+                rating = (it % 97) / 10.0,
+                added = 1_700_000_000L + it * 2L,
+                cast = "Actor ${it % 5000}",
+            )
+        }
+        return Catalog(
+            liveCategories = (0 until 40).map { Category("$it", "Live $it", ContentType.LIVE) },
+            vodCategories = (0 until 60).map { Category("$it", "Movies $it", ContentType.VOD) },
+            seriesCategories = (0 until 30).map { Category("$it", "Series $it", ContentType.SERIES) },
+            live = live, vod = vod, series = series,
+            fetchedAt = 1_700_000_000_000L,
+        )
+    }
+
+    @Test
+    fun `home derivation over 60k catalog is bounded and correct`() {
+        val catalog = syntheticCatalog()
+        val startNs = System.nanoTime()
+        val home = CatalogQuery.homeDerived(
+            catalog, hideAdult = false, dayOfYear = 342,
+        )
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
+        println("homeDerived 60k: ${elapsedMs}ms")
+        // Generous CI bound; the old path (full sorts whose comparator
+        // rebuilt IMDb/title keys per comparison + regex compiles in
+        // titleKey) took orders of magnitude longer on device.
+        assertTrue("homeDerived took ${elapsedMs}ms", elapsedMs < 3_000)
+
+        assertEquals(Triple(11_395, 32_581, 15_925), home.visibleCounts)
+        assertEquals(5, home.heroItems.size)
+        assertEquals(20, home.recentlyAdded.size)
+        assertEquals(20, home.topRated.size)
+        // Recently added is newest-first (series added = base + 2*id wins).
+        val added = home.recentlyAdded.map { it.added }
+        assertEquals(added.sortedDescending(), added)
+        // Top rated is rating-descending, best possible is 9.9.
+        val ratings = home.topRated.map { CatalogQuery.normalizeRating(it.rating) }
+        assertEquals(ratings.sortedDescending(), ratings)
+        assertEquals(9.9, ratings.first(), 0.001)
+        assertTrue(home.spotlightTitle.isNotBlank())
+        assertEquals(20, home.spotlightItems.size)
+    }
+
+    @Test
+    fun `bounded recentlyAdded and topRated match full-sort order`() {
+        val catalog = syntheticCatalog()
+        val recent = CatalogQuery.recentlyAdded(catalog, false, limit = 20)
+        val expectedRecent = (catalog.vod + catalog.series)
+            .filter { it.added > 0 }
+            .sortedByDescending { it.added }
+            .take(20)
+        assertEquals(expectedRecent.map { it.id to it.type }, recent.map { it.id to it.type })
+
+        val top = CatalogQuery.topRated(catalog, false, limit = 20)
+        assertEquals(20, top.size)
+        assertEquals(
+            9.9,
+            CatalogQuery.normalizeRating(top.first().rating),
+            0.001,
+        )
+    }
+
+    @Test
+    fun `titleKey is stable and cached for repeated names`() {
+        val name = "Captain America: The First Avenger 4K 2011"
+        val first = CatalogQuery.titleKey(name)
+        assertEquals("captain america first avenger", first)
+        val startNs = System.nanoTime()
+        repeat(50_000) { CatalogQuery.titleKey(name) }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
+        println("titleKey cached x50k: ${elapsedMs}ms")
+        assertTrue("cached titleKey took ${elapsedMs}ms", elapsedMs < 1_000)
+    }
+
+    @Test
+    fun `home snapshot round-trips through json`() {
+        val snapshot = HomeSnapshot(
+            profileId = "p1",
+            catalogFetchedAt = 123L,
+            hideAdult = false,
+            hero = listOf(
+                StreamItem(id = "1", name = "Hero", type = ContentType.VOD),
+            ),
+            counts = listOf(11_395, 32_581, 15_925),
+            spotlightTitle = "Movies 3",
+        )
+        val raw = JsonUtil.json.encodeToString(HomeSnapshot.serializer(), snapshot)
+        val decoded = JsonUtil.json.decodeFromString(HomeSnapshot.serializer(), raw)
+        assertEquals(snapshot, decoded)
+    }
+}

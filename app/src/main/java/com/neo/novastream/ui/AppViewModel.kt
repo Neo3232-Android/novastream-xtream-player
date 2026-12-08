@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.neo.novastream.data.AccountInfo
@@ -19,6 +20,7 @@ import com.neo.novastream.data.CastIndexEntry
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
+import com.neo.novastream.data.HomeSnapshot
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
@@ -51,7 +53,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -152,6 +156,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Profile whose catalog is currently published in state. */
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
+    private var derivedJob: Job? = null
+    private var indexJob: Job? = null
+    private var lastHomeSnapshot: HomeSnapshot? = null
     private var cachedApi: Pair<String, XtreamApi>? = null
 
     init {
@@ -185,6 +192,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         ready = true,
                     )
                 }
+                tryApplyHomeSnapshot()
                 val active = q.a.firstOrNull { it.id == q.b }
                 if (active != null && active.id != loadedProfileId) {
                     loadedProfileId = active.id
@@ -277,6 +285,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
+        viewModelScope.launch {
+            store.homeSnapshot.collect { snapshot ->
+                lastHomeSnapshot = snapshot
+                tryApplyHomeSnapshot()
+            }
+        }
+    }
+
+    /**
+     * Paint Home from the persisted rows snapshot before the catalog
+     * cache has decoded, so relaunch never sits on skeletons. Only
+     * applies to the active profile, only while no catalog/rows are
+     * published yet, and only when adult-hiding matches the snapshot.
+     */
+    private fun tryApplyHomeSnapshot() {
+        val snapshot = lastHomeSnapshot ?: return
+        val st = _state.value
+        if (snapshot.profileId.isBlank() ||
+            snapshot.profileId != st.activeProfileId ||
+            st.catalog != null || st.heroItems.isNotEmpty() ||
+            snapshot.hideAdult != adultHiddenNow() ||
+            snapshot.hero.isEmpty()
+        ) {
+            return
+        }
+        Log.d("StreamoraPerf", "home snapshot applied (pre-catalog paint)")
+        _state.update {
+            it.copy(
+                heroItems = snapshot.hero,
+                recentlyAdded = snapshot.recentlyAdded,
+                topRated = snapshot.topRated,
+                spotlightTitle = snapshot.spotlightTitle,
+                spotlightItems = snapshot.spotlight,
+                visibleCounts = Triple(
+                    snapshot.counts.getOrElse(0) { 0 },
+                    snapshot.counts.getOrElse(1) { 0 },
+                    snapshot.counts.getOrElse(2) { 0 },
+                ),
+                derivedReady = true,
+            )
+        }
     }
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -359,46 +408,109 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun publishCatalog(catalog: Catalog, profileId: String = catalogProfileId) {
         catalogProfileId = profileId
         _state.update { it.copy(catalog = catalog, catalogError = null) }
-        viewModelScope.launch {
-            val hideAdult = adultHiddenNow()
-            val derived = withContext(Dispatchers.Default) {
-                // Warm the smart-search token index off-main so the first
-                // keystroke over ~60k titles feels instant.
-                catalog.live.forEach { CatalogQuery.searchTokens(it.name) }
-                catalog.vod.forEach { CatalogQuery.searchTokens(it.name) }
-                catalog.series.forEach { CatalogQuery.searchTokens(it.name) }
-                listOf<Any>(
-                    CatalogQuery.heroItems(catalog, hideAdult),
-                    CatalogQuery.visibleCounts(catalog, hideAdult),
-                    CatalogQuery.itemIndex(catalog),
-                    CatalogQuery.recentlyAdded(catalog, hideAdult),
-                    CatalogQuery.topRated(catalog, hideAdult, imdbCache = ImdbRatings.resolved.toMap()),
-                    CatalogQuery.buildPeopleIndex(catalog),
-                    CatalogQuery.homeSpotlight(
-                        catalog, hideAdult,
-                        java.util.Calendar.getInstance()
-                            .get(java.util.Calendar.DAY_OF_YEAR),
-                    ),
-                    CatalogQuery.buildTitleIndex(catalog),
+        derivedJob?.cancel()
+        indexJob?.cancel()
+        val hideAdult = adultHiddenNow()
+        // Phase A — Home first paint only: single-pass bounded derivation
+        // + item index. v1.2.4 gated the skeleton on ALL derived work
+        // (search-token warm over 60k names, people index, title index,
+        // full sorts with per-comparison IMDb key building), so Home
+        // sat on shimmer for seconds. Nothing heavy gates content now.
+        derivedJob = viewModelScope.launch {
+            val startNs = System.nanoTime()
+            val (home, itemIndex) = withContext(Dispatchers.Default) {
+                val derived = CatalogQuery.homeDerived(
+                    catalog, hideAdult,
+                    java.util.Calendar.getInstance()
+                        .get(java.util.Calendar.DAY_OF_YEAR),
+                    imdbCache = ImdbRatings.resolved.toMap(),
+                )
+                derived to CatalogQuery.itemIndex(catalog)
+            }
+            Log.d(
+                "StreamoraPerf",
+                "home derived in ${(System.nanoTime() - startNs) / 1_000_000}ms " +
+                    "(${catalog.live.size}/${catalog.vod.size}/${catalog.series.size})",
+            )
+            if (_state.value.catalog !== catalog) return@launch
+            _state.update {
+                it.copy(
+                    heroItems = home.heroItems,
+                    visibleCounts = home.visibleCounts,
+                    itemIndex = itemIndex,
+                    recentlyAdded = home.recentlyAdded,
+                    topRated = home.topRated,
+                    spotlightTitle = home.spotlightTitle,
+                    spotlightItems = home.spotlightItems,
+                    derivedReady = true,
                 )
             }
-            if (_state.value.catalog === catalog) {
-                _state.update {
-                    @Suppress("UNCHECKED_CAST")
-                    it.copy(
-                        heroItems = derived[0] as List<StreamItem>,
-                        visibleCounts = derived[1] as Triple<Int, Int, Int>,
-                        itemIndex = derived[2] as Map<String, StreamItem>,
-                        recentlyAdded = derived[3] as List<StreamItem>,
-                        topRated = derived[4] as List<StreamItem>,
-                        peopleIndex = derived[5] as CatalogQuery.PeopleIndex,
-                        spotlightTitle = (derived[6] as Pair<String, List<StreamItem>>).first,
-                        spotlightItems = (derived[6] as Pair<String, List<StreamItem>>).second,
-                        titleIndex = derived[7] as CatalogQuery.TitleIndex,
-                        derivedReady = true,
-                    )
+            // Persist rows for instant paint on next launch.
+            store.saveHomeSnapshot(
+                HomeSnapshot(
+                    profileId = profileId,
+                    catalogFetchedAt = catalog.fetchedAt,
+                    hideAdult = hideAdult,
+                    hero = home.heroItems,
+                    recentlyAdded = home.recentlyAdded,
+                    topRated = home.topRated,
+                    spotlightTitle = home.spotlightTitle,
+                    spotlight = home.spotlightItems,
+                    counts = listOf(
+                        home.visibleCounts.first,
+                        home.visibleCounts.second,
+                        home.visibleCounts.third,
+                    ),
+                )
+            )
+            buildIndexesAsync(catalog)
+        }
+    }
+
+    /**
+     * Phase B — people/title/search indexes, built after Home has
+     * painted, chunked with yields so they never starve the UI or the
+     * first frame. Actor pages/search work (slower) before these land;
+     * they publish atomically when ready.
+     */
+    private fun buildIndexesAsync(catalog: Catalog) {
+        indexJob?.cancel()
+        indexJob = viewModelScope.launch {
+            delay(250)
+            val startNs = System.nanoTime()
+            val (people, title) = withContext(Dispatchers.Default) {
+                val peopleIndex = CatalogQuery.buildPeopleIndex(catalog)
+                yield()
+                val titleIndex = CatalogQuery.buildTitleIndex(catalog)
+                peopleIndex to titleIndex
+            }
+            if (_state.value.catalog !== catalog) return@launch
+            _state.update {
+                it.copy(peopleIndex = people, titleIndex = title)
+            }
+            Log.d(
+                "StreamoraPerf",
+                "people+title indexes in " +
+                    "${(System.nanoTime() - startNs) / 1_000_000}ms",
+            )
+            // Warm smart-search tokens last, in chunks with yields.
+            withContext(Dispatchers.Default) {
+                val all = catalog.live + catalog.vod + catalog.series
+                var i = 0
+                while (i < all.size) {
+                    val end = minOf(i + 4_000, all.size)
+                    while (i < end) {
+                        CatalogQuery.searchTokens(all[i].name)
+                        i++
+                    }
+                    yield()
                 }
             }
+            Log.d(
+                "StreamoraPerf",
+                "search tokens warmed in " +
+                    "${(System.nanoTime() - startNs) / 1_000_000}ms total",
+            )
         }
     }
 
@@ -467,7 +579,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // refresh (that duplicate was part of the Series OOM spike).
             val inMemory = _state.value.catalog
                 ?.takeIf { catalogProfileId == profile.id }
+            val cacheStartNs = System.nanoTime()
             val cached = inMemory ?: store.loadCatalogCache(profile.id)
+            if (inMemory == null) {
+                Log.d(
+                    "StreamoraPerf",
+                    "catalog cache decode in " +
+                        "${(System.nanoTime() - cacheStartNs) / 1_000_000}ms " +
+                        "(hit=${cached != null})",
+                )
+            }
             if (cached != null && cached !== inMemory &&
                 _state.value.activeProfileId == profile.id
             ) {
@@ -496,18 +617,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadBytesReceived = 0L,
                     loadBytesTotal = -1L,
                     serverNotice = null,
-                    // Free derived indexes (60k-entry map etc.) while the
-                    // fresh catalog streams in; rebuilt on publish.
+                    // Free heavy derived indexes (60k-entry maps) while
+                    // the fresh catalog streams in; rebuilt on publish.
+                    // Home rows are tiny — keep them painted during the
+                    // refresh instead of dropping back to skeletons.
                     itemIndex = emptyMap(),
-                    heroItems = emptyList(),
-                    recentlyAdded = emptyList(),
-                    topRated = emptyList(),
-                    spotlightTitle = "",
-                    spotlightItems = emptyList(),
                     peopleIndex = null,
                     titleIndex = null,
                     externalActorTitles = emptyMap(),
-                    derivedReady = false,
+                    derivedReady = it.derivedReady &&
+                        (it.heroItems.isNotEmpty() || it.recentlyAdded.isNotEmpty()),
                 )
             }
             var lastBytesAt = 0L

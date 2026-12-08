@@ -280,28 +280,161 @@ object CatalogQuery {
         }
     }
 
-    /** Recently added across movies+series (single sort of pre-filtered pool, off-main). */
-    fun recentlyAdded(catalog: Catalog, hideAdult: Boolean, limit: Int = 20): List<StreamItem> =
-        (catalog.vod.asSequence() + catalog.series.asSequence())
-            .filter { it.added > 0 && (!hideAdult || !AdultFilter.isAdult(it.name)) }
-            .sortedByDescending { it.added }
-            .take(limit)
-            .toList()
+    /**
+     * Bounded top-N insertion (descending by [key], computed once per
+     * item). Replaces full 48k sorts whose comparators recomputed keys
+     * (IMDb cache key -> titleKey -> Regex compiles) per comparison —
+     * the dominant cost behind the v1.2.4 Home skeleton hang.
+     */
+    private class TopN(private val limit: Int) {
+        val items = ArrayList<StreamItem>(limit + 1)
+        private val keys = ArrayList<Double>(limit + 1)
+        fun offer(item: StreamItem, key: Double) {
+            if (limit <= 0) return
+            if (items.size == limit && key <= keys.last()) return
+            var i = keys.indexOfFirst { it < key }
+            if (i < 0) i = items.size
+            if (i < limit) {
+                items.add(i, item)
+                keys.add(i, key)
+                if (items.size > limit) {
+                    items.removeAt(items.lastIndex)
+                    keys.removeAt(keys.lastIndex)
+                }
+            }
+        }
+    }
+
+    /** Recently added across movies+series (bounded top-N, single pass). */
+    fun recentlyAdded(catalog: Catalog, hideAdult: Boolean, limit: Int = 20): List<StreamItem> {
+        val top = TopN(limit)
+        for (item in catalog.vod) {
+            if (item.added > 0 && (!hideAdult || !AdultFilter.isAdult(item.name))) {
+                top.offer(item, item.added.toDouble())
+            }
+        }
+        for (item in catalog.series) {
+            if (item.added > 0 && (!hideAdult || !AdultFilter.isAdult(item.name))) {
+                top.offer(item, item.added.toDouble())
+            }
+        }
+        return top.items
+    }
 
     fun topRated(
         catalog: Catalog,
         hideAdult: Boolean,
         limit: Int = 20,
         imdbCache: Map<String, String> = emptyMap(),
-    ): List<StreamItem> =
-        (catalog.vod.asSequence() + catalog.series.asSequence())
-            .filter {
-                ImdbRatings.effectiveRating(it, imdbCache) > 0 &&
-                    (!hideAdult || !AdultFilter.isAdult(it.name))
+    ): List<StreamItem> {
+        val top = TopN(limit)
+        for (item in catalog.vod) {
+            if (hideAdult && AdultFilter.isAdult(item.name)) continue
+            val rating = ImdbRatings.effectiveRating(item, imdbCache)
+            if (rating > 0) top.offer(item, rating)
+        }
+        for (item in catalog.series) {
+            if (hideAdult && AdultFilter.isAdult(item.name)) continue
+            val rating = ImdbRatings.effectiveRating(item, imdbCache)
+            if (rating > 0) top.offer(item, rating)
+        }
+        return top.items
+    }
+
+    /** Everything Home needs for first paint, computed in one pass. */
+    data class HomeDerived(
+        val heroItems: List<StreamItem>,
+        val visibleCounts: Triple<Int, Int, Int>,
+        val recentlyAdded: List<StreamItem>,
+        val topRated: List<StreamItem>,
+        val spotlightTitle: String,
+        val spotlightItems: List<StreamItem>,
+    )
+
+    /**
+     * Single-pass Home derivation over movies+series (plus live count):
+     * hero top-5, recently-added top-20, top-rated top-20, visible
+     * counts and spotlight category counts — no full sorts, no title
+     * normalization, rating key computed once per item. Spotlight items
+     * need the chosen category first, so they take one extra cheap pass
+     * over movies only. This is the ONLY work gating Home content;
+     * people/title/search indexes build afterwards, off the critical
+     * path (see AppViewModel.publishCatalog).
+     */
+    fun homeDerived(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        dayOfYear: Int,
+        imdbCache: Map<String, String> = emptyMap(),
+    ): HomeDerived {
+        val hero = TopN(5)
+        val recent = TopN(20)
+        val top = TopN(20)
+        var vodCount = 0
+        var seriesCount = 0
+        val categoryCounts = HashMap<String, Int>()
+        fun consider(item: StreamItem, isVod: Boolean) {
+            if (hideAdult && AdultFilter.isAdult(item.name)) return
+            if (isVod) {
+                vodCount++
+                categoryCounts[item.categoryId] =
+                    (categoryCounts[item.categoryId] ?: 0) + 1
+            } else {
+                seriesCount++
             }
-            .sortedByDescending { ImdbRatings.effectiveRating(it, imdbCache) }
-            .take(limit)
-            .toList()
+            val rating = ImdbRatings.effectiveRating(item, imdbCache)
+            if (rating > 0) {
+                hero.offer(item, rating)
+                top.offer(item, rating)
+            }
+            if (item.added > 0) recent.offer(item, item.added.toDouble())
+        }
+        for (item in catalog.vod) consider(item, isVod = true)
+        for (item in catalog.series) consider(item, isVod = false)
+        val liveCount = if (!hideAdult) {
+            catalog.live.size
+        } else {
+            catalog.live.count { !AdultFilter.isAdult(it.name) }
+        }
+        val heroItems = if (hero.items.isNotEmpty()) {
+            hero.items
+        } else {
+            catalog.live
+                .filter { !hideAdult || !AdultFilter.isAdult(it.name) }
+                .take(5)
+        }
+        // Spotlight: daily-rotating biggest movie category, best rated.
+        var spotlightTitle = ""
+        var spotlightItems: List<StreamItem> = emptyList()
+        if (catalog.vod.isNotEmpty() && catalog.vodCategories.isNotEmpty()) {
+            val topCategories = catalog.vodCategories
+                .filter {
+                    (categoryCounts[it.id] ?: 0) >= 10 &&
+                        (!hideAdult || !AdultFilter.isAdult(it.name))
+                }
+                .sortedByDescending { categoryCounts[it.id] ?: 0 }
+                .take(10)
+            if (topCategories.isNotEmpty()) {
+                val chosen = topCategories[dayOfYear.mod(topCategories.size)]
+                val spot = TopN(20)
+                for (item in catalog.vod) {
+                    if (item.categoryId != chosen.id) continue
+                    if (hideAdult && AdultFilter.isAdult(item.name)) continue
+                    spot.offer(item, normalizeRating(item.rating))
+                }
+                spotlightTitle = chosen.name
+                spotlightItems = spot.items
+            }
+        }
+        return HomeDerived(
+            heroItems = heroItems,
+            visibleCounts = Triple(liveCount, vodCount, seriesCount),
+            recentlyAdded = recent.items,
+            topRated = top.items,
+            spotlightTitle = spotlightTitle,
+            spotlightItems = spotlightItems,
+        )
+    }
 
     /**
      * Home category spotlight: rotates daily among the biggest movie
@@ -328,15 +461,13 @@ object CatalogQuery {
             .take(10)
         if (topCategories.isEmpty()) return "" to emptyList()
         val chosen = topCategories[dayOfYear.mod(topCategories.size)]
-        val items = catalog.vod.asSequence()
-            .filter {
-                it.categoryId == chosen.id &&
-                    (!hideAdult || !AdultFilter.isAdult(it.name))
-            }
-            .sortedByDescending { normalizeRating(it.rating) }
-            .take(limit)
-            .toList()
-        return chosen.name to items
+        val spot = TopN(limit)
+        for (item in catalog.vod) {
+            if (item.categoryId != chosen.id) continue
+            if (hideAdult && AdultFilter.isAdult(item.name)) continue
+            spot.offer(item, normalizeRating(item.rating))
+        }
+        return chosen.name to spot.items
     }
 
     /** Split a cast/director string into person names. */
@@ -783,16 +914,30 @@ object CatalogQuery {
      * "Marvel's The Avengers" -> "marvels avengers",
      * "Captain America: The First Avenger" -> "captain america first avenger".
      */
+    // Precompiled once: titleKey runs over ~48k catalog names when the
+    // title/search indexes build, and compiling Regexes per call was a
+    // major part of the v1.2.4 Home skeleton hang.
+    private val possessiveRegex = Regex("""(?i)'s\b""")
+    private val bracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
+    private val titleKeyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun isYearToken(token: String): Boolean =
+        token.length == 4 &&
+            (token.startsWith("19") || token.startsWith("20")) &&
+            token.all { it.isDigit() }
+
     fun titleKey(raw: String): String {
-        var text = raw.trim().replace(Regex("""(?i)'s\b"""), "")
+        titleKeyCache[raw]?.let { return it }
+        var text = raw.trim().replace(possessiveRegex, "")
         // Drop bracketed segments that are only year/quality, e.g. [4K] (2023).
-        text = text.replace(Regex("""[\[\(][^\]\)]*[\]\)]""")) { m ->
+        text = text.replace(bracketRegex) { m ->
             val inner = personKey(m.value)
             val innerTokens = inner.split(' ').filter { it.isNotBlank() }
-            if (innerTokens.all {
-                    it in qualityTokens || it.matches(Regex("""(19|20)\d{2}"""))
-                }
-            ) " " else " ${m.value} "
+            if (innerTokens.all { it in qualityTokens || isYearToken(it) }) {
+                " "
+            } else {
+                " ${m.value} "
+            }
         }
         val tokens = personKey(text.replace("&", " and "))
             .split(' ').filter { it.isNotBlank() }.toMutableList()
@@ -802,15 +947,17 @@ object CatalogQuery {
         }
         // Year tokens anywhere except a leading title year ("2001: A
         // Space Odyssey", "1917"): "The Avengers 2012 4K" -> "avengers".
-        val yearRegexLocal = Regex("""(19|20)\d{2}""")
         val kept = tokens.filterIndexed { index, token ->
-            !(index > 0 && token.matches(yearRegexLocal))
+            !(index > 0 && isYearToken(token))
         }
         tokens.clear(); tokens.addAll(kept)
-        return tokens
+        val key = tokens
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
             .ifBlank { personKey(raw) }
+        if (titleKeyCache.size > 80_000) titleKeyCache.clear()
+        titleKeyCache[raw] = key
+        return key
     }
 
     /**

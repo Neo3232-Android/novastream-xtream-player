@@ -146,6 +146,24 @@ data class Catalog(
     val fetchedAt: Long = 0L,
 )
 
+/**
+ * Persisted Home rows snapshot (hero/recent/top/spotlight items + counts)
+ * so a relaunch paints Home instantly before the ~60k catalog cache has
+ * even decoded; refreshed in the background once derived data recomputes.
+ */
+@Serializable
+data class HomeSnapshot(
+    val profileId: String = "",
+    val catalogFetchedAt: Long = 0L,
+    val hideAdult: Boolean = false,
+    val hero: List<StreamItem> = emptyList(),
+    val recentlyAdded: List<StreamItem> = emptyList(),
+    val topRated: List<StreamItem> = emptyList(),
+    val spotlightTitle: String = "",
+    val spotlight: List<StreamItem> = emptyList(),
+    val counts: List<Int> = emptyList(),
+)
+
 @Serializable
 data class FavItem(
     val profileId: String,
@@ -239,7 +257,7 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "Streamora/1.2.4 (Android)"
+        const val DEFAULT_UA = "Streamora/1.2.5 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")

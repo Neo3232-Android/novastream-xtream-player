@@ -63,6 +63,7 @@ class Store(private val context: Context) {
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
         val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v1")
+        val HOME_SNAPSHOT = stringPreferencesKey("home_snapshot_v1")
     }
 
     private val json = JsonUtil.json
@@ -219,6 +220,28 @@ class Store(private val context: Context) {
 
     suspend fun saveImdbRatings(map: Map<String, String>) =
         saveStringMap(Keys.IMDB_RATINGS, map, 5000)
+
+    /** Last Home rows, for instant first paint on relaunch. */
+    val homeSnapshot: Flow<HomeSnapshot?> = context.safeData.map { prefs ->
+        prefs[Keys.HOME_SNAPSHOT]?.let { raw ->
+            runCatching {
+                json.decodeFromString(HomeSnapshot.serializer(), raw)
+            }.getOrNull()
+        }
+    }
+
+    suspend fun saveHomeSnapshot(snapshot: HomeSnapshot) {
+        val capped = snapshot.copy(
+            hero = snapshot.hero.take(5),
+            recentlyAdded = snapshot.recentlyAdded.take(20),
+            topRated = snapshot.topRated.take(20),
+            spotlight = snapshot.spotlight.take(20),
+        )
+        context.dataStore.edit {
+            it[Keys.HOME_SNAPSHOT] =
+                json.encodeToString(HomeSnapshot.serializer(), capped)
+        }
+    }
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
         if (raw.isNullOrBlank()) return emptyList()

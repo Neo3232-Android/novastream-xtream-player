@@ -626,7 +626,10 @@ fun HomeScreen(
         if (state.catalogLoading && catalog == null) {
             item { LoadingState("Loading your catalog…") }
         }
-        if (catalog != null && !state.derivedReady) {
+        if (catalog != null && !state.derivedReady &&
+            state.heroItems.isEmpty() && state.recentlyAdded.isEmpty() &&
+            state.topRated.isEmpty()
+        ) {
             item { HomeShimmerRows(dataSaver = state.settings.dataSaver) }
         }
         state.catalogError?.let { error ->

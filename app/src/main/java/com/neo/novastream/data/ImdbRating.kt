@@ -41,7 +41,7 @@ object ImdbRatings {
         .build()
 
     private const val UA =
-        "Streamora/1.2.4 (Android IPTV player; " +
+        "Streamora/1.2.5 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     fun cacheKey(item: StreamItem): String =
@@ -59,6 +59,9 @@ object ImdbRatings {
 
     /** Rating to sort/filter by: IMDb when cached, else server rating. */
     fun effectiveRating(item: StreamItem, cache: Map<String, String>): Double {
+        // Skip building the cache key (title normalization) entirely
+        // when nothing is cached — this runs per item in Home derivation.
+        if (cache.isEmpty()) return CatalogQuery.normalizeRating(item.rating)
         val imdb = cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
             ?.toDoubleOrNull()
         return if (imdb != null && imdb > 0) imdb
