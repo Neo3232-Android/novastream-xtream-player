@@ -962,9 +962,12 @@ fun ItemGridCard(
                     FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
                 }
                 if (onRemove != null) {
+                    // Bottom-START, opposite the heart (TopEnd): on short
+                    // live cards (130dp wide, 16:10 art = ~81dp tall) a
+                    // BottomEnd X overlapped the 42dp heart circle.
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
+                            .align(Alignment.BottomStart)
                             .padding(6.dp)
                             .size(36.dp)
                             .clip(CircleShape)
