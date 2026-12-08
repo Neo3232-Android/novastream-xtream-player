@@ -2,7 +2,9 @@ package com.neo.novastream.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -35,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -82,9 +86,23 @@ fun TrailerScreen(
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
+        // Fill into the punch-hole cutout area like the main player,
+        // so no black side strip is reserved (v1.2.16).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window?.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         onDispose {
             activity?.requestedOrientation = previousOrientation
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window?.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
         }
     }
     BackHandler { onBack() }
@@ -92,7 +110,10 @@ fun TrailerScreen(
     val list = candidates.orEmpty()
     val current = list.getOrNull(index)
 
-    Column(
+    // Video fills the WHOLE screen; the header floats over it.
+    // A header row above the video stole height, so the 16:9 trailer
+    // letterboxed with black sides/bottom (Mohammed's screenshot).
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
@@ -100,7 +121,13 @@ fun TrailerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                    )
+                )
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .zIndex(1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -142,9 +169,7 @@ fun TrailerScreen(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -205,8 +230,8 @@ private fun TrailerWebView(videoId: String, modifier: Modifier = Modifier) {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
-                settings.loadWithOverviewMode = true
-                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = false
+                settings.useWideViewPort = false
                 webChromeClient = WebChromeClient()
                 webViewClient = WebViewClient()
                 tag = ""
