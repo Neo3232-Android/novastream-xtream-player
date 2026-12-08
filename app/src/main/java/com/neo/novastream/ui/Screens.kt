@@ -161,7 +161,7 @@ fun NovaApp(vm: AppViewModel) {
     var showProfiles by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide"
     var actorPerson by remember { mutableStateOf<CastMember?>(null) }
-    var searchSeed by remember { mutableStateOf("") }
+    var searchGenre by remember { mutableStateOf("") }
     var appUnlocked by remember { mutableStateOf(false) }
     var kidsUnlocked by remember { mutableStateOf(false) }
     var lastChannel by remember { mutableStateOf<StreamItem?>(null) }
@@ -407,9 +407,9 @@ fun NovaApp(vm: AppViewModel) {
                                 siblings = detailSiblings,
                                 onBack = { detailItem = null },
                                 onPlay = { playRequest = it },
-                                onSearch = { q ->
+                                onSearch = { genre ->
                                     detailItem = null
-                                    searchSeed = q
+                                    searchGenre = genre
                                     section = Section.SEARCH
                                 },
                                 onOpenItem = { item, siblings ->
@@ -469,7 +469,7 @@ fun NovaApp(vm: AppViewModel) {
                                 },
                             )
                             Section.SEARCH -> SearchScreen(
-                                vm, state, seedQuery = searchSeed,
+                                vm, state, seedGenre = searchGenre,
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
@@ -1746,10 +1746,11 @@ fun SkeletonGrid(columns: Int) {
 fun SearchScreen(
     vm: AppViewModel,
     state: UiState,
-    seedQuery: String = "",
+    seedGenre: String = "",
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
-    var query by remember(seedQuery) { mutableStateOf(seedQuery) }
+    var query by remember { mutableStateOf("") }
+    var genreFilter by remember(seedGenre) { mutableStateOf(seedGenre) }
     var typeFilter by remember { mutableStateOf<ContentType?>(null) }
     var minRating by remember { mutableStateOf(0.0) }
     var yearText by remember { mutableStateOf("") }
@@ -1840,6 +1841,16 @@ fun SearchScreen(
             item { NovaChip("★ 7+", minRating == 7.0) { minRating = 7.0 } }
             item { NovaChip("★ 8+", minRating == 8.0) { minRating = 8.0 } }
         }
+        if (genreFilter.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NovaChip("Genre: $genreFilter ✕", true) { genreFilter = "" }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1863,7 +1874,7 @@ fun SearchScreen(
             EmptyState("Catalog not loaded yet.")
             return@Column
         }
-        if (query.isBlank() && minRating == 0.0 && yearText.isBlank()) {
+        if (query.isBlank() && genreFilter.isBlank() && minRating == 0.0 && yearText.isBlank()) {
             if (state.searchHistory.isNotEmpty()) {
                 SectionHeader("Recent searches")
                 LazyRow(
@@ -1890,19 +1901,22 @@ fun SearchScreen(
             initialValue = Triple(
                 emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>()
             ),
-            catalog, query, hideAdult, typeFilter, minRating, year,
+            catalog, query, genreFilter, hideAdult, typeFilter, minRating, year,
         ) {
             delay(180)
             value = withContext(Dispatchers.Default) {
+                fun pool(items: List<StreamItem>): List<StreamItem> =
+                    if (genreFilter.isBlank()) items
+                    else CatalogQuery.byGenre(items, genreFilter, hideAdult)
                 Triple(
                     if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(catalog.live, query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.live), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(catalog.vod, query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.vod), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(catalog.series, query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.series), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
                     } else emptyList(),
                 )
             }
@@ -1935,7 +1949,9 @@ fun SearchScreen(
             if (live.isEmpty() && vod.isEmpty() && series.isEmpty()) {
                 item {
                     Text(
-                        "No results for \"$query\"",
+                        if (genreFilter.isNotBlank() && query.isBlank())
+                            "No titles tagged $genreFilter on your server yet"
+                        else "No results for \"$query\"",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

@@ -39,3 +39,28 @@ class PlaybackNetTest {
         assertEquals(2, calls)
     }
 }
+
+class GenreFilterTest {
+    private fun item(name: String, genre: String, rating: Double = 0.0) =
+        com.neo.novastream.data.StreamItem(
+            id = name, name = name,
+            type = com.neo.novastream.data.ContentType.VOD,
+            genre = genre, rating = rating,
+        )
+
+    @org.junit.Test fun splitAndMatchMultiGenre() {
+        val q = com.neo.novastream.data.CatalogQuery
+        org.junit.Assert.assertEquals(
+            listOf("Drama", "Thriller"), q.splitGenres("Drama / Thriller"))
+        val items = listOf(
+            item("A", "Drama / Thriller", 7.0),
+            item("B", "Comedy", 9.0),
+            item("C", "Melodrama", 8.0),
+            item("D", "Science Fiction", 6.0),
+        )
+        org.junit.Assert.assertEquals(
+            listOf("A"), q.byGenre(items, "Drama", false).map { it.name })
+        org.junit.Assert.assertEquals(
+            listOf("D"), q.byGenre(items, "Sci-Fi", false).map { it.name })
+    }
+}

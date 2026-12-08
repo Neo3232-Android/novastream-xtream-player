@@ -260,6 +260,38 @@ object CatalogQuery {
         return yearRegex.findAll(item.name).lastOrNull()?.value?.toIntOrNull()
     }
 
+    /** Normalize a genre label for matching (synonyms folded). */
+    fun normalizeGenre(text: String): String = when (text.trim().lowercase()) {
+        "sci-fi", "scifi", "science fiction" -> "science fiction"
+        "kids", "children" -> "family"
+        else -> text.trim().lowercase()
+    }
+
+    /** Split a multi-genre string ("Drama / Thriller, Crime") into labels. */
+    fun splitGenres(text: String): List<String> = text
+        .split(',', ';', '|', '/')
+        .map { it.trim() }
+        .filter { it.length > 1 }
+        .distinctBy { it.lowercase() }
+
+    /**
+     * Titles whose catalog genre field includes [genre] (exact label
+     * match after normalization, so "Drama" matches "Drama / Thriller"
+     * but not "Melodrama"). Sorted rating-first for a useful browse.
+     */
+    fun byGenre(items: List<StreamItem>, genre: String, hideAdult: Boolean): List<StreamItem> {
+        val target = normalizeGenre(genre)
+        if (target.isBlank()) return emptyList()
+        return items.filter { item ->
+            (!hideAdult || !AdultFilter.isAdult(item.name)) &&
+                splitGenres(item.genre).any { normalizeGenre(it) == target }
+        }.sortedWith(
+            compareByDescending<StreamItem> { normalizeRating(it.rating) }
+                .thenByDescending { yearOf(it) ?: 0 }
+                .thenBy { it.name.lowercase() }
+        )
+    }
+
     fun searchFiltered(
         items: List<StreamItem>,
         query: String,

@@ -432,8 +432,8 @@ fun ItemDetailScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    detail.genre.split(",").map { it.trim() }
-                        .filter { it.isNotBlank() }.take(6).forEach { genre ->
+                    com.neo.novastream.data.CatalogQuery.splitGenres(detail.genre)
+                        .take(6).forEach { genre ->
                             NovaChip(genre, false) { onSearch(genre) }
                         }
                 }
