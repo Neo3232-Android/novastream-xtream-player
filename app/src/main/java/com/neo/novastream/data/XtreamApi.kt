@@ -186,7 +186,7 @@ class XtreamApi(private val userAgent: String) {
                 },
                 type = type,
                 ext = o.str("container_extension"),
-                rating = o.double("rating"),
+                rating = CatalogQuery.normalizeRating(o.double("rating")),
                 added = o.long("added"),
                 plot = o.str("plot"),
                 cast = o.str("cast"),
@@ -244,7 +244,7 @@ class XtreamApi(private val userAgent: String) {
             director = info.str("director").ifBlank { item.director },
             genre = info.str("genre").ifBlank { item.genre },
             releaseDate = info.firstStr("releasedate", "release_date").ifBlank { item.releaseDate },
-            rating = info.double("rating").takeIf { it > 0 } ?: item.rating,
+            rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
             durationSecs = info.long("duration_secs"),
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
             icon = info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
@@ -261,7 +261,7 @@ class XtreamApi(private val userAgent: String) {
             director = info.str("director").ifBlank { item.director },
             genre = info.str("genre").ifBlank { item.genre },
             releaseDate = info.firstStr("releaseDate", "release_date").ifBlank { item.releaseDate },
-            rating = info.double("rating").takeIf { it > 0 } ?: item.rating,
+            rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
             icon = info.firstStr("cover", "cover_big").ifBlank { item.icon },
         ) else item
@@ -296,7 +296,7 @@ class XtreamApi(private val userAgent: String) {
                             durationSecs = epInfo?.long("duration_secs") ?: 0L,
                             icon = epInfo?.firstStr("movie_image", "cover_big").orEmpty(),
                             releaseDate = epInfo?.firstStr("releasedate", "release_date").orEmpty(),
-                            rating = epInfo?.double("rating") ?: 0.0,
+                            rating = CatalogQuery.normalizeRating(epInfo?.double("rating") ?: 0.0),
                         )
                     )
                 }

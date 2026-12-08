@@ -77,6 +77,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
@@ -190,7 +191,7 @@ fun ItemDetailScreen(
                                 tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                " %.1f  ".format(detail.rating),
+                                " %.1f  ".format(java.util.Locale.US, CatalogQuery.normalizeRating(detail.rating)),
                                 color = Color.White,
                             )
                         }

@@ -6,6 +6,8 @@ adb install -r "$APK" || exit 1
 adb logcat -c || true
 adb shell am start -W -n com.neo.novastream/.MainActivity || true
 sleep 10
+adb exec-out screencap -p > smoke.png || true
+ls -la smoke.png || true
 PID="$(adb shell pidof com.neo.novastream 2>/dev/null | tr -d '\r' || true)"
 adb logcat -d > logcat.txt || true
 echo "=== NovaStream logcat (fatal/crash lines) ==="

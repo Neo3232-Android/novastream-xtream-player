@@ -83,10 +83,12 @@ jobs:
           disable-animations: true
           script: bash .github/scripts/smoke.sh app-debug.apk
 
-      - name: Upload logcat
+      - name: Upload logcat and screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke-logcat
-          path: logcat.txt
+          path: |
+            logcat.txt
+            smoke.png
           if-no-files-found: ignore

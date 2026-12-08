@@ -12,6 +12,7 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.Episode
@@ -32,7 +33,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import java.util.UUID
@@ -50,6 +53,13 @@ data class UiState(
     val downloads: List<DownloadEntry> = emptyList(),
     val adultUnlocked: Boolean = false,
     val ready: Boolean = false,
+    /** O(1) favorite lookups: "TYPE_id" keys for the active profile. */
+    val favoriteKeys: Set<String> = emptySet(),
+    /** Precomputed off-main so Home never sorts ~48k items in composition. */
+    val heroItems: List<StreamItem> = emptyList(),
+    val visibleCounts: Triple<Int, Int, Int> = Triple(0, 0, 0),
+    /** O(1) item lookup by "TYPE_id" (favorites/history rows). */
+    val itemIndex: Map<String, StreamItem> = emptyMap(),
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
@@ -91,6 +101,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         activeProfileId = q.b,
                         settings = q.c,
                         favorites = q.d,
+                        favoriteKeys = q.d.asSequence()
+                            .filter { it.profileId == q.b }
+                            .map { "${it.type}_${it.itemId}" }
+                            .toSet(),
                         history = q.e,
                         ready = true,
                     )
@@ -186,6 +200,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.setActiveProfile(id) }
     }
 
+    private fun adultHiddenNow(): Boolean =
+        _state.value.settings.parentalEnabled && !_state.value.adultUnlocked
+
+    /**
+     * Publish a catalog plus its derived data (hero picks, visible counts,
+     * item index), computed on Dispatchers.Default. Doing this work in
+     * composition over ~60k items was the main source of UI lag.
+     */
+    private fun publishCatalog(catalog: Catalog) {
+        _state.update { it.copy(catalog = catalog, catalogError = null) }
+        viewModelScope.launch {
+            val hideAdult = adultHiddenNow()
+            val derived = withContext(Dispatchers.Default) {
+                Triple(
+                    CatalogQuery.heroItems(catalog, hideAdult),
+                    CatalogQuery.visibleCounts(catalog, hideAdult),
+                    CatalogQuery.itemIndex(catalog),
+                )
+            }
+            if (_state.value.catalog === catalog) {
+                _state.update {
+                    it.copy(
+                        heroItems = derived.first,
+                        visibleCounts = derived.second,
+                        itemIndex = derived.third,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Recompute adult-dependent derived data after PIN/settings changes. */
+    private fun refreshDerived() {
+        _state.value.catalog?.let { publishCatalog(it) }
+    }
+
     // ---- Catalog ----
 
     fun refreshCatalog() {
@@ -198,7 +248,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         catalogJob = viewModelScope.launch {
             val cached = store.loadCatalogCache(profile.id)
             if (cached != null && _state.value.activeProfileId == profile.id) {
-                _state.update { it.copy(catalog = cached, catalogError = null) }
+                publishCatalog(cached)
             }
             _state.update { it.copy(catalogLoading = true) }
             try {
@@ -208,9 +258,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 store.saveCatalogCache(profile.id, fresh)
                 if (_state.value.activeProfileId == profile.id) {
-                    _state.update {
-                        it.copy(catalog = fresh, catalogLoading = false, catalogError = null)
-                    }
+                    _state.update { it.copy(catalogLoading = false) }
+                    publishCatalog(fresh)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -359,9 +408,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Favorites / history / continue ----
 
-    fun isFavorite(item: StreamItem): Boolean = _state.value.favorites.any {
-        it.profileId == _state.value.activeProfileId && it.type == item.type && it.itemId == item.id
-    }
+    fun isFavorite(item: StreamItem): Boolean =
+        "${item.type}_${item.id}" in _state.value.favoriteKeys
 
     fun toggleFavorite(item: StreamItem) {
         viewModelScope.launch {
@@ -473,7 +521,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
-            store.saveSettings(transform(_state.value.settings))
+            val before = _state.value.settings.parentalEnabled
+            val next = transform(_state.value.settings)
+            store.saveSettings(next)
+            if (next.parentalEnabled != before) refreshDerived()
         }
     }
 
@@ -482,20 +533,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(parentalEnabled = true, parentalPinHash = Crypto.sha256("novastream:$pin"))
         }
         _state.update { it.copy(adultUnlocked = false) }
+        refreshDerived()
     }
 
     fun disableParental() {
         updateSettings { it.copy(parentalEnabled = false, parentalPinHash = "") }
         _state.update { it.copy(adultUnlocked = false) }
+        // Settings save is async; recompute once it lands via updateSettings hook.
     }
 
     fun tryUnlockAdult(pin: String): Boolean {
         val ok = Crypto.sha256("novastream:$pin") == _state.value.settings.parentalPinHash
-        if (ok) _state.update { it.copy(adultUnlocked = true) }
+        if (ok) {
+            _state.update { it.copy(adultUnlocked = true) }
+            refreshDerived()
+        }
         return ok
     }
 
-    fun lockAdult() = _state.update { it.copy(adultUnlocked = false) }
+    fun lockAdult() {
+        _state.update { it.copy(adultUnlocked = false) }
+        refreshDerived()
+    }
 
     fun clearCache() {
         store.clearCatalogCaches()

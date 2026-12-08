@@ -179,7 +179,7 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "NovaStream/1.0.0 (Android)"
+        const val DEFAULT_UA = "NovaStream/1.1.0 (Android)"
         val UA_PRESETS = listOf("NovaStream", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
     }

@@ -68,6 +68,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import androidx.compose.ui.platform.LocalContext
+import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 import java.text.SimpleDateFormat
@@ -195,7 +199,7 @@ fun NovaLogo(size: Dp = 40.dp, modifier: Modifier = Modifier) {
     Canvas(
         modifier = modifier
             .size(size)
-            .shadow(10.dp, RoundedCornerShape(size * 0.3f), clip = false)
+            .shadow(6.dp, RoundedCornerShape(size * 0.3f), clip = false)
     ) {
         val w = this.size.width
         val h = this.size.height
@@ -240,7 +244,7 @@ fun GlassCard(
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
-            .shadow(if (dark) 12.dp else 4.dp, shape, clip = false)
+            .shadow(if (dark) 5.dp else 3.dp, shape, clip = false)
             .clip(shape)
             .background(
                 if (dark) NovaColors.glassFill
@@ -274,7 +278,7 @@ fun GradientButton(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
-            .shadow(14.dp, shape, clip = false)
+            .shadow(7.dp, shape, clip = false)
             .clip(shape)
             .background(
                 if (enabled) NovaColors.accentGradient
@@ -327,10 +331,10 @@ fun GlassButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -393,7 +397,7 @@ fun RatingBadge(rating: Double, modifier: Modifier = Modifier) {
             modifier = Modifier.size(12.dp))
         Spacer(Modifier.width(3.dp))
         Text(
-            "%.1f".format(rating),
+            "%.1f".format(java.util.Locale.US, CatalogQuery.normalizeRating(rating)),
             color = Color.White,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
@@ -440,7 +444,7 @@ fun NovaChip(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.92f)
-            .then(if (selected) Modifier.shadow(10.dp, shape, clip = false) else Modifier)
+            .then(if (selected) Modifier.shadow(5.dp, shape, clip = false) else Modifier)
             .clip(shape)
             .background(
                 when {
@@ -467,7 +471,7 @@ fun NovaChip(
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = when {
                 selected -> Color.White
-                dark -> NovaColors.TextSecondary
+                dark -> NovaColors.TextPrimary.copy(alpha = 0.88f)
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
@@ -489,7 +493,7 @@ fun NovaSearchField(
         placeholder = {
             Text(
                 placeholder,
-                color = if (dark) NovaColors.TextTertiary
+                color = if (dark) NovaColors.TextSecondary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
@@ -561,8 +565,9 @@ fun PosterImage(
         modifier = modifier.background(NovaColors.posterGradient(title.ifBlank { url })),
         contentAlignment = Alignment.Center,
     ) {
-        // Fallback art behind the image (visible until/if the image loads).
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (url.isBlank()) {
+            // Fallback art only when there is no image at all — composing it
+            // behind every poster in a 32k grid wastes layers/overdraw.
             if (title.isNotBlank()) {
                 Text(
                     title.trim().firstOrNull()?.uppercase() ?: "",
@@ -582,10 +587,19 @@ fun PosterImage(
                     modifier = Modifier.size(36.dp),
                 )
             }
-        }
-        if (url.isNotBlank()) {
+        } else {
+            val context = LocalContext.current
+            // Decode at card size, not full poster size: full-size bitmaps
+            // for thousands of posters are a major scroll-jank source.
+            val request = remember(url, fitLogo) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(if (fitLogo) 320 else 360, if (fitLogo) 200 else 540)
+                    .crossfade(false)
+                    .build()
+            }
             AsyncImage(
-                model = url,
+                model = request,
                 contentDescription = null,
                 contentScale = if (fitLogo) ContentScale.Fit else ContentScale.Crop,
                 placeholder = ColorPainter(Color.Transparent),
@@ -615,9 +629,9 @@ fun ItemGridCard(
     val isLive = item.type == ContentType.LIVE
     Box(
         modifier = modifier
-            .bouncyEntrance(index)
+            .then(if (index < 12) Modifier.bouncyEntrance(index) else Modifier)
             .pressBounce(interaction, 0.94f)
-            .shadow(14.dp, shape, clip = false)
+            .shadow(4.dp, shape, clip = false)
             .clip(shape)
             .background(if (dark) NovaColors.InkCard else Color.White)
             .border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
@@ -672,8 +686,9 @@ fun ItemGridCard(
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
                 Text(
                     item.name,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -710,7 +725,7 @@ fun ItemListRow(
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .bouncyEntrance(index),
+            .then(if (index < 12) Modifier.bouncyEntrance(index) else Modifier),
         cornerRadius = 18.dp,
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),
@@ -729,7 +744,9 @@ fun ItemListRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     item.name,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -787,6 +804,7 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(10.dp))
         Text(
             title,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
@@ -851,7 +869,7 @@ fun EmptyState(message: String, icon: ImageVector = Icons.Filled.Movie) {
                 ) {
                     Icon(
                         icon, contentDescription = null,
-                        tint = NovaColors.TextSecondary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(34.dp),
                     )
                 }

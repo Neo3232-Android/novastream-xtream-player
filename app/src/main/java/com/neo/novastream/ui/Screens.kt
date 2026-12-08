@@ -1,12 +1,6 @@
 package com.neo.novastream.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.HorizontalPager
@@ -40,8 +34,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -73,6 +65,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.neo.novastream.data.CatalogQuery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +87,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.PlayRequest
@@ -225,62 +227,47 @@ fun NovaApp(vm: AppViewModel) {
                                 onPlay = { playRequest = it },
                             )
                         } else {
-                            AnimatedContent(
-                                targetState = currentSection,
-                                transitionSpec = {
-                                    (slideInHorizontally(
-                                        animationSpec = AnimationPrefs.springSpec(),
-                                        initialOffsetX = { it / 4 },
-                                    ) + fadeIn(AnimationPrefs.springSpec())) togetherWith
-                                        (slideOutHorizontally(
-                                            animationSpec = AnimationPrefs.springSpec(),
-                                            targetOffsetX = { -it / 4 },
-                                        ) + fadeOut(AnimationPrefs.springSpec()))
+                        when (currentSection) {
+                            Section.HOME -> HomeScreen(
+                                vm = vm,
+                                state = state,
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
                                 },
-                                label = "sectionTransition",
-                            ) { animatedSection ->
-                            when (animatedSection) {
-                                Section.HOME -> HomeScreen(
-                                    vm = vm,
-                                    state = state,
-                                    onOpenItem = { item, siblings ->
-                                        detailItem = item; detailSiblings = siblings
-                                    },
-                                    onPlay = { playRequest = it },
-                                    onSection = { section = it },
-                                    onProfiles = { showProfiles = true },
-                                )
-                                Section.LIVE -> BrowseScreen(
-                                    vm, state, ContentType.LIVE,
-                                    onOpenItem = { item, siblings ->
-                                        detailItem = item; detailSiblings = siblings
-                                    },
-                                )
-                                Section.VOD -> BrowseScreen(
-                                    vm, state, ContentType.VOD,
-                                    onOpenItem = { item, siblings ->
-                                        detailItem = item; detailSiblings = siblings
-                                    },
-                                )
-                                Section.SERIES -> BrowseScreen(
-                                    vm, state, ContentType.SERIES,
-                                    onOpenItem = { item, siblings ->
-                                        detailItem = item; detailSiblings = siblings
-                                    },
-                                )
-                                Section.SEARCH -> SearchScreen(
-                                    vm, state,
-                                    onOpenItem = { item, siblings ->
-                                        detailItem = item; detailSiblings = siblings
-                                    },
-                                )
-                                Section.DOWNLOADS -> DownloadsScreen(vm, state)
-                                Section.SETTINGS -> SettingsScreen(
-                                    vm, state,
-                                    onProfiles = { showProfiles = true },
-                                )
-                            }
-                            }
+                                onPlay = { playRequest = it },
+                                onSection = { section = it },
+                                onProfiles = { showProfiles = true },
+                            )
+                            Section.LIVE -> BrowseScreen(
+                                vm, state, ContentType.LIVE,
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
+                                },
+                            )
+                            Section.VOD -> BrowseScreen(
+                                vm, state, ContentType.VOD,
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
+                                },
+                            )
+                            Section.SERIES -> BrowseScreen(
+                                vm, state, ContentType.SERIES,
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
+                                },
+                            )
+                            Section.SEARCH -> SearchScreen(
+                                vm, state,
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
+                                },
+                            )
+                            Section.DOWNLOADS -> DownloadsScreen(vm, state)
+                            Section.SETTINGS -> SettingsScreen(
+                                vm, state,
+                                onProfiles = { showProfiles = true },
+                            )
+                        }
                         }
                     }
                 }
@@ -292,9 +279,6 @@ fun NovaApp(vm: AppViewModel) {
 /** Adult content is hidden while parental control is on and not unlocked. */
 fun adultHidden(state: UiState): Boolean =
     state.settings.parentalEnabled && !state.adultUnlocked
-
-fun visibleItems(state: UiState, items: List<StreamItem>): List<StreamItem> =
-    if (adultHidden(state)) items.filterNot { AdultFilter.isAdult(it.name) } else items
 
 @Composable
 fun HomeScreen(
@@ -347,12 +331,9 @@ fun HomeScreen(
             }
         }
 
-        // Hero carousel: top-rated movies/series (falls back to live channels)
+        // Hero carousel: precomputed off-main in the ViewModel.
         if (catalog != null) {
-            val heroItems = (visibleItems(state, catalog.vod) + visibleItems(state, catalog.series))
-                .sortedByDescending { it.rating }
-                .take(5)
-                .ifEmpty { visibleItems(state, catalog.live).take(5) }
+            val heroItems = state.heroItems
             if (heroItems.isNotEmpty()) {
                 item {
                     HeroCarousel(
@@ -397,16 +378,25 @@ fun HomeScreen(
                         Text("ACCOUNT", style = MaterialTheme.typography.labelSmall,
                             color = NovaColors.Magenta, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(4.dp))
-                        Text("Status: ${account.status.ifBlank { "Unknown" }}" +
-                            if (account.isTrial) " (trial)" else "")
+                        Text(
+                            "Status: ${account.status.ifBlank { "Unknown" }}" +
+                                if (account.isTrial) " (trial)" else "",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         Text(
                             "Expires: " +
                                 if (account.expDate > 0) formatEpochDate(account.expDate)
-                                else "Unlimited / not set"
+                                else "Unlimited / not set",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyLarge,
                         )
                         if (account.maxConnections > 0) {
                             Text(
-                                "Connections: ${account.activeConnections} / ${account.maxConnections}"
+                                "Connections: ${account.activeConnections} / ${account.maxConnections}",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         }
                     }
@@ -423,15 +413,15 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     CountCard(
-                        "Live", visibleItems(state, catalog.live).size,
+                        "Live", state.visibleCounts.first,
                         Icons.Filled.LiveTv, Modifier.weight(1f),
                     ) { onSection(Section.LIVE) }
                     CountCard(
-                        "Movies", visibleItems(state, catalog.vod).size,
+                        "Movies", state.visibleCounts.second,
                         Icons.Filled.Movie, Modifier.weight(1f),
                     ) { onSection(Section.VOD) }
                     CountCard(
-                        "Series", visibleItems(state, catalog.series).size,
+                        "Series", state.visibleCounts.third,
                         Icons.Filled.Tv, Modifier.weight(1f),
                     ) { onSection(Section.SERIES) }
                 }
@@ -519,7 +509,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(favorites, key = { "${it.type}_${it.itemId}" }) { fav ->
-                        val streamItem = findItem(catalog, fav.type, fav.itemId)
+                        val streamItem = state.itemIndex["${fav.type}_${fav.itemId}"]
                             ?: StreamItem(
                                 id = fav.itemId, name = fav.name, icon = fav.icon,
                                 type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
@@ -545,7 +535,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }) { hist ->
-                        val streamItem = findItem(catalog, hist.type, hist.itemId)
+                        val streamItem = state.itemIndex["${hist.type}_${hist.itemId}"]
                             ?: StreamItem(
                                 id = hist.itemId, name = hist.name, icon = hist.icon,
                                 type = hist.type, ext = hist.ext, directUrl = hist.directUrl,
@@ -580,8 +570,14 @@ private fun CountCard(
             Spacer(Modifier.height(10.dp))
             Text(
                 java.lang.String.format(java.util.Locale.US, "%,d", count),
-                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                fontSize = 21.sp,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
             )
             Text(
                 label.uppercase(),
@@ -590,16 +586,6 @@ private fun CountCard(
             )
         }
     }
-}
-
-fun findItem(
-    catalog: com.neo.novastream.data.Catalog,
-    type: ContentType,
-    id: String,
-): StreamItem? = when (type) {
-    ContentType.LIVE -> catalog.live.firstOrNull { it.id == id }
-    ContentType.VOD -> catalog.vod.firstOrNull { it.id == id }
-    ContentType.SERIES -> catalog.series.firstOrNull { it.id == id }
 }
 
 @Composable
@@ -630,6 +616,7 @@ fun BrowseScreen(
                     ContentType.VOD -> "Movies"
                     ContentType.SERIES -> "Series"
                 },
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.weight(1f),
@@ -640,7 +627,7 @@ fun BrowseScreen(
                 }) {
                     Icon(
                         if (state.adultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                        contentDescription = "Parental lock",
+                        contentDescription = "Parental lock", tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -650,7 +637,7 @@ fun BrowseScreen(
             IconButton(onClick = { grid = !grid }) {
                 Icon(
                     if (grid) Icons.Filled.ViewList else Icons.Filled.GridView,
-                    contentDescription = "Toggle layout",
+                    contentDescription = "Toggle layout", tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             IconButton(onClick = { vm.refreshCatalog() }) {
@@ -678,25 +665,30 @@ fun BrowseScreen(
             return@Column
         }
 
-        val categories = when (type) {
-            ContentType.LIVE -> catalog.liveCategories
-            ContentType.VOD -> catalog.vodCategories
-            ContentType.SERIES -> catalog.seriesCategories
-        }.filterNot { adultHidden(state) && AdultFilter.isAdult(it.name) }
+        val hideAdult = adultHidden(state)
+        val categories = remember(catalog, type, hideAdult) {
+            when (type) {
+                ContentType.LIVE -> catalog.liveCategories
+                ContentType.VOD -> catalog.vodCategories
+                ContentType.SERIES -> catalog.seriesCategories
+            }.filterNot { hideAdult && AdultFilter.isAdult(it.name) }
+        }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+        // LazyRow: category lists can hold hundreds of chips — composing
+        // them all in a scrolling Row was a real jank source.
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            NovaChip(
-                label = "All",
-                selected = selectedCategory == null,
-                onClick = { selectedCategory = null },
-            )
-            categories.forEach { cat ->
+            item(key = "__all", contentType = "chip") {
+                NovaChip(
+                    label = "All",
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                )
+            }
+            items(categories, key = { it.id }, contentType = { "chip" }) { cat ->
                 NovaChip(
                     label = cat.name,
                     selected = selectedCategory == cat.id,
@@ -713,36 +705,64 @@ fun BrowseScreen(
             ContentType.VOD -> catalog.vod
             ContentType.SERIES -> catalog.series
         }
-        val filtered = visibleItems(state, allItems)
-            .filter { selectedCategory == null || it.categoryId == selectedCategory }
-            .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
-        val sorted = when (sort) {
-            SortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
-            SortMode.RECENT -> filtered.sortedByDescending { it.added }
-            SortMode.RATING -> filtered.sortedByDescending { it.rating }
+        // Filter + sort ~32k items OFF the main thread, debounced for typing.
+        // Previous list stays on screen while the new one computes.
+        var sorted by remember(type, state.activeProfileId) {
+            mutableStateOf<List<StreamItem>>(emptyList())
+        }
+        var querying by remember(type) { mutableStateOf(true) }
+        LaunchedEffect(allItems, selectedCategory, query, sort, hideAdult) {
+            querying = true
+            if (query.isNotBlank()) delay(160)
+            sorted = withContext(Dispatchers.Default) {
+                CatalogQuery.filterAndSort(allItems, selectedCategory, query, sort, hideAdult)
+            }
+            querying = false
         }
 
+        // Windowed rendering: reveal in chunks as the user scrolls so the
+        // lazy grid never has to manage 32k items at once.
+        var visibleCount by remember(type, state.activeProfileId) { mutableIntStateOf(90) }
+        LaunchedEffect(selectedCategory, query, sort) { visibleCount = 90 }
+        val windowed = remember(sorted, visibleCount) { sorted.take(visibleCount) }
+
         Text(
-            "${sorted.size} items" + if (state.catalogLoading) " · refreshing…" else "",
-            style = MaterialTheme.typography.bodySmall,
+            "%,d items".format(java.util.Locale.US, sorted.size) +
+                if (state.catalogLoading || querying) " · refreshing…" else "",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
         )
 
-        if (sorted.isEmpty()) {
+        if (sorted.isEmpty() && !querying) {
             EmptyState("No items match.")
         } else if (grid) {
+            val gridState = rememberLazyGridState()
+            LaunchedEffect(gridState, sorted.size) {
+                snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+                    .collect { last ->
+                        if (last >= visibleCount - 30 && visibleCount < sorted.size) {
+                            visibleCount = (visibleCount + 90).coerceAtMost(sorted.size)
+                        }
+                    }
+            }
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
                 contentPadding = PaddingValues(20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                gridItemsIndexed(sorted, key = { _, it -> it.id }) { index, item ->
+                gridItemsIndexed(
+                    windowed,
+                    key = { _, it -> "${it.type}_${it.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
                     ItemGridCard(
                         item = item,
-                        isFavorite = vm.isFavorite(item),
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { onOpenItem(item, sorted) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         index = index,
@@ -750,15 +770,29 @@ fun BrowseScreen(
                 }
             }
         } else {
+            val listState = rememberLazyListState()
+            LaunchedEffect(listState, sorted.size) {
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+                    .collect { last ->
+                        if (last >= visibleCount - 30 && visibleCount < sorted.size) {
+                            visibleCount = (visibleCount + 90).coerceAtMost(sorted.size)
+                        }
+                    }
+            }
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                itemsIndexed(sorted, key = { _, it -> it.id }) { index, item ->
+                itemsIndexed(
+                    windowed,
+                    key = { _, it -> "${it.type}_${it.id}" },
+                    contentType = { _, _ -> "row" },
+                ) { index, item ->
                     ItemListRow(
                         item = item,
-                        isFavorite = vm.isFavorite(item),
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { onOpenItem(item, sorted) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         index = index,
@@ -846,6 +880,7 @@ fun SearchScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             "Search",
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 12.dp),
@@ -866,12 +901,24 @@ fun SearchScreen(
             EmptyState("Type to search everything in your catalog.")
             return@Column
         }
-        val live = visibleItems(state, catalog.live)
-            .filter { it.name.contains(query, ignoreCase = true) }
-        val vod = visibleItems(state, catalog.vod)
-            .filter { it.name.contains(query, ignoreCase = true) }
-        val series = visibleItems(state, catalog.series)
-            .filter { it.name.contains(query, ignoreCase = true) }
+        // Search ~60k items off-main, debounced.
+        val hideAdult = adultHidden(state)
+        val results by produceState(
+            initialValue = Triple(
+                emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>()
+            ),
+            catalog, query, hideAdult,
+        ) {
+            delay(180)
+            value = withContext(Dispatchers.Default) {
+                Triple(
+                    CatalogQuery.search(catalog.live, query, hideAdult),
+                    CatalogQuery.search(catalog.vod, query, hideAdult),
+                    CatalogQuery.search(catalog.series, query, hideAdult),
+                )
+            }
+        }
+        val (live, vod, series) = results
 
         LazyColumn(
             contentPadding = PaddingValues(20.dp),
@@ -879,12 +926,12 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             if (live.isEmpty() && vod.isEmpty() && series.isEmpty()) {
-                item { Text("No results for \"$query\"") }
+                item { Text("No results for \"$query\"", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (live.isNotEmpty()) {
                 item { SectionHeader("Live (${live.size})") }
                 items(live.take(50), key = { "live_${it.id}" }) { item ->
-                    ItemListRow(item, vm.isFavorite(item),
+                    ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { onOpenItem(item, live) },
                         onToggleFavorite = { vm.toggleFavorite(item) })
                 }
@@ -892,7 +939,7 @@ fun SearchScreen(
             if (vod.isNotEmpty()) {
                 item { SectionHeader("Movies (${vod.size})") }
                 items(vod.take(50), key = { "vod_${it.id}" }) { item ->
-                    ItemListRow(item, vm.isFavorite(item),
+                    ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { onOpenItem(item, vod) },
                         onToggleFavorite = { vm.toggleFavorite(item) })
                 }
@@ -900,7 +947,7 @@ fun SearchScreen(
             if (series.isNotEmpty()) {
                 item { SectionHeader("Series (${series.size})") }
                 items(series.take(50), key = { "series_${it.id}" }) { item ->
-                    ItemListRow(item, vm.isFavorite(item),
+                    ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { onOpenItem(item, series) },
                         onToggleFavorite = { vm.toggleFavorite(item) })
                 }
@@ -965,8 +1012,8 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .shadow(20.dp, RoundedCornerShape(30.dp), clip = false)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .shadow(10.dp, RoundedCornerShape(30.dp), clip = false)
             .clip(RoundedCornerShape(30.dp))
             .background(
                 if (dark) Brush.verticalGradient(
@@ -1002,7 +1049,7 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
                         .clickable(interactionSource = interaction, indication = null) {
                             onSelect(s)
                         }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -1010,7 +1057,7 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
                         contentDescription = s.label,
                         tint = if (selected) Color.White
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(if (s == Section.DOWNLOADS) 25.dp else 23.dp),
                     )
                     if (selected) {
                         Spacer(Modifier.width(6.dp))
@@ -1123,7 +1170,7 @@ fun HeroCarousel(
                     .fillMaxWidth()
                     .height(300.dp)
                     .pressBounce(interaction, 0.98f)
-                    .shadow(20.dp, RoundedCornerShape(28.dp), clip = false)
+                    .shadow(10.dp, RoundedCornerShape(28.dp), clip = false)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))
                     .clickable(interactionSource = interaction, indication = null) {

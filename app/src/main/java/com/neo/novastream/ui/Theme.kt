@@ -4,7 +4,10 @@ import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -61,8 +64,8 @@ object NovaColors {
     val HeartPink = Color(0xFFF43F5E)
 
     val TextPrimary = Color(0xFFF5F5FA)
-    val TextSecondary = Color(0xFFA1A1B8)
-    val TextTertiary = Color(0xFF6E6E85)
+    val TextSecondary = Color(0xFFC9C9DC)
+    val TextTertiary = Color(0xFFA7A7BE)
 
     /** Signature accent gradient used for buttons, indicators, logo. */
     val accentGradient = Brush.horizontalGradient(listOf(Violet, Magenta, Cyan))
@@ -115,39 +118,39 @@ private val NovaTypography = Typography(
     ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.ExtraBold,
-        fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.4).sp,
+        fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.4).sp,
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
-        fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.3).sp,
+        fontSize = 27.sp, lineHeight = 33.sp, letterSpacing = (-0.3).sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
-        fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.2).sp,
+        fontSize = 23.sp, lineHeight = 29.sp, letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
-        fontSize = 19.sp, lineHeight = 25.sp,
+        fontSize = 20.sp, lineHeight = 26.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp, lineHeight = 22.sp,
+        fontSize = 17.sp, lineHeight = 23.sp,
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp, lineHeight = 20.sp,
+        fontSize = 15.sp, lineHeight = 21.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
         fontSize = 16.sp, lineHeight = 24.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 14.sp, lineHeight = 20.sp,
+        fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
+        fontSize = 14.5.sp, lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 12.sp, lineHeight = 17.sp,
+        fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
+        fontSize = 12.5.sp, lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
@@ -221,7 +224,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             surface = Color.White,
             onSurface = Color(0xFF12121F),
             surfaceVariant = Color(0xFFE9E9F4),
-            onSurfaceVariant = Color(0xFF55556E),
+            onSurfaceVariant = Color(0xFF3D3D55),
             outline = Color(0xFFC6C6DA),
             outlineVariant = Color(0xFFDEDEEE),
         )
@@ -231,7 +234,16 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             colorScheme = colorScheme,
             typography = NovaTypography,
             shapes = NovaShapes,
-            content = content,
-        )
+        ) {
+            // Surface sets LocalContentColor from the scheme. Without it,
+            // Texts without an explicit color default to BLACK — which is
+            // exactly the black-on-dark bug seen on device.
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = colorScheme.background,
+                contentColor = colorScheme.onBackground,
+                content = content,
+            )
+        }
     }
 }
