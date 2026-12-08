@@ -47,14 +47,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
+import com.neo.novastream.data.TrailerSearch
+import com.neo.novastream.data.TrailerStream
 
 /**
  * In-app official trailer player. Never opens the YouTube app/browser:
- * the trailer plays in a youtube-nocookie embed WebView, landscape and
- * immersive like the main player. Shows the trailer's real title and
- * channel so Mohammed can see it is the official trailer, with a
+ * the trailer plays in Streamora's own Media3 player from a direct
+ * stream resolved via Invidious/Piped instances; only when no direct
+ * stream resolves (or every attempt fails to play) does it fall back
+ * to the youtube-nocookie embed WebView. Landscape and immersive like
+ * the main player, with the trailer's real title/channel shown and a
  * "Wrong trailer? Next result" button cycling ranked candidates.
  */
 @Composable
@@ -66,10 +80,29 @@ fun TrailerScreen(
     val context = LocalContext.current
     var candidates by remember(item.id) { mutableStateOf<List<TrailerCandidate>?>(null) }
     var index by remember(item.id) { mutableIntStateOf(0) }
+    // Direct-stream attempts for the current candidate: null while
+    // resolving, empty -> WebView fallback.
+    var streamAttempts by remember(item.id) {
+        mutableStateOf<List<TrailerStream>?>(null)
+    }
+    var attemptIndex by remember(item.id) { mutableIntStateOf(0) }
+    var useWebView by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(item.id, item.trailer) {
         candidates = vm.fetchTrailers(item)
         index = 0
+    }
+
+    val currentVideoId = candidates?.getOrNull(index)?.videoId
+    LaunchedEffect(currentVideoId) {
+        streamAttempts = null
+        attemptIndex = 0
+        useWebView = false
+        if (currentVideoId != null) {
+            val attempts = TrailerSearch.resolveStream(currentVideoId)
+            streamAttempts = attempts
+            if (attempts.isEmpty()) useWebView = true
+        }
     }
 
     // Landscape + immersive while the trailer screen is open.
@@ -207,13 +240,135 @@ fun TrailerScreen(
                     Spacer(Modifier.height(16.dp))
                     GlassButton(text = "Back", onClick = onBack)
                 }
-                else -> TrailerWebView(
+                useWebView -> TrailerWebView(
                     videoId = current.videoId,
                     modifier = Modifier.fillMaxSize(),
                 )
+                streamAttempts == null -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(
+                        color = NovaColors.Magenta,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "Loading trailer…",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+                else -> {
+                    val stream = streamAttempts.orEmpty()
+                        .getOrNull(attemptIndex)
+                    if (stream == null) {
+                        TrailerWebView(
+                            videoId = current.videoId,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        TrailerMedia3Player(
+                            stream = stream,
+                            modifier = Modifier.fillMaxSize(),
+                            onError = {
+                                // Next attempt, then WebView fallback.
+                                if (attemptIndex + 1 <
+                                    streamAttempts.orEmpty().size
+                                ) {
+                                    attemptIndex += 1
+                                } else {
+                                    useWebView = true
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+
+/**
+ * Trailer playback in Streamora's own Media3 player (not the YouTube
+ * WebView player): direct stream from Invidious/Piped, adaptive
+ * video+audio merged when separate. Any playback error reports via
+ * [onError] so the caller can try the next attempt / WebView.
+ */
+@Composable
+private fun TrailerMedia3Player(
+    stream: TrailerStream,
+    modifier: Modifier = Modifier,
+    onError: () -> Unit,
+) {
+    val context = LocalContext.current
+    val player = remember(stream.videoUrl, stream.audioUrl) {
+        val dataSourceFactory = OkHttpDataSource.Factory(PlaybackNet.client)
+            .setUserAgent(
+                "Mozilla/5.0 (Linux; Android 14; Mobile) " +
+                    "AppleWebKit/537.36 (KHTML, like Gecko) " +
+                    "Chrome/124.0 Mobile Safari/537.36"
+            )
+        val exoPlayer = ExoPlayer.Builder(context).build()
+        val mediaSource = if (stream.audioUrl != null) {
+            val progressive = ProgressiveMediaSource.Factory(dataSourceFactory)
+            MergingMediaSource(
+                true,
+                progressive.createMediaSource(
+                    MediaItem.fromUri(stream.videoUrl)
+                ),
+                progressive.createMediaSource(
+                    MediaItem.fromUri(stream.audioUrl)
+                ),
+            )
+        } else {
+            DefaultMediaSourceFactory(context)
+                .setDataSourceFactory(dataSourceFactory)
+                .createMediaSource(
+                    MediaItem.Builder()
+                        .setUri(stream.videoUrl)
+                        .apply {
+                            stream.mimeType?.let { setMimeType(it) }
+                        }
+                        .build()
+                )
+        }
+        exoPlayer.setMediaSource(mediaSource)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+        exoPlayer
+    }
+    DisposableEffect(player) {
+        var errorReported = false
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (!errorReported) {
+                    errorReported = true
+                    onError()
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                this.player = player
+                useController = true
+                setShowNextButton(false)
+                setShowPreviousButton(false)
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                setKeepScreenOn(true)
+                setBackgroundColor(android.graphics.Color.BLACK)
+            }
+        },
+        update = { view -> view.player = player },
+    )
 }
 
 @Composable

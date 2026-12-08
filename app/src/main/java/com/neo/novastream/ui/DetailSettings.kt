@@ -350,7 +350,7 @@ fun ItemDetailScreen(
                     )
                 }
                 if (detail.type != ContentType.LIVE) {
-                    // In-app official trailer (embed) — never the YouTube app.
+                    // In-app official trailer (Media3) — never the YouTube app.
                     GlassButton(
                         text = "Trailer",
                         onClick = { showTrailer = true },
@@ -428,7 +428,7 @@ fun ItemDetailScreen(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 18.dp),
                 )
             }
         }
@@ -437,7 +437,7 @@ fun ItemDetailScreen(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     com.neo.novastream.data.CatalogQuery.splitGenres(detail.genre)

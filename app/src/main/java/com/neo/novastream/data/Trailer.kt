@@ -1,7 +1,12 @@
 package com.neo.novastream.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,8 +25,20 @@ data class TrailerCandidate(
     val fromServer: Boolean = false,
 )
 
+/** One direct trailer stream attempt for the Media3 player. */
+data class TrailerStream(
+    val videoUrl: String,
+    /** Separate audio track to merge (adaptive formats), if any. */
+    val audioUrl: String? = null,
+    val mimeType: String? = null,
+    val qualityLabel: String = "",
+)
+
 /**
- * Finds the RIGHT official trailer, played in-app via embed.
+ * Finds the RIGHT official trailer and resolves a direct stream for
+ * Streamora's own Media3 player (Invidious/Piped instances); the
+ * youtube-nocookie WebView embed is only the fallback when no direct
+ * stream resolves or playback of every attempt fails.
  *
  * No YouTube API key: search "<title> <year> official trailer" through
  * public Invidious instances, then YouTube search HTML, merge with the
@@ -69,11 +86,11 @@ object TrailerSearch {
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun getText(url: String): String? {
+    private fun getText(url: String, http: OkHttpClient = client): String? {
         val request = Request.Builder().url(url).header("User-Agent", UA)
             .header("Accept-Language", "en-US,en;q=0.9").build()
         return runCatching {
-            client.newCall(request).execute().use { response ->
+            http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null
                 else response.body?.string()?.takeIf { it.isNotBlank() }
             }
@@ -132,6 +149,240 @@ object TrailerSearch {
             found[serverId] = found.getValue(serverId).copy(fromServer = true)
         }
         rankTrailers(found.values.toList(), title, year)
+    }
+
+
+    // ---- Direct stream resolution for the Media3 player ----
+
+    private val streamClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(9, TimeUnit.SECONDS)
+        .build()
+
+    private val streamInvidiousInstances = listOf(
+        "invidious.materialio.us",
+        "inv.nadeko.net",
+        "invidious.nerdvpn.de",
+        "yt.artemislena.eu",
+        "invidious.privacyredirect.com",
+        "invidious.reallyaweso.me",
+        "invidious.0011.lt",
+        "invidious.f5.si",
+    )
+
+    private val pipedInstances = listOf(
+        "pipedapi.kavin.rocks",
+        "api.piped.yt",
+        "pipedapi.adminforge.de",
+        "pipedapi.reallyaweso.me",
+        "pipedapi.leptons.xyz",
+        "api.piped.private.coffee",
+        "pipedapi.darkness.services",
+        "pipedapi.orangenet.cc",
+    )
+
+    /**
+     * Ordered direct-stream attempts for [videoId] (best first), from
+     * whichever Invidious/Piped instance answers first. Empty when no
+     * instance resolves a stream — caller falls back to the embed
+     * WebView. Never throws; bounded to ~15s so the fallback is prompt.
+     * Stream URLs are never logged.
+     */
+    suspend fun resolveStream(videoId: String): List<TrailerStream> =
+        withContext(Dispatchers.IO) {
+            if (!videoId.matches(videoIdRegex)) return@withContext emptyList()
+            val endpoints: List<Pair<String, (String) -> List<TrailerStream>>> =
+                streamInvidiousInstances.map { host ->
+                    "https://$host/api/v1/videos/$videoId" to
+                        { body: String -> parseInvidiousStream(body) }
+                } + pipedInstances.map { host ->
+                    "https://$host/streams/$videoId" to
+                        { body: String -> parsePipedStream(body) }
+                }
+            withTimeoutOrNull(15_000L) {
+                supervisorScope {
+                    val results = Channel<List<TrailerStream>>(Channel.UNLIMITED)
+                    val jobs = endpoints.map { (url, parse) ->
+                        launch {
+                            val attempts = getText(url, streamClient)
+                                ?.let { runCatching { parse(it) }.getOrNull() }
+                                .orEmpty()
+                            if (attempts.isNotEmpty()) results.trySend(attempts)
+                        }
+                    }
+                    // First non-empty answer wins; if every instance
+                    // fails/empties, fall through to the WebView.
+                    var winner: List<TrailerStream> = emptyList()
+                    while (winner.isEmpty() && jobs.any { it.isActive }) {
+                        winner = results.tryReceive().getOrNull().orEmpty()
+                        if (winner.isEmpty()) delay(200L)
+                    }
+                    if (winner.isEmpty()) {
+                        winner = results.tryReceive().getOrNull().orEmpty()
+                    }
+                    jobs.forEach { it.cancel() }
+                    winner
+                }
+            } ?: emptyList()
+        }
+
+    private fun validStreamUrl(url: String): Boolean =
+        url.startsWith("https://") && url.length in 12..8192 &&
+            ' ' !in url && '"' !in url
+
+    private fun heightOf(label: String, resolution: String = ""): Int {
+        Regex("""(\d{3,4})p""").find(label)?.groupValues?.getOrNull(1)
+            ?.toIntOrNull()?.let { return it }
+        return resolution.substringAfter('x', "").toIntOrNull() ?: 0
+    }
+
+    private fun longField(obj: JsonObject, key: String): Long =
+        (obj[key] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() ?: 0L
+
+    private fun strField(obj: JsonObject, key: String): String =
+        (obj[key] as? JsonPrimitive)?.content.orEmpty()
+
+    /**
+     * Invidious /api/v1/videos: adaptiveFormats (separate mp4 video +
+     * mp4a audio, merged by Media3) preferred at HD, then muxed
+     * formatStreams, then the DASH manifest. Pure; unit-tested.
+     */
+    internal fun parseInvidiousStream(body: String): List<TrailerStream> {
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull() ?: return emptyList()
+        if (strField(root, "error").isNotBlank()) return emptyList()
+        val attempts = mutableListOf<TrailerStream>()
+
+        val adaptive = (root["adaptiveFormats"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+        val video = adaptive.filter {
+            val type = strField(it, "type")
+            type.startsWith("video/mp4") &&
+                ("avc1" in type || "codecs" !in type) &&
+                validStreamUrl(strField(it, "url"))
+        }.maxByOrNull {
+            val height = heightOf(
+                strField(it, "qualityLabel"), strField(it, "resolution"),
+            )
+            // Best at or below 1080p; anything taller ranks last.
+            if (height in 1..1080) height else 0
+        }
+        val audio = adaptive.filter {
+            strField(it, "type").startsWith("audio/mp4") &&
+                validStreamUrl(strField(it, "url"))
+        }.maxByOrNull { longField(it, "bitrate") }
+        val videoHeight = video?.let {
+            heightOf(strField(it, "qualityLabel"), strField(it, "resolution"))
+        } ?: 0
+        if (video != null && audio != null && videoHeight in 360..1080) {
+            attempts += TrailerStream(
+                videoUrl = strField(video, "url"),
+                audioUrl = strField(audio, "url"),
+                qualityLabel = strField(video, "qualityLabel"),
+            )
+        }
+
+        val muxed = (root["formatStreams"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+            .filter {
+                strField(it, "type").startsWith("video/mp4") &&
+                    validStreamUrl(strField(it, "url"))
+            }
+            .maxByOrNull {
+                val height = heightOf(
+                    strField(it, "qualityLabel"), strField(it, "resolution"),
+                )
+                if (height in 1..1080) height else 0
+            }
+        if (muxed != null) {
+            attempts += TrailerStream(
+                videoUrl = strField(muxed, "url"),
+                qualityLabel = strField(muxed, "qualityLabel"),
+            )
+        }
+
+        val dash = strField(root, "dashUrl")
+        if (validStreamUrl(dash)) {
+            attempts += TrailerStream(
+                videoUrl = dash,
+                mimeType = "application/dash+xml",
+                qualityLabel = "DASH",
+            )
+        }
+        return attempts.distinctBy { it.videoUrl }
+    }
+
+    /**
+     * Piped /streams: videoStreams (videoOnly = adaptive) + audioStreams,
+     * same preference order as Invidious. Pure; unit-tested.
+     */
+    internal fun parsePipedStream(body: String): List<TrailerStream> {
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull() ?: return emptyList()
+        if (strField(root, "error").isNotBlank()) return emptyList()
+        val attempts = mutableListOf<TrailerStream>()
+
+        val videos = (root["videoStreams"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+            .filter { validStreamUrl(strField(it, "url")) }
+        val audios = (root["audioStreams"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+            .filter { validStreamUrl(strField(it, "url")) }
+
+        fun pipedHeight(obj: JsonObject): Int =
+            longField(obj, "height").toInt()
+                .takeIf { it > 0 } ?: heightOf(strField(obj, "quality"))
+        fun isMp4(obj: JsonObject): Boolean {
+            val format = strField(obj, "format").uppercase()
+            val codec = strField(obj, "codec").lowercase()
+            return format.contains("MPEG_4") || format == "MP4" ||
+                codec.startsWith("avc1") || codec.startsWith("mp4a")
+        }
+
+        val adaptiveVideo = videos.filter {
+            strField(it, "videoOnly") == "true" && isMp4(it)
+        }.maxByOrNull {
+            val height = pipedHeight(it)
+            if (height in 1..1080) height else 0
+        }
+        val audio = audios.filter { isMp4(it) }
+            .maxByOrNull { longField(it, "bitrate") }
+        val adaptiveHeight = adaptiveVideo?.let { pipedHeight(it) } ?: 0
+        if (adaptiveVideo != null && audio != null &&
+            adaptiveHeight in 360..1080
+        ) {
+            attempts += TrailerStream(
+                videoUrl = strField(adaptiveVideo, "url"),
+                audioUrl = strField(audio, "url"),
+                qualityLabel = strField(adaptiveVideo, "quality"),
+            )
+        }
+
+        val muxed = videos.filter {
+            strField(it, "videoOnly") != "true" && isMp4(it)
+        }.maxByOrNull {
+            val height = pipedHeight(it)
+            if (height in 1..1080) height else 0
+        }
+        if (muxed != null) {
+            attempts += TrailerStream(
+                videoUrl = strField(muxed, "url"),
+                qualityLabel = strField(muxed, "quality"),
+            )
+        }
+
+        val dash = strField(root, "dash")
+        if (validStreamUrl(dash)) {
+            attempts += TrailerStream(
+                videoUrl = dash,
+                mimeType = "application/dash+xml",
+                qualityLabel = "DASH",
+            )
+        }
+        return attempts.distinctBy { it.videoUrl }
     }
 
     private fun oEmbed(videoId: String): Pair<String, String>? {
