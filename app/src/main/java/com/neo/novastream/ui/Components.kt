@@ -669,8 +669,8 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
         label = "shimmerShift",
     )
     val dark = LocalNovaDark.current
-    val base = if (dark) NovaColors.InkCard else Color(0xFFE4E4F2)
-    val highlight = if (dark) NovaColors.InkCardSoft else Color.White
+    val base = if (dark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFE4E4F2)
+    val highlight = if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -903,7 +903,7 @@ fun ItemGridCard(
             .then(if (index < 12) Modifier.bouncyEntrance(index) else Modifier)
             .pressBounce(interaction, 0.94f)
             .clip(shape)
-            .background(if (dark) NovaColors.InkCard else Color.White)
+            .background(if (dark) MaterialTheme.colorScheme.surfaceContainer else Color.White)
             .border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
             .combinedClickable(
                 interactionSource = interaction,

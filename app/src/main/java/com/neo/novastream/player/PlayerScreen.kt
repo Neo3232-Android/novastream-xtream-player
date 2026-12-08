@@ -1868,8 +1868,8 @@ private fun PlayerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = NovaColors.InkCard,
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -1889,7 +1889,7 @@ private fun PlayerSheet(
         ) {
             Box {
                 androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.material3.LocalContentColor provides Color.White,
+                    androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface,
                 ) { title() }
             }
             Spacer(Modifier.height(10.dp))

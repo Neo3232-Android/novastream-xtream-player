@@ -2095,7 +2095,10 @@ fun FloatingGlassNav(
             .clip(RoundedCornerShape(30.dp))
             .background(
                 if (dark) Brush.verticalGradient(
-                    listOf(Color(0xFF1B1B2E).copy(alpha = 0.92f), Color(0xFF0D0D1A).copy(alpha = 0.95f))
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                    )
                 ) else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
             )
             .border(

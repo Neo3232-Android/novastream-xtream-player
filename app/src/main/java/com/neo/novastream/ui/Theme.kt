@@ -61,9 +61,14 @@ object NovaColors {
     val InkCard = Color(0xFF12121F)
     val InkCardSoft = Color(0xFF1A1A2B)
 
-    val Violet = Color(0xFF8B5CF6)
-    val Magenta = Color(0xFFEC4899)
-    val Cyan = Color(0xFF22D3EE)
+    // Accent trio: theme-pack colors by default, replaced by the
+    // Material You dynamic scheme when dynamic color is enabled.
+    var Violet = Color(0xFF8B5CF6)
+        private set
+    var Magenta = Color(0xFFEC4899)
+        private set
+    var Cyan = Color(0xFF22D3EE)
+        private set
     val Gold = Color(0xFFFBBF24)
     val LiveRed = Color(0xFFEF4444)
     val HeartPink = Color(0xFFF43F5E)
@@ -72,11 +77,22 @@ object NovaColors {
     val TextSecondary = Color(0xFFC9C9DC)
     val TextTertiary = Color(0xFFA7A7BE)
 
-    /** Signature accent gradient (theme-pack dependent). */
-    var accentGradient: Brush = Brush.horizontalGradient(listOf(Violet, Magenta, Cyan))
+    /** Signature accent gradient (theme-pack / dynamic dependent). */
+    var accentColors: List<Color> = listOf(Violet, Magenta, Cyan)
         private set
-    var accentGradientDiagonal: Brush = Brush.linearGradient(listOf(Violet, Magenta, Cyan))
+    var accentGradient: Brush = Brush.horizontalGradient(accentColors)
         private set
+    var accentGradientDiagonal: Brush = Brush.linearGradient(accentColors)
+        private set
+
+    private fun setAccents(colors: List<Color>) {
+        accentColors = colors
+        Violet = colors[0]
+        Magenta = colors[1]
+        Cyan = colors[2]
+        accentGradient = Brush.horizontalGradient(colors)
+        accentGradientDiagonal = Brush.linearGradient(colors)
+    }
 
     fun applyPack(pack: String) {
         val colors = when (pack) {
@@ -87,14 +103,34 @@ object NovaColors {
             "Mono" -> listOf(Color(0xFF9CA3AF), Color(0xFF6B7280), Color(0xFFE5E7EB))
             else -> listOf(Violet, Magenta, Cyan)
         }
-        accentGradient = Brush.horizontalGradient(colors)
-        accentGradientDiagonal = Brush.linearGradient(colors)
+        setAccents(colors)
+        backdropGradient = defaultBackdrop
     }
 
-    /** Ambient backdrop: deep ink with a violet wash at the top. */
-    val backdropGradient = Brush.verticalGradient(
+    /**
+     * Material You: dynamic scheme drives the accent trio + gradients
+     * and the ambient backdrop, instead of hardcoded NovaColors.
+     */
+    fun applyDynamic(scheme: androidx.compose.material3.ColorScheme, dark: Boolean) {
+        setAccents(listOf(scheme.primary, scheme.tertiary, scheme.secondary))
+        backdropGradient = if (dark) {
+            Brush.verticalGradient(
+                listOf(scheme.surfaceContainerHigh, scheme.background, scheme.background)
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(scheme.primaryContainer, scheme.background)
+            )
+        }
+    }
+
+    private val defaultBackdrop = Brush.verticalGradient(
         listOf(Color(0xFF17102E), Color(0xFF0A0A18), Ink)
     )
+
+    /** Ambient backdrop: deep ink with a violet wash at the top. */
+    var backdropGradient: Brush = defaultBackdrop
+        private set
 
     /** Glass panel fill (translucent white over the backdrop). */
     val glassFill = Brush.verticalGradient(
@@ -244,7 +280,6 @@ private fun scaledTypography(scale: Float): Typography {
 fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     AnimationPrefs.bouncy = settings.bouncyAnimations && !settings.dataSaver
     DataSaverPrefs.enabled = settings.dataSaver
-    NovaColors.applyPack(settings.themePack)
     val dark = when (settings.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
@@ -303,6 +338,12 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             outline = Color(0xFFC6C6DA),
             outlineVariant = Color(0xFFDEDEEE),
         )
+    }
+    // Dynamic color wins over theme pack + accent choice when enabled.
+    if (settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        NovaColors.applyDynamic(colorScheme, dark)
+    } else {
+        NovaColors.applyPack(settings.themePack)
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(
