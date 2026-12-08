@@ -16,7 +16,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Defensive: edge-to-edge must never take the app down at startup.
+        runCatching { enableEdgeToEdge() }
         setContent {
             val vm: AppViewModel = viewModel()
             NovaApp(vm)
