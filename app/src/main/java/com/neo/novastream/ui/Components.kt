@@ -65,7 +65,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
@@ -137,7 +139,7 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
 
 /** Heart icon that pops with spring overshoot when toggled. */
 @Composable
-fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
+fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, auroraGradient: Boolean = false) {
     val scale = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(isFavorite) {
@@ -152,13 +154,26 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
     Icon(
         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
         contentDescription = if (isFavorite) "Remove from My List" else "Add to My List",
-        tint = if (isFavorite) NovaColors.HeartPink else Color.White,
-        modifier = modifier.graphicsLayer {
+        tint = if (auroraGradient || !isFavorite) Color.White else NovaColors.HeartPink,
+        modifier = modifier.then(if (auroraGradient) Modifier.auroraIconGradient() else Modifier).graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
         },
     )
 }
+
+/** Paint an icon with the aurora gradient (SrcIn over white icon). */
+fun Modifier.auroraIconGradient(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFFFF3DD8), Color(0xFF8B5CFF), Color(0xFF22E6FF))
+            ),
+            blendMode = BlendMode.SrcIn,
+        )
+    }
 
 // ------------------------------------------------------------ backdrop & logo
 
@@ -273,15 +288,16 @@ fun GlassCard(
 }
 
 /**
- * Wild aurora energy (v1.2.13, Mohammed-approved reference): near-black
- * indigo capsule, vivid violet/magenta/cyan aurora curtains hanging
- * inside, a bright energy wave ribbon flowing across the lower third,
- * and a layered neon rim (cyan one side, magenta the other) with glow.
- * Matched to the reference as closely as Compose gradients allow — no
- * blur/backdrop. Animation phase is read only inside drawWithContent
- * (draw phase, vsync-driven at display refresh — 120Hz on GT 6), so
- * it never recomposes; a handful of gradient strokes per visible
- * button/chip. Static (still vivid) when bouncy/data-saver off.
+ * Wild aurora energy (v1.2.14, matched to Mohammed's chosen reference
+ * after v1.2.13 missed it): buttons FILLED with soft violet/magenta/
+ * cyan aurora curtains hanging from the top, a dark centre, a glowing
+ * wave ribbon across the lower third, and a THIN 1.3dp gradient rim —
+ * no thick outline, no striped curtain lines, no layered rings.
+ * Rendered comparison vs the reference was iterated before shipping.
+ * Animation phase is read only inside drawWithContent (draw phase,
+ * vsync-driven at display refresh — 120Hz on GT 6), so it never
+ * recomposes; no blur/backdrop. Static (still filled) when
+ * bouncy/data-saver off.
  */
 private val LiquidCyan = Color(0xFF22E6FF)
 private val LiquidViolet = Color(0xFF8B5CFF)
@@ -301,18 +317,17 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
     )
     return this
         .shadow(
-            14.dp, shape, clip = false,
-            ambientColor = LiquidCyan.copy(alpha = 0.65f),
-            spotColor = LiquidMagenta.copy(alpha = 0.70f),
+            10.dp, shape, clip = false,
+            ambientColor = LiquidCyan.copy(alpha = 0.45f),
+            spotColor = LiquidMagenta.copy(alpha = 0.50f),
         )
         .clip(shape)
         .background(
             Brush.verticalGradient(
                 listOf(
-                    Color(0xFF1B1040),
-                    Color(0xFF070818),
-                    Color(0xFF05060F),
-                    Color(0xFF160A33),
+                    Color(0xFF0D0826),
+                    Color(0xFF030511),
+                    Color(0xFF12052A),
                 )
             )
         )
@@ -321,80 +336,115 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                 .coerceAtMost(size.height / 2f)
             val t = if (AnimationPrefs.bouncy) phase else 0.18f
             val drift = kotlin.math.sin(t * 6.2831855f)
-            // Aurora wash: cyan left, violet centre, magenta right.
+            // Filled aurora wash: saturated edges, dark centre.
             drawRoundRect(
                 brush = Brush.horizontalGradient(
                     listOf(
-                        LiquidCyan.copy(alpha = 0.17f),
-                        LiquidViolet.copy(alpha = 0.10f),
-                        Color.Transparent,
-                        LiquidMagenta.copy(alpha = 0.19f),
+                        LiquidCyan.copy(alpha = 0.24f),
+                        LiquidViolet.copy(alpha = 0.05f),
+                        LiquidMagenta.copy(alpha = 0.26f),
                     )
                 ),
                 cornerRadius = CornerRadius(radius, radius),
             )
-            // Aurora curtains: vertical light streaks hanging inside,
-            // gently swaying with the phase (reference's vertical rays).
-            val curtains = floatArrayOf(0.08f, 0.17f, 0.30f, 0.55f, 0.72f, 0.85f, 0.94f)
-            curtains.forEachIndexed { i, fx ->
+            // Aurora curtains: broad soft light fields hanging from
+            // the top (soft ovals, never hard striped lines), gently
+            // swaying. Edge curtains strongest, centre calmer.
+            val curtains = listOf(
+                Triple(0.06f, LiquidCyan, 0.78f),
+                Triple(0.18f, LiquidViolet, 0.48f),
+                Triple(0.32f, Color(0xFFBE50FF), 0.36f),
+                Triple(0.48f, LiquidViolet, 0.27f),
+                Triple(0.64f, LiquidMagenta, 0.36f),
+                Triple(0.80f, LiquidMagenta, 0.52f),
+                Triple(0.94f, LiquidMagenta, 0.82f),
+            )
+            curtains.forEachIndexed { i, (fx, col, amp) ->
                 val sway = kotlin.math.sin(t * 6.2831855f + i * 1.1f) * size.width * 0.012f
-                val col = when (i % 3) {
-                    0 -> LiquidCyan
-                    1 -> LiquidViolet
-                    else -> LiquidMagenta
-                }
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            col.copy(alpha = 0.34f),
-                            col.copy(alpha = 0.08f),
-                            Color.Transparent,
-                        )
+                val cw = size.width * 0.24f
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(col.copy(alpha = amp), Color.Transparent),
+                        center = Offset(size.width * fx + sway, size.height * 0.05f),
+                        radius = cw * 0.62f,
                     ),
-                    topLeft = Offset(size.width * fx + sway, 0f),
-                    size = Size(size.width * 0.030f, size.height * 0.92f),
-                    cornerRadius = CornerRadius(size.width * 0.022f, size.width * 0.022f),
+                    topLeft = Offset(size.width * fx + sway - cw / 2f, -size.height * 0.55f),
+                    size = Size(cw, size.height * 1.45f),
+                )
+                // Bright soft core near the top of each curtain.
+                val coreW = size.width * 0.07f
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = amp * 0.42f), Color.Transparent),
+                        center = Offset(size.width * fx + sway, 0f),
+                        radius = coreW * 0.8f,
+                    ),
+                    topLeft = Offset(size.width * fx + sway - coreW / 2f, -size.height * 0.42f),
+                    size = Size(coreW, size.height * 1.05f),
                 )
             }
-            // Energy wave ribbons flowing across the lower third —
-            // the reference's signature bright wave line.
+            // Dark centre so white text stays readable over the fill.
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF040512).copy(alpha = 0.42f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.42f),
+                    radius = size.width * 0.42f,
+                ),
+                topLeft = Offset(size.width * 0.08f, -size.height * 0.35f),
+                size = Size(size.width * 0.84f, size.height * 1.5f),
+            )
+            // Glowing wave ribbon across the lower third: filled
+            // ribbon surface plus bright flowing crest lines.
             val waveBrush = Brush.horizontalGradient(
                 listOf(LiquidCyan, Color.White, LiquidViolet, LiquidMagenta)
             )
-            for (layer in 0..2) {
-                val baseY = size.height * (0.66f + layer * 0.11f)
-                val amp = size.height * (0.16f - layer * 0.03f)
-                val lift = drift * size.height * 0.05f * (if (layer % 2 == 0) 1f else -1f)
-                val wave = Path().apply {
-                    moveTo(-size.width * 0.05f, baseY + amp * 0.4f)
-                    cubicTo(
-                        size.width * 0.22f, baseY - amp + lift,
-                        size.width * 0.38f, baseY + amp - lift,
-                        size.width * 0.58f, baseY - amp * 0.35f,
-                    )
-                    cubicTo(
-                        size.width * 0.78f, baseY - amp * 1.1f - lift,
-                        size.width * 0.92f, baseY + amp * 0.5f,
-                        size.width * 1.05f, baseY - amp * 0.2f,
-                    )
-                }
+            fun wavePath(baseY: Float, amp: Float, lift: Float): Path = Path().apply {
+                moveTo(-size.width * 0.05f, baseY + amp * 0.4f)
+                cubicTo(
+                    size.width * 0.22f, baseY - amp + lift,
+                    size.width * 0.38f, baseY + amp - lift,
+                    size.width * 0.58f, baseY - amp * 0.35f,
+                )
+                cubicTo(
+                    size.width * 0.78f, baseY - amp * 1.1f - lift,
+                    size.width * 0.92f, baseY + amp * 0.5f,
+                    size.width * 1.05f, baseY - amp * 0.2f,
+                )
+            }
+            val lift = drift * size.height * 0.045f
+            val ribbon = wavePath(size.height * 0.72f, size.height * 0.15f, lift).apply {
+                lineTo(size.width * 1.05f, size.height * 1.05f)
+                lineTo(-size.width * 0.05f, size.height * 1.05f)
+                close()
+            }
+            drawPath(ribbon, brush = waveBrush, alpha = 0.26f)
+            val layers = listOf(
+                Triple(0.70f, 0.95f, 2.4f),
+                Triple(0.81f, 0.70f, 1.6f),
+                Triple(0.90f, 0.45f, 1.1f),
+            )
+            layers.forEachIndexed { layer, (fy, alpha, widthDp) ->
                 drawPath(
-                    wave,
+                    wavePath(
+                        size.height * fy,
+                        size.height * (0.15f - layer * 0.025f),
+                        if (layer % 2 == 0) lift else -lift,
+                    ),
                     brush = waveBrush,
-                    alpha = when (layer) { 0 -> 0.95f; 1 -> 0.55f; else -> 0.32f },
+                    alpha = alpha,
                     style = androidx.compose.ui.graphics.drawscope.Stroke(
-                        width = (if (layer == 0) 2.6f else 1.6f).dp.toPx(),
+                        width = widthDp.dp.toPx(),
                         cap = androidx.compose.ui.graphics.StrokeCap.Round,
                     ),
                 )
             }
-            // Magenta/cyan pooling along the bottom edge.
+            // Bottom aurora pooling.
             drawRoundRect(
                 brush = Brush.horizontalGradient(
                     listOf(
-                        LiquidCyan.copy(alpha = 0.30f),
+                        LiquidCyan.copy(alpha = 0.24f),
                         Color.Transparent,
-                        LiquidMagenta.copy(alpha = 0.42f),
+                        LiquidMagenta.copy(alpha = 0.34f),
                     )
                 ),
                 topLeft = Offset(0f, size.height * 0.72f),
@@ -402,8 +452,7 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                 cornerRadius = CornerRadius(radius, radius),
             )
             drawContent()
-            // Layered neon rim: cyan -> violet -> magenta around the
-            // edge, travelling with the phase (conic feel, no blur).
+            // THIN gradient rim only — no glow ring, no inner edge.
             val shift = if (AnimationPrefs.bouncy) t * size.width * 2f else 0f
             val rimBrush = Brush.linearGradient(
                 colors = listOf(
@@ -413,21 +462,7 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                 start = Offset(-size.width + shift, size.height),
                 end = Offset(shift, 0f),
             )
-            // Outer glow ring.
-            val glowInset = 2.dp.toPx()
-            drawRoundRect(
-                brush = rimBrush,
-                topLeft = Offset(glowInset, glowInset),
-                size = Size(size.width - glowInset * 2, size.height - glowInset * 2),
-                cornerRadius = CornerRadius(
-                    (radius - glowInset).coerceAtLeast(0f),
-                    (radius - glowInset).coerceAtLeast(0f),
-                ),
-                alpha = 0.40f,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx()),
-            )
-            // Main neon rim.
-            val rimWidth = 2.dp.toPx()
+            val rimWidth = 1.3.dp.toPx()
             val rimInset = rimWidth / 2f
             drawRoundRect(
                 brush = rimBrush,
@@ -439,18 +474,39 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                 ),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimWidth),
             )
-            // Inner bright edge.
-            val innerInset = 3.5.dp.toPx()
+        }
+}
+
+/**
+ * Dark circle with a thin aurora rim and NO wave/curtains — the
+ * reference's heart/download buttons. Icon gets the gradient via
+ * [auroraIconGradient] where wanted.
+ */
+@Composable
+fun Modifier.auroraCircle(): Modifier {
+    val shape = RoundedCornerShape(50)
+    return this
+        .shadow(
+            8.dp, shape, clip = false,
+            ambientColor = LiquidCyan.copy(alpha = 0.40f),
+            spotColor = LiquidMagenta.copy(alpha = 0.45f),
+        )
+        .clip(shape)
+        .background(Color(0xFF05060F))
+        .drawWithContent {
+            drawContent()
+            val rimWidth = 1.3.dp.toPx()
+            val inset = rimWidth / 2f
             drawRoundRect(
-                brush = rimBrush,
-                topLeft = Offset(innerInset, innerInset),
-                size = Size(size.width - innerInset * 2, size.height - innerInset * 2),
-                cornerRadius = CornerRadius(
-                    (radius - innerInset).coerceAtLeast(0f),
-                    (radius - innerInset).coerceAtLeast(0f),
+                brush = Brush.linearGradient(
+                    colors = listOf(LiquidMagenta, LiquidViolet, LiquidCyan),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height),
                 ),
-                alpha = 0.65f,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - rimWidth, size.height - rimWidth),
+                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimWidth),
             )
         }
 }
@@ -547,18 +603,20 @@ fun GlassIconButton(
     tint: Color = Color.White,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
+    gradientIcon: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(size)
             .pressBounce(interaction, 0.88f)
-            .liquidGlass(RoundedCornerShape(50))
+            .auroraCircle()
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint,
-            modifier = Modifier.size(iconSize))
+            modifier = Modifier.size(iconSize)
+                .then(if (gradientIcon) Modifier.auroraIconGradient() else Modifier))
     }
 }
 

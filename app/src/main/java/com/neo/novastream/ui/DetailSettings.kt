@@ -187,15 +187,21 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                     )
                 )
         )
-        GlassIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Back",
+        // Plain back arrow, no aurora circle (chosen reference).
+        IconButton(
             onClick = onBack,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(16.dp),
-        )
+                .padding(8.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = Color.White,
+                modifier = Modifier.size(26.dp),
+            )
+        }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -319,11 +325,11 @@ fun ItemDetailScreen(
                 Box(
                     modifier = Modifier
                         .size(50.dp)
-                        .liquidGlass(RoundedCornerShape(50))
+                        .auroraCircle()
                         .clickable { vm.toggleFavorite(detail) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp))
+                    FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp), auroraGradient = true)
                 }
                 if (detail.type == ContentType.VOD) {
                     GlassIconButton(
@@ -337,9 +343,10 @@ fun ItemDetailScreen(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         },
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = Color.White,
                         size = 50.dp,
                         iconSize = 24.dp,
+                        gradientIcon = true,
                     )
                 }
                 if (detail.type != ContentType.LIVE) {
