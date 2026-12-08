@@ -2236,14 +2236,17 @@ fun HeroCarousel(
     onToggleMyList: (StreamItem) -> Unit = {},
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
-    LaunchedEffect(items.size) {
-        if (items.size > 1 && !DataSaverPrefs.enabled && AnimationPrefs.bouncy) {
-            while (true) {
-                kotlinx.coroutines.delay(5200)
-                val next = (pagerState.currentPage + 1) % items.size
-                runCatching {
-                    pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())
-                }
+    // Auto-switch every 8s; manual swipe changes currentPage and
+    // restarts this effect, resetting the timer. Leaving Home (detail
+    // open / section switch) cancels it, so it pauses when not visible.
+    LaunchedEffect(items.size, pagerState.currentPage, pagerState.isScrollInProgress) {
+        if (items.size > 1 && !pagerState.isScrollInProgress &&
+            !DataSaverPrefs.enabled && AnimationPrefs.bouncy
+        ) {
+            kotlinx.coroutines.delay(8_000)
+            val next = (pagerState.currentPage + 1) % items.size
+            runCatching {
+                pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())
             }
         }
     }
