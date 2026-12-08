@@ -253,9 +253,6 @@ fun PlayerScreen(
             onDispose { }
         } else {
             val controller = WindowInsetsControllerCompat(window, window.decorView)
-            val previousCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                window.attributes.layoutInDisplayCutoutMode
-            } else 0
             runCatching {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -273,7 +270,8 @@ fun PlayerScreen(
                     controller.show(WindowInsetsCompat.Type.systemBars())
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         window.attributes = window.attributes.apply {
-                            layoutInDisplayCutoutMode = previousCutoutMode
+                            layoutInDisplayCutoutMode =
+                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
                         }
                     }
                 }
