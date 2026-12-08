@@ -273,135 +273,148 @@ fun GlassCard(
 }
 
 /**
- * Liquid glass (Style 1, v1.2.12): CLEAR glass capsule with a thick,
- * bright, glowing aurora rim (cyan/violet/magenta), glossy refraction
- * streaks top and bottom, and an animated shimmer travelling the rim.
- * v1.2.11 was far too subtle/dark vs the chosen design (1dp rim at
- * 50% alpha over a near-invisible fill) — Mohammed: "That's not the
- * design I chose". Now: 2.5dp full-alpha rim + soft inner glow ring,
- * translucent light fill over a dark glass base, white refraction
- * highlight. The shimmer phase is read only inside drawWithContent
- * (draw phase, vsync-driven at the display refresh rate — 120Hz on
- * GT 6), so it never recomposes; a few gradient strokes per visible
- * chip/button, no blur/backdrop/shadow. Pauses (static bright rim)
- * when bouncy animations are off / data saver is on
- * (AnimationPrefs.bouncy already folds both). Press stays in
- * pressBounce (graphicsLayer spring with overshoot).
+ * Wild aurora energy (v1.2.13, Mohammed-approved reference): near-black
+ * indigo capsule, vivid violet/magenta/cyan aurora curtains hanging
+ * inside, a bright energy wave ribbon flowing across the lower third,
+ * and a layered neon rim (cyan one side, magenta the other) with glow.
+ * Matched to the reference as closely as Compose gradients allow — no
+ * blur/backdrop. Animation phase is read only inside drawWithContent
+ * (draw phase, vsync-driven at display refresh — 120Hz on GT 6), so
+ * it never recomposes; a handful of gradient strokes per visible
+ * button/chip. Static (still vivid) when bouncy/data-saver off.
  */
-private val LiquidCyan = Color(0xFF7DF9FF)
-private val LiquidViolet = Color(0xFFB388FF)
-private val LiquidMagenta = Color(0xFFFF7AD9)
+private val LiquidCyan = Color(0xFF22E6FF)
+private val LiquidViolet = Color(0xFF8B5CFF)
+private val LiquidMagenta = Color(0xFFFF3DD8)
 
 @Composable
 fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modifier {
-    val transition = rememberInfiniteTransition(label = "liquidRim")
+    val transition = rememberInfiniteTransition(label = "auroraEnergy")
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600),
+            animation = tween(durationMillis = 4200),
             repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
         ),
-        label = "liquidPhase",
+        label = "auroraPhase",
     )
     return this
         .shadow(
-            10.dp, shape, clip = false,
-            ambientColor = LiquidCyan.copy(alpha = 0.55f),
-            spotColor = LiquidViolet.copy(alpha = 0.65f),
+            14.dp, shape, clip = false,
+            ambientColor = LiquidCyan.copy(alpha = 0.65f),
+            spotColor = LiquidMagenta.copy(alpha = 0.70f),
         )
         .clip(shape)
         .background(
             Brush.verticalGradient(
-                if (dark) listOf(
-                    Color.White.copy(alpha = 0.16f),
-                    Color(0xFF05070F).copy(alpha = 0.55f),
-                    Color(0xFF05070F).copy(alpha = 0.62f),
-                    LiquidViolet.copy(alpha = 0.18f),
-                ) else listOf(
-                    Color.White.copy(alpha = 0.92f),
-                    LiquidCyan.copy(alpha = 0.28f),
-                    Color.White.copy(alpha = 0.65f),
-                    LiquidViolet.copy(alpha = 0.30f),
+                listOf(
+                    Color(0xFF1B1040),
+                    Color(0xFF070818),
+                    Color(0xFF05060F),
+                    Color(0xFF160A33),
                 )
             )
         )
         .drawWithContent {
             val radius = shape.topStart.toPx(size, this)
                 .coerceAtMost(size.height / 2f)
-            // Inner liquid flow: sheen/glow drift back and forth with
-            // the shimmer phase (sin = seamless loop, draw phase only,
-            // vsync 120Hz, pauses when bouncy/data-saver off).
-            val flow = if (AnimationPrefs.bouncy) {
-                kotlin.math.sin(phase * 6.2831855f) * size.width * 0.14f
-            } else 0f
-            val corner = CornerRadius(radius, radius)
-            // Glossy refraction streak across the top (under the label):
-            // bright white fading out, like light bending through glass.
+            val t = if (AnimationPrefs.bouncy) phase else 0.18f
+            val drift = kotlin.math.sin(t * 6.2831855f)
+            // Aurora wash: cyan left, violet centre, magenta right.
             drawRoundRect(
                 brush = Brush.horizontalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.75f),
-                        Color.White.copy(alpha = 0.28f),
+                        LiquidCyan.copy(alpha = 0.17f),
+                        LiquidViolet.copy(alpha = 0.10f),
                         Color.Transparent,
-                    ),
-                    startX = size.width * 0.04f,
-                    endX = size.width * 0.72f,
-                ),
-                topLeft = Offset(size.width * 0.05f + flow, size.height * 0.07f),
-                size = Size(size.width * 0.62f, size.height * 0.30f),
-                cornerRadius = CornerRadius(size.height * 0.15f, size.height * 0.15f),
-            )
-            // Aurora refraction glow pooling along the bottom edge.
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        LiquidViolet.copy(alpha = 0.38f),
-                        LiquidCyan.copy(alpha = 0.34f),
-                        Color.Transparent,
-                    ),
-                    startX = 0f,
-                    endX = size.width * 0.85f,
-                ),
-                topLeft = Offset(size.width * 0.04f - flow, size.height * 0.68f),
-                size = Size(size.width * 0.78f, size.height * 0.26f),
-                cornerRadius = CornerRadius(size.height * 0.13f, size.height * 0.13f),
-            )
-            // Diagonal specular streak, like light through liquid glass.
-            val streak = Path().apply {
-                moveTo(size.width * 0.18f + flow, size.height * 0.92f)
-                lineTo(size.width * 0.42f + flow, size.height * 0.06f)
-                lineTo(size.width * 0.54f + flow, size.height * 0.06f)
-                lineTo(size.width * 0.32f + flow, size.height * 0.92f)
-                close()
-            }
-            drawPath(
-                streak,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.22f),
-                        Color.Transparent,
+                        LiquidMagenta.copy(alpha = 0.19f),
                     )
                 ),
+                cornerRadius = CornerRadius(radius, radius),
+            )
+            // Aurora curtains: vertical light streaks hanging inside,
+            // gently swaying with the phase (reference's vertical rays).
+            val curtains = floatArrayOf(0.08f, 0.17f, 0.30f, 0.55f, 0.72f, 0.85f, 0.94f)
+            curtains.forEachIndexed { i, fx ->
+                val sway = kotlin.math.sin(t * 6.2831855f + i * 1.1f) * size.width * 0.012f
+                val col = when (i % 3) {
+                    0 -> LiquidCyan
+                    1 -> LiquidViolet
+                    else -> LiquidMagenta
+                }
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            col.copy(alpha = 0.34f),
+                            col.copy(alpha = 0.08f),
+                            Color.Transparent,
+                        )
+                    ),
+                    topLeft = Offset(size.width * fx + sway, 0f),
+                    size = Size(size.width * 0.030f, size.height * 0.92f),
+                    cornerRadius = CornerRadius(size.width * 0.022f, size.width * 0.022f),
+                )
+            }
+            // Energy wave ribbons flowing across the lower third —
+            // the reference's signature bright wave line.
+            val waveBrush = Brush.horizontalGradient(
+                listOf(LiquidCyan, Color.White, LiquidViolet, LiquidMagenta)
+            )
+            for (layer in 0..2) {
+                val baseY = size.height * (0.66f + layer * 0.11f)
+                val amp = size.height * (0.16f - layer * 0.03f)
+                val lift = drift * size.height * 0.05f * (if (layer % 2 == 0) 1f else -1f)
+                val wave = Path().apply {
+                    moveTo(-size.width * 0.05f, baseY + amp * 0.4f)
+                    cubicTo(
+                        size.width * 0.22f, baseY - amp + lift,
+                        size.width * 0.38f, baseY + amp - lift,
+                        size.width * 0.58f, baseY - amp * 0.35f,
+                    )
+                    cubicTo(
+                        size.width * 0.78f, baseY - amp * 1.1f - lift,
+                        size.width * 0.92f, baseY + amp * 0.5f,
+                        size.width * 1.05f, baseY - amp * 0.2f,
+                    )
+                }
+                drawPath(
+                    wave,
+                    brush = waveBrush,
+                    alpha = when (layer) { 0 -> 0.95f; 1 -> 0.55f; else -> 0.32f },
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = (if (layer == 0) 2.6f else 1.6f).dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    ),
+                )
+            }
+            // Magenta/cyan pooling along the bottom edge.
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        LiquidCyan.copy(alpha = 0.30f),
+                        Color.Transparent,
+                        LiquidMagenta.copy(alpha = 0.42f),
+                    )
+                ),
+                topLeft = Offset(0f, size.height * 0.72f),
+                size = Size(size.width, size.height * 0.28f),
+                cornerRadius = CornerRadius(radius, radius),
             )
             drawContent()
-            // Animated aurora rim: shimmer travels around the edge.
-            val shift = if (AnimationPrefs.bouncy) phase * size.width * 2f else 0f
+            // Layered neon rim: cyan -> violet -> magenta around the
+            // edge, travelling with the phase (conic feel, no blur).
+            val shift = if (AnimationPrefs.bouncy) t * size.width * 2f else 0f
             val rimBrush = Brush.linearGradient(
                 colors = listOf(
-                    LiquidCyan,
-                    Color.White,
-                    LiquidViolet,
-                    LiquidMagenta,
-                    LiquidCyan,
-                    Color.White,
-                    LiquidViolet,
+                    LiquidCyan, LiquidViolet, LiquidMagenta,
+                    LiquidCyan, LiquidViolet, LiquidMagenta,
                 ),
-                start = Offset(-size.width + shift, 0f),
-                end = Offset(shift, size.height),
+                start = Offset(-size.width + shift, size.height),
+                end = Offset(shift, 0f),
             )
-            // Soft glow ring just inside the rim (no blur, one stroke).
-            val glowInset = 3.5.dp.toPx()
+            // Outer glow ring.
+            val glowInset = 2.dp.toPx()
             drawRoundRect(
                 brush = rimBrush,
                 topLeft = Offset(glowInset, glowInset),
@@ -410,11 +423,11 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                     (radius - glowInset).coerceAtLeast(0f),
                     (radius - glowInset).coerceAtLeast(0f),
                 ),
-                alpha = 0.45f,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 9.dp.toPx()),
+                alpha = 0.40f,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx()),
             )
-            // The rim itself: thick and full-alpha so it actually glows.
-            val rimWidth = 2.5.dp.toPx()
+            // Main neon rim.
+            val rimWidth = 2.dp.toPx()
             val rimInset = rimWidth / 2f
             drawRoundRect(
                 brush = rimBrush,
@@ -426,22 +439,17 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
                 ),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimWidth),
             )
-            // Inner glass edge highlight.
-            val innerInset = 4.5.dp.toPx()
+            // Inner bright edge.
+            val innerInset = 3.5.dp.toPx()
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.85f),
-                        Color.White.copy(alpha = 0.10f),
-                        LiquidCyan.copy(alpha = 0.55f),
-                    )
-                ),
+                brush = rimBrush,
                 topLeft = Offset(innerInset, innerInset),
                 size = Size(size.width - innerInset * 2, size.height - innerInset * 2),
                 cornerRadius = CornerRadius(
                     (radius - innerInset).coerceAtLeast(0f),
                     (radius - innerInset).coerceAtLeast(0f),
                 ),
+                alpha = 0.65f,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
             )
         }
@@ -457,41 +465,14 @@ fun GradientButton(
     enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(24.dp)
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
-            .shadow(7.dp, shape, clip = false)
-            .clip(shape)
-            .background(
-                if (enabled) NovaColors.accentGradient
-                else Brush.horizontalGradient(listOf(Color.Gray, Color.DarkGray))
+            .then(
+                if (enabled) Modifier.liquidGlass(shape)
+                else Modifier.clip(shape).background(Color.DarkGray)
             )
-            .border(
-                2.5.dp,
-                Brush.linearGradient(
-                    listOf(LiquidCyan, Color.White, LiquidMagenta, LiquidViolet)
-                ),
-                shape,
-            )
-            .drawWithContent {
-                // Liquid refraction streak, matching the glass buttons.
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.60f),
-                            Color.White.copy(alpha = 0.20f),
-                            Color.Transparent,
-                        ),
-                        startX = size.width * 0.04f,
-                        endX = size.width * 0.72f,
-                    ),
-                    topLeft = Offset(size.width * 0.05f, size.height * 0.07f),
-                    size = Size(size.width * 0.62f, size.height * 0.30f),
-                    cornerRadius = CornerRadius(size.height * 0.15f, size.height * 0.15f),
-                )
-                drawContent()
-            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -528,7 +509,7 @@ fun GlassButton(
     icon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(24.dp)
     val dark = LocalNovaDark.current
     Box(
         modifier = modifier
@@ -540,12 +521,12 @@ fun GlassButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
             }
             Text(
                 text,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -720,23 +701,7 @@ fun NovaChip(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.92f)
-            .then(if (selected) Modifier.shadow(5.dp, shape, clip = false) else Modifier)
-            .then(
-                if (selected) {
-                    Modifier
-                        .clip(shape)
-                        .background(NovaColors.accentGradient)
-                        .border(
-                            2.5.dp,
-                            Brush.linearGradient(
-                                listOf(LiquidCyan, Color.White, LiquidMagenta, LiquidViolet)
-                            ),
-                            shape,
-                        )
-                } else {
-                    Modifier.liquidGlass(shape, dark)
-                }
-            )
+            .liquidGlass(shape, dark)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 42.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -750,11 +715,7 @@ fun NovaChip(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = when {
-                selected -> Color.White
-                dark -> NovaColors.TextPrimary.copy(alpha = 0.88f)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            color = Color.White,
         )
     }
 }
