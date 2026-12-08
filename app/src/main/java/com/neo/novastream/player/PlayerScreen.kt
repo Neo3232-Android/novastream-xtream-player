@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -801,7 +802,7 @@ fun PlayerScreen(
                             else Alignment.CenterEnd
                         )
                         .padding(horizontal = 22.dp)
-                        .androidx.compose.ui.graphics.graphicsLayer { this.alpha = alpha }
+                        .graphicsLayer { this.alpha = alpha }
                         .width(52.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color.Black.copy(alpha = 0.55f))
