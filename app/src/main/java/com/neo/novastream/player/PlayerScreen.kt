@@ -719,7 +719,7 @@ fun PlayerScreen(
                 ),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = if (landscape) 4.dp else 10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (hint.startsWith("Brightness")) {
