@@ -251,6 +251,7 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
     }
 }
 
+@androidx.media3.common.util.UnstableApi
 @Composable
 fun ItemDetailScreen(
     vm: AppViewModel,
