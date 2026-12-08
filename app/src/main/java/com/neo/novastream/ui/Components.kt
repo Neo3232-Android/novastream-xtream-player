@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -270,6 +271,49 @@ fun GlassCard(
     }
 }
 
+/**
+ * Liquid glass (Style 1, v1.2.11): translucent fill, aurora rim-light
+ * gradient border and a soft top highlight. Pure gradient draws — no
+ * blur/backdrop, so it costs no frames at 120Hz. Press animation stays
+ * in pressBounce (graphicsLayer-only spring).
+ */
+fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modifier = this
+    .clip(shape)
+    .background(
+        Brush.verticalGradient(
+            if (dark) listOf(
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.05f),
+                NovaColors.Violet.copy(alpha = 0.08f),
+            ) else listOf(
+                Color.White.copy(alpha = 0.85f),
+                Color.White.copy(alpha = 0.55f),
+            )
+        )
+    )
+    .border(
+        1.dp,
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.55f),
+                NovaColors.Magenta.copy(alpha = 0.45f),
+                NovaColors.Cyan.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.12f),
+            )
+        ),
+        shape,
+    )
+    .drawWithContent {
+        // Top highlight sheen (under the label).
+        drawRect(
+            brush = Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                startY = 0f, endY = size.height * 0.55f,
+            ),
+        )
+        drawContent()
+    }
+
 /** Primary call-to-action with the signature accent gradient. */
 @Composable
 fun GradientButton(
@@ -290,6 +334,22 @@ fun GradientButton(
                 if (enabled) NovaColors.accentGradient
                 else Brush.horizontalGradient(listOf(Color.Gray, Color.DarkGray))
             )
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.15f))
+                ),
+                shape,
+            )
+            .drawWithContent {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
+                        startY = 0f, endY = size.height * 0.55f,
+                    ),
+                )
+                drawContent()
+            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -331,9 +391,7 @@ fun GlassButton(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
-            .clip(shape)
-            .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.White)
-            .border(1.dp, if (dark) NovaColors.glassBorder else Color(0xFFDEDEEE), shape)
+            .liquidGlass(shape, dark)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .padding(horizontal = 18.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
@@ -523,21 +581,24 @@ fun NovaChip(
         modifier = modifier
             .pressBounce(interaction, 0.92f)
             .then(if (selected) Modifier.shadow(5.dp, shape, clip = false) else Modifier)
-            .clip(shape)
-            .background(
-                when {
-                    selected -> NovaColors.accentGradient
-                    dark -> Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.05f))
-                    )
-                    else -> Brush.horizontalGradient(listOf(Color.White, Color.White))
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(shape)
+                        .background(NovaColors.accentGradient)
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.65f),
+                                    Color.White.copy(alpha = 0.15f),
+                                )
+                            ),
+                            shape,
+                        )
+                } else {
+                    Modifier.liquidGlass(shape, dark)
                 }
-            )
-            .border(
-                1.dp,
-                if (selected) Color.Transparent
-                else if (dark) NovaColors.glassBorderSoft else Color(0xFFDEDEEE),
-                shape,
             )
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 42.dp)
