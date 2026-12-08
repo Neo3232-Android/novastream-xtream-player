@@ -104,6 +104,7 @@ enum class Section(val label: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
+@androidx.media3.common.util.UnstableApi
 @Composable
 fun NovaApp(vm: AppViewModel) {
     val state by vm.state.collectAsState()
