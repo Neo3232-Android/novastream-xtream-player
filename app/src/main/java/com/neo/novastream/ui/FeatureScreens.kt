@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,8 +70,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.CastMember
+import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.StreamItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** Dedicated full-screen catalog loading: Live TV → Movies → Series. */
@@ -205,6 +210,148 @@ private fun OverlayHeader(title: String, onBack: () -> Unit) {
 }
 
 /** My List (watchlist) — separate from favorites. */
+
+/**
+ * Actor/director page: photo header + their titles on this server, from
+ * the persisted cast index plus catalog items whose known metadata names
+ * them. No mass per-title server requests.
+ */
+@Composable
+fun ActorScreen(
+    vm: AppViewModel,
+    state: UiState,
+    person: CastMember,
+    onBack: () -> Unit,
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+) {
+    var query by remember(person.name) { mutableStateOf("") }
+    var visibleCount by remember(person.name) { mutableIntStateOf(90) }
+    val catalog = state.catalog
+    val hideAdult = adultHidden(state)
+    val titles by produceState<List<StreamItem>?>(
+        initialValue = null, person.name, catalog, state.castIndex, hideAdult,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val pool = if (catalog == null) emptyList()
+            else catalog.vod + catalog.series
+            CatalogQuery.actorTitles(
+                index = state.castIndex,
+                profileId = state.activeProfileId,
+                personName = person.name,
+                catalogItems = pool,
+                hideAdult = hideAdult,
+            )
+        }
+    }
+    val knownPhoto = person.photoUrl.ifBlank {
+        state.castIndex.firstOrNull {
+            it.personKey == CatalogQuery.personKey(person.name) && it.photoUrl.isNotBlank()
+        }?.photoUrl.orEmpty()
+    }
+    val allTitles = titles.orEmpty()
+    val filtered = if (query.isBlank()) allTitles
+    else allTitles.filter { it.name.contains(query.trim(), ignoreCase = true) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OverlayHeader(person.name, onBack)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            PersonAvatar(name = person.name, photoUrl = knownPhoto, size = 116.dp)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                person.name,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (person.character.isNotBlank()) {
+                Text(
+                    "as ${person.character}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    titles == null -> "Finding titles on your server…"
+                    allTitles.size == 1 -> "1 title on your server"
+                    else -> "${allTitles.size} titles on your server"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (titles != null && allTitles.size <= 1) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "More titles will appear here as you open titles featuring " +
+                        "${person.name} on your server.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        if (allTitles.size > 1) {
+            NovaSearchField(
+                value = query,
+                onValueChange = { query = it; visibleCount = 90 },
+                placeholder = "Search ${person.name}'s titles",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        when {
+            titles == null -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(color = NovaColors.Magenta) }
+            filtered.isEmpty() -> EmptyState(
+                if (query.isBlank()) "No titles found for ${person.name} yet."
+                else "No titles match \"$query\".",
+                Icons.Filled.Movie,
+            )
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 5)),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(
+                    filtered.take(visibleCount),
+                    key = { "actor_${it.type}_${it.id}" },
+                ) { item ->
+                    ItemGridCard(
+                        item = item,
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                        onClick = { onOpenItem(item, filtered) },
+                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
+                    )
+                }
+                if (filtered.size > visibleCount) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        GlassButton(
+                            text = "Show more (${filtered.size - visibleCount} left)",
+                            onClick = { visibleCount += 90 },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun MyListScreen(
     vm: AppViewModel,

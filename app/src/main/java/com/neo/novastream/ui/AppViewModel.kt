@@ -15,6 +15,7 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.CastIndexEntry
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
@@ -88,6 +89,7 @@ data class UiState(
     val loadedSeriesCount: Int = -1,
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
+    val castIndex: List<CastIndexEntry> = emptyList(),
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
@@ -203,6 +205,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.lastLiveKey.collect { key -> _state.update { it.copy(lastLiveKey = key) } }
+        }
+        viewModelScope.launch {
+            store.castIndex.collect { list -> _state.update { it.copy(castIndex = list) } }
         }
     }
 
@@ -380,6 +385,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     hasCache = cached != null,
                     manualRefresh = manualRefresh,
                     profileEdited = profileEdited,
+                    autoRefreshOption = _state.value.settings.autoRefresh,
+                    cacheFetchedAtMs = cached?.fetchedAt ?: 0L,
                 )
             ) {
                 _state.update { it.copy(catalogLoading = false, showLoadingScreen = false) }
@@ -469,14 +476,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {
         val profile = _state.value.activeProfile ?: return item
         if (profile.type != ProfileType.XTREAM) return item
-        return runCatching { api().vodInfo(profile, passwordFor(profile), item) }
+        val detail = runCatching { api().vodInfo(profile, passwordFor(profile), item) }
             .getOrDefault(item)
+        recordCastIndex(detail)
+        return detail
     }
 
     suspend fun fetchSeriesDetail(item: StreamItem): Result<SeriesDetail> {
         val profile = _state.value.activeProfile
             ?: return Result.failure(Exception("No active profile"))
-        return runCatching { api().seriesInfo(profile, passwordFor(profile), item) }
+        val result = runCatching { api().seriesInfo(profile, passwordFor(profile), item) }
+        result.onSuccess { recordCastIndex(it.item) }
+        return result
+    }
+
+    /**
+     * Persist cast/director -> title mapping from a fetched detail so the
+     * actor screen's filmography grows without hammering the server with
+     * per-title requests for the whole catalog.
+     */
+    private fun recordCastIndex(item: StreamItem) {
+        val profileId = _state.value.activeProfileId
+        if (profileId.isBlank() || item.type == ContentType.LIVE) return
+        val people = CatalogQuery.mergeCastMembers(
+            item.castMembers,
+            CatalogQuery.parseCastNames(item.cast).map {
+                com.neo.novastream.data.CastMember(it)
+            } + CatalogQuery.parseCastNames(item.director).map {
+                com.neo.novastream.data.CastMember(it)
+            },
+        )
+        if (people.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val entries = people.map { person ->
+            CastIndexEntry(
+                profileId = profileId,
+                personKey = CatalogQuery.personKey(person.name),
+                personName = person.name,
+                photoUrl = person.photoUrl,
+                itemType = item.type,
+                itemId = item.id,
+                itemName = item.name,
+                itemIcon = item.icon,
+                updatedAt = now,
+            )
+        }
+        viewModelScope.launch {
+            val merged = CatalogQuery.mergeCastIndex(_state.value.castIndex, entries)
+            _state.update { it.copy(castIndex = merged) }
+            store.saveCastIndex(merged)
+        }
     }
 
     suspend fun fetchShortEpg(streamId: String): List<EpgProgram> {

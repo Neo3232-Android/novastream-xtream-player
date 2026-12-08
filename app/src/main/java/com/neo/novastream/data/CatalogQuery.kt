@@ -121,25 +121,167 @@ object CatalogQuery {
             .take(limit)
             .toList()
 
-    /** Similar titles: same category first, then shared genre/cast words, then rating. */
-    fun similar(item: StreamItem, pool: List<StreamItem>, limit: Int = 12): List<StreamItem> {
-        fun words(text: String) = text.lowercase()
-            .split(Regex("[^a-z0-9]+")).filter { it.length > 2 }.toSet()
-        val genreWords = words(item.genre)
-        val castWords = words(item.cast)
-        return pool.asSequence()
-            .filter { it.id != item.id && it.type == item.type }
-            .map { candidate ->
-                var score = 0
-                if (candidate.categoryId.isNotBlank() && candidate.categoryId == item.categoryId) score += 4
-                score += words(candidate.genre).intersect(genreWords).size * 2
-                score += words(candidate.cast).intersect(castWords).size * 3
-                candidate to score
+    /** Split a cast/director string into person names. */
+    fun parseCastNames(raw: String): List<String> = raw
+        .split(',', ';', '|')
+        .map { it.trim().trim('"', '\'') }
+        .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        .distinctBy { personKey(it) }
+
+    fun personKey(name: String): String = name.trim().lowercase()
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+
+    /** Merge cast lists, preferring entries that carry a photo/character. */
+    fun mergeCastMembers(
+        primary: List<CastMember>,
+        fallback: List<CastMember>,
+    ): List<CastMember> {
+        val byKey = LinkedHashMap<String, CastMember>()
+        for (member in primary + fallback) {
+            val name = member.name.trim()
+            if (name.isBlank()) continue
+            val key = personKey(name)
+            val existing = byKey[key]
+            byKey[key] = if (existing == null) member.copy(name = name) else existing.copy(
+                character = existing.character.ifBlank { member.character },
+                photoUrl = existing.photoUrl.ifBlank { member.photoUrl },
+            )
+        }
+        return byKey.values.toList()
+    }
+
+    /** Merge persisted cast-index entries; newest wins, capped to bound storage. */
+    fun mergeCastIndex(
+        old: List<CastIndexEntry>,
+        newEntries: List<CastIndexEntry>,
+        cap: Int = 6000,
+    ): List<CastIndexEntry> {
+        val byKey = LinkedHashMap<String, CastIndexEntry>()
+        for (entry in old + newEntries) {
+            val key = "${entry.profileId}|${entry.personKey}|${entry.itemType}_${entry.itemId}"
+            val existing = byKey[key]
+            if (existing == null || entry.updatedAt >= existing.updatedAt) {
+                byKey[key] = entry.copy(
+                    photoUrl = entry.photoUrl.ifBlank { existing?.photoUrl.orEmpty() },
+                )
             }
-            .filter { it.second > 0 }
+        }
+        return byKey.values.sortedByDescending { it.updatedAt }.take(cap)
+    }
+
+    /**
+     * Titles on this server featuring [personName]: persisted cast index
+     * plus catalog items whose known cast/director metadata names them.
+     * No per-title server requests are made here.
+     */
+    fun actorTitles(
+        index: List<CastIndexEntry>,
+        profileId: String,
+        personName: String,
+        catalogItems: List<StreamItem>,
+        hideAdult: Boolean,
+    ): List<StreamItem> {
+        val key = personKey(personName)
+        if (key.isBlank()) return emptyList()
+        val byItemKey = LinkedHashMap<String, StreamItem>()
+        for (item in catalogItems) {
+            if (hideAdult && AdultFilter.isAdult(item.name)) continue
+            val people = item.castMembers.map { it.name } +
+                parseCastNames(item.cast) + parseCastNames(item.director)
+            if (people.any { personKey(it) == key }) {
+                byItemKey["${item.type}_${item.id}"] = item
+            }
+        }
+        for (entry in index) {
+            if (entry.profileId != profileId || entry.personKey != key) continue
+            if (hideAdult && AdultFilter.isAdult(entry.itemName)) continue
+            val itemKey = "${entry.itemType}_${entry.itemId}"
+            if (itemKey !in byItemKey) {
+                byItemKey[itemKey] = StreamItem(
+                    id = entry.itemId,
+                    name = entry.itemName,
+                    icon = entry.itemIcon,
+                    type = entry.itemType,
+                )
+            }
+        }
+        return byItemKey.values.sortedWith(
+            compareByDescending<StreamItem> { normalizeRating(it.rating) }
+                .thenByDescending { yearOf(it) ?: 0 }
+                .thenBy { it.name.lowercase() }
+        )
+    }
+
+    private fun genreTokens(text: String): Set<String> = text.lowercase()
+        .split(',', ';', '|', '/')
+        .map { it.trim() }
+        .filter { it.length > 1 }
+        .toSet()
+
+    /**
+     * "More Like This": same type, ranked by shared cast/director, genre
+     * overlap, same category, then rating/year closeness. Adult-hidden
+     * titles are excluded unless unlocked (hideAdult=false).
+     */
+    fun similar(
+        item: StreamItem,
+        pool: List<StreamItem>,
+        limit: Int = 18,
+        hideAdult: Boolean = false,
+    ): List<StreamItem> {
+        val genres = genreTokens(item.genre)
+        val castKeys = (item.castMembers.map { it.name } + parseCastNames(item.cast))
+            .map { personKey(it) }.filter { it.isNotBlank() }.toSet()
+        val directorKeys = parseCastNames(item.director)
+            .map { personKey(it) }.filter { it.isNotBlank() }.toSet()
+        val itemRating = normalizeRating(item.rating)
+        val itemYear = yearOf(item)
+        return pool.asSequence()
+            .filter {
+                it.type == item.type && it.id != item.id &&
+                    (!hideAdult || !AdultFilter.isAdult(it.name))
+            }
+            .map { candidate ->
+                var score = 0.0
+                var meaningful = false
+                if (candidate.categoryId.isNotBlank() &&
+                    candidate.categoryId == item.categoryId
+                ) {
+                    score += 4.0; meaningful = true
+                }
+                val sharedGenres = genreTokens(candidate.genre).intersect(genres).size
+                if (sharedGenres > 0) {
+                    score += sharedGenres * 3.0; meaningful = true
+                }
+                val candidateCast = (candidate.castMembers.map { it.name } +
+                    parseCastNames(candidate.cast))
+                    .map { personKey(it) }.toSet()
+                val sharedCast = candidateCast.intersect(castKeys).size
+                if (sharedCast > 0) {
+                    score += sharedCast * 5.0; meaningful = true
+                }
+                val candidateDirectors = parseCastNames(candidate.director)
+                    .map { personKey(it) }.toSet()
+                if (candidateDirectors.intersect(directorKeys).isNotEmpty()) {
+                    score += 4.0; meaningful = true
+                }
+                val candidateRating = normalizeRating(candidate.rating)
+                if (itemRating > 0 && candidateRating > 0) {
+                    score += maxOf(0.0, 1.5 - kotlin.math.abs(itemRating - candidateRating) * 0.3)
+                }
+                val candidateYear = yearOf(candidate)
+                if (itemYear != null && candidateYear != null) {
+                    score += maxOf(0.0, 1.5 - kotlin.math.abs(itemYear - candidateYear) * 0.25)
+                }
+                Triple(candidate, score, meaningful)
+            }
+            .filter { it.third }
             .sortedWith(
-                compareByDescending<Pair<StreamItem, Int>> { it.second }
+                compareByDescending<Triple<StreamItem, Double, Boolean>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
+                    .thenBy { it.first.name.lowercase() }
             )
             .take(limit)
             .map { it.first }
@@ -247,4 +389,28 @@ object CatalogQuery {
         atLaunch -> RefreshAction.LOADING_SCREEN
         else -> RefreshAction.BACKGROUND
     }
+
+    // ---- PiP policy (pure, unit-tested) ----
+
+    /** Auto-PiP only while the player is open, actually playing, and enabled. */
+    fun shouldAutoPip(
+        playerActive: Boolean,
+        isPlaying: Boolean,
+        autoPipEnabled: Boolean,
+        alreadyInPip: Boolean,
+    ): Boolean = playerActive && isPlaying && autoPipEnabled && !alreadyInPip
+
+    /** Manual PiP button works whenever the player screen is open. */
+    fun shouldManualPip(playerActive: Boolean): Boolean = playerActive
+
+    // ---- Player bar math (pure, unit-tested) ----
+
+    fun seekFraction(positionMs: Long, durationMs: Long): Float =
+        if (durationMs <= 0) 0f
+        else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+
+    fun liveProgramFraction(nowSec: Long, startSec: Long, endSec: Long): Float =
+        if (endSec <= startSec) 0f
+        else ((nowSec - startSec).toFloat() / (endSec - startSec).toFloat())
+            .coerceIn(0f, 1f)
 }

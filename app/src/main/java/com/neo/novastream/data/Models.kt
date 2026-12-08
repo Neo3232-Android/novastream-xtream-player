@@ -35,6 +35,27 @@ data class AccountInfo(
 )
 
 @Serializable
+data class CastMember(
+    val name: String,
+    val character: String = "",
+    val photoUrl: String = "",
+)
+
+/** Persisted local cast->title index entry (grows as details are opened). */
+@Serializable
+data class CastIndexEntry(
+    val profileId: String,
+    val personKey: String,
+    val personName: String,
+    val photoUrl: String = "",
+    val itemType: ContentType,
+    val itemId: String,
+    val itemName: String,
+    val itemIcon: String = "",
+    val updatedAt: Long = 0L,
+)
+
+@Serializable
 data class Category(
     val id: String,
     val name: String,
@@ -53,6 +74,7 @@ data class StreamItem(
     val added: Long = 0L,
     val plot: String = "",
     val cast: String = "",
+    val castMembers: List<CastMember> = emptyList(),
     val director: String = "",
     val genre: String = "",
     val releaseDate: String = "",

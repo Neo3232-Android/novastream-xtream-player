@@ -11,7 +11,9 @@ import com.neo.novastream.data.JsonUtil.str
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -189,8 +191,16 @@ class XtreamApi(private val userAgent: String) {
                 rating = CatalogQuery.normalizeRating(o.double("rating")),
                 added = o.long("added"),
                 plot = o.str("plot"),
-                cast = o.str("cast"),
-                director = o.str("director"),
+                cast = o.str("cast").ifBlank {
+                    parseCast(o).joinToString(", ") { it.name }
+                },
+                // Only persist structured members in the catalog cache when
+                // they carry a photo/character; plain names live in `cast`.
+                castMembers = parseCast(o).filter {
+                    it.photoUrl.isNotBlank() || it.character.isNotBlank()
+                },
+                director = parseDirectorNames(o).joinToString(", ")
+                    .ifBlank { o.str("director") },
                 genre = o.str("genre"),
                 releaseDate = o.firstStr("releaseDate", "release_date"),
                 trailer = o.str("youtube_trailer"),
@@ -250,10 +260,14 @@ class XtreamApi(private val userAgent: String) {
         val root = apiJson(profile, password, "get_vod_info", mapOf("vod_id" to item.id)).obj()
             ?: return item
         val info = root["info"].obj() ?: return item
+        val members = parseCast(info)
         return item.copy(
             plot = info.str("plot").ifBlank { item.plot },
-            cast = info.str("cast").ifBlank { item.cast },
-            director = info.str("director").ifBlank { item.director },
+            cast = members.joinToString(", ") { it.name }
+                .ifBlank { info.str("cast") }.ifBlank { item.cast },
+            castMembers = members.ifEmpty { item.castMembers },
+            director = parseDirectorNames(info).joinToString(", ")
+                .ifBlank { info.str("director") }.ifBlank { item.director },
             genre = info.str("genre").ifBlank { item.genre },
             releaseDate = info.firstStr("releasedate", "release_date").ifBlank { item.releaseDate },
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
@@ -267,10 +281,14 @@ class XtreamApi(private val userAgent: String) {
         val root = apiJson(profile, password, "get_series_info", mapOf("series_id" to item.id)).obj()
             ?: throw ApiException("Could not load series info")
         val info = root["info"].obj()
+        val seriesMembers = if (info != null) parseCast(info) else emptyList()
         val enriched = if (info != null) item.copy(
             plot = info.str("plot").ifBlank { item.plot },
-            cast = info.str("cast").ifBlank { item.cast },
-            director = info.str("director").ifBlank { item.director },
+            cast = seriesMembers.joinToString(", ") { it.name }
+                .ifBlank { info.str("cast") }.ifBlank { item.cast },
+            castMembers = seriesMembers.ifEmpty { item.castMembers },
+            director = parseDirectorNames(info).joinToString(", ")
+                .ifBlank { info.str("director") }.ifBlank { item.director },
             genre = info.str("genre").ifBlank { item.genre },
             releaseDate = info.firstStr("releaseDate", "release_date").ifBlank { item.releaseDate },
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
@@ -323,6 +341,153 @@ class XtreamApi(private val userAgent: String) {
             seasons = seasonsSet.toList(),
             episodes = episodes.sortedWith(compareBy({ it.season }, { it.episodeNum })),
         )
+    }
+
+
+    // ---- Cast / director parsing (every shape Xtream panels return) ----
+
+    private fun normalizePhotoUrl(raw: String): String {
+        val url = raw.trim()
+        return when {
+            url.isBlank() || url.equals("null", ignoreCase = true) -> ""
+            url.startsWith("http://", true) || url.startsWith("https://", true) -> url
+            url.startsWith("//") -> "https:$url"
+            // TMDB profile paths arrive as "/abc123.jpg".
+            url.startsWith("/") -> "https://image.tmdb.org/t/p/w185$url"
+            else -> ""
+        }
+    }
+
+    private fun memberFromString(raw: String): CastMember? {
+        var text = raw.trim().trim('"', '\'')
+        if (text.isBlank() || text.equals("null", ignoreCase = true)) return null
+        var character = ""
+        val asIdx = text.indexOf(" as ", ignoreCase = true)
+        if (asIdx > 0) {
+            character = text.substring(asIdx + 4).trim()
+            text = text.substring(0, asIdx).trim()
+        } else if (text.endsWith(")") && text.contains("(")) {
+            character = text.substringAfterLast("(").removeSuffix(")").trim()
+            text = text.substringBeforeLast("(").trim()
+        }
+        if (text.isBlank()) return null
+        return CastMember(name = text, character = character)
+    }
+
+    private fun memberFromObject(o: JsonObject): CastMember? {
+        val name = o.firstStr(
+            "name", "actor", "actor_name", "original_name", "person", "cast_name",
+        )
+        if (name.isBlank()) return null
+        return CastMember(
+            name = name,
+            character = o.firstStr("character", "role", "character_name"),
+            photoUrl = normalizePhotoUrl(
+                o.firstStr(
+                    "profile_path", "profilePath", "image", "photo", "picture",
+                    "avatar", "profile_image", "img", "url", "photo_url",
+                )
+            ),
+        )
+    }
+
+    private fun membersFromElement(element: JsonElement?): List<CastMember> =
+        when (element) {
+            null -> emptyList()
+            is JsonPrimitive -> {
+                val text = element.content.trim()
+                when {
+                    text.isBlank() -> emptyList()
+                    // JSON-encoded array/object stuffed into a string field.
+                    text.startsWith("[") || text.startsWith("{") ->
+                        membersFromElement(JsonUtil.parseOrNull(text))
+                    else -> CatalogQuery.parseCastNames(text)
+                        .mapNotNull { memberFromString(it) }
+                }
+            }
+            is JsonArray -> element.flatMap { membersFromElement(it) }
+            is JsonObject -> {
+                val nested = element["cast"] ?: element["actors"]
+                if (nested != null) membersFromElement(nested)
+                else listOfNotNull(memberFromObject(element))
+            }
+            else -> emptyList()
+        }
+
+    /**
+     * Cast with photos/characters from an info object. Handles comma
+     * strings, arrays of strings, arrays of objects, credits.cast,
+     * tmdb sub-objects, and separate cast_images photo lists/maps.
+     */
+    internal fun parseCast(info: JsonObject?): List<CastMember> {
+        if (info == null) return emptyList()
+        var members = emptyList<CastMember>()
+        val sources = listOf(info, info["tmdb"].obj(), info["credits"].obj())
+        for (source in sources) {
+            if (source == null) continue
+            for (key in listOf("cast", "actors", "cast_members", "tmdb_cast")) {
+                val found = membersFromElement(source[key])
+                if (found.isNotEmpty()) {
+                    members = CatalogQuery.mergeCastMembers(members, found)
+                }
+            }
+        }
+        // Separate photo collections: aligned URL arrays, object arrays,
+        // or a name -> url map.
+        val photoByKey = mutableMapOf<String, String>()
+        val alignedPhotos = mutableListOf<String>()
+        for (source in sources) {
+            if (source == null) continue
+            for (key in listOf("cast_images", "actor_images", "profile_images")) {
+                when (val el = source[key]) {
+                    is JsonArray -> el.forEach { entry ->
+                        when (entry) {
+                            is JsonPrimitive ->
+                                alignedPhotos.add(normalizePhotoUrl(entry.content))
+                            is JsonObject -> memberFromObject(entry)?.let { m ->
+                                if (m.photoUrl.isNotBlank()) {
+                                    photoByKey[CatalogQuery.personKey(m.name)] = m.photoUrl
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    is JsonObject -> el.entries.forEach { (name, value) ->
+                        val url = (value as? JsonPrimitive)?.content.orEmpty()
+                        val normalized = normalizePhotoUrl(url)
+                        if (normalized.isNotBlank()) {
+                            photoByKey[CatalogQuery.personKey(name)] = normalized
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        if (members.isEmpty() && photoByKey.isNotEmpty()) {
+            members = photoByKey.entries.map { (key, url) ->
+                CastMember(name = key.replaceFirstChar { it.uppercase() }, photoUrl = url)
+            }
+        }
+        return members.mapIndexed { index, member ->
+            if (member.photoUrl.isNotBlank()) member
+            else member.copy(
+                photoUrl = photoByKey[CatalogQuery.personKey(member.name)]
+                    ?: alignedPhotos.getOrNull(index).orEmpty()
+            )
+        }
+    }
+
+    internal fun parseDirectorNames(info: JsonObject?): List<String> {
+        if (info == null) return emptyList()
+        val sources = listOf(info, info["tmdb"].obj())
+        for (source in sources) {
+            if (source == null) continue
+            for (key in listOf("director", "directors")) {
+                val names = membersFromElement(source[key]).map { it.name }
+                if (names.isNotEmpty()) return names
+            }
+        }
+        return emptyList()
     }
 
     internal fun decodeEpgText(raw: String): String {

@@ -240,4 +240,104 @@ class CatalogQueryTest {
         assertEquals(a, CatalogQuery.refreshAction(due = false, watching = false, manual = true, atLaunch = false))
         assertEquals(n, CatalogQuery.refreshAction(due = false, watching = false, manual = false, atLaunch = true))
     }
+
+    @Test
+    fun `pip only when player open and playing, manual always in player`() {
+        // Browse/home/settings minimize: never PiP.
+        assertFalse(CatalogQuery.shouldAutoPip(false, false, true, false))
+        assertFalse(CatalogQuery.shouldAutoPip(false, true, true, false))
+        // Player + playing + enabled: PiP.
+        assertTrue(CatalogQuery.shouldAutoPip(true, true, true, false))
+        // Player paused/ended: no PiP.
+        assertFalse(CatalogQuery.shouldAutoPip(true, false, true, false))
+        // Setting off: no auto PiP. Already in PiP: no re-enter.
+        assertFalse(CatalogQuery.shouldAutoPip(true, true, false, false))
+        assertFalse(CatalogQuery.shouldAutoPip(true, true, true, true))
+        // Manual button: works whenever player open, even paused.
+        assertTrue(CatalogQuery.shouldManualPip(true))
+        assertFalse(CatalogQuery.shouldManualPip(false))
+    }
+
+    @Test
+    fun `cast names parse and merge preferring photos`() {
+        assertEquals(
+            listOf("Jane Doe", "John Roe"),
+            CatalogQuery.parseCastNames("Jane Doe, John Roe, jane doe"),
+        )
+        val merged = CatalogQuery.mergeCastMembers(
+            listOf(com.neo.novastream.data.CastMember("Jane Doe")),
+            listOf(
+                com.neo.novastream.data.CastMember(
+                    "Jane Doe", character = "Hero", photoUrl = "http://img/j.jpg",
+                ),
+                com.neo.novastream.data.CastMember("John Roe"),
+            ),
+        )
+        assertEquals(2, merged.size)
+        assertEquals("Hero", merged[0].character)
+        assertEquals("http://img/j.jpg", merged[0].photoUrl)
+    }
+
+    @Test
+    fun `cast index merge dedupes and actor titles combine sources`() {
+        val entry = com.neo.novastream.data.CastIndexEntry(
+            profileId = "p1", personKey = "jane doe", personName = "Jane Doe",
+            itemType = ContentType.VOD, itemId = "9", itemName = "Indexed Film",
+            updatedAt = 100,
+        )
+        val merged = CatalogQuery.mergeCastIndex(
+            listOf(entry),
+            listOf(entry.copy(updatedAt = 200, photoUrl = "http://img/j.jpg")),
+        )
+        assertEquals(1, merged.size)
+        assertEquals("http://img/j.jpg", merged[0].photoUrl)
+
+        val catalogItems = listOf(
+            item(1, "Known Cast Film").copy(cast = "Jane Doe, John Roe"),
+            item(2, "Directed Film").copy(director = "Jane Doe"),
+            item(3, "Other Film").copy(cast = "Someone Else"),
+            item(9, "Indexed Film"),
+        )
+        val titles = CatalogQuery.actorTitles(
+            merged, "p1", "Jane Doe", catalogItems, hideAdult = false,
+        )
+        assertEquals(setOf("1", "2", "9"), titles.map { it.id }.toSet())
+        // Wrong profile index entries do not leak.
+        val other = CatalogQuery.actorTitles(
+            merged, "p2", "Jane Doe", catalogItems, hideAdult = false,
+        )
+        assertEquals(setOf("1", "2"), other.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `more like this ranks genre category rating year and hides adult`() {
+        val base = item(1, "Base", cat = "7", rating = 8.0)
+            .copy(genre = "Action, Drama", releaseDate = "2024-01-01")
+        val pool = listOf(
+            base,
+            item(2, "Same Cat Only", cat = "7", rating = 5.0)
+                .copy(genre = "Comedy", releaseDate = "2010-01-01"),
+            item(3, "Genre Twin", cat = "9", rating = 8.1)
+                .copy(genre = "Action, Drama", releaseDate = "2024-06-01"),
+            item(4, "Adult XXX Twin", cat = "7", rating = 8.0)
+                .copy(genre = "Action, Drama", releaseDate = "2024-01-01"),
+            item(5, "Unrelated", cat = "9", rating = 8.0)
+                .copy(genre = "Horror", releaseDate = "2024-01-01"),
+        )
+        val hidden = CatalogQuery.similar(base, pool, hideAdult = true)
+        assertEquals(listOf("3", "2"), hidden.map { it.id })
+        val shown = CatalogQuery.similar(base, pool, hideAdult = false)
+        assertTrue(shown.any { it.id == "4" })
+        assertFalse(shown.any { it.id == "1" || it.id == "5" })
+    }
+
+    @Test
+    fun `seek and live program fractions clamp`() {
+        assertEquals(0.5f, CatalogQuery.seekFraction(500, 1000), 0.001f)
+        assertEquals(1f, CatalogQuery.seekFraction(2000, 1000), 0.001f)
+        assertEquals(0f, CatalogQuery.seekFraction(500, 0), 0.001f)
+        assertEquals(0.25f, CatalogQuery.liveProgramFraction(125, 100, 200), 0.001f)
+        assertEquals(1f, CatalogQuery.liveProgramFraction(300, 100, 200), 0.001f)
+        assertEquals(0f, CatalogQuery.liveProgramFraction(50, 100, 200), 0.001f)
+    }
 }

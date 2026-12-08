@@ -229,4 +229,60 @@ class XtreamParsingTest {
         assertEquals("Channel, One", catalog.live[0].name)
         assertEquals("News, World", catalog.live[0].categoryId)
     }
+
+    @Test
+    fun `cast parses comma string shape`() {
+        val info = JsonUtil.parseOrNull(
+            """{"cast":"Jane Doe, John Roe","director":"Dir One"}"""
+        ).obj()
+        val cast = api.parseCast(info)
+        assertEquals(listOf("Jane Doe", "John Roe"), cast.map { it.name })
+        assertEquals(listOf("Dir One"), api.parseDirectorNames(info))
+    }
+
+    @Test
+    fun `cast parses array of strings and objects with tmdb photos`() {
+        val strings = JsonUtil.parseOrNull(
+            """{"actors":["Jane Doe as Hero","John Roe (Villain)"]}"""
+        ).obj()
+        val fromStrings = api.parseCast(strings)
+        assertEquals("Hero", fromStrings[0].character)
+        assertEquals("Villain", fromStrings[1].character)
+
+        val objects = JsonUtil.parseOrNull(
+            """{"cast":[{"name":"Jane Doe","character":"Hero","profile_path":"/jane.jpg"},
+                        {"actor_name":"John Roe","role":"Villain","image":"http://img/john.jpg"}],
+                "director":[{"name":"Dir One"}]}"""
+        ).obj()
+        val fromObjects = api.parseCast(objects)
+        assertEquals(2, fromObjects.size)
+        assertEquals("https://image.tmdb.org/t/p/w185/jane.jpg", fromObjects[0].photoUrl)
+        assertEquals("Villain", fromObjects[1].character)
+        assertEquals(listOf("Dir One"), api.parseDirectorNames(objects))
+    }
+
+    @Test
+    fun `cast parses credits tmdb and cast images shapes`() {
+        val credits = JsonUtil.parseOrNull(
+            """{"credits":{"cast":[{"name":"Jane Doe","character":"Hero"}]},
+                "cast_images":["http://img/jane.jpg"]}"""
+        ).obj()
+        val fromCredits = api.parseCast(credits)
+        assertEquals(1, fromCredits.size)
+        assertEquals("http://img/jane.jpg", fromCredits[0].photoUrl)
+
+        val tmdb = JsonUtil.parseOrNull(
+            """{"tmdb":{"cast":[{"original_name":"Jane Doe","profile_path":"/j.jpg"}]},
+                "cast_images":{"John Roe":"http://img/john.jpg"}}"""
+        ).obj()
+        val fromTmdb = api.parseCast(tmdb)
+        assertEquals("Jane Doe", fromTmdb[0].name)
+        assertTrue(fromTmdb[0].photoUrl.endsWith("/j.jpg"))
+
+        val encoded = JsonUtil.parseOrNull(
+            """{"cast":"[{\"name\":\"Jane Doe\",\"photo\":\"http://img/j.jpg\"}]"}"""
+        ).obj()
+        assertEquals("http://img/j.jpg", api.parseCast(encoded)[0].photoUrl)
+        assertTrue(api.parseCast(null).isEmpty())
+    }
 }

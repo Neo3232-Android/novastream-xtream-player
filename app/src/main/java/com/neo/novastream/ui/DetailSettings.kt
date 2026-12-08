@@ -86,6 +86,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
@@ -117,6 +118,7 @@ fun ItemDetailScreen(
     onPlay: (PlayRequest) -> Unit,
     onSearch: (String) -> Unit = {},
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit = { _, _ -> },
+    onOpenActor: (CastMember) -> Unit = {},
 ) {
     val context = LocalContext.current
     var detail by remember(item.id) { mutableStateOf(item) }
@@ -370,28 +372,95 @@ fun ItemDetailScreen(
                 }
             }
         }
-        if (detail.cast.isNotBlank()) {
+        // Cast row: photo (or initial avatar), name, character. Tap a
+        // person to see their other titles on this server.
+        val castMembers = CatalogQuery.mergeCastMembers(
+            detail.castMembers,
+            CatalogQuery.parseCastNames(detail.cast).map { CastMember(it) },
+        )
+        if (castMembers.isNotEmpty()) {
+            item { SectionHeader("Cast") }
             item {
-                Text(
-                    "Cast: ${detail.cast}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clickable {
-                            onSearch(detail.cast.substringBefore(",").trim())
-                        },
-                )
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    items(castMembers, key = { CatalogQuery.personKey(it.name) }) { member ->
+                        Column(
+                            modifier = Modifier
+                                .width(92.dp)
+                                .clickable { onOpenActor(member) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PersonAvatar(
+                                name = member.name,
+                                photoUrl = member.photoUrl,
+                                size = 76.dp,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                member.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            if (member.character.isNotBlank()) {
+                                Text(
+                                    member.character,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
-        if (detail.director.isNotBlank()) {
+        val directors = CatalogQuery.parseCastNames(detail.director)
+        if (directors.isNotEmpty()) {
+            item { SectionHeader("Director") }
             item {
-                Text(
-                    "Director: ${detail.director}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    items(directors, key = { CatalogQuery.personKey(it) }) { director ->
+                        val knownPhoto = state.castIndex.firstOrNull {
+                            it.personKey == CatalogQuery.personKey(director) &&
+                                it.photoUrl.isNotBlank()
+                        }?.photoUrl.orEmpty()
+                        Column(
+                            modifier = Modifier
+                                .width(92.dp)
+                                .clickable {
+                                    onOpenActor(CastMember(director, photoUrl = knownPhoto))
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PersonAvatar(
+                                name = director,
+                                photoUrl = knownPhoto,
+                                size = 64.dp,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                director,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -537,13 +606,14 @@ fun ItemDetailScreen(
             }
         }
 
-        // Similar titles (computed off-main)
+        // More Like This (computed off-main over the whole section pool)
         val catalog = state.catalog
         if (catalog != null && detail.type != ContentType.LIVE) {
-            item { SectionHeader("Similar titles") }
+            item { SectionHeader("More Like This") }
             item {
-                val similar by androidx.compose.runtime.produceState(
-                    initialValue = emptyList<StreamItem>(), detail.id, catalog,
+                val hideAdult = adultHidden(state)
+                val similar by androidx.compose.runtime.produceState<List<StreamItem>?>(
+                    initialValue = null, detail.id, detail.genre, detail.cast, catalog, hideAdult,
                 ) {
                     value = withContext(Dispatchers.Default) {
                         val pool = when (detail.type) {
@@ -551,12 +621,19 @@ fun ItemDetailScreen(
                             ContentType.SERIES -> catalog.series
                             ContentType.LIVE -> catalog.live
                         }
-                        CatalogQuery.similar(detail, pool)
+                        CatalogQuery.similar(detail, pool, hideAdult = hideAdult)
                     }
                 }
-                if (similar.isEmpty()) {
+                val similarList = similar
+                if (similarList == null) {
                     Text(
-                        "No similar titles found.",
+                        "Finding similar titles…",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                } else if (similarList.isEmpty()) {
+                    Text(
+                        "No similar titles found on your server.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
@@ -565,11 +642,11 @@ fun ItemDetailScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(similar, key = { "sim_${it.type}_${it.id}" }) { sim ->
+                        items(similarList, key = { "sim_${it.type}_${it.id}" }) { sim ->
                             ItemGridCard(
                                 item = sim,
                                 isFavorite = "${sim.type}_${sim.id}" in state.favoriteKeys,
-                                onClick = { onOpenItem(sim, similar) },
+                                onClick = { onOpenItem(sim, similarList) },
                                 onToggleFavorite = { vm.toggleFavorite(sim) },
                                 modifier = Modifier.width(130.dp),
                                 watched = "${sim.type}_${sim.id}" in state.watchedKeys,

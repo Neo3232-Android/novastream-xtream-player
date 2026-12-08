@@ -407,6 +407,16 @@ fun RatingBadge(rating: Double, modifier: Modifier = Modifier) {
 
 @Composable
 fun LiveBadge(modifier: Modifier = Modifier) {
+    val pulse = rememberInfiniteTransition(label = "livePulse")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(650),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "liveDotAlpha",
+    )
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -418,7 +428,7 @@ fun LiveBadge(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(Color.White.copy(alpha = dotAlpha))
         )
         Spacer(Modifier.width(4.dp))
         Text(
@@ -452,8 +462,8 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
 fun NovaChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val dark = LocalNovaDark.current
@@ -627,6 +637,55 @@ fun PosterImage(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (fitLogo) Modifier.padding(14.dp) else Modifier),
+            )
+        }
+    }
+}
+
+/** Circular actor/director photo with a stylish initial fallback (never a broken image). */
+@Composable
+fun PersonAvatar(
+    name: String,
+    photoUrl: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 72.dp,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(6.dp, CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(NovaColors.posterGradient(name.ifBlank { "?" }))
+            .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val initials = name.trim().split(Regex("\\s+"))
+            .filter { it.isNotBlank() }.take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "?" }
+        Text(
+            initials,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
+            else MaterialTheme.typography.titleMedium,
+        )
+        if (photoUrl.isNotBlank()) {
+            val context = LocalContext.current
+            val request = remember(photoUrl) {
+                ImageRequest.Builder(context)
+                    .data(photoUrl)
+                    .size(240, 240)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                placeholder = ColorPainter(Color.Transparent),
+                error = ColorPainter(Color.Transparent),
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

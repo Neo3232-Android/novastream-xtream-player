@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.StartSection
@@ -125,6 +126,7 @@ fun NovaApp(vm: AppViewModel) {
     var playRequest by remember { mutableStateOf<PlayRequest?>(null) }
     var showProfiles by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide"
+    var actorPerson by remember { mutableStateOf<CastMember?>(null) }
     var searchSeed by remember { mutableStateOf("") }
     var appUnlocked by remember { mutableStateOf(false) }
     var kidsUnlocked by remember { mutableStateOf(false) }
@@ -230,6 +232,7 @@ fun NovaApp(vm: AppViewModel) {
                         vm.saveContinue(currentPlay, episodeId, pos, dur)
                     },
                     onRecordHistory = { vm.recordHistory(currentPlay) },
+                    onFetchEpg = { streamId -> vm.fetchShortEpg(streamId) },
                 )
             }
             return@NovaStreamTheme
@@ -287,7 +290,7 @@ fun NovaApp(vm: AppViewModel) {
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {
-                    if (!wide && detailItem == null) {
+                    if (!wide && detailItem == null && actorPerson == null) {
                         FloatingGlassNav(
                             current = currentSection,
                             onSelect = { section = it },
@@ -300,7 +303,7 @@ fun NovaApp(vm: AppViewModel) {
                         .fillMaxSize()
                         .padding(padding)
                 ) {
-                    if (wide && detailItem == null) {
+                    if (wide && detailItem == null && actorPerson == null) {
                         GlassRail(
                             current = currentSection,
                             onSelect = { section = it },
@@ -330,8 +333,21 @@ fun NovaApp(vm: AppViewModel) {
                                 )
                             }
                         }
+                        val actor = actorPerson
                         val detail = detailItem
-                        if (detail != null) {
+                        if (actor != null) {
+                            BackHandler { actorPerson = null }
+                            ActorScreen(
+                                vm = vm,
+                                state = state,
+                                person = actor,
+                                onBack = { actorPerson = null },
+                                onOpenItem = { item, siblings ->
+                                    actorPerson = null
+                                    detailItem = item; detailSiblings = siblings
+                                },
+                            )
+                        } else if (detail != null) {
                             BackHandler { detailItem = null }
                             ItemDetailScreen(
                                 vm = vm,
@@ -348,6 +364,7 @@ fun NovaApp(vm: AppViewModel) {
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
+                                onOpenActor = { actorPerson = it },
                             )
                         } else if (overlay == "mylist") {
                             BackHandler { overlay = null }

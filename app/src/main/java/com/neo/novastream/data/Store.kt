@@ -48,6 +48,7 @@ class Store(private val context: Context) {
         val WATCHED = stringPreferencesKey("watched")
         val REMINDERS = stringPreferencesKey("epg_reminders")
         val LAST_LIVE = stringPreferencesKey("last_live")
+        val CAST_INDEX = stringPreferencesKey("cast_index")
     }
 
     private val json = JsonUtil.json
@@ -92,6 +93,9 @@ class Store(private val context: Context) {
         decodeList(it[Keys.REMINDERS], EpgReminder.serializer())
     }
     val lastLiveKey: Flow<String> = context.safeData.map { it[Keys.LAST_LIVE] ?: "" }
+    val castIndex: Flow<List<CastIndexEntry>> = context.safeData.map {
+        decodeList(it[Keys.CAST_INDEX], CastIndexEntry.serializer())
+    }
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -120,6 +124,8 @@ class Store(private val context: Context) {
         saveList(Keys.SEARCH_HISTORY, list, kotlinx.serialization.serializer<String>())
     suspend fun saveWatched(list: List<FavItem>) = saveList(Keys.WATCHED, list, FavItem.serializer())
     suspend fun saveReminders(list: List<EpgReminder>) = saveList(Keys.REMINDERS, list, EpgReminder.serializer())
+    suspend fun saveCastIndex(list: List<CastIndexEntry>) =
+        saveList(Keys.CAST_INDEX, list, CastIndexEntry.serializer())
     suspend fun setLastLiveKey(key: String) {
         context.dataStore.edit { it[Keys.LAST_LIVE] = key }
     }
