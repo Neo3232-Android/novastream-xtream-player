@@ -226,11 +226,10 @@ fun NovaLogo(size: Dp = 40.dp, modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(R.drawable.aurora_orb),
         contentDescription = "Streamora",
-        contentScale = ContentScale.Crop,
-        modifier = modifier
-            .size(size)
-            .shadow(6.dp, RoundedCornerShape(size * 0.3f), clip = false)
-            .clip(RoundedCornerShape(size * 0.3f)),
+        // Transparent-corner orb (circle-masked artwork): blends
+        // with the app background, no black square (v1.2.10).
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size),
     )
 }
 
@@ -310,6 +309,7 @@ fun GradientButton(
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -348,6 +348,7 @@ fun GlassButton(
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

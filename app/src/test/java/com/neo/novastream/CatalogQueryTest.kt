@@ -116,7 +116,8 @@ class CatalogQueryTest {
             item(4, "Unrelated", cat = "9").copy(genre = "Comedy"),
         )
         val similar = CatalogQuery.similar(base, pool)
-        assertEquals(listOf("3", "2"), similar.map { it.id })
+        // v1.2.10: category alone (no genre/cast) is too weak to recommend
+        assertEquals(listOf("3"), similar.map { it.id })
     }
 
     @Test
@@ -326,10 +327,12 @@ class CatalogQueryTest {
                 .copy(genre = "Horror", releaseDate = "2024-01-01"),
         )
         val hidden = CatalogQuery.similar(base, pool, hideAdult = true)
-        assertEquals(listOf("3", "2"), hidden.map { it.id })
+        // v1.2.10: genre mismatch (Comedy vs Action/Drama) excluded
+        // even in the same category — heavy mismatch penalty.
+        assertEquals(listOf("3"), hidden.map { it.id })
         val shown = CatalogQuery.similar(base, pool, hideAdult = false)
         assertTrue(shown.any { it.id == "4" })
-        assertFalse(shown.any { it.id == "1" || it.id == "5" })
+        assertFalse(shown.any { it.id == "1" || it.id == "2" || it.id == "5" })
     }
 
     @Test

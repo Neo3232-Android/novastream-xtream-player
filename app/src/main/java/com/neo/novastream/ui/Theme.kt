@@ -19,7 +19,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -129,56 +131,78 @@ private fun accentColor(name: String): Color = when (name) {
     else -> Color(0xFF818CF8) // indigo
 }
 
+// v1.2.10: optically centered text in every shape — no font padding,
+// line height trimmed both sides and centered, so button/chip/pill
+// labels (e.g. "Mark watched") sit dead-center, not high/low.
+private val CenteredPlatform = PlatformTextStyle(includeFontPadding = false)
+private val CenteredLineHeight = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.Both,
+)
+
 private val NovaTypography = Typography(
     displaySmall = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.ExtraBold,
         fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.5).sp,
     ),
     headlineLarge = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.ExtraBold,
         fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.4).sp,
     ),
     headlineMedium = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
         fontSize = 27.sp, lineHeight = 33.sp, letterSpacing = (-0.3).sp,
     ),
     headlineSmall = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
         fontSize = 23.sp, lineHeight = 29.sp, letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
         fontSize = 20.sp, lineHeight = 26.sp,
     ),
     titleMedium = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp, lineHeight = 23.sp,
     ),
     titleSmall = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp, lineHeight = 21.sp,
     ),
     bodyLarge = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
         fontSize = 16.sp, lineHeight = 24.sp,
     ),
     bodyMedium = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
         fontSize = 14.5.sp, lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
         fontSize = 12.5.sp, lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.2.sp,
     ),
     labelMedium = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.6.sp,
     ),
     labelSmall = TextStyle(
+        platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
         fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 1.1.sp,
     ),
