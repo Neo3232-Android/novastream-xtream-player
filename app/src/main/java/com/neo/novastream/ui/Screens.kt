@@ -554,40 +554,40 @@ fun HomeScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                // Design 1: compact outline expires pill in the row,
-                // between greeting and the refresh/profile buttons.
-                (catalog?.account ?: state.homeAccount)?.takeIf { it.expDate > 0 }?.let { account ->
-                    val daysLeft = ((account.expDate * 1000L -
-                        System.currentTimeMillis()) / 86_400_000L).toInt()
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.04f))
-                            .border(
-                                1.5.dp,
-                                Brush.linearGradient(
-                                    listOf(NovaColors.Magenta, NovaColors.Cyan)
-                                ),
-                                RoundedCornerShape(50),
+                    Spacer(Modifier.height(4.dp))
+                    // Expires pill under the profile name so the greeting
+                    // always gets full width and never truncates.
+                    (catalog?.account ?: state.homeAccount)?.takeIf { it.expDate > 0 }?.let { account ->
+                        val daysLeft = ((account.expDate * 1000L -
+                            System.currentTimeMillis()) / 86_400_000L).toInt()
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.04f))
+                                .border(
+                                    1.5.dp,
+                                    Brush.linearGradient(
+                                        listOf(NovaColors.Magenta, NovaColors.Cyan)
+                                    ),
+                                    RoundedCornerShape(50),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                when {
+                                    daysLeft < 0 -> "Expired"
+                                    daysLeft == 0 -> "Expires today"
+                                    daysLeft == 1 -> "Expires • 1d"
+                                    else -> "Expires • ${daysLeft}d"
+                                },
+                                color = NovaColors.Magenta,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                             )
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            when {
-                                daysLeft < 0 -> "Expired"
-                                daysLeft == 0 -> "Expires today"
-                                daysLeft == 1 -> "Expires • 1d"
-                                else -> "Expires • ${daysLeft}d"
-                            },
-                            color = NovaColors.Magenta,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
