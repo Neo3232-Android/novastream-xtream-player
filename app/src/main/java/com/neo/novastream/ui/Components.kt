@@ -272,47 +272,69 @@ fun GlassCard(
 }
 
 /**
- * Liquid glass (Style 1, v1.2.11): translucent fill, aurora rim-light
- * gradient border and a soft top highlight. Pure gradient draws — no
- * blur/backdrop, so it costs no frames at 120Hz. Press animation stays
- * in pressBounce (graphicsLayer-only spring).
+ * Liquid glass (Style 1, v1.2.11): translucent fill, animated aurora
+ * rim-light shimmer and a soft top highlight. The shimmer phase is read
+ * only inside drawWithContent (draw phase, vsync-driven at the display
+ * refresh rate — 120Hz on GT 6), so it never recomposes and costs one
+ * gradient stroke per visible chip/button. No blur/backdrop. Pauses
+ * (static rim) when bouncy animations are off / data saver is on
+ * (AnimationPrefs.bouncy already folds both). Press stays in
+ * pressBounce (graphicsLayer spring with overshoot).
  */
-fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modifier = this
-    .clip(shape)
-    .background(
-        Brush.verticalGradient(
-            if (dark) listOf(
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.05f),
-                NovaColors.Violet.copy(alpha = 0.08f),
-            ) else listOf(
-                Color.White.copy(alpha = 0.85f),
-                Color.White.copy(alpha = 0.55f),
-            )
-        )
-    )
-    .border(
-        1.dp,
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.55f),
-                NovaColors.Magenta.copy(alpha = 0.45f),
-                NovaColors.Cyan.copy(alpha = 0.45f),
-                Color.White.copy(alpha = 0.12f),
-            )
+@Composable
+fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modifier {
+    val transition = rememberInfiniteTransition(label = "liquidRim")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
         ),
-        shape,
+        label = "liquidPhase",
     )
-    .drawWithContent {
-        // Top highlight sheen (under the label).
-        drawRect(
-            brush = Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
-                startY = 0f, endY = size.height * 0.55f,
-            ),
+    return this
+        .clip(shape)
+        .background(
+            Brush.verticalGradient(
+                if (dark) listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.05f),
+                    NovaColors.Violet.copy(alpha = 0.08f),
+                ) else listOf(
+                    Color.White.copy(alpha = 0.85f),
+                    Color.White.copy(alpha = 0.55f),
+                )
+            )
         )
-        drawContent()
-    }
+        .drawWithContent {
+            // Top highlight sheen (under the label).
+            drawRect(
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    startY = 0f, endY = size.height * 0.55f,
+                ),
+            )
+            drawContent()
+            // Aurora rim-light shimmer travelling around the edge.
+            val shift = if (AnimationPrefs.bouncy) phase * size.width else 0f
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.55f),
+                        NovaColors.Magenta.copy(alpha = 0.50f),
+                        NovaColors.Cyan.copy(alpha = 0.50f),
+                        Color.White.copy(alpha = 0.12f),
+                        NovaColors.Magenta.copy(alpha = 0.50f),
+                    ),
+                    start = Offset(-size.width + shift, 0f),
+                    end = Offset(shift, size.height),
+                ),
+                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+        }
+}
 
 /** Primary call-to-action with the signature accent gradient. */
 @Composable
