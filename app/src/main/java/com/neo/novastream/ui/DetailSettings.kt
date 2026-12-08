@@ -416,8 +416,13 @@ fun ItemDetailScreen(
             item {
                 Text(
                     detail.plot,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
+                    ),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
                 )
             }
         }

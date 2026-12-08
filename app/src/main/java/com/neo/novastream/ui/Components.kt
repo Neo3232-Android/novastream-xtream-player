@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -331,6 +332,8 @@ fun GradientButton(
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -362,7 +365,14 @@ fun GlassButton(
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(
+                text,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -375,7 +385,7 @@ fun GlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = Color.White,
-    size: Dp = 40.dp,
+    size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -554,7 +564,8 @@ fun NovaChip(
                 shape,
             )
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Text(
             label,
@@ -879,11 +890,11 @@ fun ItemGridCard(
                             )
                         )
                 )
-                Row(
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isLive) LiveBadge()
                     ImdbRatingBadge(item)
@@ -892,8 +903,8 @@ fun ItemGridCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(34.dp)
+                        .padding(4.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.42f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -907,7 +918,7 @@ fun ItemGridCard(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(6.dp)
-                            .size(28.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f))
                             .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
@@ -918,7 +929,7 @@ fun ItemGridCard(
                             Icons.Filled.Close,
                             contentDescription = removeLabel,
                             tint = Color.White,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(17.dp),
                         )
                     }
                     DropdownMenu(
@@ -1032,7 +1043,7 @@ fun ItemListRow(
             }
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.06f))
                     .clickable { onToggleFavorite() },

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -809,7 +810,7 @@ fun HomeScreen(
                                                     "Removed from Continue Watching"
                                                 ) { vm.restoreContinue(item) }
                                             },
-                                            modifier = Modifier.size(28.dp),
+                                            modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
                                                 Icons.Filled.Close,
@@ -1845,7 +1846,8 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .navigationBarsPadding()
             .shadow(10.dp, RoundedCornerShape(30.dp), clip = false)
             .clip(RoundedCornerShape(30.dp))
             .background(
@@ -1858,7 +1860,7 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
                 if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2),
                 RoundedCornerShape(30.dp),
             )
-            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1882,7 +1884,7 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
                         .clickable(interactionSource = interaction, indication = null) {
                             onSelect(s)
                         }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -1890,14 +1892,14 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
                         contentDescription = s.label,
                         tint = if (selected) Color.White
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(if (s == Section.DOWNLOADS) 25.dp else 23.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                     if (selected) {
                         Spacer(Modifier.width(6.dp))
                         Text(
                             s.label,
                             color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                         )
@@ -2080,12 +2082,18 @@ fun HeroCarousel(
                             text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
                             onClick = { onPlay(item) },
                             icon = Icons.Filled.PlayArrow,
+                            modifier = Modifier.weight(1.2f),
                         )
-                        GlassButton(text = "Details", onClick = { onOpen(item) })
+                        GlassButton(
+                            text = "Details",
+                            onClick = { onOpen(item) },
+                            modifier = Modifier.weight(1f),
+                        )
                         GlassButton(
                             text = if (isInMyList(item)) "In My List" else "+ My List",
                             icon = Icons.Filled.Bookmark,
                             onClick = { onToggleMyList(item) },
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -2244,7 +2252,11 @@ private fun LiveNowRow(
                         )
                         Box(modifier = Modifier.padding(8.dp)) { LiveBadge() }
                     }
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .height(72.dp),
+                    ) {
                         Text(
                             channel.name,
                             color = MaterialTheme.colorScheme.onSurface,
