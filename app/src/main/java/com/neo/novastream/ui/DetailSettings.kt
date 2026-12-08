@@ -441,7 +441,7 @@ fun ItemDetailScreen(
                 ) {
                     com.neo.novastream.data.CatalogQuery.splitGenres(detail.genre)
                         .take(6).forEach { genre ->
-                            NovaChip(genre, false) { onSearch(genre) }
+                            NovaChip(genre, false, neonGlow = true) { onSearch(genre) }
                         }
                 }
             }

@@ -289,8 +289,9 @@ fun Modifier.classicButton(
     return this
         .then(
             if (neonGlow) Modifier.shadow(
-                10.dp, shape, clip = false,
-                ambientColor = Color(0xFF38E1FF), spotColor = Color(0xFF38E1FF),
+                18.dp, shape, clip = false,
+                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
+                spotColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
             ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
         )
         .clip(shape)
@@ -304,7 +305,7 @@ fun Modifier.classicButton(
             }
         )
         .then(
-            if (neonGlow) Modifier.border(1.dp, Color(0xFF7DEBFF).copy(alpha = 0.65f), shape)
+            if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), shape)
             else Modifier
         )
 }
@@ -315,14 +316,15 @@ fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
     return this
         .then(
             if (neonGlow) Modifier.shadow(
-                10.dp, CircleShape, clip = false,
-                ambientColor = Color(0xFF38E1FF), spotColor = Color(0xFF38E1FF),
+                18.dp, CircleShape, clip = false,
+                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
+                spotColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
             ) else Modifier
         )
         .clip(CircleShape)
         .background(Color.Black.copy(alpha = 0.38f))
         .then(
-            if (neonGlow) Modifier.border(1.dp, Color(0xFF7DEBFF).copy(alpha = 0.65f), CircleShape)
+            if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), CircleShape)
             else Modifier
         )
 }
