@@ -249,6 +249,12 @@ fun PlayerScreen(
     var showInfoDialog by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<Tracks?>(null) }
     var gestureHint by remember { mutableStateOf<String?>(null) }
+    // Swipe brightness/volume indicator (v1.2.10): dedicated state so
+    // drag events never restart a hint timer or flicker a center pill.
+    var swipeKind by remember { mutableStateOf<String?>(null) } // "brightness"|"volume"
+    var swipeFraction by remember { mutableFloatStateOf(0f) }
+    var swipeActive by remember { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var showMoreDialog by remember { mutableStateOf(false) }
     var showKeypad by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
@@ -658,30 +664,86 @@ fun PlayerScreen(
                     }
                     .pointerInput(locked) {
                         var leftSide = true
+                        var accumulated = 0f
+                        var activated = false
+                        var volumeFloat = 0f
+                        var lastHapticStep = -1
                         detectVerticalDragGestures(
-                            onDragStart = { offset -> leftSide = offset.x < size.width / 2 },
+                            onDragStart = { offset ->
+                                leftSide = offset.x < size.width / 2
+                                accumulated = 0f
+                                activated = false
+                                lastHapticStep = -1
+                                val max = audioManager.getStreamMaxVolume(
+                                    AudioManager.STREAM_MUSIC
+                                ).coerceAtLeast(1)
+                                volumeFloat = audioManager.getStreamVolume(
+                                    AudioManager.STREAM_MUSIC
+                                ).toFloat() / max
+                            },
+                            onDragEnd = { swipeActive = false },
+                            onDragCancel = { swipeActive = false },
                             onVerticalDrag = { change, dragAmount ->
                                 if (locked) return@detectVerticalDragGestures
+                                accumulated += dragAmount
+                                // Dead-zone: taps/small movements and
+                                // seek gestures never trigger it.
+                                if (!activated &&
+                                    kotlin.math.abs(accumulated) < 28f
+                                ) {
+                                    return@detectVerticalDragGestures
+                                }
+                                if (!activated) {
+                                    activated = true
+                                    swipeActive = true
+                                    swipeKind = if (leftSide) "brightness"
+                                        else "volume"
+                                }
                                 change.consume()
-                                val fraction = -dragAmount / size.height.toFloat()
+                                val fraction = -dragAmount /
+                                    size.height.toFloat()
+                                val nextFraction: Float
                                 if (leftSide) {
-                                    val window = activity?.window ?: return@detectVerticalDragGestures
+                                    val window = activity?.window
+                                        ?: return@detectVerticalDragGestures
                                     val attrs = window.attributes
-                                    val current = if (attrs.screenBrightness < 0) 0.5f
-                                    else attrs.screenBrightness
-                                    val next = (current + fraction).coerceIn(0.01f, 1f)
+                                    val current =
+                                        if (attrs.screenBrightness < 0) 0.5f
+                                        else attrs.screenBrightness
+                                    val next = (current + fraction)
+                                        .coerceIn(0.01f, 1f)
                                     attrs.screenBrightness = next
                                     window.attributes = attrs
-                                    gestureHint = "Brightness ${(next * 100).toInt()}%"
+                                    nextFraction = next
                                 } else {
-                                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                    val next = (current + (fraction * max * 2).toInt())
-                                        .coerceIn(0, max)
-                                    audioManager.setStreamVolume(
-                                        AudioManager.STREAM_MUSIC, next, 0
+                                    // Continuous accumulator: no
+                                    // truncation jumps between steps.
+                                    volumeFloat = (volumeFloat + fraction * 1.6f)
+                                        .coerceIn(0f, 1f)
+                                    val max = audioManager
+                                        .getStreamMaxVolume(
+                                            AudioManager.STREAM_MUSIC
+                                        ).coerceAtLeast(1)
+                                    val next = (volumeFloat * max)
+                                        .toInt().coerceIn(0, max)
+                                    if (next != audioManager.getStreamVolume(
+                                            AudioManager.STREAM_MUSIC
+                                        )
+                                    ) {
+                                        audioManager.setStreamVolume(
+                                            AudioManager.STREAM_MUSIC, next, 0
+                                        )
+                                    }
+                                    nextFraction = volumeFloat
+                                }
+                                swipeFraction = nextFraction
+                                val step = (nextFraction * 10).toInt()
+                                if (step != lastHapticStep) {
+                                    lastHapticStep = step
+                                    haptics.performHapticFeedback(
+                                        androidx.compose.ui.hapticfeedback
+                                            .HapticFeedbackType.TextHandleMove
                                     )
-                                    gestureHint = "Volume ${(next * 100 / max.coerceAtLeast(1))}%"
                                 }
                             },
                         )
@@ -706,6 +768,83 @@ fun PlayerScreen(
                     strokeWidth = 4.dp,
                 )
                 NovaLogo(size = 34.dp)
+            }
+        }
+
+        // Premium swipe indicator: vertical glass pill on the swiped
+        // side, spring-smoothed fill, icon + percent, clean fade.
+        if (swipeKind != null && !inPip) {
+            val targetAlpha = if (swipeActive) 1f else 0f
+            val alpha by animateFloatAsState(
+                targetAlpha, tween(if (swipeActive) 120 else 450),
+                label = "swipeAlpha",
+            )
+            val fill by animateFloatAsState(
+                swipeFraction,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = 0.85f, stiffness = 420f,
+                ),
+                label = "swipeFill",
+            )
+            LaunchedEffect(swipeActive, swipeKind) {
+                if (!swipeActive) {
+                    delay(500)
+                    swipeKind = null
+                }
+            }
+            if (alpha > 0.01f) {
+                Column(
+                    modifier = Modifier
+                        .align(
+                            if (swipeKind == "brightness")
+                                Alignment.CenterStart
+                            else Alignment.CenterEnd
+                        )
+                        .padding(horizontal = 22.dp)
+                        .androidx.compose.ui.draw.alpha(alpha)
+                        .width(52.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(
+                            1.dp, Color.White.copy(alpha = 0.2f),
+                            RoundedCornerShape(26.dp),
+                        )
+                        .padding(vertical = 14.dp),
+                    horizontalAlignment =
+                        androidx.compose.ui.Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        if (swipeKind == "brightness")
+                            Icons.Filled.BrightnessHigh
+                        else Icons.Filled.VolumeUp,
+                        contentDescription = null, tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(6.dp)
+                            .height(130.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(6.dp)
+                                .height((130f * fill.coerceIn(0f, 1f)).dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(NovaColors.accentGradient),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "${(swipeFraction * 100).toInt()}%",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         }
 
