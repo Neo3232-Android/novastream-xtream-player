@@ -49,7 +49,7 @@ object Updater {
         "https://api.github.com/repos/Neo3232-Android/" +
             "novastream-xtream-player/releases?per_page=30"
     private const val UA =
-        "Streamora/1.2.9 (Android IPTV player; " +
+        "Streamora/1.2.10 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     private val client = OkHttpClient.Builder()

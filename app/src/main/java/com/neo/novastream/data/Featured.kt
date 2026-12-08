@@ -24,6 +24,24 @@ object Featured {
 
     data class PopularTitle(val name: String, val year: Int?, val isSeries: Boolean)
 
+    /**
+     * Persisted Featured selection to paint INSTANTLY on open
+     * (v1.2.10). Deliberately NO day check: a stale/day-old selection
+     * still shows immediately while today's refresh runs in the
+     * background for the next launch — never an empty/skeleton hero
+     * when a cached selection exists. Only a true first-ever launch
+     * (no cached Featured for this profile) returns empty.
+     */
+    fun cachedHero(
+        snapshot: HomeSnapshot?,
+        profileId: String,
+        hideAdult: Boolean,
+    ): List<StreamItem> =
+        if (snapshot != null && snapshot.heroIsFeatured &&
+            snapshot.profileId == profileId &&
+            snapshot.hideAdult == hideAdult
+        ) snapshot.hero else emptyList()
+
     fun parseCatalog(json: String, isSeries: Boolean): List<PopularTitle> =
         runCatching {
             val root = JsonUtil.json.parseToJsonElement(json) as? JsonObject
@@ -77,6 +95,41 @@ object Featured {
         return (0 until limit).map { matched[(start + it) % matched.size] }
     }
 
+    private val genreBoostCache = HashMap<String, Set<String>>()
+
+    /**
+     * TMDB same-genre popular titles (titleKey set) to boost
+     * "More Like This" — the addon has no recommendations catalog
+     * (verified live in its manifest), so genre discover on
+     * tmdb.top is the closest reachable signal. Empty on failure;
+     * local weighted scoring still applies.
+     */
+    suspend fun fetchGenreBoost(genre: String, isSeries: Boolean): Set<String> {
+        val clean = genre.trim().replaceFirstChar { it.uppercase() }
+        if (clean.isBlank()) return emptySet()
+        val cacheKey = "$isSeries|$clean"
+        genreBoostCache[cacheKey]?.let { return it }
+        val type = if (isSeries) "series" else "movie"
+        val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            .replace("+", "%20")
+        val body = withContext(Dispatchers.IO) {
+            runCatching {
+                client.newCall(
+                    Request.Builder()
+                        .url("https://tmdb.elfhosted.com/catalog/$type/tmdb.top/genre=$encoded.json")
+                        .header("User-Agent", "Streamora/1.2.10 (Android)")
+                        .build()
+                ).execute().use { if (it.isSuccessful) it.body?.string() else null }
+            }.getOrNull()
+        } ?: return emptySet()
+        val keys = parseCatalog(body, isSeries)
+            .map { CatalogQuery.titleKey(it.name) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (keys.isNotEmpty()) genreBoostCache[cacheKey] = keys
+        return keys
+    }
+
     suspend fun fetchPopular(): List<PopularTitle> = withContext(Dispatchers.IO) {
         val urls = listOf(
             "https://tmdb.elfhosted.com/catalog/movie/tmdb.trending.json" to false,
@@ -90,7 +143,7 @@ object Featured {
             val body = runCatching {
                 client.newCall(
                     Request.Builder().url(url)
-                        .header("User-Agent", "Streamora/1.2.9 (Android)")
+                        .header("User-Agent", "Streamora/1.2.10 (Android)")
                         .build()
                 ).execute().use { if (it.isSuccessful) it.body?.string() else null }
             }.getOrNull() ?: continue

@@ -714,28 +714,78 @@ object CatalogQuery {
         )
     }
 
-    private fun genreTokens(text: String): Set<String> = text.lowercase()
+    private fun genreList(text: String): List<String> = text.lowercase()
         .split(',', ';', '|', '/')
         .map { it.trim() }
         .filter { it.length > 1 }
-        .toSet()
+        .distinct()
+
+    private val plotStopWords = setOf(
+        "the", "and", "with", "from", "that", "this", "when", "into",
+        "after", "before", "their", "they", "them", "then", "than",
+        "will", "must", "about", "over", "under", "between", "through",
+        "story", "film", "movie", "series", "season", "episode",
+        "في", "من", "إلى", "على", "أن", "ما", "لا", "هو", "هي",
+    )
+
+    private fun plotKeywords(plot: String): Set<String> =
+        personKey(plot.take(600)).split(' ')
+            .filter { it.length > 3 && it !in plotStopWords }
+            .toSet()
+
+    private fun scriptOf(text: String): Int = when {
+        text.any { it.code in 0x0600..0x06FF } -> 1 // Arabic
+        text.any { it.isLetter() } -> 2 // Latin/other
+        else -> 0
+    }
+
+    private val sequelTokens = setOf(
+        "part", "chapter", "episode", "vol", "volume",
+        "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+    )
+
+    /** Title tokens with sequel numbering stripped ("Extraction 2" -> [extraction]). */
+    private fun franchiseTokens(name: String): List<String> =
+        titleKey(name).split(' ').filter {
+            it.isNotBlank() && it !in sequelTokens &&
+                it.toIntOrNull() == null
+        }
+
+    private fun sameFranchise(a: List<String>, b: List<String>): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        val (short, long) = if (a.size <= b.size) a to b else b to a
+        // Distinctive shared prefix: "extraction", "john wick",
+        // "avengers" (Endgame). Single generic words don't count.
+        if (short.size == 1 && short[0].length < 5) return false
+        return long.take(short.size) == short
+    }
 
     /**
-     * "More Like This": same type, ranked by shared cast/director, genre
-     * overlap, same category, then rating/year closeness. Adult-hidden
-     * titles are excluded unless unlocked (hideAdult=false).
+     * "More Like This" (v1.2.10 weighted similarity): genre Jaccard
+     * with primary-genre weight dominates, then same franchise,
+     * shared cast/director, plot-keyword overlap, same
+     * language/script, category, year and rating closeness. Known
+     * genre mismatch is penalized heavily — no comedy for a horror
+     * title. [boostTitleKeys] = TMDB same-genre popular titles
+     * (titleKey form) matched against the catalog as a boost.
      */
     fun similar(
         item: StreamItem,
         pool: List<StreamItem>,
         limit: Int = 18,
         hideAdult: Boolean = false,
+        boostTitleKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
-        val genres = genreTokens(item.genre)
+        val genres = genreList(item.genre)
+        val genreSet = genres.toSet()
+        val primaryGenre = genres.firstOrNull()
         val castKeys = (item.castMembers.map { it.name } + parseCastNames(item.cast))
             .map { personKey(it) }.filter { it.isNotBlank() }.toSet()
         val directorKeys = parseCastNames(item.director)
             .map { personKey(it) }.filter { it.isNotBlank() }.toSet()
+        val keywords = plotKeywords(item.plot)
+        val franchise = franchiseTokens(item.name)
+        val script = scriptOf(item.name + item.plot)
         val itemRating = normalizeRating(item.rating)
         val itemYear = yearOf(item)
         return pool.asSequence()
@@ -743,43 +793,77 @@ object CatalogQuery {
                 it.type == item.type && it.id != item.id &&
                     (!hideAdult || !AdultFilter.isAdult(it.name))
             }
-            .map { candidate ->
-                var score = 0.0
-                var meaningful = false
-                if (candidate.categoryId.isNotBlank() &&
-                    candidate.categoryId == item.categoryId
+            .mapNotNull { candidate ->
+                val candGenres = genreList(candidate.genre)
+                val candGenreSet = candGenres.toSet()
+                val shared = genreSet.intersect(candGenreSet)
+                val isFranchise = sameFranchise(
+                    franchise, franchiseTokens(candidate.name),
+                )
+                // Heavy genre-mismatch penalty: both known, none
+                // shared -> out, unless same franchise.
+                if (genreSet.isNotEmpty() && candGenreSet.isNotEmpty() &&
+                    shared.isEmpty() && !isFranchise
                 ) {
-                    score += 4.0; meaningful = true
+                    return@mapNotNull null
                 }
-                val sharedGenres = genreTokens(candidate.genre).intersect(genres).size
-                if (sharedGenres > 0) {
-                    score += sharedGenres * 3.0; meaningful = true
+                var score = 0.0
+                if (isFranchise) score += 60.0
+                if (genreSet.isNotEmpty() && candGenreSet.isNotEmpty()) {
+                    val union = genreSet.union(candGenreSet).size
+                    score += 30.0 * shared.size / union // Jaccard
+                    if (candGenres.firstOrNull() == primaryGenre) score += 15.0
+                    else if (primaryGenre != null && primaryGenre in candGenreSet) {
+                        score += 8.0
+                    }
+                }
+                if (boostTitleKeys.isNotEmpty() &&
+                    titleKey(candidate.name) in boostTitleKeys
+                ) {
+                    score += 12.0
                 }
                 val candidateCast = (candidate.castMembers.map { it.name } +
                     parseCastNames(candidate.cast))
                     .map { personKey(it) }.toSet()
-                val sharedCast = candidateCast.intersect(castKeys).size
-                if (sharedCast > 0) {
-                    score += sharedCast * 5.0; meaningful = true
-                }
+                score += candidateCast.intersect(castKeys).size * 6.0
                 val candidateDirectors = parseCastNames(candidate.director)
                     .map { personKey(it) }.toSet()
                 if (candidateDirectors.intersect(directorKeys).isNotEmpty()) {
-                    score += 4.0; meaningful = true
+                    score += 8.0
+                }
+                if (keywords.isNotEmpty() && candidate.plot.isNotBlank()) {
+                    val candKeywords = plotKeywords(candidate.plot)
+                    val overlap = keywords.intersect(candKeywords).size
+                    if (overlap > 0) {
+                        val union = keywords.union(candKeywords).size
+                        score += 14.0 * overlap / union
+                    }
+                }
+                val candScript = scriptOf(candidate.name + candidate.plot)
+                if (script != 0 && candScript != 0) {
+                    score += if (script == candScript) 4.0 else -6.0
+                }
+                if (candidate.categoryId.isNotBlank() &&
+                    candidate.categoryId == item.categoryId
+                ) {
+                    score += 4.0
                 }
                 val candidateRating = normalizeRating(candidate.rating)
                 if (itemRating > 0 && candidateRating > 0) {
-                    score += maxOf(0.0, 1.5 - kotlin.math.abs(itemRating - candidateRating) * 0.3)
+                    score += maxOf(
+                        0.0, 3.0 - kotlin.math.abs(itemRating - candidateRating),
+                    )
                 }
                 val candidateYear = yearOf(candidate)
                 if (itemYear != null && candidateYear != null) {
-                    score += maxOf(0.0, 1.5 - kotlin.math.abs(itemYear - candidateYear) * 0.25)
+                    score += maxOf(
+                        0.0, 4.0 - kotlin.math.abs(itemYear - candidateYear) * 0.4,
+                    )
                 }
-                Triple(candidate, score, meaningful)
+                if (score <= 8.0) null else candidate to score
             }
-            .filter { it.third }
             .sortedWith(
-                compareByDescending<Triple<StreamItem, Double, Boolean>> { it.second }
+                compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
                     .thenBy { it.first.name.lowercase() }
             )

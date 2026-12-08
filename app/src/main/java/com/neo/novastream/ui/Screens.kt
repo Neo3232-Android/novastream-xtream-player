@@ -634,11 +634,15 @@ fun HomeScreen(
         // Featured selection paints once and crossfades in only when
         // there was no cached selection, and another profile's hero
         // never shows.
-        if (catalog != null) {
-            val heroItems = state.heroItems.takeIf {
-                state.heroProfileId.isBlank() ||
-                    state.heroProfileId == state.activeProfileId
-            }.orEmpty()
+        // Cached Featured shows INSTANTLY on open, before the catalog
+        // has decoded (v1.2.10: gating this slot on catalog!=null hid
+        // it for seconds). Skeleton only when catalog is in but no
+        // cached Featured exists (true first launch).
+        val heroItems = state.heroItems.takeIf {
+            state.heroProfileId.isBlank() ||
+                state.heroProfileId == state.activeProfileId
+        }.orEmpty()
+        if (catalog != null || heroItems.isNotEmpty()) {
             item {
                 AnimatedContent(
                     targetState = heroItems,

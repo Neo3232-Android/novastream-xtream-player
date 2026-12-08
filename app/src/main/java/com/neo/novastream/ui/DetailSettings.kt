@@ -709,13 +709,23 @@ fun ItemDetailScreen(
                 val similar by androidx.compose.runtime.produceState<List<StreamItem>?>(
                     initialValue = null, detail.id, detail.genre, detail.cast, catalog, hideAdult,
                 ) {
+                    val primaryGenre = detail.genre
+                        .split(',', ';', '|', '/').firstOrNull().orEmpty()
+                    val boost = com.neo.novastream.data.Featured
+                        .fetchGenreBoost(
+                            primaryGenre,
+                            detail.type == ContentType.SERIES,
+                        )
                     value = withContext(Dispatchers.Default) {
                         val pool = when (detail.type) {
                             ContentType.VOD -> catalog.vod
                             ContentType.SERIES -> catalog.series
                             ContentType.LIVE -> catalog.live
                         }
-                        CatalogQuery.similar(detail, pool, hideAdult = hideAdult)
+                        CatalogQuery.similar(
+                            detail, pool, hideAdult = hideAdult,
+                            boostTitleKeys = boost,
+                        )
                     }
                 }
                 val similarList = similar

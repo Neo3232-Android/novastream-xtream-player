@@ -184,6 +184,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var cachedApi: Pair<String, XtreamApi>? = null
 
     init {
+        // FIRST: persisted Home/Featured snapshot, so Featured paints
+        // instantly on open before any other collector/catalog work
+        // can race ahead of it (v1.2.10).
+        viewModelScope.launch {
+            store.homeSnapshot.collect { snapshot ->
+                lastHomeSnapshot = snapshot
+                tryApplyHomeSnapshot()
+            }
+        }
         // In-app updater: check on launch, throttled to once per 6h.
         viewModelScope.launch { checkForUpdates(manual = false) }
         viewModelScope.launch {
@@ -330,12 +339,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
-        viewModelScope.launch {
-            store.homeSnapshot.collect { snapshot ->
-                lastHomeSnapshot = snapshot
-                tryApplyHomeSnapshot()
-            }
-        }
     }
 
     /**
@@ -349,8 +352,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         if (snapshot.profileId.isBlank() ||
             snapshot.profileId != st.activeProfileId ||
-            st.catalog != null || st.heroItems.isNotEmpty() ||
-            snapshot.hideAdult != adultHiddenNow() ||
+            snapshot.hideAdult != adultHiddenNow()
+        ) {
+            return
+        }
+        // Cached Featured paints instantly, even if stale/day-old and
+        // even if the catalog already published (v1.2.10: previously
+        // a catalog!=null gate here plus a catalog-gated hero slot in
+        // the UI hid the cached Featured for seconds on open).
+        val cachedHero = Featured.cachedHero(
+            snapshot, st.activeProfileId, adultHiddenNow(),
+        )
+        if (st.catalog != null) {
+            if (st.heroItems.isEmpty() && cachedHero.isNotEmpty()) {
+                _state.update {
+                    it.copy(
+                        heroItems = cachedHero,
+                        heroIsFeatured = true,
+                        heroProfileId = snapshot.profileId,
+                    )
+                }
+            }
+            return
+        }
+        if (st.heroItems.isNotEmpty() ||
             (snapshot.hero.isEmpty() && snapshot.recentlyAdded.isEmpty())
         ) {
             return
@@ -363,9 +388,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // skeleton slot) so Home never flashes old picks before
                 // the real Featured arrives — the 3-stage flicker
                 // Mohammed reported (v1.2.9).
-                heroItems = if (snapshot.heroIsFeatured) snapshot.hero
-                    else emptyList(),
-                heroIsFeatured = snapshot.heroIsFeatured,
+                heroItems = cachedHero,
+                heroIsFeatured = cachedHero.isNotEmpty(),
                 heroProfileId = snapshot.profileId,
                 recentlyAdded = snapshot.recentlyAdded,
                 topRated = snapshot.topRated,
@@ -507,9 +531,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val displayedFeatured = when {
                 st.heroIsFeatured && st.heroProfileId == profileId &&
                     st.heroItems.isNotEmpty() -> st.heroItems
-                snapshot?.heroIsFeatured == true &&
-                    snapshot.hero.isNotEmpty() -> snapshot.hero
-                else -> emptyList()
+                else -> Featured.cachedHero(snapshot, profileId, hideAdult)
             }
             val displayedFeaturedDay = when {
                 displayedFeatured.isEmpty() -> -1
@@ -558,14 +580,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 heroIsFeatured = isFeatured,
             )
             // Persist rows + displayed Featured for instant stable
-            // paint on next launch.
-            store.saveHomeSnapshot(
-                snapshotWith(
-                    displayedFeatured,
-                    displayedFeatured.isNotEmpty(),
-                    displayedFeaturedDay,
+            // paint on next launch. NEVER persist an empty hero here:
+            // if the snapshot flow simply hasn't emitted yet, that
+            // would overwrite the cached Featured on disk with
+            // nothing and the next open would sit empty (v1.2.10).
+            // Rows/hero persist when Featured/fallback resolves below.
+            if (displayedFeatured.isNotEmpty()) {
+                store.saveHomeSnapshot(
+                    snapshotWith(
+                        displayedFeatured,
+                        true,
+                        displayedFeaturedDay,
+                    )
                 )
-            )
+            }
             // Featured refresh: famous/popular only (TMDB trending+
             // popular matched to his catalog).
             launch {
@@ -615,9 +643,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 heroProfileId = profileId,
                             )
                         }
-                        store.saveHomeSnapshot(
-                            snapshotWith(home.heroItems, false, -1)
-                        )
+                        // Don't overwrite a possibly-unread cached
+                        // Featured with the rating fallback.
+                        if (lastHomeSnapshot != null &&
+                            Featured.cachedHero(
+                                lastHomeSnapshot, profileId, hideAdult,
+                            ).isEmpty()
+                        ) {
+                            store.saveHomeSnapshot(
+                                snapshotWith(home.heroItems, false, -1)
+                            )
+                        }
                     }
                     // Else keep displayed Featured; retry next launch.
                 }

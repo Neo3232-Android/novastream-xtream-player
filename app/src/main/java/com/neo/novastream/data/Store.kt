@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -249,7 +250,7 @@ class Store(private val context: Context) {
                 json.decodeFromString(HomeSnapshot.serializer(), raw)
             }.getOrNull()
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun saveHomeSnapshot(snapshot: HomeSnapshot) {
         val capped = snapshot.copy(

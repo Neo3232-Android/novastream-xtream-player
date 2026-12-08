@@ -1,10 +1,13 @@
 package com.neo.novastream
 
 import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.Featured
+import com.neo.novastream.data.HomeSnapshot
 import com.neo.novastream.data.StreamItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturedTest {
@@ -26,5 +29,48 @@ class FeaturedTest {
             catalog, hideAdult = true, dayOfYear = 1,
         )
         assertEquals(listOf("1", "2"), matched.map { it.id })
+    }
+
+    @Test fun staleCachedFeaturedPaintsInstantly() {
+        val hero = listOf(StreamItem(id = "9", name = "Extraction",
+            type = ContentType.VOD))
+        // Day-old selection (featuredDay far in the past) still paints:
+        // no day check may empty the hero on open (v1.2.10).
+        val snap = HomeSnapshot(profileId = "p1", hero = hero,
+            featuredDay = 1, heroIsFeatured = true, hideAdult = false)
+        assertEquals(hero, Featured.cachedHero(snap, "p1", hideAdult = false))
+        // Wrong profile / adult mismatch / rating fallback / no cache
+        // stay empty (skeleton only on true first launch).
+        assertTrue(Featured.cachedHero(snap, "other", false).isEmpty())
+        assertTrue(Featured.cachedHero(snap, "p1", true).isEmpty())
+        assertTrue(Featured.cachedHero(
+            snap.copy(heroIsFeatured = false), "p1", false).isEmpty())
+        assertTrue(Featured.cachedHero(null, "p1", false).isEmpty())
+    }
+
+    @Test fun moreLikeThisRanksActionThrillerAboveComedy() {
+        fun item(id: String, name: String, genre: String, cast: String = "",
+                 plot: String = "", year: String = "2020") = StreamItem(
+            id = id, name = name, type = ContentType.VOD, genre = genre,
+            cast = cast, plot = plot, releaseDate = year, rating = 7.0,
+        )
+        val extraction = item("0", "Extraction", "Action, Thriller",
+            cast = "Chris Hemsworth",
+            plot = "A mercenary rescue mission in the city")
+        val pool = listOf(
+            extraction,
+            item("1", "Extraction 2", "Action, Thriller",
+                cast = "Chris Hemsworth", year = "2023"),
+            item("2", "City Rescue", "Action, Thriller",
+                plot = "A mercenary rescue mission"),
+            item("3", "Funny Wedding", "Comedy, Romance",
+                cast = "Chris Hemsworth"),
+            item("4", "Quiet Drama", "Drama"),
+            item("5", "Space War", "Action, Sci-Fi", year = "1995"),
+        )
+        val ids = CatalogQuery.similar(extraction, pool).map { it.id }
+        // Franchise sequel first, action-thriller next; comedy/drama
+        // (genre mismatch) excluded entirely despite shared cast.
+        assertEquals(listOf("1", "2", "5"), ids)
     }
 }
