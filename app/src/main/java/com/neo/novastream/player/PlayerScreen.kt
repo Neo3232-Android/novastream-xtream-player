@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.animateFloatAsState
@@ -1787,7 +1788,7 @@ private fun NovaSeekBar(
                         )
                     }
                     .size(28.dp)
-                    .androidx.compose.ui.draw.scale(thumbScale)
+                    .scale(thumbScale)
                     .shadow(
                         14.dp, CircleShape, clip = false,
                         ambientColor = NovaColors.Magenta,
