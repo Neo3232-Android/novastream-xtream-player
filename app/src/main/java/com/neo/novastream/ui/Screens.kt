@@ -1056,7 +1056,7 @@ fun BrowseScreen(
     val catalog = state.catalog
     var selectedCategory by remember(type, state.activeProfileId) { mutableStateOf<String?>(null) }
     var query by remember(type) { mutableStateOf("") }
-    var sort by remember(type) { mutableStateOf(SortMode.NAME) }
+    var sort by remember(type) { mutableStateOf(vm.sortFor(type)) }
     var grid by remember(type) { mutableStateOf(true) }
     var showSortDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
@@ -1343,6 +1343,7 @@ fun BrowseScreen(
                     ).forEach { (mode, label) ->
                         TextButton(onClick = {
                             sort = mode
+                            vm.setSessionSort(type, mode)
                             showSortDialog = false
                         }) {
                             Text(label + if (sort == mode) "  ✓" else "")

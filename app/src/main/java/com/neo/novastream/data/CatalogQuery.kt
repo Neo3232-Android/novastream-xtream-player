@@ -15,6 +15,12 @@ object CatalogQuery {
         else -> rating.coerceIn(0.0, 10.0)
     }
 
+    /** Fresh-launch default sort: Movies/Series recently added, Live A-Z. */
+    fun defaultSortFor(type: ContentType): SortMode = when (type) {
+        ContentType.VOD, ContentType.SERIES -> SortMode.RECENT
+        ContentType.LIVE -> SortMode.NAME
+    }
+
     fun filterAndSort(
         items: List<StreamItem>,
         categoryId: String?,
@@ -30,7 +36,12 @@ object CatalogQuery {
         }
         return when (sort) {
             SortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
-            SortMode.RECENT -> filtered.sortedByDescending { it.added }
+            SortMode.RECENT -> filtered.sortedWith(
+                compareByDescending<StreamItem> { it.added }
+                    .thenByDescending { yearOf(it) ?: 0 }
+                    .thenByDescending { it.id.toLongOrNull() ?: 0L }
+                    .thenBy { it.name.lowercase() }
+            )
             SortMode.RATING -> filtered.sortedByDescending { normalizeRating(it.rating) }
         }
     }

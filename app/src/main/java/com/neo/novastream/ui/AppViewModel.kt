@@ -34,8 +34,12 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
+import com.neo.novastream.data.SortMode
+import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.TrailerCandidate
+import com.neo.novastream.data.TrailerSearch
 import com.neo.novastream.data.XtreamApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -112,6 +116,8 @@ data class UiState(
     val externalActorTitles: Map<String, List<StreamItem>> = emptyMap(),
     /** personKeys whose external filmography is currently loading. */
     val filmographyLoading: Set<String> = emptySet(),
+    /** "titleKey|year" -> chosen trailer "videoId|title|channel". */
+    val trailerCache: Map<String, String> = emptyMap(),
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
@@ -133,6 +139,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var loadedProfileId: String = ""
+    /** Per-section sort chosen this session; fresh launch uses defaults. */
+    private val sessionSorts = mutableMapOf<ContentType, SortMode>()
+
+    fun sortFor(type: ContentType): SortMode =
+        sessionSorts[type] ?: CatalogQuery.defaultSortFor(type)
+
+    fun setSessionSort(type: ContentType, mode: SortMode) {
+        sessionSorts[type] = mode
+    }
     /** Profile whose catalog is currently published in state. */
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
@@ -241,6 +256,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.filmography.collect { map ->
                 _state.update { it.copy(filmographyCache = map) }
+            }
+        }
+        viewModelScope.launch {
+            store.trailerCache.collect { map ->
+                _state.update { it.copy(trailerCache = map) }
             }
         }
     }
@@ -676,6 +696,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    private fun trailerCacheKey(item: StreamItem): String =
+        CatalogQuery.titleKey(item.name) + "|" +
+            (CatalogQuery.yearOf(item)?.toString() ?: "")
+
+    /**
+     * Ranked official-trailer candidates for a title, cached choice
+     * first. Search/ranking in TrailerSearch; never leaves the app.
+     */
+    suspend fun fetchTrailers(item: StreamItem): List<TrailerCandidate> {
+        val ranked = TrailerSearch.findTrailers(
+            title = item.name,
+            year = CatalogQuery.yearOf(item),
+            serverTrailer = item.trailer,
+        )
+        val cachedId = _state.value.trailerCache[trailerCacheKey(item)]
+            ?.substringBefore('|').orEmpty()
+        if (cachedId.isBlank()) {
+            ranked.firstOrNull()?.let { cacheTrailerChoice(item, it) }
+            return ranked
+        }
+        val cached = ranked.firstOrNull { it.videoId == cachedId }
+            ?: _state.value.trailerCache[trailerCacheKey(item)]
+                ?.split('|', limit = 3)
+                ?.takeIf { it.size == 3 && it[0].isNotBlank() }
+                ?.let { TrailerCandidate(it[0], it[1], it[2]) }
+        return if (cached == null) ranked
+        else listOf(cached) + ranked.filter { it.videoId != cached.videoId }
+    }
+
+    fun cacheTrailerChoice(item: StreamItem, candidate: TrailerCandidate) {
+        val key = trailerCacheKey(item)
+        val value = listOf(candidate.videoId, candidate.title, candidate.channel)
+            .joinToString("|") { it.replace('|', ' ') }
+        val updated = _state.value.trailerCache + (key to value)
+        _state.update { it.copy(trailerCache = updated) }
+        viewModelScope.launch { store.saveTrailerCache(updated) }
     }
 
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {

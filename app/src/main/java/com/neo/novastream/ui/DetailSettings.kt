@@ -276,6 +276,7 @@ fun ItemDetailScreen(
     var loadingGuide by remember(item.id) { mutableStateOf(false) }
     val isFavorite = vm.isFavorite(detail)
     var showGroups by remember { mutableStateOf(false) }
+    var showTrailer by remember(item.id) { mutableStateOf(false) }
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -350,18 +351,11 @@ fun ItemDetailScreen(
                         iconSize = 24.dp,
                     )
                 }
-                if (detail.trailer.isNotBlank()) {
+                if (detail.type != ContentType.LIVE) {
+                    // In-app official trailer (embed) — never the YouTube app.
                     GlassButton(
                         text = "Trailer",
-                        onClick = {
-                            val trailerId = detail.trailer.substringAfterLast("v=")
-                                .substringAfterLast("/")
-                            val intent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://www.youtube.com/watch?v=$trailerId")
-                            )
-                            runCatching { context.startActivity(intent) }
-                        },
+                        onClick = { showTrailer = true },
                     )
                 }
             }
@@ -761,6 +755,11 @@ fun ItemDetailScreen(
     }
     if (showGroups) {
         FavGroupsDialog(vm, state, item = detail, onDismiss = { showGroups = false })
+    }
+    if (showTrailer) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            TrailerScreen(vm = vm, item = detail, onBack = { showTrailer = false })
+        }
     }
 }
 

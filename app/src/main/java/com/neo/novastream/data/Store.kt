@@ -60,6 +60,7 @@ class Store(private val context: Context) {
         // Wikipedia page is a disambiguation) must retry Wikidata-first.
         val PERSON_PHOTOS = stringPreferencesKey("person_photos_v2")
         val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
+        val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
     }
 
     private val json = JsonUtil.json
@@ -144,6 +145,33 @@ class Store(private val context: Context) {
                 kotlinx.serialization.builtins.MapSerializer(
                     kotlinx.serialization.serializer<String>(),
                     FilmographyCacheEntry.serializer(),
+                ), capped,
+            )
+        }
+    }
+
+    /** "titleKey|year" -> "videoId|title|channel" chosen trailer. */
+    val trailerCache: Flow<Map<String, String>> = context.safeData.map { prefs ->
+        prefs[Keys.TRAILER_CACHE]?.let { raw ->
+            runCatching {
+                json.decodeFromString(
+                    kotlinx.serialization.builtins.MapSerializer(
+                        kotlinx.serialization.serializer<String>(),
+                        kotlinx.serialization.serializer<String>(),
+                    ), raw,
+                )
+            }.getOrDefault(emptyMap())
+        } ?: emptyMap()
+    }
+
+    suspend fun saveTrailerCache(map: Map<String, String>) {
+        val capped = if (map.size > 1000) map.entries.drop(map.size - 1000)
+            .associate { it.key to it.value } else map
+        context.dataStore.edit {
+            it[Keys.TRAILER_CACHE] = json.encodeToString(
+                kotlinx.serialization.builtins.MapSerializer(
+                    kotlinx.serialization.serializer<String>(),
+                    kotlinx.serialization.serializer<String>(),
                 ), capped,
             )
         }
