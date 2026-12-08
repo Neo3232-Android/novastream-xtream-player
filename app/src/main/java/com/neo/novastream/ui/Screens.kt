@@ -581,7 +581,7 @@ private fun CountCard(
             IconTile(icon, size = 46.dp)
             Spacer(Modifier.height(10.dp))
             Text(
-                "%,d".format(count),
+                java.lang.String.format(java.util.Locale.US, "%,d", count),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
             )
