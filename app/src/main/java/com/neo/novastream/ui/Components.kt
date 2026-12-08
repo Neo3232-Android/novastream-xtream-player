@@ -284,9 +284,15 @@ fun Modifier.classicButton(
     shape: RoundedCornerShape,
     dark: Boolean = true,
     primary: Boolean = false,
+    neonGlow: Boolean = false,
 ): Modifier {
     return this
-        .shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
+        .then(
+            if (neonGlow) Modifier.shadow(
+                10.dp, shape, clip = false,
+                ambientColor = Color(0xFF38E1FF), spotColor = Color(0xFF38E1FF),
+            ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
+        )
         .clip(shape)
         .background(
             when {
@@ -297,14 +303,28 @@ fun Modifier.classicButton(
                 else -> Brush.horizontalGradient(listOf(Color.White, Color.White))
             }
         )
+        .then(
+            if (neonGlow) Modifier.border(1.dp, Color(0xFF7DEBFF).copy(alpha = 0.65f), shape)
+            else Modifier
+        )
 }
 
 /** Dark circle, no outline (heart/download). */
 @Composable
-fun Modifier.classicCircle(): Modifier {
+fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
     return this
+        .then(
+            if (neonGlow) Modifier.shadow(
+                10.dp, CircleShape, clip = false,
+                ambientColor = Color(0xFF38E1FF), spotColor = Color(0xFF38E1FF),
+            ) else Modifier
+        )
         .clip(CircleShape)
         .background(Color.Black.copy(alpha = 0.38f))
+        .then(
+            if (neonGlow) Modifier.border(1.dp, Color(0xFF7DEBFF).copy(alpha = 0.65f), CircleShape)
+            else Modifier
+        )
 }
 
 /** Primary call-to-action with the signature accent gradient. */
@@ -335,7 +355,7 @@ fun GradientButton(
             .padding(horizontal = if (compact) 6.dp else 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = Color.White,
                     modifier = Modifier.size(20.dp))
@@ -363,6 +383,7 @@ fun GlassButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     compact: Boolean = false,
+    neonGlow: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -370,7 +391,7 @@ fun GlassButton(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
-            .classicButton(shape, dark)
+            .classicButton(shape, dark, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 50.dp)
             .padding(horizontal = if (compact) 6.dp else 18.dp, vertical = 8.dp),
@@ -405,13 +426,14 @@ fun GlassIconButton(
     tint: Color = Color.White,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
+    neonGlow: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(size)
             .pressBounce(interaction, 0.88f)
-            .classicCircle()
+            .classicCircle(neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
@@ -551,6 +573,7 @@ fun NovaChip(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    neonGlow: Boolean = false,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -559,7 +582,7 @@ fun NovaChip(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.92f)
-            .classicButton(shape, dark, primary = selected)
+            .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),

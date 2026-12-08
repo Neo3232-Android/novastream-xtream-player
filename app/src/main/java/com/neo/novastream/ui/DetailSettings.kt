@@ -324,7 +324,7 @@ fun ItemDetailScreen(
                 Box(
                     modifier = Modifier
                         .size(50.dp)
-                        .classicCircle()
+                        .classicCircle(neonGlow = true)
                         .clickable { vm.toggleFavorite(detail) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -345,6 +345,7 @@ fun ItemDetailScreen(
                         tint = Color.White,
                         size = 50.dp,
                         iconSize = 24.dp,
+                        neonGlow = true,
                     )
                 }
                 if (detail.type != ContentType.LIVE) {
@@ -352,6 +353,7 @@ fun ItemDetailScreen(
                     GlassButton(
                         text = "Trailer",
                         onClick = { showTrailer = true },
+                        neonGlow = true,
                     )
                 }
             }
@@ -368,12 +370,13 @@ fun ItemDetailScreen(
                 NovaChip(
                     label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
                     selected = vm.isWatched(detail),
+                    neonGlow = true,
                     onClick = { vm.toggleWatched(detail) },
                 )
-                NovaChip(label = "Add to group", selected = false, onClick = {
+                NovaChip(label = "Add to group", selected = false, neonGlow = true, onClick = {
                     showGroups = true
                 })
-                NovaChip(label = "Share", selected = false, onClick = {
+                NovaChip(label = "Share", selected = false, neonGlow = true, onClick = {
                     // Text info card only — never stream URL or credentials.
                     val text = buildString {
                         append(detail.name)
