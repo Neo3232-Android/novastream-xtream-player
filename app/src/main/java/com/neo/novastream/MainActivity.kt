@@ -11,6 +11,7 @@ import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
 import com.neo.novastream.ui.NovaApp
 
+@androidx.media3.common.util.UnstableApi
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
