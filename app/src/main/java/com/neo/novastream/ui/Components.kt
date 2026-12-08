@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -272,15 +273,25 @@ fun GlassCard(
 }
 
 /**
- * Liquid glass (Style 1, v1.2.11): translucent fill, animated aurora
- * rim-light shimmer and a soft top highlight. The shimmer phase is read
- * only inside drawWithContent (draw phase, vsync-driven at the display
- * refresh rate — 120Hz on GT 6), so it never recomposes and costs one
- * gradient stroke per visible chip/button. No blur/backdrop. Pauses
- * (static rim) when bouncy animations are off / data saver is on
+ * Liquid glass (Style 1, v1.2.12): CLEAR glass capsule with a thick,
+ * bright, glowing aurora rim (cyan/violet/magenta), glossy refraction
+ * streaks top and bottom, and an animated shimmer travelling the rim.
+ * v1.2.11 was far too subtle/dark vs the chosen design (1dp rim at
+ * 50% alpha over a near-invisible fill) — Mohammed: "That's not the
+ * design I chose". Now: 2.5dp full-alpha rim + soft inner glow ring,
+ * translucent light fill over a dark glass base, white refraction
+ * highlight. The shimmer phase is read only inside drawWithContent
+ * (draw phase, vsync-driven at the display refresh rate — 120Hz on
+ * GT 6), so it never recomposes; a few gradient strokes per visible
+ * chip/button, no blur/backdrop/shadow. Pauses (static bright rim)
+ * when bouncy animations are off / data saver is on
  * (AnimationPrefs.bouncy already folds both). Press stays in
  * pressBounce (graphicsLayer spring with overshoot).
  */
+private val LiquidCyan = Color(0xFF7DF9FF)
+private val LiquidViolet = Color(0xFFB388FF)
+private val LiquidMagenta = Color(0xFFFF7AD9)
+
 @Composable
 fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modifier {
     val transition = rememberInfiniteTransition(label = "liquidRim")
@@ -298,39 +309,105 @@ fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modif
         .background(
             Brush.verticalGradient(
                 if (dark) listOf(
-                    Color.White.copy(alpha = 0.14f),
-                    Color.White.copy(alpha = 0.05f),
-                    NovaColors.Violet.copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.30f),
+                    LiquidCyan.copy(alpha = 0.14f),
+                    Color(0xFF0B1026).copy(alpha = 0.38f),
+                    LiquidViolet.copy(alpha = 0.22f),
                 ) else listOf(
-                    Color.White.copy(alpha = 0.85f),
-                    Color.White.copy(alpha = 0.55f),
+                    Color.White.copy(alpha = 0.92f),
+                    LiquidCyan.copy(alpha = 0.28f),
+                    Color.White.copy(alpha = 0.65f),
+                    LiquidViolet.copy(alpha = 0.30f),
                 )
             )
         )
         .drawWithContent {
-            // Top highlight sheen (under the label).
-            drawRect(
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
-                    startY = 0f, endY = size.height * 0.55f,
+            val radius = shape.topStart.toPx(size, this)
+                .coerceAtMost(size.height / 2f)
+            val corner = CornerRadius(radius, radius)
+            // Glossy refraction streak across the top (under the label):
+            // bright white fading out, like light bending through glass.
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.18f),
+                        Color.Transparent,
+                    ),
+                    startX = size.width * 0.04f,
+                    endX = size.width * 0.72f,
                 ),
+                topLeft = Offset(size.width * 0.05f, size.height * 0.07f),
+                size = Size(size.width * 0.62f, size.height * 0.30f),
+                cornerRadius = CornerRadius(size.height * 0.15f, size.height * 0.15f),
+            )
+            // Aurora refraction glow pooling along the bottom edge.
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        LiquidViolet.copy(alpha = 0.38f),
+                        LiquidCyan.copy(alpha = 0.34f),
+                        Color.Transparent,
+                    ),
+                    startX = 0f,
+                    endX = size.width * 0.85f,
+                ),
+                topLeft = Offset(size.width * 0.04f, size.height * 0.68f),
+                size = Size(size.width * 0.78f, size.height * 0.26f),
+                cornerRadius = CornerRadius(size.height * 0.13f, size.height * 0.13f),
             )
             drawContent()
-            // Aurora rim-light shimmer travelling around the edge.
-            val shift = if (AnimationPrefs.bouncy) phase * size.width else 0f
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.55f),
-                        NovaColors.Magenta.copy(alpha = 0.50f),
-                        NovaColors.Cyan.copy(alpha = 0.50f),
-                        Color.White.copy(alpha = 0.12f),
-                        NovaColors.Magenta.copy(alpha = 0.50f),
-                    ),
-                    start = Offset(-size.width + shift, 0f),
-                    end = Offset(shift, size.height),
+            // Animated aurora rim: shimmer travels around the edge.
+            val shift = if (AnimationPrefs.bouncy) phase * size.width * 2f else 0f
+            val rimBrush = Brush.linearGradient(
+                colors = listOf(
+                    LiquidCyan,
+                    Color.White,
+                    LiquidViolet,
+                    LiquidMagenta,
+                    LiquidCyan,
+                    Color.White,
+                    LiquidViolet,
                 ),
-                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                start = Offset(-size.width + shift, 0f),
+                end = Offset(shift, size.height),
+            )
+            // Soft glow ring just inside the rim (no blur, one stroke).
+            val glowInset = 3.5.dp.toPx()
+            drawRoundRect(
+                brush = rimBrush,
+                topLeft = Offset(glowInset, glowInset),
+                size = Size(size.width - glowInset * 2, size.height - glowInset * 2),
+                cornerRadius = CornerRadius(
+                    (radius - glowInset).coerceAtLeast(0f),
+                    (radius - glowInset).coerceAtLeast(0f),
+                ),
+                alpha = 0.30f,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx()),
+            )
+            // The rim itself: thick and full-alpha so it actually glows.
+            val rimWidth = 2.5.dp.toPx()
+            val rimInset = rimWidth / 2f
+            drawRoundRect(
+                brush = rimBrush,
+                topLeft = Offset(rimInset, rimInset),
+                size = Size(size.width - rimWidth, size.height - rimWidth),
+                cornerRadius = CornerRadius(
+                    (radius - rimInset).coerceAtLeast(0f),
+                    (radius - rimInset).coerceAtLeast(0f),
+                ),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimWidth),
+            )
+            // Inner glass edge highlight.
+            val innerInset = 4.5.dp.toPx()
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.45f),
+                topLeft = Offset(innerInset, innerInset),
+                size = Size(size.width - innerInset * 2, size.height - innerInset * 2),
+                cornerRadius = CornerRadius(
+                    (radius - innerInset).coerceAtLeast(0f),
+                    (radius - innerInset).coerceAtLeast(0f),
+                ),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
             )
         }
@@ -346,7 +423,7 @@ fun GradientButton(
     enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
@@ -357,18 +434,27 @@ fun GradientButton(
                 else Brush.horizontalGradient(listOf(Color.Gray, Color.DarkGray))
             )
             .border(
-                1.dp,
+                2.5.dp,
                 Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.15f))
+                    listOf(LiquidCyan, Color.White, LiquidMagenta, LiquidViolet)
                 ),
                 shape,
             )
             .drawWithContent {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
-                        startY = 0f, endY = size.height * 0.55f,
+                // Liquid refraction streak, matching the glass buttons.
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.60f),
+                            Color.White.copy(alpha = 0.20f),
+                            Color.Transparent,
+                        ),
+                        startX = size.width * 0.04f,
+                        endX = size.width * 0.72f,
                     ),
+                    topLeft = Offset(size.width * 0.05f, size.height * 0.07f),
+                    size = Size(size.width * 0.62f, size.height * 0.30f),
+                    cornerRadius = CornerRadius(size.height * 0.15f, size.height * 0.15f),
                 )
                 drawContent()
             }
@@ -408,7 +494,7 @@ fun GlassButton(
     icon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(50)
     val dark = LocalNovaDark.current
     Box(
         modifier = modifier
@@ -452,9 +538,7 @@ fun GlassIconButton(
         modifier = modifier
             .size(size)
             .pressBounce(interaction, 0.88f)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.38f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .liquidGlass(RoundedCornerShape(50))
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
@@ -609,12 +693,9 @@ fun NovaChip(
                         .clip(shape)
                         .background(NovaColors.accentGradient)
                         .border(
-                            1.dp,
+                            2.5.dp,
                             Brush.linearGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.65f),
-                                    Color.White.copy(alpha = 0.15f),
-                                )
+                                listOf(LiquidCyan, Color.White, LiquidMagenta, LiquidViolet)
                             ),
                             shape,
                         )
@@ -632,6 +713,7 @@ fun NovaChip(
         Text(
             label,
             maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = when {
