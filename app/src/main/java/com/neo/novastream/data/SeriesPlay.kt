@@ -15,16 +15,28 @@ package com.neo.novastream.data
 data class SeriesPlayTarget(
     val episode: Episode,
     val resumePositionMs: Long = 0L,
+    /** Distinct seasons in the series (drives the Play label). */
+    val seasonCount: Int = 1,
+    /** True when this is the series' very first episode. */
+    val isFirstEpisode: Boolean = false,
 ) {
     val isResume: Boolean get() = resumePositionMs > 0L
 
-    /** Button label, e.g. "Play S1 E1" / "Resume S1 E2 · 24:10". */
+    /**
+     * Button label:
+     *  - Resume always shows season + episode: "Resume S1 E2 · 24:10".
+     *  - First play, multiple seasons: "Play S1 E1".
+     *  - First play, one season: just "Play".
+     *  - Later unwatched episode: "Play S2 E3" (multi-season) or
+     *    "Play E3" (one season — no redundant season number).
+     */
     fun label(): String {
         val code = "S${episode.season} E${episode.episodeNum}"
-        return if (isResume) {
-            "Resume $code · ${formatPosition(resumePositionMs)}"
-        } else {
-            "Play $code"
+        return when {
+            isResume -> "Resume $code · ${formatPosition(resumePositionMs)}"
+            seasonCount > 1 -> "Play $code"
+            isFirstEpisode -> "Play"
+            else -> "Play E${episode.episodeNum}"
         }
     }
 
@@ -59,6 +71,8 @@ object SeriesPlay {
             compareBy<Episode> { it.season }.thenBy { it.episodeNum }
         )
         val byId = ordered.associateBy { it.id }
+        val seasonCount = ordered.map { it.season }.distinct().size
+        val firstId = ordered.first().id
 
         // 1) Resume the latest in-progress episode of this series.
         val resume = continueWatching
@@ -76,6 +90,8 @@ object SeriesPlay {
             return SeriesPlayTarget(
                 episode = byId.getValue(resume.episodeId),
                 resumePositionMs = resume.positionMs,
+                seasonCount = seasonCount,
+                isFirstEpisode = resume.episodeId == firstId,
             )
         }
 
@@ -95,6 +111,10 @@ object SeriesPlay {
         val next = ordered.firstOrNull {
             (it.season to it.episodeNum) !in watched
         } ?: ordered.first()
-        return SeriesPlayTarget(episode = next)
+        return SeriesPlayTarget(
+            episode = next,
+            seasonCount = seasonCount,
+            isFirstEpisode = next.id == firstId,
+        )
     }
 }

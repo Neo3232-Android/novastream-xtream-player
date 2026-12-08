@@ -88,6 +88,27 @@ class SeriesPlayTest {
     }
 
     @Test
+    fun singleSeasonLabels() {
+        val oneSeason = listOf(ep("e2", 1, 2), ep("e1", 1, 1), ep("e3", 1, 3))
+        // First time, one season: just "Play".
+        val fresh = SeriesPlay.target("s1", "p1", oneSeason, emptyList(), emptyList())
+        assertEquals("Play", fresh?.label())
+        // Later unwatched: episode number, no redundant season.
+        val next = SeriesPlay.target(
+            "s1", "p1", oneSeason, emptyList(),
+            listOf(history("Show — S1 E1 x"), history("Show — S1 E2 x")),
+        )
+        assertEquals("Play E3", next?.label())
+        // Resume always shows season + episode, even one season.
+        val resume = SeriesPlay.target(
+            "s1", "p1", oneSeason,
+            listOf(cont("e2", positionMs = 600_000)),
+            emptyList(),
+        )
+        assertEquals("Resume S1 E2 · 10:00", resume?.label())
+    }
+
+    @Test
     fun allWatchedRestartsAtFirstAndEmptyIsNull() {
         val target = SeriesPlay.target(
             "s1", "p1", episodes, emptyList(),
