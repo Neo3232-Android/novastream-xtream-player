@@ -164,10 +164,159 @@ object CatalogQuery {
         .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
         .distinctBy { personKey(it) }
 
-    fun personKey(name: String): String = name.trim().lowercase()
-        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-        .trim()
-        .replace(Regex("\\s+"), " ")
+    /**
+     * Normalized person key: lowercase, diacritics stripped, punctuation
+     * (hyphens included) collapsed to single spaces. Manual loop — the old
+     * version compiled two Regexes per call, which made actor lookup over
+     * ~48k titles take forever.
+     */
+    fun personKey(name: String): String {
+        val decomposed = java.text.Normalizer.normalize(
+            name.trim().lowercase(), java.text.Normalizer.Form.NFD,
+        )
+        val sb = StringBuilder(decomposed.length)
+        var lastWasSpace = true
+        for (ch in decomposed) {
+            when {
+                ch.code in 0x300..0x36F -> Unit // combining diacritic: drop
+                ch.isLetterOrDigit() -> { sb.append(ch); lastWasSpace = false }
+                !lastWasSpace -> { sb.append(' '); lastWasSpace = true }
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /** Token-sorted key so "Shin-hye Park" and "Park Shin Hye" collide. */
+    fun personTokenKey(name: String): String =
+        personKey(name).split(' ').filter { it.isNotBlank() }.sorted().joinToString(" ")
+
+    /** Classic Levenshtein edit distance with early length pruning. */
+    fun editDistance(a: String, b: String, maxDistance: Int = Int.MAX_VALUE): Int {
+        if (a == b) return 0
+        if (kotlin.math.abs(a.length - b.length) > maxDistance) return maxDistance + 1
+        var prev = IntArray(b.length + 1) { it }
+        var curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            var rowMin = curr[0]
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+                if (curr[j] < rowMin) rowMin = curr[j]
+            }
+            if (rowMin > maxDistance) return maxDistance + 1
+            val tmp = prev; prev = curr; curr = tmp
+        }
+        return prev[b.length]
+    }
+
+    /**
+     * Smart person match tolerant of misspellings: exact key, token-order
+     * swap, token subset ("Park Shin" in "Park Shin Hye"), or small edit
+     * distance (<=1 short names, <=2 longer). Both inputs are raw names.
+     */
+    fun personMatches(query: String, candidate: String): Boolean {
+        val q = personKey(query); val c = personKey(candidate)
+        if (q.isBlank() || c.isBlank()) return false
+        if (q == c) return true
+        if (personTokenKey(query) == personTokenKey(candidate)) return true
+        val qTokens = q.split(' ').toSet(); val cTokens = c.split(' ').toSet()
+        if (qTokens.size >= 2 && cTokens.containsAll(qTokens)) return true
+        if (cTokens.size >= 2 && qTokens.containsAll(cTokens)) return true
+        val maxDist = if (minOf(q.length, c.length) < 8) 1 else 2
+        return editDistance(q, c, maxDist) <= maxDist
+    }
+
+    /**
+     * Inverted people index: normalized actor/director key -> titles.
+     * Built once per catalog load off-main; actor tap is a map lookup
+     * (plus a fuzzy scan over DISTINCT keys only when exact/token match
+     * misses — never a 48k-title rescan). Persisted implicitly: cast
+     * names live in the catalog cache, so the index rebuilds from cache
+     * on launch without network.
+     */
+    class PeopleIndex internal constructor(
+        val byKey: Map<String, List<StreamItem>>,
+        private val byTokenKey: Map<String, List<String>>,
+    ) {
+        val personCount: Int get() = byKey.size
+
+        fun titlesFor(personName: String, hideAdult: Boolean): List<StreamItem> {
+            val key = personKey(personName)
+            if (key.isBlank()) return emptyList()
+            val matchedKeys = LinkedHashSet<String>()
+            if (key in byKey) matchedKeys.add(key)
+            byTokenKey[personTokenKey(personName)]?.let { matchedKeys.addAll(it) }
+            if (matchedKeys.isEmpty()) {
+                // Fuzzy fallback over distinct people only, length-pruned.
+                for (candidate in byKey.keys) {
+                    if (kotlin.math.abs(candidate.length - key.length) > 4 &&
+                        !candidate.contains(key) && !key.contains(candidate)
+                    ) continue
+                    if (personMatches(personName, candidate)) matchedKeys.add(candidate)
+                }
+            } else {
+                // Merge spelling variants of the same person too.
+                for (candidate in byKey.keys) {
+                    if (candidate !in matchedKeys &&
+                        kotlin.math.abs(candidate.length - key.length) <= 2 &&
+                        editDistance(key, candidate, 2) <= 2
+                    ) matchedKeys.add(candidate)
+                }
+            }
+            val byItem = LinkedHashMap<String, StreamItem>()
+            for (k in matchedKeys) {
+                for (item in byKey[k].orEmpty()) {
+                    if (hideAdult && AdultFilter.isAdult(item.name)) continue
+                    byItem["${item.type}_${item.id}"] = item
+                }
+            }
+            return byItem.values.sortedWith(
+                compareByDescending<StreamItem> { normalizeRating(it.rating) }
+                    .thenByDescending { yearOf(it) ?: 0 }
+                    .thenBy { it.name.lowercase() }
+            )
+        }
+    }
+
+    /** Build the people index from catalog cast/director names (capped 8/title). */
+    fun buildPeopleIndex(catalog: Catalog): PeopleIndex {
+        val byKey = HashMap<String, MutableList<StreamItem>>()
+        fun add(item: StreamItem) {
+            val people = LinkedHashSet<String>()
+            for (member in item.castMembers) people.add(personKey(member.name))
+            for (name in parseCastNames(item.cast)) people.add(personKey(name))
+            for (name in parseCastNames(item.director)) people.add(personKey(name))
+            for (key in people.filter { it.isNotBlank() }.take(8)) {
+                byKey.getOrPut(key) { ArrayList() }.add(item)
+            }
+        }
+        catalog.vod.forEach(::add)
+        catalog.series.forEach(::add)
+        val byTokenKey = HashMap<String, MutableList<String>>()
+        for (key in byKey.keys) {
+            val tokenKey = key.split(' ').sorted().joinToString(" ")
+            byTokenKey.getOrPut(tokenKey) { ArrayList() }.add(key)
+        }
+        return PeopleIndex(byKey, byTokenKey)
+    }
+
+    /**
+     * Pick the best wide backdrop from server candidates: skip blanks and
+     * the poster itself, prefer large/original variants, else first.
+     */
+    fun chooseBackdrop(candidates: List<String>, posterUrl: String): String {
+        val usable = candidates.map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            .distinct()
+            .filter { it != posterUrl }
+        if (usable.isEmpty()) return ""
+        return usable.firstOrNull {
+            it.contains("original", ignoreCase = true) ||
+                it.contains("w1280", ignoreCase = true) ||
+                it.contains("backdrop", ignoreCase = true)
+        } ?: usable.first()
+    }
 
     /** Merge cast lists, preferring entries that carry a photo/character. */
     fun mergeCastMembers(
@@ -208,9 +357,9 @@ object CatalogQuery {
     }
 
     /**
-     * Titles on this server featuring [personName]: persisted cast index
-     * plus catalog items whose known cast/director metadata names them.
-     * No per-title server requests are made here.
+     * Titles on this server featuring [personName]: inverted people index
+     * (instant, fuzzy for misspellings) plus persisted cast-index entries
+     * from opened detail pages. No per-title server requests.
      */
     fun actorTitles(
         index: List<CastIndexEntry>,
@@ -218,20 +367,22 @@ object CatalogQuery {
         personName: String,
         catalogItems: List<StreamItem>,
         hideAdult: Boolean,
+        peopleIndex: PeopleIndex? = null,
     ): List<StreamItem> {
         val key = personKey(personName)
         if (key.isBlank()) return emptyList()
         val byItemKey = LinkedHashMap<String, StreamItem>()
-        for (item in catalogItems) {
-            if (hideAdult && AdultFilter.isAdult(item.name)) continue
-            val people = item.castMembers.map { it.name } +
-                parseCastNames(item.cast) + parseCastNames(item.director)
-            if (people.any { personKey(it) == key }) {
-                byItemKey["${item.type}_${item.id}"] = item
-            }
-        }
+        val fromIndex = peopleIndex?.titlesFor(personName, hideAdult)
+            ?: buildPeopleIndex(
+                Catalog(
+                    vod = catalogItems.filter { it.type == ContentType.VOD },
+                    series = catalogItems.filter { it.type == ContentType.SERIES },
+                )
+            ).titlesFor(personName, hideAdult)
+        for (item in fromIndex) byItemKey["${item.type}_${item.id}"] = item
         for (entry in index) {
-            if (entry.profileId != profileId || entry.personKey != key) continue
+            if (entry.profileId != profileId) continue
+            if (!personMatches(personName, entry.personName)) continue
             if (hideAdult && AdultFilter.isAdult(entry.itemName)) continue
             val itemKey = "${entry.itemType}_${entry.itemId}"
             if (itemKey !in byItemKey) {
@@ -444,6 +595,25 @@ object CatalogQuery {
     fun seekFraction(positionMs: Long, durationMs: Long): Float =
         if (durationMs <= 0) 0f
         else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+
+    // ---- Player layout math (dp, unit-tested at 2780x1264 + portrait) ----
+    /** Bottom glass strip height: paddings + seek + times + icon row. */
+    fun playerBottomStripDp(landscape: Boolean): Int =
+        if (landscape) 6 + 4 + 38 + 20 + 40 + 4 + 6 else 12 + 10 + 52 + 20 + 48 + 10 + 12
+    fun playerCenterOffsetDp(landscape: Boolean): Int = if (landscape) -36 else 0
+    fun playerPlayButtonDp(landscape: Boolean): Int = if (landscape) 72 else 90
+    fun playerSkipIntroBottomDp(landscape: Boolean): Int =
+        playerBottomStripDp(landscape) - if (landscape) 14 else 16
+    /** True when center controls and Skip Intro clear the bottom strip. */
+    fun playerLayoutClear(screenHeightDp: Int, landscape: Boolean): Boolean {
+        val stripTop = screenHeightDp - playerBottomStripDp(landscape)
+        val centerBottom = screenHeightDp / 2 + playerCenterOffsetDp(landscape) +
+            playerPlayButtonDp(landscape) / 2
+        val skipBottomEdge = screenHeightDp - playerSkipIntroBottomDp(landscape)
+        val skipTop = skipBottomEdge - 40
+        return centerBottom < stripTop && skipTop > centerBottom &&
+            skipBottomEdge <= stripTop + 16
+    }
 
     fun liveProgramFraction(nowSec: Long, startSec: Long, endSec: Long): Float =
         if (endSec <= startSec) 0f

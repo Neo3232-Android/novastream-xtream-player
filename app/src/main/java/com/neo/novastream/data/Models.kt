@@ -80,6 +80,8 @@ data class StreamItem(
     val releaseDate: String = "",
     val durationSecs: Long = 0L,
     val trailer: String = "",
+    /** Wide backdrop art URL when the server provides one (detail hero). */
+    val backdrop: String = "",
     /** Direct URL for M3U items (Xtream items build their URL from the profile). */
     val directUrl: String = "",
     val tvArchive: Boolean = false,
@@ -221,7 +223,7 @@ data class AppSettings(
     }
 
     companion object {
-        const val DEFAULT_UA = "Streamora/1.2.2 (Android)"
+        const val DEFAULT_UA = "Streamora/1.2.3 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")

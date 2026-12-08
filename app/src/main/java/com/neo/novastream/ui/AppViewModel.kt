@@ -28,6 +28,7 @@ import com.neo.novastream.data.HiddenCategory
 import com.neo.novastream.data.FavGroup
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.JsonUtil
+import com.neo.novastream.data.PersonPhoto
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
@@ -98,6 +99,10 @@ data class UiState(
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
     val castIndex: List<CastIndexEntry> = emptyList(),
+    /** Inverted actor/director index, built off-main per catalog load. */
+    val peopleIndex: CatalogQuery.PeopleIndex? = null,
+    /** personKey -> Wikipedia/Wikidata photo URL (cached misses prefixed "!"). */
+    val personPhotos: Map<String, String> = emptyMap(),
 ) {
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
@@ -219,6 +224,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.castIndex.collect { list -> _state.update { it.copy(castIndex = list) } }
         }
+        viewModelScope.launch {
+            store.personPhotos.collect { map ->
+                _state.update { it.copy(personPhotos = map) }
+            }
+        }
     }
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
@@ -310,6 +320,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     CatalogQuery.itemIndex(catalog),
                     CatalogQuery.recentlyAdded(catalog, hideAdult),
                     CatalogQuery.topRated(catalog, hideAdult),
+                    CatalogQuery.buildPeopleIndex(catalog),
                     CatalogQuery.homeSpotlight(
                         catalog, hideAdult,
                         java.util.Calendar.getInstance()
@@ -326,8 +337,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         itemIndex = derived[2] as Map<String, StreamItem>,
                         recentlyAdded = derived[3] as List<StreamItem>,
                         topRated = derived[4] as List<StreamItem>,
-                        spotlightTitle = (derived[5] as Pair<String, List<StreamItem>>).first,
-                        spotlightItems = (derived[5] as Pair<String, List<StreamItem>>).second,
+                        peopleIndex = derived[5] as CatalogQuery.PeopleIndex,
+                        spotlightTitle = (derived[6] as Pair<String, List<StreamItem>>).first,
+                        spotlightItems = (derived[6] as Pair<String, List<StreamItem>>).second,
                         derivedReady = true,
                     )
                 }
@@ -437,6 +449,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     topRated = emptyList(),
                     spotlightTitle = "",
                     spotlightItems = emptyList(),
+                    peopleIndex = null,
                     derivedReady = false,
                 )
             }
@@ -550,6 +563,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Detail / EPG (suspend, called from UI) ----
+
+    private val photoFetchInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Resolve a displayed person's photo (Wikipedia/Wikidata) when the
+     * server gave none. Cached persistently incl. misses (retried after
+     * 30 days); throttled inside PersonPhoto; never blocks UI.
+     */
+    fun resolvePersonPhoto(name: String) {
+        val key = CatalogQuery.personKey(name)
+        if (key.isBlank()) return
+        val cached = _state.value.personPhotos[key]
+        if (cached != null) {
+            if (!cached.startsWith("!")) return
+            val missDay = cached.drop(1).toLongOrNull() ?: 0L
+            val today = System.currentTimeMillis() / 86_400_000L
+            if (today - missDay < 30) return
+        }
+        if (!photoFetchInFlight.add(key)) return
+        viewModelScope.launch {
+            try {
+                val url = PersonPhoto.fetchPhotoUrl(name)
+                val today = System.currentTimeMillis() / 86_400_000L
+                val updated = _state.value.personPhotos +
+                    (key to url.ifBlank { "!$today" })
+                _state.update { it.copy(personPhotos = updated) }
+                store.savePersonPhotos(updated)
+            } finally {
+                photoFetchInFlight.remove(key)
+            }
+        }
+    }
+
+    /** Cached photo URL for a person, "" when unknown/miss. */
+    fun personPhotoUrl(name: String): String =
+        _state.value.personPhotos[CatalogQuery.personKey(name)]
+            ?.takeUnless { it.startsWith("!") }.orEmpty()
 
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {
         val profile = _state.value.activeProfile ?: return item

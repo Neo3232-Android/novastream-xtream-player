@@ -60,7 +60,11 @@ internal object CatalogStreamParser {
             }
             val name = f["name"].orEmpty().ifBlank { f["title"].orEmpty() }
             if (id.isBlank() || name.isBlank() || !seen.add(id)) return@readObjects
-            val cast = f["cast"].orEmpty().ifBlank { castNames.joinToString(", ") }
+            // Cast/director NAMES stay in list items (capped 8, interned)
+            // so the people index can answer actor taps instantly.
+            val cast = CatalogQuery.parseCastNames(
+                f["cast"].orEmpty().ifBlank { castNames.joinToString(", ") }
+            ).take(8).joinToString(", ") { intern(it) }
             out.add(
                 StreamItem(
                     id = id,
@@ -84,7 +88,9 @@ internal object CatalogStreamParser {
                     plot = "",
                     cast = cast.take(MAX_CAST),
                     castMembers = emptyList(),
-                    director = f["director"].orEmpty().take(MAX_CAST),
+                    director = CatalogQuery.parseCastNames(f["director"].orEmpty())
+                        .take(4).joinToString(", ") { intern(it) },
+                    backdrop = normalizeBackdrop(f["backdrop_path"].orEmpty()),
                     genre = intern(f["genre"].orEmpty().take(200)),
                     releaseDate = intern(
                         f["releaseDate"].orEmpty().ifBlank { f["release_date"].orEmpty() }
@@ -98,6 +104,18 @@ internal object CatalogStreamParser {
             )
         }
         return out
+    }
+
+    /** TMDB backdrop paths ("/abc.jpg") become w1280 URLs; full URLs pass. */
+    private fun normalizeBackdrop(raw: String): String {
+        val url = raw.trim()
+        return when {
+            url.isBlank() || url.equals("null", ignoreCase = true) -> ""
+            url.startsWith("http://", true) || url.startsWith("https://", true) -> url.take(MAX_URL)
+            url.startsWith("//") -> "https:$url".take(MAX_URL)
+            url.startsWith("/") -> "https://image.tmdb.org/t/p/w1280$url".take(MAX_URL)
+            else -> ""
+        }
     }
 
     private fun isTruthy(raw: String?): Boolean {

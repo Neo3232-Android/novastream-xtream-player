@@ -421,6 +421,37 @@ class XtreamApi(private val userAgent: String) {
         return 0L
     }
 
+    /** All backdrop candidates from info/list object (array or string). */
+    internal fun backdropCandidates(o: JsonObject?): List<String> {
+        if (o == null) return emptyList()
+        val out = ArrayList<String>()
+        for (key in listOf("backdrop_path", "backdrop", "fanart", "background")) {
+            val el = o[key] ?: continue
+            when (el) {
+                is JsonArray -> el.forEach { child ->
+                    val v = JsonUtil.elementStr(child)
+                    if (v.isNotBlank()) out.add(normalizeBackdropUrl(v))
+                }
+                else -> {
+                    val v = JsonUtil.elementStr(el)
+                    if (v.isNotBlank()) out.add(normalizeBackdropUrl(v))
+                }
+            }
+        }
+        return out.filter { it.isNotBlank() }
+    }
+
+    internal fun normalizeBackdropUrl(raw: String): String {
+        val url = raw.trim()
+        return when {
+            url.isBlank() || url.equals("null", ignoreCase = true) -> ""
+            url.startsWith("http://", true) || url.startsWith("https://", true) -> url
+            url.startsWith("//") -> "https:$url"
+            url.startsWith("/") -> "https://image.tmdb.org/t/p/w1280$url"
+            else -> ""
+        }
+    }
+
     internal fun parseCategories(arr: JsonArray, type: ContentType): List<Category> =
         arr.mapNotNull { el ->
             val o = el.obj() ?: return@mapNotNull null
@@ -454,12 +485,20 @@ class XtreamApi(private val userAgent: String) {
                 // Catalog list items stay lean (see CatalogStreamParser):
                 // plot/castMembers are fetched per title on detail screens.
                 plot = "",
-                cast = o.str("cast").ifBlank {
-                    parseCast(o).take(10).joinToString(", ") { it.name }
-                }.take(320),
+                cast = CatalogQuery.parseCastNames(
+                    o.str("cast").ifBlank {
+                        parseCast(o).joinToString(", ") { it.name }
+                    }
+                ).take(8).joinToString(", "),
                 castMembers = emptyList(),
-                director = parseDirectorNames(o).joinToString(", ")
-                    .ifBlank { o.str("director") },
+                director = CatalogQuery.parseCastNames(
+                    parseDirectorNames(o).joinToString(", ")
+                        .ifBlank { o.str("director") }
+                ).take(4).joinToString(", "),
+                backdrop = CatalogQuery.chooseBackdrop(
+                    backdropCandidates(o),
+                    o.firstStr("stream_icon", "cover", "movie_image"),
+                ),
                 genre = o.str("genre"),
                 releaseDate = o.firstStr("releaseDate", "release_date"),
                 trailer = o.str("youtube_trailer"),
@@ -629,6 +668,10 @@ class XtreamApi(private val userAgent: String) {
             durationSecs = info.long("duration_secs"),
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
             icon = info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
+            backdrop = CatalogQuery.chooseBackdrop(
+                backdropCandidates(info) + listOf(item.backdrop),
+                info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
+            ),
         )
     }
 
@@ -649,6 +692,10 @@ class XtreamApi(private val userAgent: String) {
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
             icon = info.firstStr("cover", "cover_big").ifBlank { item.icon },
+            backdrop = CatalogQuery.chooseBackdrop(
+                backdropCandidates(info) + listOf(item.backdrop),
+                info.firstStr("cover", "cover_big").ifBlank { item.icon },
+            ),
         ) else item
 
         val episodes = mutableListOf<Episode>()

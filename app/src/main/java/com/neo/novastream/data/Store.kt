@@ -56,6 +56,7 @@ class Store(private val context: Context) {
         val REMINDERS = stringPreferencesKey("epg_reminders")
         val LAST_LIVE = stringPreferencesKey("last_live")
         val CAST_INDEX = stringPreferencesKey("cast_index")
+        val PERSON_PHOTOS = stringPreferencesKey("person_photos")
     }
 
     private val json = JsonUtil.json
@@ -103,6 +104,19 @@ class Store(private val context: Context) {
     val castIndex: Flow<List<CastIndexEntry>> = context.safeData.map {
         decodeList(it[Keys.CAST_INDEX], CastIndexEntry.serializer())
     }
+    /** personKey -> photo URL (""-prefixed "!epochDay" marks a cached miss). */
+    val personPhotos: Flow<Map<String, String>> = context.safeData.map { prefs ->
+        prefs[Keys.PERSON_PHOTOS]?.let { raw ->
+            runCatching {
+                json.decodeFromString(
+                    kotlinx.serialization.builtins.MapSerializer(
+                        kotlinx.serialization.serializer<String>(),
+                        kotlinx.serialization.serializer<String>(),
+                    ), raw,
+                )
+            }.getOrDefault(emptyMap())
+        } ?: emptyMap()
+    }
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
         if (raw.isNullOrBlank()) return emptyList()
@@ -133,6 +147,19 @@ class Store(private val context: Context) {
     suspend fun saveReminders(list: List<EpgReminder>) = saveList(Keys.REMINDERS, list, EpgReminder.serializer())
     suspend fun saveCastIndex(list: List<CastIndexEntry>) =
         saveList(Keys.CAST_INDEX, list, CastIndexEntry.serializer())
+    suspend fun savePersonPhotos(map: Map<String, String>) {
+        // Cap growth: keep the most recent 2000 entries.
+        val capped = if (map.size > 2000) map.entries.drop(map.size - 2000)
+            .associate { it.key to it.value } else map
+        context.dataStore.edit {
+            it[Keys.PERSON_PHOTOS] = json.encodeToString(
+                kotlinx.serialization.builtins.MapSerializer(
+                    kotlinx.serialization.serializer<String>(),
+                    kotlinx.serialization.serializer<String>(),
+                ), capped,
+            )
+        }
+    }
     suspend fun setLastLiveKey(key: String) {
         context.dataStore.edit { it[Keys.LAST_LIVE] = key }
     }

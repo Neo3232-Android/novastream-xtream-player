@@ -102,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -718,7 +719,7 @@ fun PlayerScreen(
                 ),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = if (landscape) 4.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (hint.startsWith("Brightness")) {
@@ -848,6 +849,8 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
           Box(modifier = Modifier.fillMaxSize()) {
+            val configuration = LocalConfiguration.current
+            val landscape = configuration.screenWidthDp > configuration.screenHeightDp
             // Top bar: cinematic scrim + glass controls
             Column(
                 modifier = Modifier
@@ -953,7 +956,10 @@ fun PlayerScreen(
 
             // Center controls
             Row(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    // Landscape: sit clear above the compact bottom strip.
+                    .offset(y = CatalogQuery.playerCenterOffsetDp(landscape).dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -962,7 +968,7 @@ fun PlayerScreen(
                         icon = Icons.Filled.SkipPrevious,
                         contentDescription = "Previous episode",
                         onClick = { onEpisodeNav(-1) },
-                        size = 48.dp,
+                        size = if (landscape) 42.dp else 48.dp,
                         iconSize = 28.dp,
                     )
                 }
@@ -974,14 +980,14 @@ fun PlayerScreen(
                             player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
                             positionMs = player.currentPosition.coerceAtLeast(0)
                         },
-                        size = 54.dp,
+                        size = if (landscape) 46.dp else 54.dp,
                         iconSize = 32.dp,
                     )
                 }
                 val playInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
-                        .size(90.dp)
+                        .size(CatalogQuery.playerPlayButtonDp(landscape).dp)
                         .pressBounce(playInteraction, 0.9f)
                         .shadow(
                             22.dp, CircleShape, clip = false,
@@ -1001,7 +1007,7 @@ fun PlayerScreen(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(if (landscape) 40.dp else 48.dp),
                     )
                 }
                 if (!isLive) {
@@ -1012,7 +1018,7 @@ fun PlayerScreen(
                             player.seekTo(player.currentPosition + 10_000)
                             positionMs = player.currentPosition.coerceAtLeast(0)
                         },
-                        size = 54.dp,
+                        size = if (landscape) 46.dp else 54.dp,
                         iconSize = 32.dp,
                     )
                 }
@@ -1021,7 +1027,7 @@ fun PlayerScreen(
                         icon = Icons.Filled.SkipNext,
                         contentDescription = "Next episode",
                         onClick = { onEpisodeNav(1) },
-                        size = 48.dp,
+                        size = if (landscape) 42.dp else 48.dp,
                         iconSize = 28.dp,
                     )
                 }
@@ -1052,6 +1058,36 @@ fun PlayerScreen(
                 }
             }
 
+            // Skip Intro floats above the bottom strip, clear of center controls.
+            if (!isLive && positionMs < 180_000 && durationMs > 0) {
+                TextButton(
+                    onClick = {
+                        player.seekTo(
+                            player.currentPosition + settings.skipIntroSeconds * 1000L
+                        )
+                        gestureHint = "Skipped ${settings.skipIntroSeconds}s"
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp,
+                            bottom = CatalogQuery.playerSkipIntroBottomDp(landscape).dp,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(
+                            1.dp, Color.White.copy(alpha = 0.25f),
+                            RoundedCornerShape(50),
+                        ),
+                ) {
+                    Text(
+                        "Skip intro +${settings.skipIntroSeconds}s",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
             // Bottom glass control bar with hero seek bar
             Column(
                 modifier = Modifier
@@ -1066,37 +1102,8 @@ fun PlayerScreen(
                             )
                         )
                     )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = if (landscape) 6.dp else 12.dp),
             ) {
-                if (!isLive && positionMs < 180_000 && durationMs > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                player.seekTo(
-                                    player.currentPosition + settings.skipIntroSeconds * 1000L
-                                )
-                                gestureHint = "Skipped ${settings.skipIntroSeconds}s"
-                            },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .border(
-                                    1.dp, Color.White.copy(alpha = 0.25f),
-                                    RoundedCornerShape(50),
-                                ),
-                        ) {
-                            Text(
-                                "Skip intro +${settings.skipIntroSeconds}s",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1106,7 +1113,7 @@ fun PlayerScreen(
                             1.dp, Color.White.copy(alpha = 0.16f),
                             RoundedCornerShape(28.dp),
                         )
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = if (landscape) 4.dp else 10.dp),
                 ) {
                     if (isLive) {
                         LiveEdgeBar(nowProgram = nowProgram, nowSec = nowSec)
@@ -1120,6 +1127,7 @@ fun PlayerScreen(
                             )
                         }
                         NovaSeekBar(
+                            compact = landscape,
                             positionMs = positionMs,
                             durationMs = durationMs,
                             bufferedMs = bufferedMs,
@@ -1157,25 +1165,25 @@ fun PlayerScreen(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showAspectDialog = true }) {
+                            IconButton(onClick = { showAspectDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
                                 Icon(
                                     Icons.Filled.AspectRatio, "Aspect ratio",
                                     tint = Color.White,
                                 )
                             }
-                            IconButton(onClick = { showAudioDialog = true }) {
+                            IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
                                 Icon(
                                     Icons.Filled.Audiotrack, "Audio tracks",
                                     tint = Color.White,
                                 )
                             }
-                            IconButton(onClick = { showSubtitleDialog = true }) {
+                            IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
                                 Icon(
                                     Icons.Filled.Subtitles, "Subtitles",
                                     tint = Color.White,
                                 )
                             }
-                            IconButton(onClick = { showMoreDialog = true }) {
+                            IconButton(onClick = { showMoreDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
                                 Icon(
                                     Icons.Filled.MoreVert, "More options",
                                     tint = Color.White,
@@ -1638,6 +1646,7 @@ private fun PlayerSheet(
  */
 @Composable
 private fun NovaSeekBar(
+    compact: Boolean = false,
     positionMs: Long,
     durationMs: Long,
     bufferedMs: Long,
@@ -1674,7 +1683,7 @@ private fun NovaSeekBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(if (compact) 38.dp else 52.dp)
                 .pointerInput(durationMs) {
                     detectTapGestures { offset ->
                         val fraction = (offset.x / size.width.toFloat())

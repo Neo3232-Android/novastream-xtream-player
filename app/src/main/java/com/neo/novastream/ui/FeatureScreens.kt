@@ -117,8 +117,11 @@ fun ActorScreen(
     var visibleCount by remember(person.name) { mutableIntStateOf(90) }
     val catalog = state.catalog
     val hideAdult = adultHidden(state)
+    // Instant inverted-index lookup (fuzzy for misspellings); the old
+    // per-tap scan of ~48k titles with regex normalization is gone.
     val titles by produceState<List<StreamItem>?>(
-        initialValue = null, person.name, catalog, state.castIndex, hideAdult,
+        initialValue = null, person.name, catalog, state.castIndex,
+        state.peopleIndex, hideAdult,
     ) {
         value = withContext(Dispatchers.Default) {
             val pool = if (catalog == null) emptyList()
@@ -129,10 +132,17 @@ fun ActorScreen(
                 personName = person.name,
                 catalogItems = pool,
                 hideAdult = hideAdult,
+                peopleIndex = state.peopleIndex,
             )
         }
     }
+    LaunchedEffect(person.name) {
+        if (person.photoUrl.isBlank()) vm.resolvePersonPhoto(person.name)
+    }
     val knownPhoto = person.photoUrl.ifBlank {
+        state.personPhotos[CatalogQuery.personKey(person.name)]
+            ?.takeUnless { it.startsWith("!") }.orEmpty()
+    }.ifBlank {
         state.castIndex.firstOrNull {
             it.personKey == CatalogQuery.personKey(person.name) && it.photoUrl.isNotBlank()
         }?.photoUrl.orEmpty()
@@ -178,8 +188,8 @@ fun ActorScreen(
             if (titles != null && allTitles.size <= 1) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "More titles will appear here as you open titles featuring " +
-                        "${person.name} on your server.",
+                    "No other titles with ${person.name} were found in your " +
+                        "server's catalog cast data.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -200,9 +210,16 @@ fun ActorScreen(
         }
         when {
             titles == null -> Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(160.dp),
                 contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator(color = NovaColors.Magenta) }
+            ) {
+                CircularProgressIndicator(
+                    color = NovaColors.Magenta,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
             filtered.isEmpty() -> EmptyState(
                 if (query.isBlank()) "No titles found for ${person.name} yet."
                 else "No titles match \"$query\".",

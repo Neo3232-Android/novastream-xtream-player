@@ -75,7 +75,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -105,8 +107,150 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 
 // ---------------------------------------------------------------- Detail
+
+
+/**
+ * Detail hero that never crops a person: true wide backdrop fills 16:9
+ * (top-center crop); portrait-only poster becomes blurred/darkened fill
+ * with a sharp poster card in front (Netflix style); live logos fit.
+ */
+@Composable
+private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val backdrop = detail.backdrop.takeIf { it.isNotBlank() && it != detail.icon }
+    val meta = listOf(
+        detail.releaseDate.take(4),
+        detail.genre,
+        formatDuration(detail.durationSecs),
+    ).filter { it.isNotBlank() }.joinToString(" · ")
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .background(NovaColors.Ink),
+    ) {
+        when {
+            backdrop != null -> {
+                val request = remember(backdrop) {
+                    ImageRequest.Builder(context).data(backdrop)
+                        .size(1280, 720).crossfade(false).build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            detail.icon.isNotBlank() -> {
+                val fillRequest = remember(detail.icon) {
+                    ImageRequest.Builder(context).data(detail.icon)
+                        .size(480, 270).crossfade(false).build()
+                }
+                AsyncImage(
+                    model = fillRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                Modifier.blur(28.dp)
+                            } else Modifier
+                        ),
+                )
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.30f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.55f),
+                            NovaColors.Ink,
+                        )
+                    )
+                )
+        )
+        GlassIconButton(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "Back",
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(16.dp),
+        )
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (backdrop == null && detail.icon.isNotBlank()) {
+                // Sharp poster card: whole poster, never cropped.
+                PosterImage(
+                    url = detail.icon,
+                    type = detail.type,
+                    title = detail.name,
+                    fitLogo = detail.type == ContentType.LIVE,
+                    modifier = Modifier
+                        .width(104.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(14.dp)),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    detail.name,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (detail.rating > 0) {
+                        Icon(
+                            Icons.Filled.Star, null,
+                            tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            " %.1f  ".format(
+                                java.util.Locale.US,
+                                CatalogQuery.normalizeRating(detail.rating),
+                            ),
+                            color = Color.White,
+                        )
+                    }
+                    if (meta.isNotBlank()) {
+                        Text(
+                            meta,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun ItemDetailScreen(
@@ -159,71 +303,7 @@ fun ItemDetailScreen(
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
-            Box {
-                PosterImage(
-                    url = detail.icon,
-                    type = detail.type,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(4f / 3f),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.25f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.55f),
-                                    NovaColors.Ink,
-                                )
-                            )
-                        )
-                )
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(16.dp),
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        detail.name,
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (detail.rating > 0) {
-                            Icon(
-                                Icons.Filled.Star, null,
-                                tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                " %.1f  ".format(java.util.Locale.US, CatalogQuery.normalizeRating(detail.rating)),
-                                color = Color.White,
-                            )
-                        }
-                        val meta = listOf(
-                            detail.releaseDate.take(4),
-                            detail.genre,
-                            formatDuration(detail.durationSecs),
-                        ).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            Text(meta, color = Color.White.copy(alpha = 0.85f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
+            DetailHero(detail = detail, onBack = onBack)
         }
 
         item {
@@ -379,7 +459,13 @@ fun ItemDetailScreen(
             CatalogQuery.parseCastNames(detail.cast).map { CastMember(it) },
         )
         if (castMembers.isNotEmpty()) {
-            item { SectionHeader("Cast") }
+            item {
+                LaunchedEffect(castMembers.map { it.name }) {
+                    castMembers.filter { it.photoUrl.isBlank() }
+                        .forEach { vm.resolvePersonPhoto(it.name) }
+                }
+                SectionHeader("Cast")
+            }
             item {
                 androidx.compose.foundation.lazy.LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -394,7 +480,10 @@ fun ItemDetailScreen(
                         ) {
                             PersonAvatar(
                                 name = member.name,
-                                photoUrl = member.photoUrl,
+                                photoUrl = member.photoUrl.ifBlank {
+                                    state.personPhotos[CatalogQuery.personKey(member.name)]
+                                        ?.takeUnless { it.startsWith("!") }.orEmpty()
+                                },
                                 size = 76.dp,
                             )
                             Spacer(Modifier.height(8.dp))
@@ -424,17 +513,27 @@ fun ItemDetailScreen(
         }
         val directors = CatalogQuery.parseCastNames(detail.director)
         if (directors.isNotEmpty()) {
-            item { SectionHeader("Director") }
+            item {
+                LaunchedEffect(directors) {
+                    directors.forEach { vm.resolvePersonPhoto(it) }
+                }
+                SectionHeader("Director")
+            }
             item {
                 androidx.compose.foundation.lazy.LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(directors, key = { CatalogQuery.personKey(it) }) { director ->
-                        val knownPhoto = state.castIndex.firstOrNull {
-                            it.personKey == CatalogQuery.personKey(director) &&
-                                it.photoUrl.isNotBlank()
-                        }?.photoUrl.orEmpty()
+                        val knownPhoto = state.personPhotos[
+                            CatalogQuery.personKey(director)
+                        ]?.takeUnless { it.startsWith("!") }.orEmpty()
+                            .ifBlank {
+                                state.castIndex.firstOrNull {
+                                    it.personKey == CatalogQuery.personKey(director) &&
+                                        it.photoUrl.isNotBlank()
+                                }?.photoUrl.orEmpty()
+                            }
                         Column(
                             modifier = Modifier
                                 .width(92.dp)
@@ -1813,7 +1912,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About") }
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text("Streamora 1.2.2", style = MaterialTheme.typography.bodyLarge)
+                Text("Streamora 1.2.3", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +
                         "Streamora includes no content, playlists, servers or credentials — " +
