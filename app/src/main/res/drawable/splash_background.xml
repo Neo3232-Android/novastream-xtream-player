@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NOTE: never wrap the vector logo in <bitmap android:src=...>: BitmapDrawable
-     cannot inflate a VectorDrawable and the app crashes on startup with
-     Resources.NotFoundException while inflating the window background.
-     Reference the vector directly as the layer item drawable instead. -->
+<!-- Splash logo is a PNG bitmap referenced directly as the layer item.
+     Never wrap a vector in <bitmap android:src=...>: BitmapDrawable cannot
+     inflate a VectorDrawable and the app crashes on startup (v1.0 lesson). -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/splash_background" />
     <item
-        android:width="160dp"
-        android:height="160dp"
+        android:width="180dp"
+        android:height="180dp"
         android:gravity="center"
-        android:drawable="@drawable/ic_launcher_foreground" />
+        android:drawable="@drawable/splash_logo" />
 </layer-list>

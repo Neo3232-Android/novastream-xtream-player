@@ -407,11 +407,12 @@ internal object CatalogStreamParser {
                 '['.code -> {
                     next()
                     var result: String? = null
-                    while (true) {
+                    var done = false
+                    while (!done) {
                         skipWhitespace()
                         when (peek()) {
-                            ']'.code -> { next(); return result }
-                            -1 -> return result
+                            ']'.code -> { next(); done = true }
+                            -1 -> done = true
                             ','.code, ';'.code -> next()
                             else -> {
                                 val v = readScalarCoerced()
@@ -419,16 +420,18 @@ internal object CatalogStreamParser {
                             }
                         }
                     }
+                    result
                 }
                 '{'.code -> {
                     next()
                     var result: String? = null
                     var fallback: String? = null
-                    while (true) {
+                    var done = false
+                    while (!done) {
                         skipWhitespace()
                         when (peek()) {
-                            '}'.code -> { next(); return result ?: fallback }
-                            -1 -> return result ?: fallback
+                            '}'.code -> { next(); done = true; continue }
+                            -1 -> { done = true; continue }
                             ','.code, ';'.code -> { next(); continue }
                         }
                         val key = readKey().lowercase()
@@ -445,6 +448,7 @@ internal object CatalogStreamParser {
                             }
                         }
                     }
+                    result ?: fallback
                 }
                 -1 -> null
                 else -> {
