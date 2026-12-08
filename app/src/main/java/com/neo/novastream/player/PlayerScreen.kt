@@ -124,6 +124,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -232,8 +233,15 @@ fun PlayerScreen(
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        val dataSourceFactory = OkHttpDataSource.Factory(PlaybackNet.client)
-            .setUserAgent(settings.effectiveUserAgent())
+        // DefaultDataSource routes file:// / content:// (downloaded
+        // episodes, played offline) to the local file and http(s) to
+        // OkHttp. OkHttp alone cannot open file:// — downloaded titles
+        // failed with the generic stream-offline error even online.
+        val dataSourceFactory = DefaultDataSource.Factory(
+            context,
+            OkHttpDataSource.Factory(PlaybackNet.client)
+                .setUserAgent(settings.effectiveUserAgent()),
+        )
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
@@ -326,8 +334,15 @@ fun PlayerScreen(
                 isBuffering = false
                 isPlaying = false
                 PlayerHolder.isPlaying = false
-                errorText = "Playback failed. The stream may be offline, " +
-                    "or your account may have reached its connection limit."
+                errorText = if (request.url.startsWith("file:") ||
+                    request.url.startsWith("content:")
+                ) {
+                    "This downloaded file couldn't be played. " +
+                        "It may be incomplete — delete it and download again."
+                } else {
+                    "Playback failed. The stream may be offline, " +
+                        "or your account may have reached its connection limit."
+                }
             }
 
             override fun onTracksChanged(newTracks: Tracks) {

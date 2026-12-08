@@ -1681,7 +1681,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val ext = XtreamApi.safeExt(request.ext)
         val safeTitle = request.title.replace(Regex("[\\/:*?\"<>|]"), "").trim()
             .take(80).ifBlank { "Streamora download" }
-        val fileName = "$safeTitle.$ext"
+        val moviesDir =
+            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+        var fileName = "$safeTitle.$ext"
+        var suffix = 2
+        while (moviesDir != null &&
+            (java.io.File(moviesDir, fileName).exists() ||
+                java.io.File(moviesDir, "$fileName.part").exists())
+        ) {
+            fileName = "$safeTitle ($suffix).$ext"
+            suffix++
+        }
         // Fast path: Streamora's own 4-segment parallel downloader in a
         // foreground service. The system DownloadManager's single
         // connection started fast then slowed to a crawl under
@@ -1731,12 +1741,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    /** Local file for a download, or null when missing/moved. */
+    /**
+     * Local file for a download, or null when missing/incomplete.
+     * Completeness matters: a partial file must never be handed to
+     * the player as if it were the finished episode.
+     */
     fun downloadFile(entry: DownloadEntry): java.io.File? {
         val context = getApplication<Application>()
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
         val file = dir?.let { java.io.File(it, entry.fileName) }
-        return file?.takeIf { it.exists() && it.length() > 0 }
+            ?.takeIf { it.exists() && it.length() > 0 } ?: return null
+        if (entry.downloadId < 0) {
+            // In-app download: the destination only appears once the
+            // segmented download completes and renames .part -> file,
+            // but a failed/running state for this entry wins.
+            val own = MediaDownloads.progress.value[entry.downloadId]
+            if (own != null && own.state != "done") return null
+            if (own != null && own.totalBytes > 0 &&
+                file.length() < own.totalBytes
+            ) {
+                return null
+            }
+            return file
+        }
+        // Legacy DownloadManager entry: require a successful, complete
+        // record when one still exists.
+        val dm = context.getSystemService(
+            Context.DOWNLOAD_SERVICE
+        ) as DownloadManager
+        val cursor = runCatching {
+            dm.query(DownloadManager.Query().setFilterById(entry.downloadId))
+        }.getOrNull() ?: return file
+        cursor.use {
+            if (!it.moveToFirst()) return file
+            val status = it.getInt(
+                it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+            )
+            if (status != DownloadManager.STATUS_SUCCESSFUL) return null
+            val total = it.getLong(
+                it.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_TOTAL_SIZE_BYTES
+                )
+            )
+            if (total > 0 && file.length() < total) return null
+        }
+        return file
     }
 
     /**
