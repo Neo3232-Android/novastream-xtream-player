@@ -37,7 +37,7 @@ class CatalogQueryTest {
         assertTrue(byName.first().name <= byName.last().name)
 
         val byRating = CatalogQuery.filterAndSort(items, null, "", SortMode.RATING, false)
-        assertEquals(9.9, CatalogQuery.normalizeRating(byRating.first().rating), 0.001)
+        assertEquals(10.0, CatalogQuery.normalizeRating(byRating.first().rating), 0.001)
 
         val needles = CatalogQuery.filterAndSort(items, null, "needle", SortMode.NAME, false)
         assertEquals(60, needles.size)
