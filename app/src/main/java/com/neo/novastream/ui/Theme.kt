@@ -194,17 +194,17 @@ private val NovaTypography = Typography(
     labelLarge = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.2.sp,
+        fontSize = 14.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp,
     ),
     labelMedium = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.6.sp,
+        fontSize = 12.sp, lineHeight = 14.sp, letterSpacing = 0.6.sp,
     ),
     labelSmall = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
-        fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 1.1.sp,
+        fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 1.1.sp,
     ),
 )
 

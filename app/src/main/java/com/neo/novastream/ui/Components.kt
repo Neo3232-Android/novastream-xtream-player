@@ -498,6 +498,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(50))
             .background(Color(0xFF059669).copy(alpha = 0.9f))
             .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             "WATCHED",
@@ -539,8 +540,11 @@ fun NovaChip(
                 shape,
             )
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .heightIn(min = 40.dp)
+            .heightIn(min = 42.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
+        // Without this the Box top-aligns the label and the min-height
+        // slack collects below it ("Mark watched" sat above center).
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
