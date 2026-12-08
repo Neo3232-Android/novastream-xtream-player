@@ -355,7 +355,11 @@ fun GradientButton(
             .padding(horizontal = if (compact) 6.dp else 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        // NOTE: no fillMaxWidth here — inside a Row (title details) it would
+        // expand Play to the full row and push heart/download/Trailer off-screen.
+        // The Box contentAlignment=Center keeps icon+word centered at natural size
+        // (and centered within weighted width in the Featured hero).
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = Color.White,
                     modifier = Modifier.size(20.dp))
