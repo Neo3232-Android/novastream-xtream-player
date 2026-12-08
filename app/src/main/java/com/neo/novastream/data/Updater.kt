@@ -1,0 +1,283 @@
+package com.neo.novastream.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+/** One GitHub release that carries an installable APK asset. */
+data class ReleaseInfo(
+    val versionName: String,
+    val tag: String,
+    val title: String,
+    val notes: String,
+    val apkUrl: String,
+    val apkSize: Long,
+    /** "sha256:<hex>" digest from the GitHub API, "" when unavailable. */
+    val apkDigest: String,
+    val publishedAt: String,
+)
+
+/**
+ * In-app updater against GitHub Releases.
+ *
+ * Smart patch notes: [newerReleases] returns EVERY release newer than the
+ * installed version (skipped versions included), newest first, so the
+ * update dialog can show all missed patch notes grouped by version.
+ * Downloads are verified against the asset size and sha256 digest from
+ * the GitHub API before the installer is launched. Nothing ever installs
+ * without an explicit user tap.
+ */
+object Updater {
+
+    private const val RELEASES_URL =
+        "https://api.github.com/repos/Neo3232-Android/" +
+            "novastream-xtream-player/releases?per_page=30"
+    private const val UA =
+        "Streamora/1.2.7 (Android IPTV player; " +
+            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    // ---- Pure version logic (unit-tested) ----
+
+    /** "v1.2.7" / "1.2.7-beta" -> [1,2,7]; unparseable parts become 0. */
+    fun parseVersion(raw: String): List<Int> =
+        raw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-').substringBefore('+')
+            .split('.')
+            .map { part -> part.filter { it.isDigit() }.toIntOrNull() ?: 0 }
+            .ifEmpty { listOf(0) }
+
+    /** Negative / zero / positive like [Comparable.compareTo]. */
+    fun compareVersions(a: String, b: String): Int {
+        val pa = parseVersion(a)
+        val pb = parseVersion(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val diff = (pa.getOrElse(i) { 0 }) - (pb.getOrElse(i) { 0 })
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
+    /**
+     * All releases newer than [installedVersion], newest first — this is
+     * the skipped-versions aggregation for smart patch notes.
+     */
+    fun newerReleases(
+        releases: List<ReleaseInfo>,
+        installedVersion: String,
+    ): List<ReleaseInfo> = releases
+        .filter { compareVersions(it.versionName, installedVersion) > 0 }
+        .sortedWith { a, b -> compareVersions(b.versionName, a.versionName) }
+
+    /**
+     * Clean release-note markdown into readable bullet lines: drop
+     * headings markers, links keep their text, bold/code markers removed,
+     * blank lines collapsed. Older technical notes still read gracefully.
+     */
+    fun cleanNotes(raw: String): List<String> {
+        val lines = mutableListOf<String>()
+        for (line in raw.lines()) {
+            var text = line.trim()
+            if (text.isEmpty()) continue
+            if (text.startsWith("```")) continue
+            text = text.replace(Regex("""^#{1,6}\s*"""), "")
+            text = text.replace(Regex("""\[([^\]]+)\]\([^)]*\)"""), "$1")
+            text = text.replace("**", "").replace("__", "").replace("`", "")
+            text = text.replace(Regex("""^[-*•]\s*"""), "• ")
+            if (text.isNotBlank()) lines += text
+        }
+        return lines
+    }
+
+    /** Parse the GitHub releases JSON array; only APK-carrying releases. */
+    fun parseReleases(body: String): List<ReleaseInfo> {
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonArray
+        }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<ReleaseInfo>()
+        for (el in root) {
+            val obj = el as? JsonObject ?: continue
+            fun str(key: String): String =
+                (obj[key] as? JsonPrimitive)?.content.orEmpty()
+            if (str("draft") == "true" || str("prerelease") == "true") continue
+            val tag = str("tag_name")
+            if (tag.isBlank()) continue
+            val assets = obj["assets"] as? JsonArray ?: continue
+            var apk: JsonObject? = null
+            for (assetEl in assets) {
+                val asset = assetEl as? JsonObject ?: continue
+                val name = (asset["name"] as? JsonPrimitive)?.content.orEmpty()
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apk = asset
+                    break
+                }
+            }
+            val asset = apk ?: continue
+            fun assetStr(key: String): String =
+                (asset[key] as? JsonPrimitive)?.content.orEmpty()
+            val url = assetStr("browser_download_url")
+            if (url.isBlank()) continue
+            out += ReleaseInfo(
+                versionName = tag.removePrefix("v").removePrefix("V"),
+                tag = tag,
+                title = str("name").ifBlank { "Streamora $tag" },
+                notes = str("body"),
+                apkUrl = url,
+                apkSize = assetStr("size").toLongOrNull() ?: 0L,
+                apkDigest = assetStr("digest"),
+                publishedAt = str("published_at"),
+            )
+        }
+        return out
+    }
+
+    // ---- Network ----
+
+    /** Fetch releases; empty list on any failure (offline degrades silently). */
+    suspend fun fetchReleases(): List<ReleaseInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(RELEASES_URL)
+                .header("User-Agent", UA)
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                parseReleases(response.body?.string().orEmpty())
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Download [release]'s APK into cacheDir/updates with progress
+     * (0..100, -1 when size unknown), verifying size and sha256 digest
+     * when the API provided them. Returns the file, or null on failure.
+     */
+    suspend fun downloadApk(
+        context: Context,
+        release: ReleaseInfo,
+        onProgress: (Int) -> Unit,
+    ): File? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val target = File(dir, "Streamora-${release.versionName}.apk")
+            val tmp = File(dir, target.name + ".part")
+            val request = Request.Builder()
+                .url(release.apkUrl)
+                .header("User-Agent", UA)
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val body = response.body ?: return@runCatching null
+                val total = if (release.apkSize > 0) release.apkSize
+                else body.contentLength()
+                val digest = MessageDigest.getInstance("SHA-256")
+                var received = 0L
+                var lastPercent = -1
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            received += read
+                            val percent = if (total > 0) {
+                                ((received * 100) / total).toInt()
+                                    .coerceIn(0, 100)
+                            } else -1
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress(percent)
+                            }
+                        }
+                    }
+                }
+                if (release.apkSize > 0 && received != release.apkSize) {
+                    tmp.delete()
+                    return@runCatching null
+                }
+                val expected = release.apkDigest
+                    .removePrefix("sha256:").lowercase()
+                if (expected.isNotBlank() && release.apkDigest
+                        .startsWith("sha256:")
+                ) {
+                    val actual = digest.digest()
+                        .joinToString("") { "%02x".format(it) }
+                    if (actual != expected) {
+                        tmp.delete()
+                        return@runCatching null
+                    }
+                }
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+                onProgress(100)
+                target
+            }
+        }.getOrNull()
+    }
+
+    sealed interface InstallResult {
+        data object Launched : InstallResult
+        data object NeedsPermission : InstallResult
+        data object Failed : InstallResult
+    }
+
+    /**
+     * Launch the system installer for a downloaded APK. Returns
+     * [InstallResult.NeedsPermission] when "install unknown apps" is not
+     * granted yet; call [openInstallPermissionSettings] then retry.
+     */
+    fun installApk(context: Context, file: File): InstallResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            return InstallResult.NeedsPermission
+        }
+        return runCatching {
+            val uri: Uri = FileProvider.getUriForFile(
+                context,
+                context.packageName + ".fileprovider",
+                file,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            InstallResult.Launched
+        }.getOrDefault(InstallResult.Failed)
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + context.packageName),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+}

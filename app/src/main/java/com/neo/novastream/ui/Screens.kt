@@ -322,6 +322,7 @@ fun NovaApp(vm: AppViewModel) {
                         FloatingGlassNav(
                             current = currentSection,
                             onSelect = { section = it },
+                            updateAvailable = state.updateAvailable,
                         )
                     }
                 },
@@ -335,6 +336,7 @@ fun NovaApp(vm: AppViewModel) {
                         GlassRail(
                             current = currentSection,
                             onSelect = { section = it },
+                            updateAvailable = state.updateAvailable,
                         )
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -360,6 +362,11 @@ fun NovaApp(vm: AppViewModel) {
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
+                        }
+                        if (state.showUpdateDialog &&
+                            state.availableUpdates.isNotEmpty()
+                        ) {
+                            UpdateDialog(vm = vm, state = state)
                         }
                         val actor = actorPerson
                         val detail = detailItem
@@ -1844,7 +1851,11 @@ fun PinDialog(
 
 /** Floating glass bottom navigation with a springy gradient pill. */
 @Composable
-fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
+fun FloatingGlassNav(
+    current: Section,
+    onSelect: (Section) -> Unit,
+    updateAvailable: Boolean = false,
+) {
     val dark = LocalNovaDark.current
     Box(
         modifier = Modifier
@@ -1890,13 +1901,25 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        s.icon,
-                        contentDescription = s.label,
-                        tint = if (selected) Color.White
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    Box {
+                        Icon(
+                            s.icon,
+                            contentDescription = s.label,
+                            tint = if (selected) Color.White
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        if (s == Section.SETTINGS && updateAvailable) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(NovaColors.Magenta)
+                                    .border(1.5.dp, Color.White, CircleShape)
+                            )
+                        }
+                    }
                     if (selected) {
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -1915,7 +1938,11 @@ fun FloatingGlassNav(current: Section, onSelect: (Section) -> Unit) {
 
 /** Glass navigation rail for wide / TV layouts. */
 @Composable
-fun GlassRail(current: Section, onSelect: (Section) -> Unit) {
+fun GlassRail(
+    current: Section,
+    onSelect: (Section) -> Unit,
+    updateAvailable: Boolean = false,
+) {
     val dark = LocalNovaDark.current
     Column(
         modifier = Modifier
@@ -1955,13 +1982,25 @@ fun GlassRail(current: Section, onSelect: (Section) -> Unit) {
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(
-                    s.icon,
-                    contentDescription = s.label,
-                    tint = if (selected) Color.White
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
+                Box {
+                    Icon(
+                        s.icon,
+                        contentDescription = s.label,
+                        tint = if (selected) Color.White
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    if (s == Section.SETTINGS && updateAvailable) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(NovaColors.Magenta)
+                                .border(1.5.dp, Color.White, CircleShape)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(3.dp))
                 Text(
                     s.label,
@@ -2302,4 +2341,129 @@ private fun LiveNowRow(
             }
         }
     }
+}
+
+/**
+ * Premium in-app update dialog with smart patch notes: every version
+ * newer than installed (skipped ones included), grouped newest-first.
+ * One tap downloads in-app with progress, verifies, then installs.
+ */
+@Composable
+fun UpdateDialog(vm: AppViewModel, state: UiState) {
+    val latest = state.availableUpdates.firstOrNull() ?: return
+    val downloading = state.updateProgress >= 0
+    AlertDialog(
+        onDismissRequest = { if (!downloading) vm.dismissUpdate() },
+        title = {
+            Column {
+                Text(
+                    "Update available",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    "Streamora v" + latest.versionName +
+                        if (state.availableUpdates.size > 1) {
+                            "  ·  includes " +
+                                state.availableUpdates.size +
+                                " updates you missed"
+                        } else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NovaColors.Magenta,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        text = {
+            Column {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                ) {
+                    state.availableUpdates.forEach { release ->
+                        item(key = "head_" + release.tag) {
+                            Text(
+                                "v" + release.versionName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(
+                                    top = 14.dp, bottom = 4.dp
+                                ),
+                            )
+                        }
+                        val lines = com.neo.novastream.data.Updater
+                            .cleanNotes(release.notes)
+                        if (lines.isEmpty()) {
+                            item(key = "empty_" + release.tag) {
+                                Text(
+                                    "Bug fixes and improvements.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            items(lines) { line ->
+                                Text(
+                                    line,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        start = 4.dp, bottom = 3.dp
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (downloading) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            (state.updateProgress.coerceIn(0, 100)) / 100f
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = NovaColors.Magenta,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Downloading update… " + state.updateProgress + "%",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else if (state.updateStatus.isNotBlank() &&
+                    !state.updateStatus.startsWith("Update available")
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        state.updateStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.Gold,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { vm.downloadAndInstallUpdate() },
+                enabled = !downloading,
+            ) {
+                Text(
+                    if (downloading) "Downloading…" else "Update now",
+                    fontWeight = FontWeight.ExtraBold,
+                    color = NovaColors.Magenta,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { vm.dismissUpdate() },
+                enabled = !downloading,
+            ) { Text("Later") }
+        },
+    )
 }

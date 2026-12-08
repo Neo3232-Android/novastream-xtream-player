@@ -42,12 +42,15 @@ import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
+import com.neo.novastream.data.ReleaseInfo
 import com.neo.novastream.data.TrailerSearch
+import com.neo.novastream.data.Updater
 import com.neo.novastream.data.XtreamApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +126,16 @@ data class UiState(
     val filmographyLoading: Set<String> = emptySet(),
     /** "titleKey|year" -> chosen trailer "videoId|title|channel". */
     val trailerCache: Map<String, String> = emptyMap(),
+    // ---- In-app updater ----
+    /** All releases newer than installed, newest first (skipped included). */
+    val availableUpdates: List<ReleaseInfo> = emptyList(),
+    val showUpdateDialog: Boolean = false,
+    val updateChecking: Boolean = false,
+    /** Download progress 0..100, -1 = not downloading / unknown. */
+    val updateProgress: Int = -1,
+    val updateStatus: String = "",
 ) {
+    val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
 }
 
@@ -162,6 +174,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var cachedApi: Pair<String, XtreamApi>? = null
 
     init {
+        // In-app updater: check on launch, throttled to once per 6h.
+        viewModelScope.launch { checkForUpdates(manual = false) }
         viewModelScope.launch {
             combine(
                 store.profiles,
@@ -517,6 +531,153 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Recompute adult-dependent derived data after PIN/settings changes. */
     private fun refreshDerived() {
         _state.value.catalog?.let { publishCatalog(it) }
+    }
+
+
+    // ---- In-app updater ----
+
+    fun installedVersion(): String = runCatching {
+        getApplication<Application>().packageManager
+            .getPackageInfo(getApplication<Application>().packageName, 0)
+            .versionName.orEmpty()
+    }.getOrDefault("")
+
+    /**
+     * Check GitHub Releases for a newer version. Automatic checks are
+     * throttled to once per 6 hours and fail silently offline; manual
+     * checks (Settings) always run and report a status. When an update
+     * exists, ALL missed versions' patch notes are aggregated.
+     */
+    suspend fun checkForUpdates(manual: Boolean) {
+        if (_state.value.updateChecking) return
+        val now = System.currentTimeMillis()
+        if (!manual) {
+            val last = runCatching { store.updateLastCheck.first() }
+                .getOrDefault(0L)
+            if (now - last < 6 * 60 * 60 * 1000L) return
+        }
+        _state.update { it.copy(updateChecking = true) }
+        try {
+            val releases = Updater.fetchReleases()
+            store.setUpdateLastCheck(now)
+            val newer = Updater.newerReleases(releases, installedVersion())
+            if (newer.isEmpty()) {
+                _state.update {
+                    it.copy(
+                        availableUpdates = emptyList(),
+                        updateStatus = if (manual) {
+                            if (releases.isEmpty()) {
+                                "Couldn't check for updates (offline?)"
+                            } else {
+                                "You're on the latest version"
+                            }
+                        } else it.updateStatus,
+                    )
+                }
+                return
+            }
+            // Respect a recent "Later" for this exact version (24h),
+            // unless the user asked manually. Badge stays either way.
+            val dismissed = runCatching { store.updateDismissed.first() }
+                .getOrDefault("")
+            val dismissedVersion = dismissed.substringBefore('|')
+            val dismissedAt = dismissed.substringAfter('|', "")
+                .toLongOrNull() ?: 0L
+            val suppressed = !manual &&
+                dismissedVersion == newer.first().versionName &&
+                now - dismissedAt < 24 * 60 * 60 * 1000L
+            _state.update {
+                it.copy(
+                    availableUpdates = newer,
+                    showUpdateDialog = !suppressed,
+                    updateStatus = "Update available: " +
+                        "v" + newer.first().versionName,
+                )
+            }
+        } finally {
+            _state.update { it.copy(updateChecking = false) }
+        }
+    }
+
+    fun checkForUpdatesManual() {
+        viewModelScope.launch { checkForUpdates(manual = true) }
+    }
+
+    fun openUpdateDialog() {
+        if (_state.value.availableUpdates.isNotEmpty()) {
+            _state.update { it.copy(showUpdateDialog = true) }
+        } else {
+            checkForUpdatesManual()
+        }
+    }
+
+    /** "Later": close now, remind again after 24h (badge remains). */
+    fun dismissUpdate() {
+        val latest = _state.value.availableUpdates.firstOrNull()
+        _state.update { it.copy(showUpdateDialog = false) }
+        if (latest != null) {
+            viewModelScope.launch {
+                store.setUpdateDismissed(
+                    latest.versionName + "|" + System.currentTimeMillis()
+                )
+            }
+        }
+    }
+
+    /**
+     * One-tap update: download the newest APK in-app with progress,
+     * verify size/sha256, then launch the system installer. Handles the
+     * "install unknown apps" permission by sending the user to Settings
+     * first; tapping Update again after granting installs immediately
+     * from the already-downloaded file.
+     */
+    fun downloadAndInstallUpdate() {
+        val latest = _state.value.availableUpdates.firstOrNull() ?: return
+        if (_state.value.updateProgress >= 0) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _state.update {
+                it.copy(updateProgress = 0, updateStatus = "Downloading…")
+            }
+            val file = Updater.downloadApk(app, latest) { percent ->
+                _state.update { it.copy(updateProgress = percent) }
+            }
+            if (file == null) {
+                _state.update {
+                    it.copy(
+                        updateProgress = -1,
+                        updateStatus = "Download failed — check connection " +
+                            "and try again",
+                    )
+                }
+                return@launch
+            }
+            when (Updater.installApk(app, file)) {
+                Updater.InstallResult.Launched -> _state.update {
+                    it.copy(
+                        updateProgress = -1,
+                        showUpdateDialog = false,
+                        updateStatus = "Installer opened",
+                    )
+                }
+                Updater.InstallResult.NeedsPermission -> {
+                    _state.update {
+                        it.copy(
+                            updateProgress = -1,
+                            updateStatus = "Allow Streamora to install " +
+                                "updates, then tap Update again",
+                        )
+                    }
+                    Updater.openInstallPermissionSettings(app)
+                }
+                Updater.InstallResult.Failed -> _state.update {
+                    it.copy(
+                        updateProgress = -1,
+                        updateStatus = "Couldn't open the installer",
+                    )
+                }
+            }
+        }
     }
 
     // ---- Catalog ----

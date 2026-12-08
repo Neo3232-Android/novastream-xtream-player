@@ -1906,6 +1906,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About") }
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                SettingsRow(
+                    title = if (state.updateAvailable) {
+                        "Update available: v" +
+                            state.availableUpdates.first().versionName
+                    } else "Check for updates",
+                    subtitle = when {
+                        state.updateChecking -> "Checking…"
+                        state.updateStatus.isNotBlank() -> state.updateStatus
+                        else -> "Streamora checks automatically and " +
+                            "shows all missed patch notes"
+                    },
+                    onClick = { vm.openUpdateDialog() },
+                )
+                Spacer(Modifier.height(12.dp))
                 Text("Streamora 1.2.7", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "An IPTV player for your own Xtream Codes account or M3U playlist. " +

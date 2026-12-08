@@ -64,6 +64,8 @@ class Store(private val context: Context) {
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
         val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v1")
         val HOME_SNAPSHOT = stringPreferencesKey("home_snapshot_v1")
+        val UPDATE_LAST_CHECK = stringPreferencesKey("update_last_check")
+        val UPDATE_DISMISSED = stringPreferencesKey("update_dismissed")
     }
 
     private val json = JsonUtil.json
@@ -108,6 +110,14 @@ class Store(private val context: Context) {
         decodeList(it[Keys.REMINDERS], EpgReminder.serializer())
     }
     val lastLiveKey: Flow<String> = context.safeData.map { it[Keys.LAST_LIVE] ?: "" }
+    /** Epoch ms of the last in-app update check (throttled to 6h). */
+    val updateLastCheck: Flow<Long> = context.safeData.map {
+        it[Keys.UPDATE_LAST_CHECK]?.toLongOrNull() ?: 0L
+    }
+    /** "version|epochMs" of the update the user tapped Later on. */
+    val updateDismissed: Flow<String> = context.safeData.map {
+        it[Keys.UPDATE_DISMISSED] ?: ""
+    }
     val castIndex: Flow<List<CastIndexEntry>> = context.safeData.map {
         decodeList(it[Keys.CAST_INDEX], CastIndexEntry.serializer())
     }
@@ -285,6 +295,14 @@ class Store(private val context: Context) {
             )
         }
     }
+    suspend fun setUpdateLastCheck(epochMs: Long) {
+        context.dataStore.edit { it[Keys.UPDATE_LAST_CHECK] = epochMs.toString() }
+    }
+
+    suspend fun setUpdateDismissed(value: String) {
+        context.dataStore.edit { it[Keys.UPDATE_DISMISSED] = value }
+    }
+
     suspend fun setLastLiveKey(key: String) {
         context.dataStore.edit { it[Keys.LAST_LIVE] = key }
     }
