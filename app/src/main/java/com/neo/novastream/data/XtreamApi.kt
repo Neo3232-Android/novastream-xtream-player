@@ -8,7 +8,11 @@ import com.neo.novastream.data.JsonUtil.int
 import com.neo.novastream.data.JsonUtil.long
 import com.neo.novastream.data.JsonUtil.obj
 import com.neo.novastream.data.JsonUtil.str
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -17,6 +21,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedReader
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,15 +43,18 @@ class XtreamApi(private val userAgent: String) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .followRedirects(true)
         // Never let an https server downgrade credential-bearing URLs to http.
         .followSslRedirects(false)
-        .callTimeout(120, TimeUnit.SECONDS)
+        .callTimeout(600, TimeUnit.SECONDS)
         .build()
 
     companion object {
-        private const val MAX_BODY_BYTES = 64L * 1024 * 1024
+        // Small endpoints (auth/EPG/detail) stay tightly capped; catalog
+        // sections stream and get a much larger ceiling.
+        private const val MAX_BODY_BYTES = 16L * 1024 * 1024
+        private const val MAX_CATALOG_BYTES = 256L * 1024 * 1024
 
         /** Normalize a user-entered server into scheme://host[:port] with no trailing slash. */
         fun normalizeServer(raw: String): String {
@@ -124,6 +136,102 @@ class XtreamApi(private val userAgent: String) {
         }
     }
 
+    /** Counts bytes as they pass and enforces a hard ceiling + cancellation. */
+    private class CountingInputStream(
+        input: InputStream,
+        private val maxBytes: Long,
+        private val job: Job?,
+        private val onBytes: (Long) -> Unit,
+    ) : FilterInputStream(input) {
+        var total: Long = 0
+            private set
+        private var lastReported = 0L
+
+        private fun account(read: Int) {
+            if (read <= 0) return
+            if (job?.isCancelled == true) throw CancellationException("Catalog load cancelled")
+            total += read
+            if (total > maxBytes) throw ApiException("Server response is too large")
+            // Throttle progress callbacks: every ~256 KB is plenty smooth.
+            if (total - lastReported >= 256 * 1024) {
+                lastReported = total
+                onBytes(total)
+            }
+        }
+
+        override fun read(): Int = super.read().also { if (it >= 0) account(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            super.read(b, off, len).also { account(it) }
+    }
+
+    /**
+     * GET [url] and hand the response body stream to [parser] without ever
+     * materialising it as a String/tree. [onBytes] receives
+     * (received, totalOrMinusOne) as data arrives.
+     */
+    private suspend fun <T> getParsed(
+        url: String,
+        onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        parser: (InputStream) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Encoding", "gzip")
+            .build()
+        val call = client.newCall(request)
+        val job = currentCoroutineContext()[Job]
+        val cancelHandle = job?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw ApiException("Server returned HTTP ${response.code}")
+                }
+                val body = response.body ?: throw ApiException("Empty response from server")
+                val total = body.contentLength()
+                if (total > MAX_CATALOG_BYTES) {
+                    throw ApiException("Server response is too large")
+                }
+                onBytes(0L, total)
+                val counting = CountingInputStream(body.byteStream(), MAX_CATALOG_BYTES, job) {
+                    received -> onBytes(received, total)
+                }
+                val result = parser(counting)
+                onBytes(counting.total, if (total > 0) total else counting.total)
+                result
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            if (job?.isCancelled == true) throw CancellationException("Catalog load cancelled")
+            throw e
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
+    /** One retry for transient network/5xx failures on huge endpoints. */
+    private suspend fun <T> withRetry(block: suspend () -> T): T {
+        var lastError: Throwable? = null
+        repeat(2) { attempt ->
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+                val retryable = e is IOException ||
+                    (e is ApiException && e.message?.contains("HTTP 5") == true)
+                if (!retryable || attempt == 1) throw e
+                delay(1_500)
+            }
+        }
+        throw lastError ?: ApiException("Request failed")
+    }
+
     private fun apiUrl(profile: Profile, password: String, action: String?, extra: Map<String, String> = emptyMap()): String {
         val base = normalizeServer(profile.server)
         val sb = StringBuilder("$base/player_api.php?username=${enc(profile.username)}&password=${enc(password)}")
@@ -190,15 +298,13 @@ class XtreamApi(private val userAgent: String) {
                 ext = o.str("container_extension"),
                 rating = CatalogQuery.normalizeRating(o.double("rating")),
                 added = o.long("added"),
-                plot = o.str("plot"),
+                // Catalog list items stay lean (see CatalogStreamParser):
+                // plot/castMembers are fetched per title on detail screens.
+                plot = "",
                 cast = o.str("cast").ifBlank {
-                    parseCast(o).joinToString(", ") { it.name }
-                },
-                // Only persist structured members in the catalog cache when
-                // they carry a photo/character; plain names live in `cast`.
-                castMembers = parseCast(o).filter {
-                    it.photoUrl.isNotBlank() || it.character.isNotBlank()
-                },
+                    parseCast(o).take(10).joinToString(", ") { it.name }
+                }.take(320),
+                castMembers = emptyList(),
                 director = parseDirectorNames(o).joinToString(", ")
                     .ifBlank { o.str("director") },
                 genre = o.str("genre"),
@@ -212,37 +318,90 @@ class XtreamApi(private val userAgent: String) {
 
     /**
      * Fetch the whole catalog sequentially — Live TV first, then Movies,
-     * then Series — reporting each finished section via [onProgress]
-     * (step name, item count) so the loading screen can show real progress.
+     * then Series — streaming each section straight from the network (see
+     * [CatalogStreamParser]) and reporting progress via [onProgress]
+     * (step, count), [onBytes] (step, received, total) and [onWarning]
+     * for sections that fell back to [previous] data.
+     *
+     * Per-section resilience: if a section fails after retry and a
+     * previous catalog has that section, the previous data is kept and a
+     * warning is reported instead of losing the whole catalog or crashing.
      */
     suspend fun fetchCatalog(
         profile: Profile,
         password: String,
+        previous: Catalog? = null,
         onProgress: (step: String, count: Int) -> Unit = { _, _ -> },
+        onBytes: (step: String, received: Long, total: Long) -> Unit = { _, _, _ -> },
+        onWarning: (message: String) -> Unit = {},
     ): Catalog {
         val account = authenticate(profile, password)
         onProgress("account", 0)
-        val liveCats = parseCategories(
-            apiJson(profile, password, "get_live_categories").arr(), ContentType.LIVE
+
+        suspend fun categories(
+            action: String,
+            type: ContentType,
+            fallback: List<Category>?,
+        ): List<Category> = try {
+            withRetry {
+                getParsed(apiUrl(profile, password, action)) { input ->
+                    CatalogStreamParser.parseCategories(input, type)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (fallback != null) fallback else throw e
+        }
+
+        suspend fun section(
+            step: String,
+            label: String,
+            action: String,
+            type: ContentType,
+            fallback: List<StreamItem>?,
+        ): List<StreamItem> = try {
+            val items = withRetry {
+                getParsed(
+                    apiUrl(profile, password, action),
+                    onBytes = { received, total -> onBytes(step, received, total) },
+                ) { input -> CatalogStreamParser.parseStreams(input, type) }
+            }
+            onProgress(step, items.size)
+            items
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (fallback != null) {
+                onWarning(
+                    "$label could not refresh (${e.message ?: "network error"}) — " +
+                        "kept your previous $label."
+                )
+                onProgress(step, fallback.size)
+                fallback
+            } else {
+                throw e
+            }
+        }
+
+        val liveCats = categories(
+            "get_live_categories", ContentType.LIVE, previous?.liveCategories,
         )
-        val live = parseStreams(
-            apiJson(profile, password, "get_live_streams").arr(), ContentType.LIVE
+        val live = section(
+            "live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live,
         )
-        onProgress("live", live.size)
-        val vodCats = parseCategories(
-            apiJson(profile, password, "get_vod_categories").arr(), ContentType.VOD
+        val vodCats = categories(
+            "get_vod_categories", ContentType.VOD, previous?.vodCategories,
         )
-        val vod = parseStreams(
-            apiJson(profile, password, "get_vod_streams").arr(), ContentType.VOD
+        val vod = section(
+            "vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod,
         )
-        onProgress("vod", vod.size)
-        val seriesCats = parseCategories(
-            apiJson(profile, password, "get_series_categories").arr(), ContentType.SERIES
+        val seriesCats = categories(
+            "get_series_categories", ContentType.SERIES, previous?.seriesCategories,
         )
-        val series = parseStreams(
-            apiJson(profile, password, "get_series").arr(), ContentType.SERIES
+        val series = section(
+            "series", "Series", "get_series", ContentType.SERIES, previous?.series,
         )
-        onProgress("series", series.size)
         return Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,
@@ -566,25 +725,33 @@ class XtreamApi(private val userAgent: String) {
 
     // ---- M3U ----
 
-    suspend fun fetchM3u(url: String): Catalog {
-        val text = getText(url)
-        return withContext(Dispatchers.Default) { parseM3u(text) }
+    suspend fun fetchM3u(
+        url: String,
+        onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+    ): Catalog = withRetry {
+        getParsed(url, onBytes = onBytes) { input ->
+            parseM3uLines(
+                BufferedReader(InputStreamReader(input, Charsets.UTF_8), 32 * 1024)
+                    .lineSequence()
+            )
+        }
     }
 
-    fun parseM3u(text: String): Catalog {
-        if (!text.contains("#EXTINF", ignoreCase = true)) {
-            throw ApiException("That URL did not return an M3U playlist")
-        }
+    fun parseM3u(text: String): Catalog = parseM3uLines(text.lineSequence())
+
+    internal fun parseM3uLines(lines: Sequence<String>): Catalog {
+        var sawExtinf = false
         val items = mutableListOf<StreamItem>()
         val categoryNames = linkedSetOf<String>()
         var pendingName = ""
         var pendingLogo = ""
         var pendingGroup = ""
         var pendingTvgId = ""
-        for (rawLine in text.lineSequence()) {
+        for (rawLine in lines) {
             val line = rawLine.trim()
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
+                    sawExtinf = true
                     pendingName = extinfName(line)
                     pendingLogo = attr(line, "tvg-logo")
                     pendingGroup = attr(line, "group-title")
@@ -611,6 +778,7 @@ class XtreamApi(private val userAgent: String) {
                 }
             }
         }
+        if (!sawExtinf) throw ApiException("That URL did not return an M3U playlist")
         if (items.isEmpty()) throw ApiException("No channels found in that playlist")
         return Catalog(
             liveCategories = categoryNames.map { Category(it, it, ContentType.LIVE) },

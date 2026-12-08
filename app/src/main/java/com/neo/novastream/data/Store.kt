@@ -14,7 +14,14 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.serialization.builtins.ListSerializer
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 
 private val Context.dataStore by preferencesDataStore(
     name = "novastream",
@@ -153,21 +160,39 @@ class Store(private val context: Context) {
     suspend fun loadCatalogCache(profileId: String): Catalog? = withContext(Dispatchers.IO) {
         val file = cacheFile(profileId)
         if (!file.exists() || file.length() > MAX_CACHE_BYTES) return@withContext null
-        runCatching {
-            json.decodeFromString(Catalog.serializer(), file.readText())
-        }.getOrNull()
+        // Stream-decode: readText()+decodeFromString held the whole ~60k
+        // catalog as a String plus the object graph at the same time.
+        try {
+            BufferedInputStream(file.inputStream(), 64 * 1024).use { input ->
+                CatalogCacheCodec.decode(input)
+            }
+        } catch (e: Throwable) {
+            // Corrupt cache (or OOM while decoding) must never crash launch;
+            // caller falls back to a network load.
+            null
+        }
     }
 
     suspend fun saveCatalogCache(profileId: String, catalog: Catalog) {
         withContext(Dispatchers.IO) {
-            runCatching {
-                val target = cacheFile(profileId)
-                val tmp = File(context.filesDir, target.name + ".tmp")
-                tmp.writeText(json.encodeToString(Catalog.serializer(), catalog))
+            val target = cacheFile(profileId)
+            val tmp = File(context.filesDir, target.name + ".tmp")
+            try {
+                // Stream-encode straight to disk; encodeToString built a
+                // second copy of the entire catalog in memory.
+                BufferedOutputStream(tmp.outputStream(), 64 * 1024).use { output ->
+                    CatalogCacheCodec.encode(catalog, output)
+                }
                 if (!tmp.renameTo(target)) {
-                    target.writeText(tmp.readText())
+                    tmp.inputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
                     tmp.delete()
                 }
+            } catch (e: Throwable) {
+                // Cache write failure (incl. OOM) is non-fatal: the fresh
+                // catalog is already in memory and usable.
+                runCatching { tmp.delete() }
             }
         }
     }
@@ -188,4 +213,15 @@ class Store(private val context: Context) {
     companion object {
         private const val MAX_CACHE_BYTES = 96L * 1024 * 1024
     }
+}
+
+/** Streaming catalog cache codec (no whole-catalog String in memory). */
+@OptIn(ExperimentalSerializationApi::class)
+internal object CatalogCacheCodec {
+    fun encode(catalog: Catalog, output: OutputStream) {
+        JsonUtil.json.encodeToStream(Catalog.serializer(), catalog, output)
+    }
+
+    fun decode(input: InputStream): Catalog =
+        JsonUtil.json.decodeFromStream(Catalog.serializer(), input)
 }

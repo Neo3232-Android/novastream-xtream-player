@@ -80,6 +80,11 @@ data class UiState(
     val lastLiveKey: String = "",
     val recentlyAdded: List<StreamItem> = emptyList(),
     val topRated: List<StreamItem> = emptyList(),
+    /** Home category spotlight (name + windowed items), precomputed off-main. */
+    val spotlightTitle: String = "",
+    val spotlightItems: List<StreamItem> = emptyList(),
+    /** False while derived home rows are being computed (shimmer shown). */
+    val derivedReady: Boolean = false,
     val serverNotice: String? = null,
     /** Dedicated loading screen state (manual refresh / first load). */
     val showLoadingScreen: Boolean = false,
@@ -87,6 +92,9 @@ data class UiState(
     val loadedLiveCount: Int = -1,
     val loadedVodCount: Int = -1,
     val loadedSeriesCount: Int = -1,
+    /** Bytes received / expected for the section currently downloading. */
+    val loadBytesReceived: Long = 0L,
+    val loadBytesTotal: Long = -1L,
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
     val castIndex: List<CastIndexEntry> = emptyList(),
@@ -111,6 +119,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var loadedProfileId: String = ""
+    /** Profile whose catalog is currently published in state. */
+    private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
     private var cachedApi: Pair<String, XtreamApi>? = null
 
@@ -288,7 +298,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * item index), computed on Dispatchers.Default. Doing this work in
      * composition over ~60k items was the main source of UI lag.
      */
-    private fun publishCatalog(catalog: Catalog) {
+    private fun publishCatalog(catalog: Catalog, profileId: String = catalogProfileId) {
+        catalogProfileId = profileId
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         viewModelScope.launch {
             val hideAdult = adultHiddenNow()
@@ -299,6 +310,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     CatalogQuery.itemIndex(catalog),
                     CatalogQuery.recentlyAdded(catalog, hideAdult),
                     CatalogQuery.topRated(catalog, hideAdult),
+                    CatalogQuery.homeSpotlight(
+                        catalog, hideAdult,
+                        java.util.Calendar.getInstance()
+                            .get(java.util.Calendar.DAY_OF_YEAR),
+                    ),
                 )
             }
             if (_state.value.catalog === catalog) {
@@ -310,6 +326,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         itemIndex = derived[2] as Map<String, StreamItem>,
                         recentlyAdded = derived[3] as List<StreamItem>,
                         topRated = derived[4] as List<StreamItem>,
+                        spotlightTitle = (derived[5] as Pair<String, List<StreamItem>>).first,
+                        spotlightItems = (derived[5] as Pair<String, List<StreamItem>>).second,
+                        derivedReady = true,
                     )
                 }
             }
@@ -376,11 +395,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         catalogJob?.cancel()
         catalogJob = viewModelScope.launch {
-            val cached = store.loadCatalogCache(profile.id)
-            if (cached != null && _state.value.activeProfileId == profile.id) {
-                publishCatalog(cached)
+            // Reuse the catalog already in memory for this profile instead
+            // of stream-decoding a second ~60k-item copy from disk on every
+            // refresh (that duplicate was part of the Series OOM spike).
+            val inMemory = _state.value.catalog
+                ?.takeIf { catalogProfileId == profile.id }
+            val cached = inMemory ?: store.loadCatalogCache(profile.id)
+            if (cached != null && cached !== inMemory &&
+                _state.value.activeProfileId == profile.id
+            ) {
+                publishCatalog(cached, profile.id)
             }
-            // Manual-refresh policy: cache present + no manual action = done.
             if (!CatalogQuery.shouldFetchCatalog(
                     hasCache = cached != null,
                     manualRefresh = manualRefresh,
@@ -401,22 +426,62 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadedLiveCount = -1,
                     loadedVodCount = -1,
                     loadedSeriesCount = -1,
+                    loadBytesReceived = 0L,
+                    loadBytesTotal = -1L,
                     serverNotice = null,
+                    // Free derived indexes (60k-entry map etc.) while the
+                    // fresh catalog streams in; rebuilt on publish.
+                    itemIndex = emptyMap(),
+                    heroItems = emptyList(),
+                    recentlyAdded = emptyList(),
+                    topRated = emptyList(),
+                    spotlightTitle = "",
+                    spotlightItems = emptyList(),
+                    derivedReady = false,
                 )
             }
+            var lastBytesAt = 0L
             val onProgress: (String, Int) -> Unit = { step, count ->
                 _state.update { st ->
                     when (step) {
-                        "live" -> st.copy(loadStep = "vod", loadedLiveCount = count)
-                        "vod" -> st.copy(loadStep = "series", loadedVodCount = count)
+                        "live" -> st.copy(
+                            loadStep = "vod", loadedLiveCount = count,
+                            loadBytesReceived = 0L, loadBytesTotal = -1L,
+                        )
+                        "vod" -> st.copy(
+                            loadStep = "series", loadedVodCount = count,
+                            loadBytesReceived = 0L, loadBytesTotal = -1L,
+                        )
                         "series" -> st.copy(loadStep = "done", loadedSeriesCount = count)
                         else -> st.copy(loadStep = "live")
                     }
                 }
             }
+            val onBytes: (String, Long, Long) -> Unit = { _, received, total ->
+                // Throttle state writes so the loading animation stays at
+                // display refresh rate instead of recomposing per chunk.
+                val now = System.currentTimeMillis()
+                if (received == 0L || now - lastBytesAt >= 150) {
+                    lastBytesAt = now
+                    _state.update {
+                        it.copy(loadBytesReceived = received, loadBytesTotal = total)
+                    }
+                }
+            }
+            val onWarning: (String) -> Unit = { message ->
+                _state.update { it.copy(serverNotice = message) }
+            }
             suspend fun fetch(p: Profile): Catalog = when (p.type) {
-                ProfileType.XTREAM -> api().fetchCatalog(p, passwordFor(p), onProgress)
-                ProfileType.M3U -> api().fetchM3u(p.m3uUrl).also { c ->
+                ProfileType.XTREAM -> api().fetchCatalog(
+                    p, passwordFor(p),
+                    previous = cached,
+                    onProgress = onProgress,
+                    onBytes = onBytes,
+                    onWarning = onWarning,
+                )
+                ProfileType.M3U -> api().fetchM3u(p.m3uUrl) { received, total ->
+                    onBytes("live", received, total)
+                }.also { c ->
                     onProgress("live", c.live.size)
                     onProgress("vod", c.vod.size)
                     onProgress("series", c.series.size)
@@ -427,8 +492,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     fetch(profile)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    if (CatalogQuery.shouldFailover(
+                } catch (e: Throwable) {
+                    if (e !is OutOfMemoryError && CatalogQuery.shouldFailover(
                             primaryFailed = true,
                             backupServer = profile.backupServer,
                             alreadyTriedBackup = false,
@@ -446,14 +511,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
                     }
-                    publishCatalog(fresh)
+                    publishCatalog(fresh, profile.id)
                 }
             } catch (e: CancellationException) {
                 _state.update {
                     it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
                 }
+                // Restore derived data for the catalog we kept.
+                _state.value.catalog?.let { publishCatalog(it, profile.id) }
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Includes OutOfMemoryError: degrade to an error state with
+                // the old catalog intact instead of crashing.
                 if (_state.value.activeProfileId == profile.id) {
                     _state.update {
                         it.copy(
@@ -462,10 +531,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             catalogUpdating = false,
                             loadStep = "",
                             catalogError = if (it.catalog == null) {
-                                e.message ?: "Could not load from server"
+                                if (e is OutOfMemoryError) {
+                                    "Catalog is too large for available memory. " +
+                                        "Tap Refresh to try again."
+                                } else {
+                                    e.message ?: "Could not load from server"
+                                }
                             } else null,
+                            serverNotice = if (it.catalog != null) {
+                                "Refresh failed — kept your current catalog."
+                            } else it.serverNotice,
                         )
                     }
+                    _state.value.catalog?.let { publishCatalog(it, profile.id) }
                 }
             }
         }

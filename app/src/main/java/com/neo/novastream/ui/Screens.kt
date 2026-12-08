@@ -6,6 +6,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -81,6 +88,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import com.neo.novastream.data.CatalogQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -91,6 +101,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -286,7 +297,11 @@ fun NovaApp(vm: AppViewModel) {
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
-            AmbientBackdrop(modifier = Modifier.fillMaxSize())
+            AmbientBackdrop(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = currentSection == Section.HOME &&
+                            AnimationPrefs.bouncy && !state.settings.dataSaver,
+                    )
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {
@@ -462,18 +477,48 @@ fun HomeScreen(
                 NovaLogo(size = 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    val hour = java.util.Calendar.getInstance()
+                        .get(java.util.Calendar.HOUR_OF_DAY)
                     Text(
-                        "NovaStream",
+                        when (hour) {
+                            in 5..11 -> "Good morning"
+                            in 12..17 -> "Good afternoon"
+                            in 18..22 -> "Good evening"
+                            else -> "Good night"
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        profile?.name ?: "",
+                        profile?.name ?: "NovaStream",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    catalog?.account?.takeIf { it.expDate > 0 }?.let { account ->
+                        val daysLeft = ((account.expDate * 1000L -
+                            System.currentTimeMillis()) / 86_400_000L).toInt()
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(NovaColors.accentGradient)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                when {
+                                    daysLeft < 0 -> "Account expired"
+                                    daysLeft == 0 -> "Expires today"
+                                    daysLeft == 1 -> "Expires tomorrow"
+                                    else -> "Expires in $daysLeft days"
+                                },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
@@ -536,6 +581,10 @@ fun HomeScreen(
                         items = heroItems,
                         onOpen = { item -> onOpenItem(item, heroItems) },
                         onPlay = { item -> onPlay(vm.playRequestFor(item, heroItems)) },
+                        isInMyList = { item ->
+                            "${item.type}_${item.id}" in state.watchlistKeys
+                        },
+                        onToggleMyList = { item -> vm.toggleWatchlist(item) },
                     )
                 }
             }
@@ -543,6 +592,9 @@ fun HomeScreen(
 
         if (state.catalogLoading && catalog == null) {
             item { LoadingState("Loading your catalog…") }
+        }
+        if (catalog != null && !state.derivedReady) {
+            item { HomeShimmerRows(dataSaver = state.settings.dataSaver) }
         }
         state.catalogError?.let { error ->
             item {
@@ -635,6 +687,18 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+            }
+        }
+
+        // Live Now: favorite/recent channels with EPG now-playing.
+        if (catalog != null) {
+            item {
+                LiveNowRow(
+                    vm = vm,
+                    state = state,
+                    onOpenItem = onOpenItem,
+                    onPlay = onPlay,
+                )
             }
         }
 
@@ -854,6 +918,90 @@ fun HomeScreen(
             }
         }
 
+        // Category spotlight (rotates daily, precomputed off-main)
+        if (state.spotlightItems.isNotEmpty()) {
+            item { SectionHeader("Spotlight: ${state.spotlightTitle}") }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.bouncyEntrance(6),
+                ) {
+                    items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }) { item ->
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                            onClick = { onOpenItem(item, state.spotlightItems) },
+                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Surprise Me + downloads/storage mini-cards
+        if (catalog != null) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .bouncyEntrance(7),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GlassCard(
+                        modifier = Modifier.weight(1f),
+                        cornerRadius = 22.dp,
+                        onClick = {
+                            vm.surprisePick()?.let { pick -> onOpenItem(pick, emptyList()) }
+                        },
+                    ) {
+                        Column {
+                            IconTile(Icons.Filled.Shuffle, size = 46.dp)
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Surprise Me",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                "Random pick from your catalog",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    GlassCard(
+                        modifier = Modifier.weight(1f),
+                        cornerRadius = 22.dp,
+                        onClick = { onSection(Section.DOWNLOADS) },
+                    ) {
+                        Column {
+                            IconTile(Icons.Filled.Download, size = 46.dp)
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Downloads",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            val cacheMb = remember(state.catalog?.fetchedAt) {
+                                vm.cacheSizeBytes() / (1024 * 1024)
+                            }
+                            Text(
+                                "${state.downloads.size} saved · catalog cache ${cacheMb} MB",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(24.dp)) }
     }
     if (showGroups) {
@@ -873,8 +1021,13 @@ private fun CountCard(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             IconTile(icon, size = 46.dp)
             Spacer(Modifier.height(10.dp))
+            val animatedCount by animateIntAsState(
+                targetValue = count,
+                animationSpec = tween(900, easing = FastOutSlowInEasing),
+                label = "countUp",
+            )
             Text(
-                java.lang.String.format(java.util.Locale.US, "%,d", count),
+                java.lang.String.format(java.util.Locale.US, "%,d", animatedCount),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontFeatureSettings = "tnum",
@@ -1642,10 +1795,12 @@ fun HeroCarousel(
     items: List<StreamItem>,
     onOpen: (StreamItem) -> Unit,
     onPlay: (StreamItem) -> Unit,
+    isInMyList: (StreamItem) -> Boolean = { false },
+    onToggleMyList: (StreamItem) -> Unit = {},
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
     LaunchedEffect(items.size) {
-        if (items.size > 1 && !DataSaverPrefs.enabled) {
+        if (items.size > 1 && !DataSaverPrefs.enabled && AnimationPrefs.bouncy) {
             while (true) {
                 kotlinx.coroutines.delay(5200)
                 val next = (pagerState.currentPage + 1) % items.size
@@ -1663,10 +1818,19 @@ fun HeroCarousel(
         ) { page ->
             val item = items[page]
             val interaction = remember { MutableInteractionSource() }
+            val pageOffset = runCatching {
+                pagerState.getOffsetDistanceInPages(page)
+            }.getOrDefault(0f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(300.dp)
+                    .graphicsLayer {
+                        val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                        scaleX = 1f - distance * 0.04f
+                        scaleY = 1f - distance * 0.04f
+                        alpha = 1f - distance * 0.25f
+                    }
                     .pressBounce(interaction, 0.98f)
                     .shadow(10.dp, RoundedCornerShape(28.dp), clip = false)
                     .clip(RoundedCornerShape(28.dp))
@@ -1729,11 +1893,19 @@ fun HeroCarousel(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    GradientButton(
-                        text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
-                        onClick = { onPlay(item) },
-                        icon = Icons.Filled.PlayArrow,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GradientButton(
+                            text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
+                            onClick = { onPlay(item) },
+                            icon = Icons.Filled.PlayArrow,
+                        )
+                        GlassButton(text = "Details", onClick = { onOpen(item) })
+                        GlassButton(
+                            text = if (isInMyList(item)) "In My List" else "+ My List",
+                            icon = Icons.Filled.Bookmark,
+                            onClick = { onToggleMyList(item) },
+                        )
+                    }
                 }
             }
         }
@@ -1763,6 +1935,167 @@ fun HeroCarousel(
                                 )
                             )
                     )
+                }
+            }
+        }
+    }
+}
+
+
+/** Shimmer placeholder rows while derived home data is computed off-main. */
+@Composable
+private fun HomeShimmerRows(dataSaver: Boolean) {
+    val alpha = if (dataSaver || !AnimationPrefs.bouncy) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "homeShimmer")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse,
+            ),
+            label = "shimmerAlpha",
+        ).value
+    }
+    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        repeat(2) {
+            Box(
+                modifier = Modifier
+                    .width(160.dp)
+                    .height(22.dp)
+                    .graphicsLayer { this.alpha = alpha }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.16f))
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .width(130.dp)
+                            .height(190.dp)
+                            .graphicsLayer { this.alpha = alpha }
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/**
+ * Live Now: favorite + recently watched channels (windowed to 20) with
+ * EPG now-playing for the first few. EPG fetches are small, parallel,
+ * and only run when this row is composed.
+ */
+@Composable
+private fun LiveNowRow(
+    vm: AppViewModel,
+    state: UiState,
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onPlay: (PlayRequest) -> Unit,
+) {
+    val channels = remember(
+        state.favorites, state.history, state.itemIndex, state.activeProfileId,
+    ) {
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<StreamItem>()
+        fun add(item: StreamItem?) {
+            if (item != null && item.type == ContentType.LIVE && seen.add(item.id)) {
+                out.add(item)
+            }
+        }
+        state.favorites
+            .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
+            .forEach { add(state.itemIndex["${it.type}_${it.itemId}"]) }
+        state.history
+            .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
+            .forEach { add(state.itemIndex["${it.type}_${it.itemId}"]) }
+        out.take(20)
+    }
+    if (channels.isEmpty()) return
+
+    val epgByChannel by produceState<Map<String, com.neo.novastream.data.EpgProgram>>(
+        initialValue = emptyMap(), channels,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            coroutineScope {
+                channels.take(8).map { channel ->
+                    async {
+                        val nowSec = System.currentTimeMillis() / 1000
+                        val program = vm.fetchShortEpg(channel.id)
+                            .firstOrNull { nowSec in it.start until it.end }
+                        if (program != null) channel.id to program else null
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+        }
+    }
+
+    SectionHeader("Live Now")
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.bouncyEntrance(2),
+    ) {
+        items(channels, key = { "ln_${it.id}" }) { channel ->
+            val program = epgByChannel[channel.id]
+            GlassCard(
+                onClick = { onPlay(vm.playRequestFor(channel, channels)) },
+                modifier = Modifier.width(220.dp),
+                cornerRadius = 20.dp,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Column {
+                    Box {
+                        PosterImage(
+                            url = channel.icon,
+                            type = ContentType.LIVE,
+                            title = channel.name,
+                            fitLogo = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(96.dp),
+                        )
+                        Box(modifier = Modifier.padding(8.dp)) { LiveBadge() }
+                    }
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            channel.name,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            program?.title ?: "Tap to watch",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (program != null && program.end > program.start) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = {
+                                    CatalogQuery.liveProgramFraction(
+                                        System.currentTimeMillis() / 1000,
+                                        program.start, program.end,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = NovaColors.Magenta,
+                                trackColor = Color.White.copy(alpha = 0.15f),
+                            )
+                        }
+                    }
                 }
             }
         }

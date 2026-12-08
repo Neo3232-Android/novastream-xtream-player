@@ -1,6 +1,7 @@
 package com.neo.novastream
 
 import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.Category
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.SortMode
@@ -339,5 +340,28 @@ class CatalogQueryTest {
         assertEquals(0.25f, CatalogQuery.liveProgramFraction(125, 100, 200), 0.001f)
         assertEquals(1f, CatalogQuery.liveProgramFraction(300, 100, 200), 0.001f)
         assertEquals(0f, CatalogQuery.liveProgramFraction(50, 100, 200), 0.001f)
+    }
+
+    @Test
+    fun `home spotlight rotates among biggest categories windowed`() {
+        val vod = (1..60).map { i ->
+            item(i, "Movie $i", cat = if (i <= 40) "1" else "2",
+                rating = (i % 10).toDouble())
+        }
+        val catalog = Catalog(
+            vodCategories = listOf(
+                Category("1", "Action", ContentType.VOD),
+                Category("2", "Drama", ContentType.VOD),
+            ),
+            vod = vod,
+        )
+        val (titleA, itemsA) = CatalogQuery.homeSpotlight(catalog, false, dayOfYear = 0)
+        assertEquals("Action", titleA)
+        assertEquals(20, itemsA.size)
+        assertTrue(itemsA.all { it.categoryId == "1" })
+        val (titleB, _) = CatalogQuery.homeSpotlight(catalog, false, dayOfYear = 1)
+        assertEquals("Drama", titleB)
+        assertEquals("" to emptyList<StreamItem>(),
+            CatalogQuery.homeSpotlight(Catalog(), false, dayOfYear = 3))
     }
 }

@@ -17,7 +17,8 @@ object JsonUtil {
         ignoreUnknownKeys = true
         isLenient = true
         coerceInputValues = true
-        encodeDefaults = true
+        // Defaults omitted: catalog cache for ~60k items shrinks dramatically.
+        encodeDefaults = false
     }
 
     fun parseOrNull(text: String): JsonElement? = try {

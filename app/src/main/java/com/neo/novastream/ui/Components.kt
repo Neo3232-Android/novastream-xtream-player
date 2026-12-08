@@ -157,8 +157,24 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier) {
 
 /** Cinematic ambient backdrop: ink gradient + soft violet/cyan glows. */
 @Composable
-fun AmbientBackdrop(modifier: Modifier = Modifier) {
+fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
     val dark = LocalNovaDark.current
+    // Gentle breathing glow for Home; alpha-only, no relayout. Static
+    // everywhere else and when data-saver / reduced motion is on.
+    val glowAlpha = if (animated && dark) {
+        val transition = rememberInfiniteTransition(label = "ambientGlow")
+        transition.animateFloat(
+            initialValue = 0.75f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                tween(4_200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                androidx.compose.animation.core.RepeatMode.Reverse,
+            ),
+            label = "ambientAlpha",
+        ).value
+    } else {
+        1f
+    }
     Box(
         modifier = modifier.background(
             if (dark) NovaColors.backdropGradient
@@ -166,7 +182,11 @@ fun AmbientBackdrop(modifier: Modifier = Modifier) {
         )
     ) {
         if (dark) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = glowAlpha }
+            ) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         listOf(NovaColors.Violet.copy(alpha = 0.28f), Color.Transparent)

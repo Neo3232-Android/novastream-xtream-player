@@ -121,6 +121,42 @@ object CatalogQuery {
             .take(limit)
             .toList()
 
+    /**
+     * Home category spotlight: rotates daily among the biggest movie
+     * categories, showing their best-rated titles. Computed off-main;
+     * returns (category name, up to [limit] items).
+     */
+    fun homeSpotlight(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        dayOfYear: Int,
+        limit: Int = 20,
+    ): Pair<String, List<StreamItem>> {
+        if (catalog.vod.isEmpty() || catalog.vodCategories.isEmpty()) {
+            return "" to emptyList()
+        }
+        val counts = HashMap<String, Int>()
+        for (item in catalog.vod) {
+            if (hideAdult && AdultFilter.isAdult(item.name)) continue
+            counts[item.categoryId] = (counts[item.categoryId] ?: 0) + 1
+        }
+        val topCategories = catalog.vodCategories
+            .filter { (counts[it.id] ?: 0) >= 10 && (!hideAdult || !AdultFilter.isAdult(it.name)) }
+            .sortedByDescending { counts[it.id] ?: 0 }
+            .take(10)
+        if (topCategories.isEmpty()) return "" to emptyList()
+        val chosen = topCategories[dayOfYear.mod(topCategories.size)]
+        val items = catalog.vod.asSequence()
+            .filter {
+                it.categoryId == chosen.id &&
+                    (!hideAdult || !AdultFilter.isAdult(it.name))
+            }
+            .sortedByDescending { normalizeRating(it.rating) }
+            .take(limit)
+            .toList()
+        return chosen.name to items
+    }
+
     /** Split a cast/director string into person names. */
     fun parseCastNames(raw: String): List<String> = raw
         .split(',', ';', '|')
