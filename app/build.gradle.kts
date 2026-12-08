@@ -13,8 +13,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 18
-        versionName = "1.2.14"
+        versionCode = 19
+        versionName = "1.2.15"
     }
 
     // ONE stable signing key for every shipped APK. CI decodes it from

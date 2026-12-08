@@ -288,184 +288,115 @@ fun GlassCard(
 }
 
 /**
- * Wild aurora energy (v1.2.14, matched to Mohammed's chosen reference
- * after v1.2.13 missed it): buttons FILLED with soft violet/magenta/
- * cyan aurora curtains hanging from the top, a dark centre, a glowing
- * wave ribbon across the lower third, and a THIN 1.3dp gradient rim —
- * no thick outline, no striped curtain lines, no layered rings.
- * Rendered comparison vs the reference was iterated before shipping.
- * Animation phase is read only inside drawWithContent (draw phase,
- * vsync-driven at display refresh — 120Hz on GT 6), so it never
- * recomposes; no blur/backdrop. Static (still filled) when
- * bouncy/data-saver off.
+ * Prism Gradient (v1.2.15, Style 8 chosen by Mohammed): STATIC
+ * cyan -> violet -> magenta prism fill with an orange hint along the
+ * bottom edge on primary buttons; secondary buttons/chips use the
+ * reference's dark prism variant (deep indigo fill, prism wash, thin
+ * prism rim). No constant animation at all — the only motion is the
+ * spring bouncy press scale ([pressBounce]).
  */
-private val LiquidCyan = Color(0xFF22E6FF)
-private val LiquidViolet = Color(0xFF8B5CFF)
-private val LiquidMagenta = Color(0xFFFF3DD8)
+private val PrismCyan = Color(0xFF3FE8E0)
+private val PrismViolet = Color(0xFF7B5CFF)
+private val PrismMagenta = Color(0xFFFF3DD8)
+private val PrismOrange = Color(0xFFFF9A3D)
 
 @Composable
-fun Modifier.liquidGlass(shape: RoundedCornerShape, dark: Boolean = true): Modifier {
-    val transition = rememberInfiniteTransition(label = "auroraEnergy")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
-        ),
-        label = "auroraPhase",
-    )
+fun Modifier.liquidGlass(
+    shape: RoundedCornerShape,
+    dark: Boolean = true,
+    primary: Boolean = false,
+): Modifier {
     return this
         .shadow(
             10.dp, shape, clip = false,
-            ambientColor = LiquidCyan.copy(alpha = 0.45f),
-            spotColor = LiquidMagenta.copy(alpha = 0.50f),
+            ambientColor = PrismCyan.copy(alpha = 0.40f),
+            spotColor = PrismMagenta.copy(alpha = 0.45f),
         )
         .clip(shape)
-        .background(
-            Brush.verticalGradient(
-                listOf(
-                    Color(0xFF0D0826),
-                    Color(0xFF030511),
-                    Color(0xFF12052A),
-                )
-            )
-        )
         .drawWithContent {
             val radius = shape.topStart.toPx(size, this)
                 .coerceAtMost(size.height / 2f)
-            val t = if (AnimationPrefs.bouncy) phase else 0.18f
-            val drift = kotlin.math.sin(t * 6.2831855f)
-            // Filled aurora wash: saturated edges, dark centre.
+            if (primary) {
+                // Bright prism fill, diagonal like the reference Play.
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to PrismCyan,
+                            0.35f to Color(0xFF6E8CFF),
+                            0.62f to PrismViolet,
+                            0.85f to PrismMagenta,
+                            1.0f to Color(0xFFFF5CA8),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height),
+                    ),
+                    cornerRadius = CornerRadius(radius, radius),
+                )
+                // Orange hint pooling along the bottom edge.
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            PrismOrange.copy(alpha = 0.55f),
+                            Color.Transparent,
+                            PrismOrange.copy(alpha = 0.25f),
+                        ),
+                        start = Offset(0f, size.height),
+                        end = Offset(size.width, size.height * 0.45f),
+                    ),
+                    cornerRadius = CornerRadius(radius, radius),
+                )
+            } else {
+                // Dark prism variant (reference "Mark watched").
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF141033),
+                            Color(0xFF1D0B38),
+                            Color(0xFF2A0A33),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height),
+                    ),
+                    cornerRadius = CornerRadius(radius, radius),
+                )
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to PrismCyan.copy(alpha = 0.34f),
+                            0.45f to PrismViolet.copy(alpha = 0.22f),
+                            0.80f to PrismMagenta.copy(alpha = 0.34f),
+                            1.0f to PrismOrange.copy(alpha = 0.20f),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height),
+                    ),
+                    cornerRadius = CornerRadius(radius, radius),
+                )
+            }
+            // Static top sheen.
             drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        LiquidCyan.copy(alpha = 0.24f),
-                        LiquidViolet.copy(alpha = 0.05f),
-                        LiquidMagenta.copy(alpha = 0.26f),
-                    )
-                ),
-                cornerRadius = CornerRadius(radius, radius),
-            )
-            // Aurora curtains: broad soft light fields hanging from
-            // the top (soft ovals, never hard striped lines), gently
-            // swaying. Edge curtains strongest, centre calmer.
-            val curtains = listOf(
-                Triple(0.06f, LiquidCyan, 0.78f),
-                Triple(0.18f, LiquidViolet, 0.48f),
-                Triple(0.32f, Color(0xFFBE50FF), 0.36f),
-                Triple(0.48f, LiquidViolet, 0.27f),
-                Triple(0.64f, LiquidMagenta, 0.36f),
-                Triple(0.80f, LiquidMagenta, 0.52f),
-                Triple(0.94f, LiquidMagenta, 0.82f),
-            )
-            curtains.forEachIndexed { i, (fx, col, amp) ->
-                val sway = kotlin.math.sin(t * 6.2831855f + i * 1.1f) * size.width * 0.012f
-                val cw = size.width * 0.24f
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(col.copy(alpha = amp), Color.Transparent),
-                        center = Offset(size.width * fx + sway, size.height * 0.05f),
-                        radius = cw * 0.62f,
-                    ),
-                    topLeft = Offset(size.width * fx + sway - cw / 2f, -size.height * 0.55f),
-                    size = Size(cw, size.height * 1.45f),
-                )
-                // Bright soft core near the top of each curtain.
-                val coreW = size.width * 0.07f
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = amp * 0.42f), Color.Transparent),
-                        center = Offset(size.width * fx + sway, 0f),
-                        radius = coreW * 0.8f,
-                    ),
-                    topLeft = Offset(size.width * fx + sway - coreW / 2f, -size.height * 0.42f),
-                    size = Size(coreW, size.height * 1.05f),
-                )
-            }
-            // Dark centre so white text stays readable over the fill.
-            drawOval(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF040512).copy(alpha = 0.42f), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.42f),
-                    radius = size.width * 0.42f,
-                ),
-                topLeft = Offset(size.width * 0.08f, -size.height * 0.35f),
-                size = Size(size.width * 0.84f, size.height * 1.5f),
-            )
-            // Glowing wave ribbon across the lower third: filled
-            // ribbon surface plus bright flowing crest lines.
-            val waveBrush = Brush.horizontalGradient(
-                listOf(LiquidCyan, Color.White, LiquidViolet, LiquidMagenta)
-            )
-            fun wavePath(baseY: Float, amp: Float, lift: Float): Path = Path().apply {
-                moveTo(-size.width * 0.05f, baseY + amp * 0.4f)
-                cubicTo(
-                    size.width * 0.22f, baseY - amp + lift,
-                    size.width * 0.38f, baseY + amp - lift,
-                    size.width * 0.58f, baseY - amp * 0.35f,
-                )
-                cubicTo(
-                    size.width * 0.78f, baseY - amp * 1.1f - lift,
-                    size.width * 0.92f, baseY + amp * 0.5f,
-                    size.width * 1.05f, baseY - amp * 0.2f,
-                )
-            }
-            val lift = drift * size.height * 0.045f
-            val ribbon = wavePath(size.height * 0.72f, size.height * 0.15f, lift).apply {
-                lineTo(size.width * 1.05f, size.height * 1.05f)
-                lineTo(-size.width * 0.05f, size.height * 1.05f)
-                close()
-            }
-            drawPath(ribbon, brush = waveBrush, alpha = 0.26f)
-            val layers = listOf(
-                Triple(0.70f, 0.95f, 2.4f),
-                Triple(0.81f, 0.70f, 1.6f),
-                Triple(0.90f, 0.45f, 1.1f),
-            )
-            layers.forEachIndexed { layer, (fy, alpha, widthDp) ->
-                drawPath(
-                    wavePath(
-                        size.height * fy,
-                        size.height * (0.15f - layer * 0.025f),
-                        if (layer % 2 == 0) lift else -lift,
-                    ),
-                    brush = waveBrush,
-                    alpha = alpha,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                        width = widthDp.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    ),
-                )
-            }
-            // Bottom aurora pooling.
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        LiquidCyan.copy(alpha = 0.24f),
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (primary) 0.28f else 0.14f),
                         Color.Transparent,
-                        LiquidMagenta.copy(alpha = 0.34f),
-                    )
+                    ),
+                    startY = 0f,
+                    endY = size.height * 0.55f,
                 ),
-                topLeft = Offset(0f, size.height * 0.72f),
-                size = Size(size.width, size.height * 0.28f),
                 cornerRadius = CornerRadius(radius, radius),
             )
             drawContent()
-            // THIN gradient rim only — no glow ring, no inner edge.
-            val shift = if (AnimationPrefs.bouncy) t * size.width * 2f else 0f
-            val rimBrush = Brush.linearGradient(
-                colors = listOf(
-                    LiquidCyan, LiquidViolet, LiquidMagenta,
-                    LiquidCyan, LiquidViolet, LiquidMagenta,
-                ),
-                start = Offset(-size.width + shift, size.height),
-                end = Offset(shift, 0f),
-            )
+            // Thin prism rim.
             val rimWidth = 1.3.dp.toPx()
             val rimInset = rimWidth / 2f
             drawRoundRect(
-                brush = rimBrush,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        PrismCyan, PrismViolet, PrismMagenta, PrismOrange,
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height),
+                ),
                 topLeft = Offset(rimInset, rimInset),
                 size = Size(size.width - rimWidth, size.height - rimWidth),
                 cornerRadius = CornerRadius(
@@ -488,8 +419,8 @@ fun Modifier.auroraCircle(): Modifier {
     return this
         .shadow(
             8.dp, shape, clip = false,
-            ambientColor = LiquidCyan.copy(alpha = 0.40f),
-            spotColor = LiquidMagenta.copy(alpha = 0.45f),
+            ambientColor = PrismCyan.copy(alpha = 0.40f),
+            spotColor = PrismMagenta.copy(alpha = 0.45f),
         )
         .clip(shape)
         .background(Color(0xFF05060F))
@@ -499,7 +430,7 @@ fun Modifier.auroraCircle(): Modifier {
             val inset = rimWidth / 2f
             drawRoundRect(
                 brush = Brush.linearGradient(
-                    colors = listOf(LiquidMagenta, LiquidViolet, LiquidCyan),
+                    colors = listOf(PrismMagenta, PrismViolet, PrismCyan),
                     start = Offset(0f, 0f),
                     end = Offset(size.width, size.height),
                 ),
@@ -526,7 +457,7 @@ fun GradientButton(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
             .then(
-                if (enabled) Modifier.liquidGlass(shape)
+                if (enabled) Modifier.liquidGlass(shape, primary = true)
                 else Modifier.clip(shape).background(Color.DarkGray)
             )
             .clickable(
@@ -759,7 +690,7 @@ fun NovaChip(
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.92f)
-            .liquidGlass(shape, dark)
+            .liquidGlass(shape, dark, primary = selected)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 42.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
