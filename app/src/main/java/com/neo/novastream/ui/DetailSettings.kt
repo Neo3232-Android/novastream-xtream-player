@@ -319,7 +319,6 @@ fun ItemDetailScreen(
                         text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
                         onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
                         icon = Icons.Filled.PlayArrow,
-                        modifier = Modifier.weight(1f),
                     )
                 }
                 Box(

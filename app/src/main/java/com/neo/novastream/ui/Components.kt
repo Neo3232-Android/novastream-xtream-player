@@ -235,7 +235,7 @@ fun Modifier.classicButton(
     primary: Boolean = false,
 ): Modifier {
     return this
-        .shadow(if (primary) 7.dp else 2.dp, shape, clip = false)
+        .shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
         .clip(shape)
         .background(
             when {
@@ -268,7 +268,7 @@ fun GradientButton(
     enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
@@ -281,7 +281,8 @@ fun GradientButton(
                 indication = null,
                 enabled = enabled,
             ) { onClick() }
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -312,14 +313,15 @@ fun GlassButton(
     icon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(50)
     val dark = LocalNovaDark.current
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
             .classicButton(shape, dark)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -506,7 +508,7 @@ fun NovaChip(
             .pressBounce(interaction, 0.92f)
             .classicButton(shape, dark, primary = selected)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .heightIn(min = 42.dp)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         // Without this the Box top-aligns the label and the min-height
         // slack collects below it ("Mark watched" sat above center).

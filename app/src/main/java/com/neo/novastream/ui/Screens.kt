@@ -2356,7 +2356,7 @@ fun HeroCarousel(
                             text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
                             onClick = { onPlay(item) },
                             icon = Icons.Filled.PlayArrow,
-                            modifier = Modifier.weight(1.2f),
+                            modifier = Modifier.weight(1f),
                         )
                         GlassButton(
                             text = "Details",
