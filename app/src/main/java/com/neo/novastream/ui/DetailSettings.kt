@@ -272,6 +272,7 @@ fun ItemDetailScreen(
     ) { }
 
     LaunchedEffect(item.id) {
+        vm.preconnectPlayback(item)
         vm.loadTmdbCast(item)
         when (item.type) {
             ContentType.VOD -> {

@@ -1373,6 +1373,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Warm DNS/TCP/TLS to the stream origin while on the detail screen. */
+    fun preconnectPlayback(item: StreamItem) {
+        val url = streamUrlFor(item).ifBlank {
+            _state.value.activeProfile?.server ?: ""
+        }
+        if (url.isNotBlank()) com.neo.novastream.data.PlaybackNet.preconnect(url)
+    }
+
     fun playRequestFor(item: StreamItem, siblings: List<StreamItem> = emptyList()): PlayRequest {
         val resume = _state.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId &&

@@ -40,6 +40,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -126,11 +131,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.neo.novastream.data.AppSettings
-import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.PlayRequest
+import com.neo.novastream.data.PlaybackNet
+import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.ui.AnimationPrefs
 import com.neo.novastream.ui.GlassIconButton
 import com.neo.novastream.ui.LiveBadge
@@ -140,8 +146,6 @@ import com.neo.novastream.ui.NovaColors
 import com.neo.novastream.ui.pressBounce
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.delay
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 /**
  * Shared with MainActivity for auto-PiP on leave. [playerActive] is true
@@ -211,21 +215,21 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
 
-    val player = remember(request.url) {
-        val loadControl = when (settings.bufferProfile) {
-            BufferProfile.LOW -> DefaultLoadControl.Builder()
-                .setBufferDurationsMs(5_000, 15_000, 1_000, 2_000).build()
-            BufferProfile.HIGH -> DefaultLoadControl.Builder()
-                .setBufferDurationsMs(30_000, 120_000, 3_000, 6_000).build()
-            BufferProfile.DEFAULT -> DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000).build()
-        }
-        val dataSourceFactory = OkHttpDataSource.Factory(
-            OkHttpClient.Builder()
-                .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .build()
-        ).setUserAgent(settings.effectiveUserAgent())
+    // One player instance reused across titles/zaps (released only when
+    // the player screen leaves) + shared pooled HTTP client, so starting
+    // the next title skips player/connection cold-start.
+    val player = remember {
+        val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                tuning.minBufferMs, tuning.maxBufferMs,
+                tuning.bufferForPlaybackMs,
+                tuning.bufferForPlaybackAfterRebufferMs,
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        val dataSourceFactory = OkHttpDataSource.Factory(PlaybackNet.client)
+            .setUserAgent(settings.effectiveUserAgent())
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
@@ -280,6 +284,10 @@ fun PlayerScreen(
     BackHandler { onBack() }
 
     DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+
+    DisposableEffect(player, request.url) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -347,7 +355,6 @@ fun PlayerScreen(
         onDispose {
             saveContinueState.value(player.currentPosition, player.duration)
             player.removeListener(listener)
-            player.release()
             PlayerHolder.reset()
             activity?.clearAutoPipParams()
         }
@@ -970,6 +977,7 @@ fun PlayerScreen(
                 onClick = { locked = false; showControls = true },
                 modifier = Modifier
                     .align(Alignment.CenterStart)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
                     .padding(12.dp),
                 size = 52.dp,
                 iconSize = 24.dp,
@@ -1004,6 +1012,12 @@ fun PlayerScreen(
                                 Color.Transparent,
                             )
                         )
+                    )
+                    // Clear of punch-hole camera / cutout + status bar in
+                    // portrait and landscape (immersive hides the bars,
+                    // but the cutout inset remains).
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.union(WindowInsets.statusBars)
                     )
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
