@@ -525,21 +525,74 @@ object CatalogQuery {
      * version compiled two Regexes per call, which made actor lookup over
      * ~48k titles take forever.
      */
+    // Common Arabic given names -> usual Latin spelling, so the same
+    // person written كريم / Karim (etc.) keys identically.
+    private val arabicNameLatin = mapOf(
+        "كريم" to "karim", "محمد" to "mohamed", "أحمد" to "ahmed",
+        "احمد" to "ahmed", "محمود" to "mahmoud", "علي" to "ali",
+        "عمر" to "omar", "حسن" to "hassan", "حسين" to "hussein",
+        "يوسف" to "youssef", "خالد" to "khaled", "سامي" to "samy",
+        "هاني" to "hany", "طارق" to "tarek", "وليد" to "walid",
+        "عمرو" to "amr", "شريف" to "sherif", "مصطفى" to "mostafa",
+        "إبراهيم" to "ibrahim", "ابراهيم" to "ibrahim",
+        "عبد" to "abd", "الله" to "allah", "نور" to "nour",
+        "سارة" to "sara", "مريم" to "mariam", "فاطمة" to "fatma",
+        "هبة" to "heba", "دينا" to "dina", "رنا" to "rana",
+        "منى" to "mona", "هدى" to "hoda", "العزيز" to "aziz",
+        "السيد" to "elsayed", "حمدي" to "hamdy", "رضا" to "reda",
+        "سعيد" to "said", "نبيل" to "nabil", "جمال" to "gamal",
+        "كمال" to "kamal", "عادل" to "adel", "ماجد" to "maged",
+        "رامي" to "ramy", "تامر" to "tamer", "وائل" to "wael",
+        "أشرف" to "ashraf", "اشرف" to "ashraf", "هشام" to "hesham",
+        "أيمن" to "ayman", "ايمن" to "ayman", "باسم" to "basem",
+        "حاتم" to "hatem", "عماد" to "emad", "صلاح" to "salah",
+        "فريد" to "farid", "نادية" to "nadia", "ليلى" to "laila",
+        "سلمى" to "salma", "ريم" to "reem", "ياسمين" to "yasmin",
+        "منال" to "manal", "إيمان" to "iman", "ايمان" to "iman",
+        "أمل" to "amal", "امل" to "amal", "حنان" to "hanan",
+        "شيرين" to "sherine", "غادة" to "ghada", "رانيا" to "rania",
+        "داليا" to "dalia", "نسرين" to "nesrine", "هالة" to "hala",
+    )
+    private fun arabicToLatin(ch: Char): String? = when (ch) {
+        'ا', 'أ', 'إ', 'آ', 'ى' -> "a"; 'ب' -> "b"; 'ت', 'ط' -> "t"
+        'ث' -> "th"; 'ج' -> "j"; 'ح', 'ه' -> "h"; 'خ' -> "kh"
+        'د', 'ض' -> "d"; 'ذ', 'ز', 'ظ' -> "z"; 'ر' -> "r"
+        'س', 'ص' -> "s"; 'ش' -> "sh"; 'ع' -> "a"; 'غ' -> "gh"
+        'ف' -> "f"; 'ق' -> "q"; 'ك' -> "k"; 'ل' -> "l"; 'م' -> "m"
+        'ن' -> "n"; 'ة' -> "a"; 'و' -> "w"; 'ي', 'ئ' -> "i"
+        'ؤ' -> "o"; 'ء' -> ""; else -> null
+    }
+
     fun personKey(name: String): String {
         val decomposed = java.text.Normalizer.normalize(
             name.trim().lowercase(), java.text.Normalizer.Form.NFD,
         )
+        // Whole-token Arabic name dictionary first (كريم -> karim).
+        val tokens = decomposed.split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.isNotBlank() }
+        if (tokens.any { it in arabicNameLatin }) {
+            return tokens.joinToString(" ") { arabicNameLatin[it] ?: personKey(it) }
+        }
         val sb = StringBuilder(decomposed.length)
         var lastWasSpace = true
         for (ch in decomposed) {
+            val latin = arabicToLatin(ch)
             when {
                 ch.code in 0x300..0x36F -> Unit // combining diacritic: drop
+                latin != null -> { sb.append(latin); lastWasSpace = false }
                 ch.isLetterOrDigit() -> { sb.append(ch); lastWasSpace = false }
                 !lastWasSpace -> { sb.append(' '); lastWasSpace = true }
             }
         }
         return sb.toString().trim()
     }
+
+    /** Consonant skeleton: karim/krim both -> krm. */
+    private fun nameSkeleton(key: String): String =
+        key.split(' ').joinToString(" ") { token ->
+            token.filter { it !in "aeiouy" }
+                .replace(Regex("(.)\\1+"), "$1")
+        }
 
     /** Token-sorted key so "Shin-hye Park" and "Park Shin Hye" collide. */
     fun personTokenKey(name: String): String =
@@ -578,6 +631,12 @@ object CatalogQuery {
         val qTokens = q.split(' ').toSet(); val cTokens = c.split(' ').toSet()
         if (qTokens.size >= 2 && cTokens.containsAll(qTokens)) return true
         if (cTokens.size >= 2 && qTokens.containsAll(cTokens)) return true
+        // Arabic/Latin variants: كريم keys as karim via dictionary;
+        // other transliterations (krim) match by consonant skeleton.
+        val qs = nameSkeleton(q); val cs = nameSkeleton(c)
+        if (qs.length >= 3 && qs == cs && q.firstOrNull() == c.firstOrNull()) {
+            return true
+        }
         val maxDist = if (minOf(q.length, c.length) < 8) 1 else 2
         return editDistance(q, c, maxDist) <= maxDist
     }
@@ -614,8 +673,8 @@ object CatalogQuery {
                 // Merge spelling variants of the same person too.
                 for (candidate in byKey.keys) {
                     if (candidate !in matchedKeys &&
-                        kotlin.math.abs(candidate.length - key.length) <= 2 &&
-                        editDistance(key, candidate, 2) <= 2
+                        kotlin.math.abs(candidate.length - key.length) <= 3 &&
+                        personMatches(personName, candidate)
                     ) matchedKeys.add(candidate)
                 }
             }
@@ -830,9 +889,16 @@ object CatalogQuery {
         val script = scriptOf(item.name + item.plot)
         val itemRating = normalizeRating(item.rating)
         val itemYear = yearOf(item)
+        val itemTitleKey = titleKey(item.name)
+        fun sameMovie(a: StreamItem, bKey: String, bYear: Int?): Boolean =
+            titleKey(a.name) == bKey &&
+                (bYear == null || yearOf(a) == null || yearOf(a) == bYear)
         return pool.asSequence()
             .filter {
                 it.type == item.type && it.id != item.id &&
+                    // Same movie in another quality (FHD/4K...) is
+                    // not "more like this".
+                    !sameMovie(it, itemTitleKey, itemYear) &&
                     (!hideAdult || !AdultFilter.isAdult(it.name))
             }
             .mapNotNull { candidate ->
@@ -909,9 +975,21 @@ object CatalogQuery {
                     .thenByDescending { normalizeRating(it.first.rating) }
                     .thenBy { it.first.name.lowercase() }
             )
-            .take(limit)
             .map { it.first }
             .toList()
+            // One entry per movie: FHD/4K/HD copies collapse to the
+            // best-ranked one.
+            .let { ranked ->
+                val kept = ArrayList<StreamItem>(limit)
+                for (candidate in ranked) {
+                    if (kept.size >= limit) break
+                    val key = titleKey(candidate.name)
+                    if (kept.none { sameMovie(it, key, yearOf(candidate)) }) {
+                        kept.add(candidate)
+                    }
+                }
+                kept
+            }
     }
 
     /**

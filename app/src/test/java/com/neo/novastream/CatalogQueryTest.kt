@@ -450,4 +450,41 @@ class CatalogQueryTest {
         assertEquals("" to emptyList<StreamItem>(),
             CatalogQuery.homeSpotlight(Catalog(), false, dayOfYear = 3))
     }
+
+    @Test
+    fun `arabic and latin cast name variants match same person`() {
+        assertEquals("karim", CatalogQuery.personKey("كريم"))
+        assertTrue(CatalogQuery.personMatches("Karim Abdel Aziz", "كريم عبد العزيز"))
+        assertTrue(CatalogQuery.personMatches("كريم", "Karim"))
+        assertTrue(CatalogQuery.personMatches("Mohamed", "محمد"))
+        assertFalse(CatalogQuery.personMatches("Omar", "Amir"))
+        val catalog = Catalog(vod = listOf(
+            item(1, "Film A").copy(cast = "Karim Abdel Aziz"),
+            item(2, "Film B").copy(cast = "كريم عبد العزيز"),
+            item(3, "Film C").copy(cast = "Someone Else"),
+        ))
+        val titles = CatalogQuery.buildPeopleIndex(catalog)
+            .titlesFor("كريم عبد العزيز", false).map { it.name }
+        assertEquals(setOf("Film A", "Film B"), titles.toSet())
+    }
+
+    @Test
+    fun `more like this dedupes same movie different qualities`() {
+        val base = item(1, "Extraction 2020 FHD").copy(
+            genre = "Action", releaseDate = "2020-01-01", rating = 7.0)
+        val pool = listOf(
+            item(2, "Extraction 2020 4K").copy(
+                genre = "Action", releaseDate = "2020-01-01", rating = 7.0),
+            item(3, "Other Action 2021 FHD").copy(
+                genre = "Action", releaseDate = "2021-01-01", rating = 7.0),
+            item(4, "Other Action 2021 4K").copy(
+                genre = "Action", releaseDate = "2021-01-01", rating = 7.0),
+            item(5, "Third Action 2022").copy(
+                genre = "Action", releaseDate = "2022-01-01", rating = 7.0),
+        )
+        val names = CatalogQuery.similar(base, pool).map { it.name }
+        assertEquals(2, names.size)
+        assertTrue(names.none { it.startsWith("Extraction") })
+        assertEquals(1, names.count { it.startsWith("Other Action") })
+    }
 }
