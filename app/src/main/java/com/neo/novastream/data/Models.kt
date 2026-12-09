@@ -263,7 +263,7 @@ data class AppSettings(
     val parentalPinHash: String = "",
     // ---- v1.2.0 ----
     val themePack: String = "Nova",
-    /** Design theme: "Aurora Flow" (v1.2.43) = Aurora glass design
+    /** Design theme: "Nebula Silk" (v1.2.43) = Aurora glass design
      *  with calm flowing aurora-ribbon background; "Aurora" (v1.2.35)
      *  = stylish glass design, moving nebula lights; "Classic" =
      *  previous look. All remain selectable; theme packs above
@@ -303,7 +303,7 @@ data class AppSettings(
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")
-        val DESIGN_THEMES = listOf("Aurora Flow", "Aurora", "Classic")
+        val DESIGN_THEMES = listOf("Nebula Silk", "Aurora", "Classic")
         val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green")
         val AUTO_REFRESH_OPTIONS = listOf("Manual only", "Every 12 hours", "Daily", "Every 3 days", "Weekly")
         val LANGUAGES = listOf("", "en", "ar", "fr", "es", "de", "tr", "hi", "ur")

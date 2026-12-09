@@ -33,13 +33,13 @@ import com.neo.novastream.data.ThemeMode
 /** Data-saver preference mirrored from settings (poster sizing, hero autoplay). */
 object DataSaverPrefs { var enabled: Boolean = false }
 
-/** Design theme: Aurora Flow (v1.2.43) = Aurora glass design with
+/** Design theme: Nebula Silk (v1.2.43) = Aurora glass design with
  *  calm flowing aurora-ribbon background; Aurora (v1.2.35) = stylish
  *  glass design with moving nebula lights; Classic = previous look.
  *  Mirrored from settings like AnimationPrefs. */
 object DesignPrefs {
     var aurora: Boolean = true
-    var auroraFlow: Boolean = false
+    var nebulaSilk: Boolean = false
 }
 
 /** Global animation preference, mirrored from settings (read by components). */
@@ -423,7 +423,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     AnimationPrefs.bouncy = settings.bouncyAnimations && !settings.dataSaver
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
-    DesignPrefs.auroraFlow = settings.designTheme == "Aurora Flow"
+    DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"
     val dark = when (settings.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false

@@ -307,9 +307,9 @@ fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
     val aurora = dark && DesignPrefs.aurora
-    // Aurora Flow (v1.2.43): approved flowing aurora ribbons,
+    // Nebula Silk (v1.2.43): approved flowing aurora ribbons,
     // colors calmed so they never distract from content.
-    val flow = dark && DesignPrefs.auroraFlow
+    val flow = dark && DesignPrefs.nebulaSilk
     val moving = animated && aurora && AnimationPrefs.bouncy
     Box(
         modifier = modifier.background(
@@ -366,7 +366,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     if (flow) {
-                        // Aurora Flow ribbons (v1.2.43, approved
+                        // Nebula Silk ribbons (v1.2.43, approved
                         // reference, colors calmed): wide soft flowing
                         // bands drawn as layered strokes (wide+faint to
                         // narrow+brighter = soft glow, no hard edge),
