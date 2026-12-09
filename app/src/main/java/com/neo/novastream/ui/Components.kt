@@ -414,6 +414,72 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     )
                 }
+                if (flow) {
+                    // Living light rays (v1.2.45 follow-up): soft
+                    // flowing ray/ribbon streaks drawn ONCE into a
+                    // hardware layer, then only its transform moves
+                    // (counter to the bitmap layers) — visibly alive,
+                    // premium and calm, zero redraw = lag-free.
+                    // Each ray is layered wide-to-narrow strokes so
+                    // edges melt into glow, never a hard band.
+                    Box(
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = 1.28f; scaleY = 1.28f
+                            if (phase != null) {
+                                val a = phase.value * 2f * Math.PI.toFloat()
+                                translationX = kotlin.math.sin(a) * -86f
+                                translationY = kotlin.math.cos(a) * 64f
+                                rotationZ = kotlin.math.sin(a) * -2.2f
+                                alpha = 0.82f + kotlin.math.sin(a) * 0.18f
+                            }
+                        }
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width; val h = size.height
+                            fun ray(
+                                x0: Float, y0: Float,
+                                cx: Float, cy: Float,
+                                x1: Float, y1: Float,
+                                color: Color, strength: Float,
+                            ) {
+                                val path = Path().apply {
+                                    moveTo(w * x0, h * y0)
+                                    quadraticTo(w * cx, h * cy, w * x1, h * y1)
+                                }
+                                // Melted glow: broad faint halo to
+                                // a brighter thin core.
+                                listOf(
+                                    0.11f to 0.10f,
+                                    0.065f to 0.16f,
+                                    0.032f to 0.26f,
+                                    0.012f to 0.42f,
+                                ).forEach { (widthFrac, alphaFrac) ->
+                                    drawPath(
+                                        path,
+                                        color = color.copy(
+                                            alpha = alphaFrac * strength
+                                        ),
+                                        style = Stroke(
+                                            width = w * widthFrac,
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round,
+                                        ),
+                                    )
+                                }
+                            }
+                            ray(-0.15f, 0.08f, 0.30f, 0.28f, 0.72f, 0.62f,
+                                NovaColors.Cyan, 0.85f)
+                            ray(0.08f, -0.12f, 0.42f, 0.30f, 0.88f, 0.78f,
+                                NovaColors.Violet, 0.80f)
+                            ray(1.12f, 0.02f, 0.72f, 0.34f, 0.30f, 0.86f,
+                                NovaColors.Magenta, 0.62f)
+                            ray(-0.10f, 0.52f, 0.34f, 0.66f, 0.82f, 1.08f,
+                                NovaColors.Cyan, 0.70f)
+                            ray(0.30f, -0.14f, 0.62f, 0.22f, 1.08f, 0.52f,
+                                Color.White, 0.38f)
+                        }
+                    }
+                }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
                     fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
