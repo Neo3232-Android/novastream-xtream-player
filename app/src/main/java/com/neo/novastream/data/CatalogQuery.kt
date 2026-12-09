@@ -1051,19 +1051,25 @@ object CatalogQuery {
             if (item.categoryId.isNotBlank() &&
                 candidate.categoryId == item.categoryId
             ) score += 40.0
+            var genreMatched = false
             if (candidate.genre.isNotBlank() && genres.isNotEmpty()) {
                 if (primaryGenre.isNotEmpty() &&
                     candidate.genre.contains(primaryGenre, ignoreCase = true)
-                ) score += 30.0
+                ) { score += 30.0; genreMatched = true }
                 for (genre in genres.drop(1)) {
                     if (candidate.genre.contains(genre, ignoreCase = true)) {
-                        score += 10.0
+                        score += 10.0; genreMatched = true
                     }
                 }
             }
-            if (franchise.isNotEmpty() &&
+            val franchiseMatched = franchise.isNotEmpty() &&
                 candidate.name.contains(franchise, ignoreCase = true)
-            ) score += 50.0
+            if (franchiseMatched) score += 50.0
+            // Known genre mismatch is out even in the same
+            // category (no comedy for an action title).
+            if (genres.isNotEmpty() && candidate.genre.isNotBlank() &&
+                !genreMatched && !franchiseMatched
+            ) continue
             if (castNames.isNotEmpty() &&
                 (candidate.cast.isNotBlank() || candidate.director.isNotBlank())
             ) {
