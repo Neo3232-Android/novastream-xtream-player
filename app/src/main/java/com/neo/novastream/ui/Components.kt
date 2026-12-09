@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -292,207 +293,218 @@ fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
     }
 
 /**
- * Dynamic aurora background (v1.2.37, exact approved reference):
- * deep near-black navy with SOFT nebula clouds — teal aurora glow
- * top-left, blue/violet glow top-right, faint magenta/teal pools —
- * plus bokeh orbs and tiny stars. No hard ribbons/arcs (v1.2.36's
- * solid bands were rejected). Two oversized hardware layers drift
- * in opposite directions; transforms are read in graphicsLayer
- * (draw phase, GPU compositor only — canvas drawn once, zero
- * recomposition/redraw per frame, scrolling stays zero-lag).
- * Classic: static soft pools. Data-saver/bouncy-off: still.
+ * Backdrop bitmap cache (v1.2.55): Aurora/Nebula backdrops are
+ * pre-rendered ONCE into a single shared bitmap. Before, Aurora
+ * composited four full-screen alpha layers every frame (base
+ * gradient + two oversized rotated animated canvas layers +
+ * vignette) and Nebula stacked bitmap + dim gradient + empty
+ * canvas — at 120Hz on a 1264x2780 panel that fill-rate cost is
+ * exactly why fast scrolling lagged in Aurora/Nebula while
+ * Classic (static, fewer layers) stayed smooth. Now each theme
+ * is ONE full-screen image layer, like Classic.
+ */
+private object BackdropCache {
+    @Volatile var key: String? = null
+    @Volatile var bitmap: android.graphics.Bitmap? = null
+}
+
+private fun argb(color: Color, alpha: Float): Int =
+    android.graphics.Color.argb(
+        (alpha.coerceIn(0f, 1f) * 255).toInt(),
+        (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt(),
+    )
+
+/** Aurora nebula + particles + stars + vignette, baked at half
+ *  resolution (soft glows upscale invisibly) into one bitmap. */
+private fun renderAuroraBitmap(): android.graphics.Bitmap {
+    val w = 720; val h = 1584
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    // Base gradient (was a separate full-screen layer).
+    paint.shader = android.graphics.LinearGradient(
+        0f, 0f, 0f, h.toFloat(),
+        intArrayOf(0xFF04061A.toInt(), 0xFF03040D.toInt(), 0xFF010208.toInt()),
+        null, android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = null
+    fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
+        val centerX = w * cx; val centerY = h * cy; val radius = w * r
+        paint.shader = android.graphics.RadialGradient(
+            centerX, centerY, radius,
+            intArrayOf(argb(color, alpha), argb(color, alpha * 0.42f), android.graphics.Color.TRANSPARENT),
+            floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawCircle(centerX, centerY, radius, paint)
+        paint.shader = null
+    }
+    blob(0.02f, 0.04f, 0.80f, NovaColors.Cyan, 0.30f)
+    blob(0.14f, 0.12f, 0.55f, NovaColors.Cyan, 0.14f)
+    blob(0.55f, -0.10f, 0.70f, NovaColors.Violet, 0.26f)
+    blob(0.98f, 0.02f, 0.80f, NovaColors.Violet, 0.30f)
+    blob(1.05f, 0.24f, 0.50f, NovaColors.Magenta, 0.12f)
+    blob(0.92f, 0.66f, 0.55f, NovaColors.Violet, 0.08f)
+    blob(0.02f, 0.78f, 0.55f, NovaColors.Cyan, 0.09f)
+    blob(0.45f, 1.08f, 0.70f, NovaColors.Magenta, 0.10f)
+    for (i in 0..6) {
+        val t = i / 6f
+        blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, NovaColors.Cyan, 0.06f)
+        blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, NovaColors.Violet, 0.06f)
+    }
+    // Glowy dust motes + stars (was the second animated layer).
+    val particleColors = listOf(NovaColors.Cyan, NovaColors.Violet, NovaColors.Magenta, Color.White)
+    for (i in 0 until 72) {
+        val cx = w * (((i * 173 + 41) % 997) / 997f)
+        val cy = h * (((i * 311 + 97) % 997) / 997f)
+        val color = particleColors[(i * 7) % particleColors.size]
+        val haloAlpha = 0.16f + ((i * 19) % 10) / 10f * 0.22f
+        val haloR = (9f + ((i * 11) % 5) * 2.4f) * 0.57f
+        paint.shader = android.graphics.RadialGradient(
+            cx, cy, haloR,
+            intArrayOf(argb(color, haloAlpha), argb(color, haloAlpha * 0.4f), android.graphics.Color.TRANSPARENT),
+            floatArrayOf(0f, 0.4f, 1f), android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawCircle(cx, cy, haloR, paint)
+        paint.shader = null
+        paint.color = argb(color, 0.5f + ((i * 13) % 10) / 10f * 0.45f)
+        canvas.drawCircle(cx, cy, (1.5f + ((i * 7) % 3) * 0.7f) * 0.57f, paint)
+    }
+    for (i in 0 until 110) {
+        paint.color = argb(Color.White, 0.14f + ((i * 13) % 10) / 10f * 0.4f)
+        canvas.drawCircle(
+            w * (((i * 197 + 13) % 997) / 997f),
+            h * (((i * 337 + 53) % 997) / 997f),
+            (0.8f + ((i * 7) % 3) * 0.6f) * 0.57f, paint,
+        )
+    }
+    // Vignette baked in (was drawn full-screen every frame).
+    paint.shader = android.graphics.RadialGradient(
+        w * 0.5f, h * 0.42f, w * 0.95f,
+        intArrayOf(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT, argb(Color.Black, 0.42f)),
+        floatArrayOf(0f, 0.72f, 1f), android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+    paint.shader = null
+    return bmp
+}
+
+/** Nebula Silk artwork with the calm dim gradient baked in —
+ *  one layer instead of bitmap + overlay + empty canvas. */
+private fun renderNebulaBitmap(context: android.content.Context): android.graphics.Bitmap? {
+    val src = android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.nebula_silk)
+        ?: return null
+    val bmp = src.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+    if (bmp !== src) src.recycle()
+    val canvas = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint()
+    paint.shader = android.graphics.LinearGradient(
+        0f, 0f, 0f, bmp.height.toFloat(),
+        intArrayOf(argb(Color.Black, 0.34f), argb(Color(0xFF02040D), 0.48f), argb(Color.Black, 0.56f)),
+        null, android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), paint)
+    return bmp
+}
+
+/**
+ * Ambient backdrop. Classic: static soft pools (unchanged).
+ * Aurora: one pre-rendered nebula bitmap drifting slowly
+ * (translation only, no rotation — rotation forced full-layer
+ * resampling every frame). Nebula Silk: one still baked bitmap.
+ * Both are a single full-screen layer so fast scrolling costs
+ * the same as Classic.
  */
 @Composable
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
     val aurora = dark && DesignPrefs.aurora
-    // Nebula Silk (v1.2.49): approved STILL glowy premium aurora
-    // borealis bitmap embedded in the app. No moving rays, shader,
-    // or Compose-drawn bands; Aurora theme below is untouched.
     val flow = dark && DesignPrefs.nebulaSilk
-    val moving = animated && aurora && !flow && AnimationPrefs.bouncy
-    Box(
-        modifier = modifier.background(
-            when {
-                aurora -> Brush.verticalGradient(
-                    listOf(Color(0xFF04061A), Color(0xFF03040D), Color(0xFF010208))
-                )
-                dark -> NovaColors.backdropGradient
-                else -> Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
-            }
-        )
-    ) {
-        if (dark) {
-            val phase = if (moving) {
-                val transition = rememberInfiniteTransition(label = "auroraLights")
-                transition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
-                        RepeatMode.Restart,
-                    ),
-                    label = "auroraPhase",
-                )
-            } else null
-            // Layer 1: Nebula Silk bitmap / nebula clouds.
-            Box(
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    // Nebula Silk is still: no overscan/transform.
-                    // Aurora/Classic keep their blob-layer overscan.
-                    val baseScale = if (flow) 1f else 1.34f
-                    scaleX = baseScale; scaleY = baseScale
-                    if (phase != null) {
-                        val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.sin(a) * 195f
-                        translationY = kotlin.math.cos(a) * 150f
-                        rotationZ = kotlin.math.sin(a) * 5f
+    if (!aurora) {
+        // Classic / light: original static path, untouched.
+        Box(
+            modifier = modifier.background(
+                if (dark) NovaColors.backdropGradient
+                else Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
+            )
+        ) {
+            if (dark) {
+                Box(
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = 1.34f; scaleY = 1.34f
                     }
-                }
-            ) {
-                if (flow) {
-                    // The actual approved artwork, full-bleed behind
-                    // the UI (cards stay opaque above it).
-                    Image(
-                        painter = painterResource(R.drawable.nebula_silk),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    // Calm dim overlay: glowy artwork stays premium
-                    // and visible but never fights text/posters.
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.34f),
-                                    Color(0xFF02040D).copy(alpha = 0.48f),
-                                    Color.Black.copy(alpha = 0.56f),
-                                )
-                            )
-                        )
-                    )
-                }
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width; val h = size.height
-                    fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
-                        val center = Offset(w * cx, h * cy)
-                        val radius = w * r
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0f to color.copy(alpha = alpha),
-                                    0.45f to color.copy(alpha = alpha * 0.42f),
-                                    1f to Color.Transparent,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width; val h = size.height
+                        fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
+                            val center = Offset(w * cx, h * cy)
+                            val radius = w * r
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        0f to color.copy(alpha = alpha),
+                                        0.45f to color.copy(alpha = alpha * 0.42f),
+                                        1f to Color.Transparent,
+                                    ),
+                                    center = center, radius = radius,
                                 ),
-                                center = center, radius = radius,
-                            ),
-                            radius = radius, center = center,
-                        )
-                    }
-                    if (flow) {
-                        // Nebula Silk artwork is the still embedded
-                        // bitmap above; nothing drawn over it here.
-                    } else if (aurora) {
-                        // Reference layout: teal top-left, blue centre-top,
-                        // violet top-right, deep space elsewhere.
-                        blob(0.02f, 0.04f, 0.80f, NovaColors.Cyan, 0.30f)
-                        blob(0.14f, 0.12f, 0.55f, NovaColors.Cyan, 0.14f)
-                        blob(0.55f, -0.10f, 0.70f, NovaColors.Violet, 0.26f)
-                        blob(0.98f, 0.02f, 0.80f, NovaColors.Violet, 0.30f)
-                        blob(1.05f, 0.24f, 0.50f, NovaColors.Magenta, 0.12f)
-                        blob(0.92f, 0.66f, 0.55f, NovaColors.Violet, 0.08f)
-                        blob(0.02f, 0.78f, 0.55f, NovaColors.Cyan, 0.09f)
-                        blob(0.45f, 1.08f, 0.70f, NovaColors.Magenta, 0.10f)
-                        // Soft diagonal aurora curtains: overlapping blobs
-                        // along a diagonal, never a stroked band.
-                        for (i in 0..6) {
-                            val t = i / 6f
-                            blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, NovaColors.Cyan, 0.06f)
-                            blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, NovaColors.Violet, 0.06f)
+                                radius = radius, center = center,
+                            )
                         }
-                    } else {
                         blob(0.85f, -0.05f, 0.85f, Color(0xFF7C3AED), 0.30f)
                         blob(-0.05f, 0.45f, 0.70f, Color(0xFF06B6D4), 0.18f)
                     }
                 }
             }
-            // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
-            if (aurora && !flow) Box(
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    val particleScale = if (flow) 1.38f else 1.28f
-                    scaleX = particleScale; scaleY = particleScale
-                    if (phase != null) {
-                        val a = phase.value * 2f * Math.PI.toFloat()
-                        // Nebula Silk: stronger counter-drift against
-                        // both bitmap layers = clear parallax depth.
-                        translationX = kotlin.math.cos(a) * if (flow) -64f else -155f
-                        translationY = kotlin.math.sin(a) * if (flow) 78f else 125f
-                        rotationZ = kotlin.math.cos(a) * if (flow) -1.2f else -2.8f
-                    }
-                }
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width; val h = size.height
-                    // Particles (v1.2.42): moderate glowy dust, not
-                    // confetti. Each mote = soft colored halo fading
-                    // to transparent + tiny bright core (cyan/violet/
-                    // pink/white from the pack trio). No solid disc,
-                    // no gray ring/donut (v1.2.40's failure), no hard
-                    // edge. Drawn ONCE into this hardware layer; only
-                    // the layer transform animates = lag-free.
-                    val particleColors = listOf(
-                        NovaColors.Cyan, NovaColors.Violet,
-                        NovaColors.Magenta, Color.White,
-                    )
-                    for (i in 0 until if (flow) 64 else 72) {
-                        val fx = ((i * 173 + 41) % 997) / 997f
-                        val fy = ((i * 311 + 97) % 997) / 997f
-                        val center = Offset(w * fx, h * fy)
-                        val color = particleColors[(i * 7) % particleColors.size]
-                        val haloAlpha = (0.16f + ((i * 19) % 10) / 10f * 0.22f) * if (flow) 0.80f else 1f
-                        val haloR = 9f + ((i * 11) % 5) * 2.4f
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0f to color.copy(alpha = haloAlpha),
-                                    0.4f to color.copy(alpha = haloAlpha * 0.4f),
-                                    1f to Color.Transparent,
-                                ),
-                                center = center, radius = haloR,
-                            ),
-                            radius = haloR, center = center,
-                        )
-                        drawCircle(
-                            color = color.copy(alpha = 0.5f + ((i * 13) % 10) / 10f * 0.45f),
-                            radius = 1.5f + ((i * 7) % 3) * 0.7f,
-                            center = center,
-                        )
-                    }
-                    // Tiny stars, slightly brighter than v1.2.41.
-                    for (i in 0 until if (flow) 90 else 110) {
-                        val fx = ((i * 197 + 13) % 997) / 997f
-                        val fy = ((i * 337 + 53) % 997) / 997f
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.14f + ((i * 13) % 10) / 10f * 0.4f),
-                            radius = 0.8f + ((i * 7) % 3) * 0.6f,
-                            center = Offset(w * fx, h * fy),
-                        )
-                    }
-                    // Gentle vignette so edges fall to black like reference.
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0f to Color.Transparent,
-                                0.72f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.42f),
-                            ),
-                            center = Offset(w * 0.5f, h * 0.42f),
-                            radius = w * 0.95f,
-                        )
-                    )
-                }
+        }
+        return
+    }
+    val context = LocalContext.current
+    val cacheKey = if (flow) "nebula" else "aurora-" + NovaColors.accentColors.hashCode()
+    val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
+        initialValue = if (BackdropCache.key == cacheKey) BackdropCache.bitmap else null,
+        cacheKey,
+    ) {
+        if (value == null) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val bmp = if (flow) renderNebulaBitmap(context) else renderAuroraBitmap()
+                BackdropCache.key = cacheKey
+                BackdropCache.bitmap = bmp
+                bmp
             }
+        }
+    }
+    val moving = animated && !flow && AnimationPrefs.bouncy
+    val phase = if (moving) {
+        val transition = rememberInfiniteTransition(label = "auroraLights")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
+                RepeatMode.Restart,
+            ),
+            label = "auroraPhase",
+        )
+    } else null
+    Box(modifier = modifier.background(Color(0xFF03040D))) {
+        bitmapState.value?.let { bmp ->
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    if (!flow) {
+                        // Overscan + slow translation drift only.
+                        scaleX = 1.20f; scaleY = 1.20f
+                        if (phase != null) {
+                            val a = phase.value * 2f * Math.PI.toFloat()
+                            translationX = kotlin.math.sin(a) * 100f
+                            translationY = kotlin.math.cos(a) * 120f
+                        }
+                    }
+                },
+            )
         }
     }
 }

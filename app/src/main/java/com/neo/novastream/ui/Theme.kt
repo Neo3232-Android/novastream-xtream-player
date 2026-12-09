@@ -273,9 +273,29 @@ object NovaColors {
     // Precomputed once (v1.2.38): allocating a fresh Brush for every
     // card on every recomposition was scroll churn. Richer diagonal
     // glass: bright tint corner -> deep body -> dark base.
-    // Computed, not cached: aurora fills change with the theme pack.
-    private val auroraCardBrushes: List<Brush> get() = auroraTints.map { auroraCardFill }
-    private val auroraRimBrushes: List<Brush> get() = auroraTints.map { auroraRim }
+    // Cached (v1.2.55): the getter allocated a fresh 8-brush list
+    // on EVERY card composition — Aurora/Nebula-only scroll churn
+    // Classic never paid. Rebuilt only when the pack brush changes.
+    private var cachedCardBrushes: List<Brush>? = null
+    private var cachedCardSource: Brush? = null
+    private val auroraCardBrushes: List<Brush>
+        get() {
+            if (cachedCardSource !== auroraCardFill) {
+                cachedCardSource = auroraCardFill
+                cachedCardBrushes = auroraTints.map { auroraCardFill }
+            }
+            return cachedCardBrushes!!
+        }
+    private var cachedRimBrushes: List<Brush>? = null
+    private var cachedRimSource: Brush? = null
+    private val auroraRimBrushes: List<Brush>
+        get() {
+            if (cachedRimSource !== auroraRim) {
+                cachedRimSource = auroraRim
+                cachedRimBrushes = auroraTints.map { auroraRim }
+            }
+            return cachedRimBrushes!!
+        }
     private fun auroraIndex(seed: String): Int =
         (seed.hashCode() and Int.MAX_VALUE) % auroraTints.size
     fun auroraCardBrush(seed: String): Brush = auroraCardBrushes[auroraIndex(seed)]
