@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -26,6 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -95,6 +99,7 @@ import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
+import com.neo.novastream.data.DownloadGroups
 import com.neo.novastream.data.Episode
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.PlayRequest
@@ -1435,42 +1440,77 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            "Downloads",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
-        )
-        if (state.downloads.isEmpty()) {
-            EmptyState(
-                "No downloads yet. Use the download button on a movie or episode."
-            )
-            return@Column
+    // Grouped by title (v1.2.23): poster cards like Movies/Series;
+    // tap opens a title-details style page to pick an episode.
+    val groups = remember(state.downloads, state.itemIndex) {
+        DownloadGroups.group(state.downloads) { entry ->
+            state.itemIndex["${entry.type}_${entry.itemId}"]?.icon.orEmpty()
         }
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(state.downloads, key = { it.downloadId }) { entry ->
-                val (status, progress, detail) =
+    }
+    var selectedKey by remember { mutableStateOf<String?>(null) }
+    val selected = groups.firstOrNull { it.key == selectedKey }
+    BackHandler(enabled = selected != null) { selectedKey = null }
+
+    fun statusText(entry: DownloadEntry): String {
+        val (status, progress, detail) =
+            statuses[entry.downloadId] ?: Triple(-1, 0, "")
+        val missing = status == DownloadManager.STATUS_SUCCESSFUL &&
+            vm.downloadFile(entry) == null
+        return when (status) {
+            DownloadManager.STATUS_SUCCESSFUL ->
+                (if (missing) "File missing — delete to remove"
+                else "Downloaded — tap to play offline") +
+                    if (detail.isNotBlank()) " · $detail" else ""
+            DownloadManager.STATUS_RUNNING ->
+                "Downloading… $progress%" +
+                    if (detail.isNotBlank()) " · $detail" else ""
+            DownloadManager.STATUS_PENDING -> "Waiting…"
+            DownloadManager.STATUS_PAUSED -> "Paused"
+            DownloadManager.STATUS_FAILED -> "Failed"
+            else -> "Unknown status"
+        }
+    }
+
+    if (selected != null) {
+        val catalogItem = state.itemIndex["${selected.type}_${selected.itemId}"]
+        val heroItem = catalogItem ?: StreamItem(
+            id = selected.itemId,
+            name = selected.title,
+            type = selected.type,
+            icon = selected.poster,
+        )
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item { DetailHero(detail = heroItem, onBack = { selectedKey = null }) }
+            item {
+                Text(
+                    if (selected.type == ContentType.SERIES) {
+                        "${selected.entries.size} downloaded episode" +
+                            if (selected.entries.size == 1) "" else "s"
+                    } else {
+                        "Downloaded movie"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
+                )
+            }
+            items(selected.entries, key = { it.downloadId }) { entry ->
+                val (status, progress, _) =
                     statuses[entry.downloadId] ?: Triple(-1, 0, "")
-                val localFile = remember(entry.downloadId, status) { vm.downloadFile(entry) }
-                val missing = status == DownloadManager.STATUS_SUCCESSFUL && localFile == null
+                val playable = status == DownloadManager.STATUS_SUCCESSFUL &&
+                    vm.downloadFile(entry) != null
                 GlassCard(
                     onClick = {
-                        if (status == DownloadManager.STATUS_SUCCESSFUL && !missing) {
-                            vm.downloadPlayRequest(entry)?.let(onPlay)
-                        }
+                        if (playable) vm.downloadPlayRequest(entry)?.let(onPlay)
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     cornerRadius = 20.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Same poster style as Movies/Series: full
-                        // poster at its natural aspect, no fixed box.
                         PosterImage(
-                            url = entry.poster,
+                            url = entry.poster.ifBlank { selected.poster },
                             type = entry.type,
                             title = entry.title,
                             naturalAspect = entry.type != ContentType.LIVE,
@@ -1481,25 +1521,16 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                entry.title,
+                                listOfNotNull(
+                                    DownloadGroups.episodeLabel(entry),
+                                    DownloadGroups.episodeName(entry),
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodyLarge,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                when (status) {
-                                    DownloadManager.STATUS_SUCCESSFUL ->
-                                        (if (missing) "File missing — delete to remove"
-                                        else "Downloaded — tap to play offline") +
-                                            if (detail.isNotBlank()) " · $detail" else ""
-                                    DownloadManager.STATUS_RUNNING ->
-                                        "Downloading… $progress%" +
-                                            if (detail.isNotBlank()) " · $detail" else ""
-                                    DownloadManager.STATUS_PENDING -> "Waiting…"
-                                    DownloadManager.STATUS_PAUSED -> "Paused"
-                                    DownloadManager.STATUS_FAILED -> "Failed"
-                                    else -> "Unknown status"
-                                },
+                                statusText(entry),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1520,8 +1551,85 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                 )
                             }
                         }
+                        if (playable) {
+                            Icon(
+                                Icons.Filled.PlayArrow,
+                                contentDescription = "Play",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         IconButton(onClick = { pendingDelete = entry }) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete download")
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Text(
+                "Downloads",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
+            )
+            if (groups.isEmpty()) {
+                EmptyState(
+                    "No downloads yet. Use the download button on a movie or episode."
+                )
+            } else {
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(
+                        state.settings.gridColumns.coerceIn(2, 6)
+                    ),
+                    contentPadding = PaddingValues(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalItemSpacing = 14.dp,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    staggeredItems(groups, key = { it.key }) { group ->
+                        val catalogItem =
+                            state.itemIndex["${group.type}_${group.itemId}"]
+                        val cardItem = catalogItem ?: StreamItem(
+                            id = group.itemId,
+                            name = group.title,
+                            type = group.type,
+                            icon = group.poster,
+                        )
+                        val downloading = group.entries.any {
+                            statuses[it.downloadId]?.first ==
+                                DownloadManager.STATUS_RUNNING
+                        }
+                        Box {
+                            ItemGridCard(
+                                item = cardItem.copy(
+                                    name = group.title,
+                                    icon = group.poster.ifBlank { cardItem.icon },
+                                ),
+                                isFavorite = false,
+                                onClick = { selectedKey = group.key },
+                                onToggleFavorite = { selectedKey = group.key },
+                                naturalAspect = true,
+                            )
+                            Text(
+                                when {
+                                    downloading -> "Downloading…"
+                                    group.type == ContentType.SERIES ->
+                                        "${group.entries.size} ep" +
+                                            if (group.entries.size == 1) "" else "s"
+                                    else -> "Movie"
+                                },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
                         }
                     }
                 }

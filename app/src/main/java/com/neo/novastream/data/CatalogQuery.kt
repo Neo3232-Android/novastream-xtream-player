@@ -507,7 +507,7 @@ object CatalogQuery {
         for (item in catalog.vod) {
             if (item.categoryId != chosen.id) continue
             if (hideAdult && AdultFilter.isAdult(item.name)) continue
-            spot.offer(item, ImdbRatings.effectiveRating(item, imdbCache, tmdbCache))
+            spot.offer(item, knownRating(item))
         }
         return chosen.name to spot.items
     }
