@@ -68,22 +68,17 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -311,12 +306,11 @@ fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
     val aurora = dark && DesignPrefs.aurora
-    // Nebula Silk (v1.2.44): REAL premium silk-aurora bitmap
-    // artwork embedded in the app (not Compose-drawn shapes —
-    // v1.2.43's stroked ribbons rendered as dark wavy bands on
-    // Mohammed's phone, nothing like the approved design).
+    // Nebula Silk (v1.2.49): approved STILL glowy premium aurora
+    // borealis bitmap embedded in the app. No moving rays, shader,
+    // or Compose-drawn bands; Aurora theme below is untouched.
     val flow = dark && DesignPrefs.nebulaSilk
-    val moving = animated && aurora && AnimationPrefs.bouncy
+    val moving = animated && aurora && !flow && AnimationPrefs.bouncy
     Box(
         modifier = modifier.background(
             when {
@@ -335,7 +329,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        tween(durationMillis = if (flow) 12000 else 9000, easing = androidx.compose.animation.core.LinearEasing),
+                        tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
                         RepeatMode.Restart,
                     ),
                     label = "auroraPhase",
@@ -344,34 +338,16 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 1: Nebula Silk bitmap / nebula clouds.
             Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    // Nebula Silk: slight overscan so the slow
-                    // pan/zoom never reveals an edge. Aurora/Classic
-                    // keep their larger blob-layer overscan.
-                    val baseScale = if (flow) 1.22f else 1.34f
+                    // Nebula Silk is still: no overscan/transform.
+                    // Aurora/Classic keep their blob-layer overscan.
+                    val baseScale = if (flow) 1f else 1.34f
                     scaleX = baseScale; scaleY = baseScale
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        if (flow) {
-                            // Premium dynamic, transform ONLY (GPU
-                            // compositor, bitmap decoded once, zero
-                            // redraw/recomposition = lag-free): slow
-                            // pan + breathing zoom + faint tilt over
-                            // the 16s cycle, calm amplitudes.
-                            // v1.2.46: bitmap layers only, visibly flowing, still calm.
-                            // Larger pan/tilt + differential breathing
-                            // (X/Y scale out of phase) makes the silk
-                            // ribbons appear to stream and swell rather
-                            // than merely drift. Overscan covers edges.
-                            translationX = kotlin.math.sin(a) * 72f
-                            translationY = kotlin.math.cos(a) * 92f
-                            rotationZ = kotlin.math.sin(a) * 1.6f
-                            scaleX = baseScale + kotlin.math.sin(a) * 0.055f
-                            scaleY = baseScale + kotlin.math.cos(a) * 0.070f
-                        } else {
-                            translationX = kotlin.math.sin(a) * 195f
-                            translationY = kotlin.math.cos(a) * 150f
-                            rotationZ = kotlin.math.sin(a) * 5f
-                        }
+                        translationX = kotlin.math.sin(a) * 195f
+                        translationY = kotlin.math.cos(a) * 150f
+                        rotationZ = kotlin.math.sin(a) * 5f
+                    }
                     }
                 }
             ) {
@@ -384,67 +360,15 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    // Second copy of the SAME premium artwork only
-                    // (v1.2.46): mirrored, slightly rotated, low-alpha
-                    // SCREEN blend, counter-moving against the base.
-                    // No drawn ray/ribbon strokes anywhere in Nebula
-                    // Silk — the silk rays in the bitmap themselves
-                    // flow alive through opposite pan/zoom/tilt.
-                    val silkBitmap = ImageBitmap.imageResource(R.drawable.nebula_silk)
-                    Canvas(
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            // Draw into the backdrop destination (no
-                            // isolated layer) so Screen truly blends
-                            // with the base silk artwork beneath.
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            alpha = 0.34f
-                            scaleX = -1.34f
-                            scaleY = 1.34f
-                            rotationZ = 180f
-                            if (phase != null) {
-                                val a = phase.value * 2f * Math.PI.toFloat()
-                                translationX = kotlin.math.cos(a) * -82f
-                                translationY = kotlin.math.sin(a) * 96f
-                                rotationZ = 180f + kotlin.math.cos(a) * 2.0f
-                                scaleX = -(1.34f + kotlin.math.cos(a) * 0.060f)
-                                scaleY = 1.34f + kotlin.math.sin(a) * 0.075f
-                            }
-                        }
-                    ) {
-                        // Manual Crop: fill the layer, preserve the
-                        // artwork aspect (never stretched).
-                        val srcRatio = silkBitmap.width.toFloat() / silkBitmap.height.toFloat()
-                        val dstRatio = size.width / size.height
-                        val srcW: Int
-                        val srcH: Int
-                        if (srcRatio > dstRatio) {
-                            srcH = silkBitmap.height
-                            srcW = (srcH * dstRatio).toInt()
-                        } else {
-                            srcW = silkBitmap.width
-                            srcH = (srcW / dstRatio).toInt()
-                        }
-                        drawImage(
-                            image = silkBitmap,
-                            srcOffset = IntOffset(
-                                (silkBitmap.width - srcW) / 2,
-                                (silkBitmap.height - srcH) / 2,
-                            ),
-                            srcSize = IntSize(srcW, srcH),
-                            dstOffset = IntOffset.Zero,
-                            dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-                            blendMode = BlendMode.Screen,
-                        )
-                    }
-                    // Calm dim overlay: artwork stays premium and
-                    // visible but never fights text/posters.
+                    // Calm dim overlay: glowy artwork stays premium
+                    // and visible but never fights text/posters.
                     Box(
                         modifier = Modifier.fillMaxSize().background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.30f),
-                                    Color(0xFF02040D).copy(alpha = 0.44f),
-                                    Color.Black.copy(alpha = 0.52f),
+                                    Color.Black.copy(alpha = 0.34f),
+                                    Color(0xFF02040D).copy(alpha = 0.48f),
+                                    Color.Black.copy(alpha = 0.56f),
                                 )
                             )
                         )
@@ -468,9 +392,8 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     if (flow) {
-                        // Nebula Silk artwork is the embedded bitmap
-                        // above; no Compose-drawn ribbons (v1.2.43's
-                        // stroked bands looked nothing like the design).
+                        // Nebula Silk artwork is the still embedded
+                        // bitmap above; nothing drawn over it here.
                     } else if (aurora) {
                         // Reference layout: teal top-left, blue centre-top,
                         // violet top-right, deep space elsewhere.
@@ -496,7 +419,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                 }
             }
             // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
-            if (aurora) Box(
+            if (aurora && !flow) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     val particleScale = if (flow) 1.38f else 1.28f
                     scaleX = particleScale; scaleY = particleScale

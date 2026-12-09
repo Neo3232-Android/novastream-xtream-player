@@ -1903,7 +1903,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text("Design theme", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Nebula Silk: real silk aurora artwork, calm slow drift. Aurora: stylish glass, moving lights. Classic: previous look.",
+                    "Nebula Silk: still glowy premium aurora borealis artwork. Aurora: stylish glass, moving lights. Classic: previous look.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

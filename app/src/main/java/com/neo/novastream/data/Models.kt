@@ -264,7 +264,7 @@ data class AppSettings(
     // ---- v1.2.0 ----
     val themePack: String = "Nova",
     /** Design theme: "Nebula Silk" (v1.2.44) = Aurora glass design
-     *  with real embedded silk-aurora artwork background; "Aurora" (v1.2.35)
+     *  with still glowy premium aurora borealis artwork background; "Aurora" (v1.2.35)
      *  = stylish glass design, moving nebula lights; "Classic" =
      *  previous look. All remain selectable; theme packs above
      *  remain selectable under any design. */

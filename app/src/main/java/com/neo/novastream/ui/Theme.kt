@@ -33,8 +33,8 @@ import com.neo.novastream.data.ThemeMode
 /** Data-saver preference mirrored from settings (poster sizing, hero autoplay). */
 object DataSaverPrefs { var enabled: Boolean = false }
 
-/** Design theme: Nebula Silk (v1.2.44) = Aurora glass design with
- *  real embedded silk-aurora artwork background; Aurora (v1.2.35) = stylish
+/** Design theme: Nebula Silk (v1.2.49) = Aurora glass design with
+ *  still glowy premium aurora borealis artwork background; Aurora (v1.2.35) = stylish
  *  glass design with moving nebula lights; Classic = previous look.
  *  Mirrored from settings like AnimationPrefs. */
 object DesignPrefs {
