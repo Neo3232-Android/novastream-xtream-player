@@ -33,6 +33,11 @@ import com.neo.novastream.data.ThemeMode
 /** Data-saver preference mirrored from settings (poster sizing, hero autoplay). */
 object DataSaverPrefs { var enabled: Boolean = false }
 
+/** Design theme (v1.2.35): Aurora = new stylish glass design with
+ *  moving-light background (default); Classic = previous look.
+ *  Mirrored from settings like AnimationPrefs. */
+object DesignPrefs { var aurora: Boolean = true }
+
 /** Global animation preference, mirrored from settings (read by components). */
 object AnimationPrefs {
     var bouncy: Boolean = true
@@ -168,6 +173,22 @@ object NovaColors {
     )
     val glassBorder = Color.White.copy(alpha = 0.13f)
     val glassBorderSoft = Color.White.copy(alpha = 0.08f)
+
+    /** Aurora design (v1.2.35): cyan -> violet -> magenta rim and
+     *  tinted glass card fill, matching the approved reference. */
+    val auroraRim = Brush.linearGradient(
+        listOf(
+            Color(0xFF22D3EE).copy(alpha = 0.75f),
+            Color(0xFF8B5CF6).copy(alpha = 0.65f),
+            Color(0xFFEC4899).copy(alpha = 0.75f),
+        )
+    )
+    val auroraCardFill = Brush.verticalGradient(
+        listOf(Color(0xFF1B1B30), Color(0xFF241A3E))
+    )
+    val auroraGlassFill = Brush.verticalGradient(
+        listOf(Color.White.copy(alpha = 0.11f), Color(0xFF8B5CF6).copy(alpha = 0.10f))
+    )
 
     /** Poster placeholder art gradients, picked deterministically by title. */
     val posterGradients: List<Brush> = listOf(
@@ -310,6 +331,7 @@ private fun scaledTypography(scale: Float): Typography {
 fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     AnimationPrefs.bouncy = settings.bouncyAnimations && !settings.dataSaver
     DataSaverPrefs.enabled = settings.dataSaver
+    DesignPrefs.aurora = settings.designTheme != "Classic"
     val dark = when (settings.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false

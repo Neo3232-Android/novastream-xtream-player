@@ -3,6 +3,7 @@ package com.neo.novastream.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -263,15 +264,19 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
     )
 }
 
-/** Cinematic ambient backdrop: ink gradient + soft violet/cyan glows. */
+/**
+ * Cinematic ambient backdrop: ink gradient + soft violet/cyan glows.
+ * Aurora design (v1.2.35): the lights MOVE behind the whole app.
+ * Zero-lag technique: the glow canvas is drawn once into its own
+ * oversized hardware layer and only the layer transform animates
+ * (translation/rotation read in graphicsLayer = draw phase, GPU
+ * compositor move, no canvas redraw, no recomposition per frame).
+ * Classic design / data-saver / bouncy-off: static, as before.
+ */
 @Composable
-fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
+fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
-    // Gentle breathing glow for Home; alpha-only, no relayout. Static
-    // everywhere else and when data-saver / reduced motion is on.
-    // Static glow: animating alpha forced a full-screen Canvas redraw
-    // of three radial gradients every frame — a real jank source.
-    val glowAlpha = 1f
+    val moving = animated && dark && DesignPrefs.aurora && AnimationPrefs.bouncy
     Box(
         modifier = modifier.background(
             if (dark) NovaColors.backdropGradient
@@ -279,35 +284,71 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
         )
     ) {
         if (dark) {
-            Canvas(
+            val phase = if (moving) {
+                val transition = rememberInfiniteTransition(label = "auroraLights")
+                transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        tween(durationMillis = 18000, easing = androidx.compose.animation.core.LinearEasing),
+                        RepeatMode.Restart,
+                    ),
+                    label = "auroraPhase",
+                )
+            } else null
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    // Cache the static glow in its own layer: three
-                    // full-screen radial gradients must not redraw on
-                    // every state-driven recomposition (v1.2.9).
-                    .graphicsLayer { alpha = glowAlpha }
+                    .graphicsLayer {
+                        // Oversized so moving lights never expose an edge.
+                        scaleX = 1.45f
+                        scaleY = 1.45f
+                        if (phase != null) {
+                            val angle = phase.value * 2f * Math.PI.toFloat()
+                            translationX = kotlin.math.sin(angle) * 90f
+                            translationY = kotlin.math.cos(angle) * 70f
+                            rotationZ = kotlin.math.sin(angle) * 2.5f
+                        }
+                    }
             ) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(NovaColors.Violet.copy(alpha = 0.28f), Color.Transparent)
-                    ),
-                    radius = size.width * 0.85f,
-                    center = Offset(size.width * 0.95f, -size.height * 0.05f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(NovaColors.Cyan.copy(alpha = 0.14f), Color.Transparent)
-                    ),
-                    radius = size.width * 0.7f,
-                    center = Offset(-size.width * 0.15f, size.height * 0.55f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(NovaColors.Magenta.copy(alpha = 0.12f), Color.Transparent)
-                    ),
-                    radius = size.width * 0.6f,
-                    center = Offset(size.width * 1.05f, size.height * 0.95f),
-                )
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(NovaColors.Violet.copy(alpha = 0.34f), Color.Transparent)
+                        ),
+                        radius = size.width * 0.85f,
+                        center = Offset(size.width * 0.95f, -size.height * 0.05f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(NovaColors.Cyan.copy(alpha = 0.20f), Color.Transparent)
+                        ),
+                        radius = size.width * 0.7f,
+                        center = Offset(-size.width * 0.15f, size.height * 0.55f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(NovaColors.Magenta.copy(alpha = 0.18f), Color.Transparent)
+                        ),
+                        radius = size.width * 0.6f,
+                        center = Offset(size.width * 1.05f, size.height * 0.95f),
+                    )
+                    // Aurora light ribbons drifting with the layer.
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            listOf(Color(0xFF22D3EE).copy(alpha = 0.16f), Color.Transparent)
+                        ),
+                        topLeft = Offset(-size.width * 0.25f, size.height * 0.08f),
+                        size = Size(size.width * 1.1f, size.height * 0.22f),
+                    )
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            listOf(Color(0xFF8B5CF6).copy(alpha = 0.18f), Color.Transparent)
+                        ),
+                        topLeft = Offset(size.width * 0.35f, size.height * 0.62f),
+                        size = Size(size.width * 1.0f, size.height * 0.24f),
+                    )
+                }
             }
         }
     }
@@ -351,10 +392,19 @@ fun GlassCard(
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
             .clip(shape)
             .background(
-                if (dark) NovaColors.glassFill
-                else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+                when {
+                    dark && DesignPrefs.aurora -> NovaColors.auroraGlassFill
+                    dark -> NovaColors.glassFill
+                    else -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+                }
             )
-            .border(1.dp, if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2), shape)
+            .then(
+                if (dark && DesignPrefs.aurora) {
+                    Modifier.border(1.dp, NovaColors.auroraRim, shape)
+                } else {
+                    Modifier.border(1.dp, if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2), shape)
+                }
+            )
             .then(
                 if (onClick != null) {
                     Modifier.clickable(interactionSource = interaction, indication = null) {
@@ -1187,8 +1237,25 @@ fun ItemGridCard(
             .bouncyEntrance(index)
             .pressBounce(interaction, 0.94f)
             .clip(shape)
-            .background(if (dark) MaterialTheme.colorScheme.surfaceContainer else Color.White)
-            .border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
+            .background(
+                when {
+                    dark && DesignPrefs.aurora -> NovaColors.auroraCardFill
+                    dark -> Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surfaceContainer,
+                            MaterialTheme.colorScheme.surfaceContainer,
+                        )
+                    )
+                    else -> Brush.verticalGradient(listOf(Color.White, Color.White))
+                }
+            )
+            .then(
+                if (dark && DesignPrefs.aurora) {
+                    Modifier.border(1.dp, NovaColors.auroraRim, shape)
+                } else {
+                    Modifier.border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
+                }
+            )
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,

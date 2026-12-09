@@ -84,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -154,7 +155,15 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
             onClick = onBack,
             modifier = Modifier
                 .statusBarsPadding()
-                .padding(start = 8.dp),
+                .padding(start = 8.dp)
+                .then(
+                    if (DesignPrefs.aurora) {
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, NovaColors.auroraRim, CircleShape)
+                    } else Modifier
+                ),
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
@@ -176,19 +185,36 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                     title = detail.name,
                     fitLogo = true,
                     modifier = Modifier
-                        .fillMaxWidth(0.52f)
+                        .fillMaxWidth(if (DesignPrefs.aurora) 0.72f else 0.52f)
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(18.dp)),
                 )
             } else {
                 // Small poster, container follows art aspect:
                 // full art, no crop, no bars.
+                // Aurora: bigger poster, aurora rim + soft glow,
+                // still full art / no crop / no bars (container
+                // follows art aspect). Classic keeps 52%.
                 WideArtImage(
                     item = detail,
                     posterFirst = true,
                     modifier = Modifier
-                        .fillMaxWidth(0.52f)
-                        .clip(RoundedCornerShape(18.dp)),
+                        .fillMaxWidth(if (DesignPrefs.aurora) 0.68f else 0.52f)
+                        .then(
+                            if (DesignPrefs.aurora) {
+                                Modifier.shadow(
+                                    24.dp, RoundedCornerShape(22.dp), clip = false,
+                                    ambientColor = Color(0xFF8B5CF6).copy(alpha = 0.55f),
+                                    spotColor = Color(0xFF22D3EE).copy(alpha = 0.55f),
+                                )
+                            } else Modifier
+                        )
+                        .clip(RoundedCornerShape(22.dp))
+                        .then(
+                            if (DesignPrefs.aurora) {
+                                Modifier.border(1.5.dp, NovaColors.auroraRim, RoundedCornerShape(22.dp))
+                            } else Modifier
+                        ),
                 )
             }
         }
@@ -444,16 +470,33 @@ fun ItemDetailScreen(
 
         if (detail.plot.isNotBlank()) {
             item {
-                Text(
-                    detail.plot,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
-                    ),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 18.dp),
-                )
+                if (DesignPrefs.aurora) {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 18.dp),
+                        cornerRadius = 20.dp,
+                    ) {
+                        Text(
+                            detail.plot,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
+                            ),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        )
+                    }
+                } else {
+                    Text(
+                        detail.plot,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
+                        ),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 18.dp),
+                    )
+                }
             }
         }
         if (detail.genre.isNotBlank()) {
@@ -1822,6 +1865,24 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                Text("Design theme", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Aurora: new stylish glass design, moving lights. Classic: previous look.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                ) {
+                    AppSettings.DESIGN_THEMES.forEach { design ->
+                        NovaChip(design, settings.designTheme == design) {
+                            vm.updateSettings { it.copy(designTheme = design) }
+                        }
+                    }
+                }
                 Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -386,11 +386,9 @@ fun NovaApp(vm: AppViewModel) {
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
-            AmbientBackdrop(
-                        modifier = Modifier.fillMaxSize(),
-                        animated = currentSection == Section.HOME &&
-                            AnimationPrefs.bouncy && !state.settings.dataSaver,
-                    )
+            // Aurora design: lights move behind the WHOLE app
+            // (v1.2.35); Classic/data-saver stay static inside.
+            AmbientBackdrop(modifier = Modifier.fillMaxSize())
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {
@@ -1751,8 +1749,8 @@ fun BrowseScreen(
                 columns = StaggeredGridCells.Fixed(
                     state.settings.gridColumns.coerceIn(2, 6)
                 ),
-                contentPadding = PaddingValues(20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(if (DesignPrefs.aurora) 14.dp else 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
                 verticalItemSpacing = 14.dp,
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1784,8 +1782,8 @@ fun BrowseScreen(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
-                contentPadding = PaddingValues(20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(if (DesignPrefs.aurora) 14.dp else 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
