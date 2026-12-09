@@ -68,6 +68,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -1177,6 +1179,53 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
+    }
+}
+
+/** Premium animated startup splash: breathing orb, rotating aurora ring,
+ *  shimmering wordmark and a flowing gradient bar. All motion is read in
+ *  draw/graphicsLayer phase so it stays smooth and never looks frozen. */
+@Composable
+fun StartupSplash() {
+    val transition = rememberInfiniteTransition(label = "splash")
+    val rotation by transition.animateFloat(0f, 360f,
+        infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "ring")
+    val pulse by transition.animateFloat(0.94f, 1.05f,
+        infiniteRepeatable(tween(900), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
+    val flow by transition.animateFloat(0f, 1f,
+        infiniteRepeatable(tween(1200, easing = androidx.compose.animation.core.LinearEasing)), label = "flow")
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(450)) }
+    Box(Modifier.fillMaxSize().background(Brush.radialGradient(
+        listOf(Color(0xFF1B1238), Color(0xFF05050A)), radius = 900f)),
+        contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.graphicsLayer { alpha = entrance.value; translationY = (1f-entrance.value)*36f }) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(168.dp).graphicsLayer { rotationZ = rotation }) {
+                    val sw = 5.dp.toPx()
+                    drawArc(Brush.sweepGradient(listOf(NovaColors.Violet, NovaColors.Magenta, NovaColors.Cyan, NovaColors.Violet)),
+                        startAngle = -90f, sweepAngle = 270f, useCenter = false,
+                        style = Stroke(width = sw, cap = StrokeCap.Round))
+                }
+                NovaLogo(size = 128.dp, modifier = Modifier.graphicsLayer { scaleX = pulse; scaleY = pulse })
+            }
+            Spacer(Modifier.height(26.dp))
+            Text("Streamora", style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold, color = Color.White)
+            Spacer(Modifier.height(8.dp))
+            Text("Your cinema, instantly", style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.65f))
+            Spacer(Modifier.height(30.dp))
+            Canvas(Modifier.width(150.dp).height(5.dp)) {
+                val r = CornerRadius(size.height/2, size.height/2)
+                drawRoundRect(Color.White.copy(alpha = 0.14f), cornerRadius = r)
+                val w = size.width * 0.42f
+                val x = -w + (size.width + w) * flow
+                drawRoundRect(Brush.horizontalGradient(listOf(NovaColors.Violet, NovaColors.Magenta, NovaColors.Cyan)),
+                    topLeft = Offset(x, 0f), size = Size(w, size.height), cornerRadius = r)
+            }
+        }
     }
 }
 

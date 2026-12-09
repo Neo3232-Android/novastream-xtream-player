@@ -282,7 +282,7 @@ fun NovaApp(vm: AppViewModel) {
         }
 
         if (!state.ready) {
-            LoadingState("Starting Streamora…")
+            StartupSplash()
             return@NovaStreamTheme
         }
 

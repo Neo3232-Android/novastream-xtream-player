@@ -200,7 +200,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         // In-app updater: check on launch, throttled to once per 6h.
-        viewModelScope.launch { checkForUpdates(manual = false) }
+        viewModelScope.launch { delay(1500); checkForUpdates(manual = false) }
         viewModelScope.launch {
             combine(
                 store.profiles,
@@ -303,14 +303,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.lastLiveKey.collect { key -> _state.update { it.copy(lastLiveKey = key) } }
         }
         viewModelScope.launch {
+            delay(900)
             store.castIndex.collect { list -> _state.update { it.copy(castIndex = list) } }
         }
         viewModelScope.launch {
+            delay(900)
             store.personPhotos.collect { map ->
                 _state.update { it.copy(personPhotos = map) }
             }
         }
         viewModelScope.launch {
+            delay(900)
             store.tmdbCast.collect { map ->
                 val decoded = map.mapValues { (_, raw) ->
                     runCatching {
@@ -323,11 +326,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            delay(900)
             store.filmography.collect { map ->
                 _state.update { it.copy(filmographyCache = map) }
             }
         }
         viewModelScope.launch {
+            delay(900)
             store.trailerCache.collect { map ->
                 _state.update { it.copy(trailerCache = map) }
             }
@@ -340,21 +345,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { store.saveImdbRatings(map) }
         }
         viewModelScope.launch {
+            delay(900)
             store.channelLogos.collect { map -> ChannelLogos.loadCached(map) }
         }
         viewModelScope.launch {
+            delay(900)
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
         TmdbRatings.persist = { map ->
             viewModelScope.launch { store.saveTmdbRatings(map) }
         }
         viewModelScope.launch {
+            delay(900)
             store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
         }
         SkipSegments.persist = { map ->
             viewModelScope.launch { store.saveSkipSegments(map) }
         }
         viewModelScope.launch {
+            delay(900)
             store.skipSegments.collect { map -> SkipSegments.loadCached(map) }
         }
     }
@@ -842,7 +851,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Auto-pop check on every foreground (MainActivity.onResume). */
     fun checkForUpdatesOnForeground() {
-        viewModelScope.launch { checkForUpdates(manual = false) }
+        viewModelScope.launch { delay(1500); checkForUpdates(manual = false) }
     }
 
     fun openUpdateDialog() {
