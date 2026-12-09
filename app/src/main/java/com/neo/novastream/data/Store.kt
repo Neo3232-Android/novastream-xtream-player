@@ -362,6 +362,9 @@ class Store(private val context: Context) {
     suspend fun loadCatalogCache(profileId: String): Catalog? = withContext(Dispatchers.IO) {
         val file = cacheFile(profileId)
         if (!file.exists() || file.length() > MAX_CACHE_BYTES) return@withContext null
+        // LRU touch + trim other profiles (IO thread, cheap listing).
+        runCatching { file.setLastModified(System.currentTimeMillis()) }
+        trimCatalogCaches(keepName = file.name)
         // Stream-decode: readText()+decodeFromString held the whole ~60k
         // catalog as a String plus the object graph at the same time.
         try {
@@ -396,6 +399,9 @@ class Store(private val context: Context) {
                 // catalog is already in memory and usable.
                 runCatching { tmp.delete() }
             }
+            // ~150 MB combined budget: catalogs share 50 MB, LRU-trim
+            // oldest other profiles on this IO thread (v1.2.50).
+            trimCatalogCaches(keepName = target.name)
         }
     }
 
@@ -412,7 +418,37 @@ class Store(private val context: Context) {
         context.filesDir.listFiles { f -> f.name.startsWith("catalog_") }
             ?.sumOf { it.length() } ?: 0L
 
+    /**
+     * LRU-trim catalog caches to [CacheBudget.CATALOG_TOTAL_BYTES]
+     * across profiles; [keepName] (active profile) is never deleted.
+     * Call only off-main (save/load already run on Dispatchers.IO).
+     * Stale .tmp files from interrupted writes are cleaned too.
+     */
+    private fun trimCatalogCaches(keepName: String?) {
+        runCatching {
+            val files = context.filesDir
+                .listFiles { f -> f.name.startsWith("catalog_") }
+                .orEmpty()
+            val now = System.currentTimeMillis()
+            files.filter {
+                it.name.endsWith(".tmp") && now - it.lastModified() > 10 * 60 * 1000L
+            }.forEach { runCatching { it.delete() } }
+            val infos = files
+                .filter { it.name.endsWith(".json") }
+                .map {
+                    CacheBudget.CacheFileInfo(it.name, it.length(), it.lastModified())
+                }
+            val doomed = CacheBudget.selectFilesToTrim(
+                infos, CacheBudget.CATALOG_TOTAL_BYTES, keepName,
+            ).toSet()
+            files.filter { it.name in doomed }
+                .forEach { runCatching { it.delete() } }
+        }
+    }
+
     companion object {
+        // Single-catalog sanity cap; the 50 MB total budget above is
+        // the real limit, this only rejects a corrupt/huge file.
         private const val MAX_CACHE_BYTES = 96L * 1024 * 1024
     }
 }

@@ -290,6 +290,9 @@ fun ItemDetailScreen(
     ) { }
 
     LaunchedEffect(item.id) {
+        // More Like This starts at open (v1.2.50), usually already
+        // prefetched from the card — never waits for scroll-to-row.
+        vm.prefetchSimilar(item, priority = true)
         // Description fetch starts immediately (v1.2.34) — no
         // entrance delay. Only cast/preconnect wait for the
         // entrance to settle (v1.2.33 hiccup fix).
@@ -845,34 +848,21 @@ fun ItemDetailScreen(
             }
         }
 
-        // More Like This (computed off-main over the whole section pool)
+        // More Like This (v1.2.50 instant): prefetched off-main from
+        // the card / at detail open and LRU-cached in the VM; cached
+        // list paints on first frame, enriched refresh swaps in.
         val catalog = state.catalog
         if (catalog != null && detail.type != ContentType.LIVE) {
             item { SectionHeader("More Like This") }
             item {
                 val hideAdult = adultHidden(state)
                 val similar by androidx.compose.runtime.produceState<List<StreamItem>?>(
-                    initialValue = null, detail.id, detail.genre, detail.cast, catalog, hideAdult,
+                    initialValue = vm.cachedSimilar(detail),
+                    detail.id, detail.type, detail.genre, detail.cast,
+                    detail.director, detail.plot.length,
+                    catalog.fetchedAt, hideAdult,
                 ) {
-                    delay(500)
-                    val primaryGenre = detail.genre
-                        .split(',', ';', '|', '/').firstOrNull().orEmpty()
-                    val boost = com.neo.novastream.data.Featured
-                        .fetchGenreBoost(
-                            primaryGenre,
-                            detail.type == ContentType.SERIES,
-                        )
-                    value = withContext(Dispatchers.Default) {
-                        val pool = when (detail.type) {
-                            ContentType.VOD -> catalog.vod
-                            ContentType.SERIES -> catalog.series
-                            ContentType.LIVE -> catalog.live
-                        }
-                        CatalogQuery.similar(
-                            detail, pool, hideAdult = hideAdult,
-                            boostTitleKeys = boost,
-                        )
-                    }
+                    value = vm.similarFor(detail)
                 }
                 val similarList = similar
                 if (similarList == null) {

@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.neo.novastream.data.CacheBudget
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
@@ -73,7 +74,10 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(256L * 1024 * 1024)
+                    // ~150 MB combined cache budget (v1.2.50): 100 MB
+                    // image disk (Coil LRU) + 50 MB catalogs. Memory
+                    // cache stays 25% so posters remain instant.
+                    .maxSizeBytes(CacheBudget.IMAGE_DISK_BYTES)
                     .build()
             }
             .build()

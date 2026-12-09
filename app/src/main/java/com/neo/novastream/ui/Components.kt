@@ -1483,23 +1483,24 @@ fun PersonAvatar(
     }
 }
 
-/** Set by NovaApp; cards prefetch detail (plot) on press / when
- *  they stay visible, so the description is instant on open. */
+/** Set by NovaApp; cards prefetch detail (plot) + More Like This
+ *  on press (priority=true) / when they stay visible, so both are
+ *  instant on open. Prefetch is bounded/off-main in the VM. */
 object DetailPrefetcher {
-    @Volatile var handler: ((StreamItem) -> Unit)? = null
+    @Volatile var handler: ((StreamItem, Boolean) -> Unit)? = null
 }
 
 @Composable
 private fun PrefetchDetailEffect(item: StreamItem, interaction: MutableInteractionSource) {
     val pressed by interaction.collectIsPressedAsState()
     LaunchedEffect(pressed, item.id) {
-        if (pressed) DetailPrefetcher.handler?.invoke(item)
+        if (pressed) DetailPrefetcher.handler?.invoke(item, true)
     }
     LaunchedEffect(item.id, item.type) {
         // Only titles that stay on screen get prefetched; scrolling
         // past cancels this before it fires.
         kotlinx.coroutines.delay(900)
-        DetailPrefetcher.handler?.invoke(item)
+        DetailPrefetcher.handler?.invoke(item, false)
     }
 }
 

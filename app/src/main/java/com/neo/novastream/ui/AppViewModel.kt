@@ -60,7 +60,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -1422,6 +1425,174 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             synchronized(seriesCache) { seriesCache[detailKey(item)] = it }
             synchronized(detailCache) { detailCache[detailKey(item)] = it.item }
             recordCastIndex(it.item)
+        }
+        return result
+    }
+
+    // ---- Instant More Like This (v1.2.50): was delay(500) + a
+    // blocking TMDB network fetch + a whole-pool scan, started only
+    // when the row composed — a couple of seconds. Now: prefetched
+    // off-main when a card is pressed / stays visible (same hook as
+    // detail prefetch), result LRU-cached, TMDB boost used only if
+    // already cached (fetched in background, never blocking), and
+    // the detail screen kicks it off at open, not at scroll-to-row.
+    // Bounded for zero scroll jank: ONE scan at a time on a
+    // limited-parallelism Default dispatcher, visible-prefetch queue
+    // capped (excess dropped), press queue capped higher.
+    private data class SimilarEntry(
+        val items: List<StreamItem>,
+        val enriched: Boolean,
+        val primaryGenre: String,
+        val type: ContentType,
+    )
+    private val similarCache =
+        object : LinkedHashMap<String, SimilarEntry>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, SimilarEntry>,
+            ) = size > 200
+        }
+    private val similarInFlight = HashMap<String, Deferred<List<StreamItem>>>()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val similarDispatcher = Dispatchers.Default.limitedParallelism(1)
+
+    private fun similarKey(item: StreamItem, hideAdult: Boolean): String {
+        val catalog = _state.value.catalog
+        return "${_state.value.activeProfileId}|${catalog?.fetchedAt ?: 0L}|" +
+            "${catalog?.vod?.size ?: 0}|${catalog?.series?.size ?: 0}|" +
+            "${item.type}|${item.id}|$hideAdult"
+    }
+
+    private fun isEnriched(item: StreamItem): Boolean =
+        item.plot.isNotBlank() || item.cast.isNotBlank() ||
+            item.director.isNotBlank() || item.castMembers.isNotEmpty()
+
+    /** Instant cached More Like This, or null if not computed yet. */
+    fun cachedSimilar(item: StreamItem): List<StreamItem>? {
+        if (item.type == ContentType.LIVE) return null
+        val key = similarKey(item, adultHiddenNow())
+        return synchronized(similarCache) { similarCache[key]?.items }
+    }
+
+    /**
+     * Fire-and-forget prefetch from cards. [priority] = pressed
+     * (likely opening) vs merely visible. Deduped and capped so
+     * scrolling can never queue a scan storm.
+     */
+    fun prefetchSimilar(item: StreamItem, priority: Boolean = false) {
+        if (item.type == ContentType.LIVE || _state.value.catalog == null) return
+        if (cachedSimilar(item) != null) return
+        startSimilar(item, priority = priority, force = false)
+    }
+
+    /**
+     * Foreground request from the detail screen. Returns the cached
+     * list immediately when it is good enough; when only a base
+     * (catalog-fields) result is cached but the enriched detail is
+     * now known, the caller already paints the cached list while
+     * this refreshes it in the background and then returns the
+     * refreshed list.
+     */
+    suspend fun similarFor(item: StreamItem): List<StreamItem> {
+        if (item.type == ContentType.LIVE) return emptyList()
+        val hideAdult = adultHiddenNow()
+        val key = similarKey(item, hideAdult)
+        val entry = synchronized(similarCache) { similarCache[key] }
+        if (entry != null && (entry.enriched || !isEnriched(item))) {
+            return entry.items
+        }
+        val deferred = startSimilar(item, priority = true, force = true)
+            ?: return entry?.items ?: emptyList()
+        val result = deferred.await()
+        // The in-flight job may have been a base prefetch that
+        // started before the enriched detail arrived; refresh once
+        // with cast/plot/director while the base list stays on screen.
+        val after = synchronized(similarCache) { similarCache[key] }
+        if (isEnriched(item) && after != null && !after.enriched) {
+            val refresh = startSimilar(item, priority = true, force = true)
+            if (refresh != null) return refresh.await()
+        }
+        return result
+    }
+
+    private fun startSimilar(
+        item: StreamItem,
+        priority: Boolean,
+        force: Boolean,
+    ): Deferred<List<StreamItem>>? {
+        val catalog = _state.value.catalog ?: return null
+        val hideAdult = adultHiddenNow()
+        val key = similarKey(item, hideAdult)
+        synchronized(similarInFlight) {
+            similarInFlight[key]?.let { return it }
+            val cap = when {
+                force -> Int.MAX_VALUE
+                priority -> 8
+                else -> 6
+            }
+            if (similarInFlight.size >= cap) return null
+            val deferred = viewModelScope.async(similarDispatcher) {
+                computeSimilar(item, catalog, hideAdult, key)
+            }
+            similarInFlight[key] = deferred
+            deferred.invokeOnCompletion {
+                synchronized(similarInFlight) {
+                    if (similarInFlight[key] === deferred) {
+                        similarInFlight.remove(key)
+                    }
+                }
+            }
+            return deferred
+        }
+    }
+
+    private fun computeSimilar(
+        item: StreamItem,
+        catalog: Catalog,
+        hideAdult: Boolean,
+        key: String,
+    ): List<StreamItem> {
+        val primaryGenre = item.genre
+            .split(',', ';', '|', '/').firstOrNull().orEmpty().trim()
+        val isSeries = item.type == ContentType.SERIES
+        // Cached TMDB boost only — network never blocks this scan.
+        val boost = Featured.cachedGenreBoost(primaryGenre, isSeries)
+        if (boost.isEmpty() && primaryGenre.isNotBlank()) {
+            // Background-refresh the boost for future titles; when it
+            // lands, drop same-genre cached results so the next open
+            // (prefetched again on press/visible) recomputes boosted.
+            viewModelScope.launch(Dispatchers.IO) {
+                val fetched = Featured.fetchGenreBoost(primaryGenre, isSeries)
+                if (fetched.isNotEmpty()) {
+                    synchronized(similarCache) {
+                        val stale = similarCache.entries
+                            .filter {
+                                it.value.type == item.type &&
+                                    it.value.primaryGenre.equals(
+                                        primaryGenre, ignoreCase = true,
+                                    )
+                            }
+                            .map { it.key }
+                        stale.forEach { similarCache.remove(it) }
+                    }
+                }
+            }
+        }
+        val pool = when (item.type) {
+            ContentType.VOD -> catalog.vod
+            ContentType.SERIES -> catalog.series
+            ContentType.LIVE -> catalog.live
+        }
+        // Weighted scoring + FHD-keep/never-4K dedupe (CatalogQuery).
+        val result = CatalogQuery.similar(
+            item, pool, hideAdult = hideAdult, boostTitleKeys = boost,
+        )
+        synchronized(similarCache) {
+            similarCache[key] = SimilarEntry(
+                items = result,
+                enriched = isEnriched(item),
+                primaryGenre = primaryGenre,
+                type = item.type,
+            )
         }
         return result
     }

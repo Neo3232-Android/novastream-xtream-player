@@ -270,7 +270,10 @@ fun NovaApp(vm: AppViewModel) {
     }
 
     androidx.compose.runtime.SideEffect {
-        DetailPrefetcher.handler = { vm.prefetchDetail(it) }
+        DetailPrefetcher.handler = { item, pressed ->
+            vm.prefetchDetail(item)
+            vm.prefetchSimilar(item, priority = pressed)
+        }
     }
     NovaStreamTheme(state.settings) {
         if (state.ready && state.settings.appLockEnabled && !appUnlocked &&

@@ -95,39 +95,83 @@ object Featured {
         return (0 until limit).map { matched[(start + it) % matched.size] }
     }
 
-    private val genreBoostCache = HashMap<String, Set<String>>()
+    // Bounded, thread-safe TMDB genre-boost cache (v1.2.50): LRU
+    // 64 genres, in-flight dedupe, 10-min negative cache so a dead
+    // addon is not retried for every card prefetch.
+    private val genreBoostCache =
+        object : LinkedHashMap<String, Set<String>>(32, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, Set<String>>,
+            ) = size > 64
+        }
+    private val genreBoostInFlight = mutableSetOf<String>()
+    private val genreBoostFailedAt = HashMap<String, Long>()
+
+    private fun genreBoostKey(genre: String, isSeries: Boolean): String? {
+        val clean = genre.trim().replaceFirstChar { it.uppercase() }
+        return if (clean.isBlank()) null else "$isSeries|$clean"
+    }
+
+    /** Instant, non-blocking: cached boost only, never network. */
+    fun cachedGenreBoost(genre: String, isSeries: Boolean): Set<String> {
+        val key = genreBoostKey(genre, isSeries) ?: return emptySet()
+        return synchronized(genreBoostCache) { genreBoostCache[key] }
+            ?: emptySet()
+    }
 
     /**
      * TMDB same-genre popular titles (titleKey set) to boost
      * "More Like This" — the addon has no recommendations catalog
      * (verified live in its manifest), so genre discover on
      * tmdb.top is the closest reachable signal. Empty on failure;
-     * local weighted scoring still applies.
+     * local weighted scoring still applies. Callers must NOT block
+     * UI on this (v1.2.50: background prefetch only).
      */
     suspend fun fetchGenreBoost(genre: String, isSeries: Boolean): Set<String> {
         val clean = genre.trim().replaceFirstChar { it.uppercase() }
-        if (clean.isBlank()) return emptySet()
-        val cacheKey = "$isSeries|$clean"
-        genreBoostCache[cacheKey]?.let { return it }
-        val type = if (isSeries) "series" else "movie"
-        val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
-            .replace("+", "%20")
-        val body = withContext(Dispatchers.IO) {
-            runCatching {
-                client.newCall(
-                    Request.Builder()
-                        .url("https://tmdb.elfhosted.com/catalog/$type/tmdb.top/genre=$encoded.json")
-                        .header("User-Agent", "Streamora/1.2.10 (Android)")
-                        .build()
-                ).execute().use { if (it.isSuccessful) it.body?.string() else null }
-            }.getOrNull()
-        } ?: return emptySet()
-        val keys = parseCatalog(body, isSeries)
-            .map { CatalogQuery.titleKey(it.name) }
-            .filter { it.isNotBlank() }
-            .toSet()
-        if (keys.isNotEmpty()) genreBoostCache[cacheKey] = keys
-        return keys
+        val cacheKey = genreBoostKey(genre, isSeries) ?: return emptySet()
+        synchronized(genreBoostCache) {
+            genreBoostCache[cacheKey]?.let { return it }
+            val failedAt = genreBoostFailedAt[cacheKey] ?: 0L
+            if (cacheKey in genreBoostInFlight ||
+                System.currentTimeMillis() - failedAt < 10 * 60 * 1000L
+            ) {
+                return emptySet()
+            }
+            genreBoostInFlight += cacheKey
+        }
+        try {
+            val type = if (isSeries) "series" else "movie"
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+                .replace("+", "%20")
+            val body = withContext(Dispatchers.IO) {
+                runCatching {
+                    client.newCall(
+                        Request.Builder()
+                            .url("https://tmdb.elfhosted.com/catalog/$type/tmdb.top/genre=$encoded.json")
+                            .header("User-Agent", "Streamora/1.2.10 (Android)")
+                            .build()
+                    ).execute().use { if (it.isSuccessful) it.body?.string() else null }
+                }.getOrNull()
+            }
+            val keys = body?.let {
+                parseCatalog(it, isSeries)
+                    .map { t -> CatalogQuery.titleKey(t.name) }
+                    .filter { k -> k.isNotBlank() }
+                    .toSet()
+            }.orEmpty()
+            synchronized(genreBoostCache) {
+                if (keys.isNotEmpty()) {
+                    genreBoostCache[cacheKey] = keys
+                    genreBoostFailedAt.remove(cacheKey)
+                } else {
+                    genreBoostFailedAt[cacheKey] = System.currentTimeMillis()
+                }
+            }
+            return keys
+        } finally {
+            synchronized(genreBoostCache) { genreBoostInFlight -= cacheKey }
+        }
     }
 
     suspend fun fetchPopular(): List<PopularTitle> = withContext(Dispatchers.IO) {
