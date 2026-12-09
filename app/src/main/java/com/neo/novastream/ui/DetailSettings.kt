@@ -1903,7 +1903,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text("Design theme", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Aurora: new stylish glass design, moving lights. Classic: previous look.",
+                    "Aurora Flow: calm flowing aurora ribbons. Aurora: stylish glass, moving lights. Classic: previous look.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

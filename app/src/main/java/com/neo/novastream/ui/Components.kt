@@ -307,6 +307,9 @@ fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
     val aurora = dark && DesignPrefs.aurora
+    // Aurora Flow (v1.2.43): approved flowing aurora ribbons,
+    // colors calmed so they never distract from content.
+    val flow = dark && DesignPrefs.auroraFlow
     val moving = animated && aurora && AnimationPrefs.bouncy
     Box(
         modifier = modifier.background(
@@ -326,7 +329,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
+                        tween(durationMillis = if (flow) 16000 else 9000, easing = androidx.compose.animation.core.LinearEasing),
                         RepeatMode.Restart,
                     ),
                     label = "auroraPhase",
@@ -338,9 +341,10 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     scaleX = 1.34f; scaleY = 1.34f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.sin(a) * 195f
-                        translationY = kotlin.math.cos(a) * 150f
-                        rotationZ = kotlin.math.sin(a) * 5f
+                        // Flow drifts slowly/premium; Aurora keeps its pace.
+                        translationX = kotlin.math.sin(a) * if (flow) 95f else 195f
+                        translationY = kotlin.math.cos(a) * if (flow) 70f else 150f
+                        rotationZ = kotlin.math.sin(a) * if (flow) 2f else 5f
                     }
                 }
             ) {
@@ -361,7 +365,57 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                             radius = radius, center = center,
                         )
                     }
-                    if (aurora) {
+                    if (flow) {
+                        // Aurora Flow ribbons (v1.2.43, approved
+                        // reference, colors calmed): wide soft flowing
+                        // bands drawn as layered strokes (wide+faint to
+                        // narrow+brighter = soft glow, no hard edge),
+                        // pre-drawn once into this hardware layer; only
+                        // the layer transform animates = lag-free.
+                        // Background only: cards/UI stay opaque above.
+                        fun ribbon(
+                            points: List<Offset>, color: Color, alpha: Float, width: Float,
+                        ) {
+                            val path = Path().apply {
+                                moveTo(points[0].x, points[0].y)
+                                for (i in 1 until points.size - 1) {
+                                    val mid = Offset(
+                                        (points[i].x + points[i + 1].x) / 2f,
+                                        (points[i].y + points[i + 1].y) / 2f,
+                                    )
+                                    quadraticTo(points[i].x, points[i].y, mid.x, mid.y)
+                                }
+                                lineTo(points.last().x, points.last().y)
+                            }
+                            // Soft glow: 3 passes, calmed alphas.
+                            drawPath(path, color.copy(alpha = alpha * 0.35f),
+                                style = Stroke(width = width * 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(path, color.copy(alpha = alpha * 0.6f),
+                                style = Stroke(width = width * 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(path, color.copy(alpha = alpha),
+                                style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                        fun pt(x: Float, y: Float) = Offset(w * x, h * y)
+                        // Main teal curtain sweeping from top-left.
+                        ribbon(listOf(pt(-0.15f, -0.05f), pt(0.12f, 0.10f), pt(0.30f, 0.28f), pt(0.22f, 0.48f), pt(0.38f, 0.72f)),
+                            NovaColors.Cyan, 0.10f, w * 0.16f)
+                        ribbon(listOf(pt(0.02f, -0.08f), pt(0.30f, 0.06f), pt(0.48f, 0.22f), pt(0.40f, 0.42f)),
+                            NovaColors.Cyan, 0.07f, w * 0.10f)
+                        // Violet ribbon down the right side.
+                        ribbon(listOf(pt(1.12f, -0.04f), pt(0.88f, 0.14f), pt(0.98f, 0.36f), pt(0.84f, 0.58f), pt(0.96f, 0.84f)),
+                            NovaColors.Violet, 0.10f, w * 0.15f)
+                        ribbon(listOf(pt(0.82f, -0.08f), pt(0.68f, 0.10f), pt(0.78f, 0.30f), pt(0.66f, 0.50f)),
+                            NovaColors.Magenta, 0.05f, w * 0.09f)
+                        // Low sweeping ribbon across the bottom.
+                        ribbon(listOf(pt(-0.12f, 0.92f), pt(0.25f, 0.80f), pt(0.55f, 0.90f), pt(0.85f, 0.78f), pt(1.12f, 0.88f)),
+                            NovaColors.Violet, 0.07f, w * 0.13f)
+                        ribbon(listOf(pt(-0.10f, 1.02f), pt(0.30f, 0.92f), pt(0.62f, 1.00f), pt(1.05f, 0.94f)),
+                            NovaColors.Cyan, 0.05f, w * 0.09f)
+                        // Faint nebula pools under ribbons for depth.
+                        blob(0.08f, 0.06f, 0.70f, NovaColors.Cyan, 0.12f)
+                        blob(0.95f, 0.05f, 0.70f, NovaColors.Violet, 0.12f)
+                        blob(0.50f, 1.05f, 0.65f, NovaColors.Magenta, 0.05f)
+                    } else if (aurora) {
                         // Reference layout: teal top-left, blue centre-top,
                         // violet top-right, deep space elsewhere.
                         blob(0.02f, 0.04f, 0.80f, NovaColors.Cyan, 0.30f)
@@ -391,9 +445,9 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     scaleX = 1.28f; scaleY = 1.28f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.cos(a) * -155f
-                        translationY = kotlin.math.sin(a) * 125f
-                        rotationZ = kotlin.math.cos(a) * -2.8f
+                        translationX = kotlin.math.cos(a) * if (flow) -70f else -155f
+                        translationY = kotlin.math.sin(a) * if (flow) 55f else 125f
+                        rotationZ = kotlin.math.cos(a) * if (flow) -1.2f else -2.8f
                     }
                 }
             ) {
@@ -410,12 +464,12 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         NovaColors.Cyan, NovaColors.Violet,
                         NovaColors.Magenta, Color.White,
                     )
-                    for (i in 0 until 72) {
+                    for (i in 0 until if (flow) 36 else 72) {
                         val fx = ((i * 173 + 41) % 997) / 997f
                         val fy = ((i * 311 + 97) % 997) / 997f
                         val center = Offset(w * fx, h * fy)
                         val color = particleColors[(i * 7) % particleColors.size]
-                        val haloAlpha = 0.16f + ((i * 19) % 10) / 10f * 0.22f
+                        val haloAlpha = (0.16f + ((i * 19) % 10) / 10f * 0.22f) * if (flow) 0.55f else 1f
                         val haloR = 9f + ((i * 11) % 5) * 2.4f
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -435,7 +489,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     // Tiny stars, slightly brighter than v1.2.41.
-                    for (i in 0 until 110) {
+                    for (i in 0 until if (flow) 60 else 110) {
                         val fx = ((i * 197 + 13) % 997) / 997f
                         val fy = ((i * 337 + 53) % 997) / 997f
                         drawCircle(
