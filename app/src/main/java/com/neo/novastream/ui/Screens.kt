@@ -400,7 +400,14 @@ fun NovaApp(vm: AppViewModel) {
             val wide = maxWidth >= 840.dp
             // Aurora design: lights move behind the WHOLE app
             // (v1.2.35); Classic/data-saver stay static inside.
-            AmbientBackdrop(modifier = Modifier.fillMaxSize())
+            AmbientBackdrop(
+                modifier = Modifier.fillMaxSize(),
+                // Aurora drift pauses under detail/actor: a
+                // full-screen bitmap translating every frame
+                // while the detail list scrolls is pure GPU
+                // contention (v1.2.58).
+                animated = detailItem == null && actorPerson == null,
+            )
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {

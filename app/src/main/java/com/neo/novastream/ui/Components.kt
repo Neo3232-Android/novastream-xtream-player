@@ -118,6 +118,7 @@ import java.util.Locale
 @Composable
 fun Modifier.bouncyEntrance(index: Int): Modifier {
     val progress = remember { Animatable(0f) }
+    var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
@@ -131,7 +132,12 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
         } else {
             progress.snapTo(1f)
         }
+        finished = true
     }
+    // Drop the hardware layer once settled: an identity
+    // graphicsLayer around scrolling content still costs a
+    // full compositing layer every frame (v1.2.58).
+    if (finished) return this
     return this.graphicsLayer {
         // t overshoots past 1 (spring), so every term below naturally
         // swings past rest and settles — the fancy bounce. All reads
@@ -160,13 +166,16 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
 @Composable
 fun Modifier.screenEntrance(fromRight: Boolean = false): Modifier {
     val progress = remember { Animatable(0f) }
+    var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
             progress.animateTo(1f, AnimationPrefs.screenSpec())
         } else {
             progress.snapTo(1f)
         }
+        finished = true
     }
+    if (finished) return this
     return this.graphicsLayer {
         val rest = 1f - progress.value
         if (fromRight) {
@@ -188,6 +197,7 @@ fun Modifier.screenEntrance(fromRight: Boolean = false): Modifier {
 @Composable
 fun Modifier.popEntrance(delayMillis: Long = 0L): Modifier {
     val progress = remember { Animatable(0f) }
+    var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
             if (delayMillis > 0) kotlinx.coroutines.delay(delayMillis)
@@ -195,7 +205,9 @@ fun Modifier.popEntrance(delayMillis: Long = 0L): Modifier {
         } else {
             progress.snapTo(1f)
         }
+        finished = true
     }
+    if (finished) return this
     return this.graphicsLayer {
         val rest = 1f - progress.value
         translationY = rest * 56f
@@ -222,10 +234,11 @@ fun Modifier.cardMotion(
     interaction: MutableInteractionSource,
     item: StreamItem,
     pressedScale: Float = 0.94f,
+    animateEntrance: Boolean = true,
 ): Modifier {
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
     LaunchedEffect(Unit) {
-        if (AnimationPrefs.bouncy) {
+        if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
             progress.animateTo(
                 1f,
@@ -661,11 +674,21 @@ fun Modifier.classicButton(
 ): Modifier {
     return this
         .then(
-            if (neonGlow) Modifier.shadow(
-                8.dp, shape, clip = false,
-                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
-                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
-            ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
+            // Cheap halo, NOT Modifier.shadow: an 8dp coloured
+            // shadow is a blur pass for every button/chip on
+            // screen, redrawn on every scroll frame — title
+            // details has ~10 of them (v1.2.58). One translucent
+            // rounded rect behind reads as the same subtle glow.
+            if (neonGlow) Modifier.drawBehind {
+                val spread = 7.dp.toPx()
+                drawRoundRect(
+                    color = NovaColors.auroraGlowColor.copy(alpha = 0.20f),
+                    topLeft = Offset(-spread, -spread),
+                    size = Size(size.width + spread * 2, size.height + spread * 2),
+                    cornerRadius = CornerRadius(size.height / 2f + spread),
+                )
+            } else if (primary) Modifier.shadow(4.dp, shape, clip = false)
+            else Modifier
         )
         .clip(shape)
         .background(
@@ -698,11 +721,14 @@ fun Modifier.classicButton(
 fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
     return this
         .then(
-            if (neonGlow) Modifier.shadow(
-                8.dp, CircleShape, clip = false,
-                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
-                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
-            ) else Modifier
+            if (neonGlow) Modifier.drawBehind {
+                val spread = 7.dp.toPx()
+                drawCircle(
+                    color = NovaColors.auroraGlowColor.copy(alpha = 0.20f),
+                    radius = size.minDimension / 2f + spread,
+                    center = center,
+                )
+            } else Modifier
         )
         .clip(CircleShape)
         .background(
@@ -1154,13 +1180,22 @@ fun NovaChip(
             pop.animateTo(1f, AnimationPrefs.popSpec())
         }
     }
+    val pressed by interaction.collectIsPressedAsState()
+    val press = animateFloatAsState(
+        targetValue = if (pressed && AnimationPrefs.bouncy) 0.92f else 1f,
+        animationSpec = AnimationPrefs.pressSpec(),
+        label = "chipPress",
+    )
     Box(
         modifier = modifier
+            // ONE layer for pop+press (was two stacked layers
+            // per chip, v1.2.58).
             .graphicsLayer {
-                scaleX = pop.value
-                scaleY = pop.value
+                val s = press.value
+                scaleX = pop.value * (1f - (1f - s) * 0.55f)
+                scaleY = pop.value * s
+                translationY = (1f - s) * 14f
             }
-            .pressBounce(interaction, 0.92f)
             .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 48.dp)
@@ -1290,6 +1325,7 @@ fun PosterImage(
     title: String = "",
     fitLogo: Boolean = false,
     naturalAspect: Boolean = false,
+    thumb: Boolean = false,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
     var serverFailed by remember(url, title) { mutableStateOf(false) }
@@ -1325,12 +1361,12 @@ fun PosterImage(
             MonogramArt(title = title, type = type)
         } else {
             val context = LocalContext.current
-            val request = remember(effectiveUrl, fitLogo, DataSaverPrefs.enabled) {
+            val request = remember(effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
                     .size(
-                        if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 300,
-                        if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
+                        if (thumb) 288 else if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 300,
+                        if (thumb) 168 else if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
                     )
                     .crossfade(false)
                     // Hardware bitmaps: GPU-resident posters, smooth
@@ -1433,7 +1469,14 @@ fun WideArtImage(
     Box(
         modifier = modifier
             .aspectRatio(aspect.coerceIn(0.5f, 2.4f))
-            .background(NovaColors.posterGradient(item.name.ifBlank { item.icon })),
+            // Gradient only behind monogram fallback: under real
+            // art it showed as a purple frame/halo around the
+            // detail poster and was pure overdraw (v1.2.58).
+            .then(
+                if (current == null) Modifier.background(
+                    NovaColors.posterGradient(item.name.ifBlank { item.icon })
+                ) else Modifier
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (current == null) {
@@ -1446,7 +1489,7 @@ fun WideArtImage(
             val request = remember(current.first, wide) {
                 ImageRequest.Builder(context)
                     .data(current.first)
-                    .size(if (wide) 1152 else 720, if (wide) 648 else 1080)
+                    .size(if (wide) 1152 else 640, if (wide) 648 else 960)
                     .crossfade(false)
                     .allowHardware(true)
                     .build()
@@ -1534,30 +1577,37 @@ fun PersonAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(NovaColors.posterGradient(name.ifBlank { "?" }))
+            .then(
+                if (photoUrl.isBlank()) Modifier.background(
+                    NovaColors.posterGradient(name.ifBlank { "?" })
+                ) else Modifier
+            )
             .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        val initials = remember(name) {
-            name.trim().split(whitespaceRegex)
-                .filter { it.isNotBlank() }.take(2)
-                .joinToString("") { it.first().uppercase() }
-                .ifBlank { "?" }
+        if (photoUrl.isBlank()) {
+            val initials = remember(name) {
+                name.trim().split(whitespaceRegex)
+                    .filter { it.isNotBlank() }.take(2)
+                    .joinToString("") { it.first().uppercase() }
+                    .ifBlank { "?" }
+            }
+            Text(
+                initials,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
+                else MaterialTheme.typography.titleMedium,
+            )
         }
-        Text(
-            initials,
-            color = Color.White,
-            fontWeight = FontWeight.ExtraBold,
-            style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
-            else MaterialTheme.typography.titleMedium,
-        )
         if (photoUrl.isNotBlank()) {
             val context = LocalContext.current
             val request = remember(photoUrl) {
                 ImageRequest.Builder(context)
                     .data(photoUrl)
-                    .size(320, 320)
-                    .crossfade(250)
+                    .size(256, 256)
+                    .crossfade(false)
+                    .allowHardware(true)
                     .build()
             }
             AsyncImage(
@@ -1596,6 +1646,7 @@ fun ItemGridCard(
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
     naturalAspect: Boolean = false,
+    animateEntrance: Boolean = true,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -1604,7 +1655,7 @@ fun ItemGridCard(
     val isLive = item.type == ContentType.LIVE
     Box(
         modifier = modifier
-            .cardMotion(index, interaction, item, 0.94f)
+            .cardMotion(index, interaction, item, 0.94f, animateEntrance)
             .clip(shape)
             .then(
                 when {

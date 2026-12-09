@@ -171,10 +171,12 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 modifier = Modifier.size(26.dp),
             )
         }
+        // No popEntrance here: LazyColumn disposes the hero
+        // when scrolled away, so the spring replayed on every
+        // return and fed detail scroll jank (v1.2.58). The
+        // whole-screen entrance already animates opening.
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .popEntrance(),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
             if (detail.type == ContentType.LIVE) {
@@ -184,42 +186,29 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                     title = detail.name,
                     fitLogo = true,
                     modifier = Modifier
-                        .fillMaxWidth(if (DesignPrefs.aurora) 0.72f else 0.52f)
+                        .fillMaxWidth(0.52f)
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(18.dp)),
                 )
             } else {
                 // Small poster, container follows art aspect:
                 // full art, no crop, no bars.
-                // Aurora: bigger poster, aurora rim + soft glow,
-                // still full art / no crop / no bars (container
-                // follows art aspect). Classic keeps 52%.
+                // Clean small poster (v1.2.58): 52% in every
+                // theme, NO purple glow frame, NO rim border —
+                // the v1.2.57 radial glow read as a thick purple
+                // frame around the art on device.
                 WideArtImage(
                     item = detail,
                     posterFirst = true,
                     modifier = Modifier
-                        .fillMaxWidth(if (DesignPrefs.aurora) 0.68f else 0.52f)
-                        .then(
-                            if (DesignPrefs.aurora) {
-                                // Cheap radial glow, not a 24dp
-                                // coloured shadow blur redrawn every
-                                // scroll frame (v1.2.57).
-                                Modifier.auroraGlow(Color(0xFF8B5CF6), 22.dp)
-                            } else Modifier
-                        )
-                        .clip(RoundedCornerShape(22.dp))
-                        .then(
-                            if (DesignPrefs.aurora) {
-                                Modifier.border(1.5.dp, NovaColors.auroraRim, RoundedCornerShape(22.dp))
-                            } else Modifier
-                        ),
+                        .fillMaxWidth(0.52f)
+                        .clip(RoundedCornerShape(18.dp)),
                 )
             }
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .bouncyEntrance(1)
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp),
         ) {
             Text(
@@ -334,17 +323,51 @@ fun ItemDetailScreen(
     val directors = remember(detail.director) {
         CatalogQuery.parseCastNames(detail.director)
     }
+    // Photo lookups precomputed once per change (v1.2.58):
+    // personKey() + a linear castIndex scan ran per cast/
+    // director item on every recomposition while scrolling.
+    val castPhotoByKey = remember(castMembers, state.personPhotos) {
+        castMembers.associate { member ->
+            val key = CatalogQuery.personKey(member.name)
+            key to member.photoUrl.ifBlank {
+                state.personPhotos[key]
+                    ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
+            }
+        }
+    }
+    val directorPhotoByKey = remember(directors, tmdbCast, state.personPhotos, state.castIndex) {
+        val indexPhotos = state.castIndex
+            .filter { it.photoUrl.isNotBlank() }
+            .associate { it.personKey to it.photoUrl }
+        directors.associate { director ->
+            val key = CatalogQuery.personKey(director)
+            key to TmdbCast.photoFor(director, tmdbCast).ifBlank {
+                state.personPhotos[key]
+                    ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
+                    .ifBlank { indexPhotos[key].orEmpty() }
+            }
+        }
+    }
+    // Resolve missing photos once per cast/director list, not
+    // from inside LazyColumn items (effects there relaunched
+    // every time the row scrolled back into composition).
+    LaunchedEffect(castMembers) {
+        castMembers.filter { it.photoUrl.isBlank() }
+            .forEach { vm.resolvePersonPhoto(it.name) }
+    }
+    LaunchedEffect(directors) {
+        directors.forEach { vm.resolvePersonPhoto(it) }
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
+        item(key = "hero", contentType = "hero") {
             DetailHero(detail = detail, onBack = onBack)
         }
 
-        item {
+        item(key = "actions", contentType = "actions") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .bouncyEntrance(2)
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
                 // Tighter gaps + smaller circles give Play/Resume
                 // real breathing room (v1.2.38: "Resume E1 · 9:08"
@@ -462,7 +485,7 @@ fun ItemDetailScreen(
             }
         }
 
-        item {
+        item(key = "chips", contentType = "actions") {
             // Full-width row, evenly weighted (v1.2.38): buttons
             // align edge-to-edge like the Play row above instead
             // of clustering at random widths on the left.
@@ -510,7 +533,7 @@ fun ItemDetailScreen(
         }
 
         if (loadingDetail && detail.plot.isBlank()) {
-            item {
+            item(key = "loading", contentType = "loading") {
                 Row(
                     modifier = Modifier
                         .height(52.dp)
@@ -525,7 +548,7 @@ fun ItemDetailScreen(
         }
 
         if (detail.plot.isNotBlank()) {
-            item {
+            item(key = "plot", contentType = "plot") {
                 if (DesignPrefs.aurora) {
                     GlassCard(
                         modifier = Modifier
@@ -556,7 +579,7 @@ fun ItemDetailScreen(
             }
         }
         if (detail.genre.isNotBlank()) {
-            item {
+            item(key = "genres", contentType = "genres") {
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
@@ -578,14 +601,10 @@ fun ItemDetailScreen(
         // TMDB title search). Server photos win; per-person fallback
         // (TVmaze/Wikidata/Openverse) fills the rest.
         if (castMembers.isNotEmpty()) {
-            item {
-                LaunchedEffect(castMembers.map { it.name }) {
-                    castMembers.filter { it.photoUrl.isBlank() }
-                        .forEach { vm.resolvePersonPhoto(it.name) }
-                }
+            item(key = "castHeader", contentType = "header") {
                 SectionHeader("Cast")
             }
-            item {
+            item(key = "castRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -599,10 +618,9 @@ fun ItemDetailScreen(
                         ) {
                             PersonAvatar(
                                 name = member.name,
-                                photoUrl = member.photoUrl.ifBlank {
-                                    state.personPhotos[CatalogQuery.personKey(member.name)]
-                                        ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
-                                },
+                                photoUrl = castPhotoByKey[
+                                    CatalogQuery.personKey(member.name)
+                                ].orEmpty(),
                                 size = 76.dp,
                             )
                             Spacer(Modifier.height(8.dp))
@@ -631,29 +649,18 @@ fun ItemDetailScreen(
             }
         }
         if (directors.isNotEmpty()) {
-            item {
-                LaunchedEffect(directors) {
-                    directors.forEach { vm.resolvePersonPhoto(it) }
-                }
+            item(key = "directorHeader", contentType = "header") {
                 SectionHeader("Director")
             }
-            item {
+            item(key = "directorRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(directors, key = { CatalogQuery.personKey(it) }, contentType = { "cast" }) { director ->
-                        val knownPhoto = TmdbCast.photoFor(director, tmdbCast).ifBlank {
-                            state.personPhotos[
+                        val knownPhoto = directorPhotoByKey[
                             CatalogQuery.personKey(director)
-                        ]?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
-                            .ifBlank {
-                                state.castIndex.firstOrNull {
-                                    it.personKey == CatalogQuery.personKey(director) &&
-                                        it.photoUrl.isNotBlank()
-                                }?.photoUrl.orEmpty()
-                            }
-                        }
+                        ].orEmpty()
                         Column(
                             modifier = Modifier
                                 .width(92.dp)
@@ -686,8 +693,8 @@ fun ItemDetailScreen(
         // Live EPG
         if (detail.type == ContentType.LIVE) {
             if (shortEpg.isNotEmpty()) {
-                item { SectionHeader("Now & next") }
-                items(shortEpg.take(4)) { program ->
+                item(key = "epgHeader", contentType = "header") { SectionHeader("Now & next") }
+                items(shortEpg.take(4), key = { "epg_${it.start}_${it.title}" }, contentType = { "epg" }) { program ->
                     EpgRow(
                         program = program,
                         canCatchup = detail.tvArchive &&
@@ -758,7 +765,7 @@ fun ItemDetailScreen(
                         )
                     }
                 } else {
-                    items(guide) { program ->
+                    items(guide, key = { "guide_${it.start}_${it.title}" }, contentType = { "epg" }) { program ->
                         EpgRow(
                             program = program,
                             canCatchup = detail.tvArchive &&
@@ -862,8 +869,8 @@ fun ItemDetailScreen(
         // cheap bounded matcher and cached in the VM; this row
         // only renders the result, never triggers work on scroll.
         if (detail.type != ContentType.LIVE) {
-            item { SectionHeader("More Like This") }
-            item {
+            item(key = "similarHeader", contentType = "header") { SectionHeader("More Like This") }
+            item(key = "similarRow", contentType = "row") {
                 val similarList = similar
                 if (similarList == null) {
                     Box(Modifier.heightIn(min = 240.dp)) {
@@ -894,6 +901,7 @@ fun ItemDetailScreen(
                                 onToggleFavorite = { vm.toggleFavorite(sim) },
                                 modifier = Modifier.width(130.dp),
                                 watched = "${sim.type}_${sim.id}" in state.watchedKeys,
+                                animateEntrance = false,
                             )
                         }
                     }
@@ -901,7 +909,7 @@ fun ItemDetailScreen(
             }
         }
 
-        item { Spacer(Modifier.height(32.dp)) }
+        item(key = "bottomSpacer", contentType = "spacer") { Spacer(Modifier.height(32.dp)) }
     }
     if (showGroups) {
         FavGroupsDialog(vm, state, item = detail, onDismiss = { showGroups = false })
@@ -1009,6 +1017,7 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
             PosterImage(
                 url = episode.icon,
                 type = ContentType.SERIES,
+                thumb = true,
                 modifier = Modifier
                     .size(width = 96.dp, height = 56.dp)
                     .clip(RoundedCornerShape(8.dp)),
