@@ -325,8 +325,11 @@ fun ItemDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .bouncyEntrance(2)
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                // Tighter gaps + smaller circles give Play/Resume
+                // real breathing room (v1.2.38: "Resume E1 · 9:08"
+                // was cramped and shrunk against the pill edges).
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (detail.type == ContentType.SERIES) {
@@ -362,7 +365,7 @@ fun ItemDetailScreen(
                         icon = Icons.Filled.PlayArrow,
                         enabled = target != null,
                         fitText = true,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                 } else {
                     GradientButton(
@@ -373,7 +376,7 @@ fun ItemDetailScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(46.dp)
                         .classicCircle(neonGlow = true)
                         .clickable { vm.toggleFavorite(detail) },
                     contentAlignment = Alignment.Center,
@@ -418,7 +421,7 @@ fun ItemDetailScreen(
                             ).show()
                         },
                         tint = Color.White,
-                        size = 50.dp,
+                        size = 46.dp,
                         iconSize = 24.dp,
                         neonGlow = true,
                     )
@@ -429,6 +432,7 @@ fun ItemDetailScreen(
                         text = "Trailer",
                         onClick = { showTrailer = true },
                         neonGlow = true,
+                        horizontalPadding = 14.dp,
                     )
                 }
             }

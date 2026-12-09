@@ -202,16 +202,27 @@ object NovaColors {
     )
     fun auroraTint(seed: String): Pair<Color, Color> =
         auroraTints[(seed.hashCode() and Int.MAX_VALUE) % auroraTints.size]
-    fun auroraCardBrush(seed: String): Brush {
-        val (a, b) = auroraTint(seed)
-        return Brush.verticalGradient(listOf(a.copy(alpha = 0.85f), b, Color(0xFF12081F)))
-    }
-    fun auroraRimBrush(seed: String): Brush {
-        val (a, _) = auroraTint(seed)
-        return Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.95f), a, Color(0xFFA78BFA), Color(0xFFF472B6), Color.White.copy(alpha = 0.85f))
+    // Precomputed once (v1.2.38): allocating a fresh Brush for every
+    // card on every recomposition was scroll churn. Richer diagonal
+    // glass: bright tint corner -> deep body -> dark base.
+    private val auroraCardBrushes: List<Brush> = auroraTints.map { (a, b) ->
+        Brush.linearGradient(
+            listOf(a.copy(alpha = 0.95f), b, Color(0xFF1B0B33), Color(0xFF0D0618))
         )
     }
+    private val auroraRimBrushes: List<Brush> = auroraTints.map { (a, _) ->
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.95f), a, Color(0xFF67E8F9),
+                Color(0xFFA78BFA), Color(0xFFF472B6),
+                Color.White.copy(alpha = 0.85f),
+            )
+        )
+    }
+    private fun auroraIndex(seed: String): Int =
+        (seed.hashCode() and Int.MAX_VALUE) % auroraTints.size
+    fun auroraCardBrush(seed: String): Brush = auroraCardBrushes[auroraIndex(seed)]
+    fun auroraRimBrush(seed: String): Brush = auroraRimBrushes[auroraIndex(seed)]
 
     /** Poster placeholder art gradients, picked deterministically by title. */
     val posterGradients: List<Brush> = listOf(

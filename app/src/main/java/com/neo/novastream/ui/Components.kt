@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -265,6 +266,32 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
 }
 
 /**
+ * Coloured card glow WITHOUT Modifier.shadow (v1.2.38): a 20dp
+ * coloured shadow forces a blur pass for every card entering the
+ * viewport — the small scroll lag Mohammed still felt. One radial
+ * gradient drawn behind the card reads as the same glow for a
+ * fraction of the GPU cost. Animations unchanged.
+ */
+fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
+    this.drawBehind {
+        val spread = 22.dp.toPx()
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0f to color.copy(alpha = 0.55f),
+                    0.72f to color.copy(alpha = 0.28f),
+                    1f to Color.Transparent,
+                ),
+                center = center,
+                radius = maxOf(size.width, size.height) * 0.72f + spread,
+            ),
+            topLeft = Offset(-spread, -spread),
+            size = Size(size.width + spread * 2, size.height + spread * 2),
+            cornerRadius = CornerRadius(cornerRadius.toPx() + spread),
+        )
+    }
+
+/**
  * Dynamic aurora background (v1.2.37, exact approved reference):
  * deep near-black navy with SOFT nebula clouds — teal aurora glow
  * top-left, blue/violet glow top-right, faint magenta/teal pools —
@@ -298,7 +325,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        tween(durationMillis = 18000, easing = androidx.compose.animation.core.LinearEasing),
+                        tween(durationMillis = 12000, easing = androidx.compose.animation.core.LinearEasing),
                         RepeatMode.Restart,
                     ),
                     label = "auroraPhase",
@@ -307,12 +334,12 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 1: nebula clouds (soft radial blobs only).
             Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.45f; scaleY = 1.45f
+                    scaleX = 1.26f; scaleY = 1.26f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.sin(a) * 110f
-                        translationY = kotlin.math.cos(a) * 85f
-                        rotationZ = kotlin.math.sin(a) * 2.5f
+                        translationX = kotlin.math.sin(a) * 135f
+                        translationY = kotlin.math.cos(a) * 105f
+                        rotationZ = kotlin.math.sin(a) * 3.5f
                     }
                 }
             ) {
@@ -336,10 +363,10 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     if (aurora) {
                         // Reference layout: teal top-left, blue centre-top,
                         // violet top-right, deep space elsewhere.
-                        blob(0.02f, 0.06f, 0.95f, Color(0xFF0E7490), 0.62f)
+                        blob(0.02f, 0.06f, 0.95f, Color(0xFF0E7490), 0.78f)
                         blob(0.18f, 0.16f, 0.70f, Color(0xFF14B8A6), 0.34f)
-                        blob(0.52f, -0.08f, 0.85f, Color(0xFF1D4ED8), 0.50f)
-                        blob(0.98f, 0.04f, 0.95f, Color(0xFF7C3AED), 0.62f)
+                        blob(0.52f, -0.08f, 0.85f, Color(0xFF1D4ED8), 0.64f)
+                        blob(0.98f, 0.04f, 0.95f, Color(0xFF7C3AED), 0.78f)
                         blob(1.05f, 0.28f, 0.65f, Color(0xFFA855F7), 0.30f)
                         blob(0.88f, 0.62f, 0.70f, Color(0xFF6D28D9), 0.20f)
                         blob(0.05f, 0.72f, 0.75f, Color(0xFF155E75), 0.24f)
@@ -361,11 +388,11 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
             if (aurora) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.3f; scaleY = 1.3f
+                    scaleX = 1.2f; scaleY = 1.2f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.cos(a) * -85f
-                        translationY = kotlin.math.sin(a) * 65f
+                        translationX = kotlin.math.cos(a) * -105f
+                        translationY = kotlin.math.sin(a) * 85f
                         rotationZ = kotlin.math.cos(a) * -1.8f
                     }
                 }
@@ -377,7 +404,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         Color(0xFF67E8F9), Color(0xFFA78BFA),
                         Color(0xFFF0ABFC), Color.White,
                     )
-                    for (i in 0 until 42) {
+                    for (i in 0 until 28) {
                         val fx = ((i * 37 + 13) % 100) / 100f
                         val fy = ((i * 53 + 7) % 100) / 100f
                         val r = w * (0.008f + ((i * 29) % 10) / 10f * 0.030f)
@@ -397,7 +424,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     // Tiny stars.
-                    for (i in 0 until 110) {
+                    for (i in 0 until 70) {
                         val fx = ((i * 41 + 3) % 100) / 100f
                         val fy = ((i * 67 + 11) % 100) / 100f
                         drawCircle(
@@ -460,7 +487,7 @@ fun GlassCard(
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
-            .then(if (dark && DesignPrefs.aurora) Modifier.shadow(16.dp, shape, clip = false, ambientColor = Color(0xFF22D3EE).copy(alpha = 0.45f), spotColor = Color(0xFFD946EF).copy(alpha = 0.45f)) else Modifier)
+            .then(if (dark && DesignPrefs.aurora) Modifier.auroraGlow(Color(0xFF7C3AED), cornerRadius) else Modifier)
             .clip(shape)
             .background(
                 when {
@@ -618,7 +645,7 @@ fun GradientButton(
             .padding(
                 horizontal = when {
                     compact -> 6.dp
-                    fitText -> 12.dp
+                    fitText -> 16.dp
                     else -> 20.dp
                 },
                 vertical = 8.dp,
@@ -682,6 +709,7 @@ fun GlassButton(
     compact: Boolean = false,
     neonGlow: Boolean = false,
     small: Boolean = false,
+    horizontalPadding: Dp? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -693,7 +721,7 @@ fun GlassButton(
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = if (small) 40.dp else 50.dp)
             .padding(
-                horizontal = when { compact -> 6.dp; small -> 14.dp; else -> 18.dp },
+                horizontal = horizontalPadding ?: when { compact -> 6.dp; small -> 14.dp; else -> 18.dp },
                 vertical = if (small) 6.dp else 8.dp,
             ),
         contentAlignment = Alignment.Center,
@@ -1352,8 +1380,7 @@ fun ItemGridCard(
             .pressBounce(interaction, 0.94f)
             .then(
                 if (dark && DesignPrefs.aurora) {
-                    val tint = NovaColors.auroraTint(item.name).first
-                    Modifier.shadow(20.dp, shape, clip = false, ambientColor = tint.copy(alpha = 0.7f), spotColor = tint.copy(alpha = 0.7f))
+                    Modifier.auroraGlow(NovaColors.auroraTint(item.name).first)
                 } else Modifier
             )
             .clip(shape)
@@ -1371,7 +1398,7 @@ fun ItemGridCard(
             )
             .then(
                 if (dark && DesignPrefs.aurora) {
-                    Modifier.border(1.5.dp, NovaColors.auroraRimBrush(item.name), shape)
+                    Modifier.border(2.dp, NovaColors.auroraRimBrush(item.name), shape)
                 } else {
                     Modifier.border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
                 }
@@ -1399,6 +1426,18 @@ fun ItemGridCard(
                         ),
                 )
                 if (dark && DesignPrefs.aurora) {
+                    // Glass sheen across the poster top (v1.2.38).
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)
+                                )
+                            )
+                    )
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
