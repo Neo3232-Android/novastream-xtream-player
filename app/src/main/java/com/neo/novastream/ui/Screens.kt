@@ -54,9 +54,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.grid.items
@@ -1433,6 +1435,7 @@ private fun CategoryDropdown(
     totalCount: Int,
     selectedCategory: String?,
     onSelect: (String?) -> Unit,
+    horizontalPadding: Int = 20,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -1442,7 +1445,7 @@ private fun CategoryDropdown(
         if (filter.isBlank()) categories
         else categories.filter { it.name.contains(filter, ignoreCase = true) }
     }
-    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding.dp)) {
         if (expanded) {
             // Outside-tap dismiss layer (transparent, no blur cost).
             Box(
@@ -1591,11 +1594,14 @@ fun BrowseScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    // v1.2.46: browse header/search/category/count are the first
+    // full-span item INSIDE the lazy grid/list, so everything scrolls
+    // away with the content (bottom bar stays pinned outside).
+    val browseTopBar: @Composable (Int) -> Unit = { insetDp ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 4.dp, top = 12.dp),
+                .padding(start = (16 - insetDp).coerceAtLeast(0).dp, end = 4.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -1639,17 +1645,22 @@ fun BrowseScreen(
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
             }
         }
-
+    }
+    val browseSearch: @Composable (Int) -> Unit = { insetDp ->
         NovaSearchField(
             value = query,
             onValueChange = { query = it },
             placeholder = "Search…",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = (20 - insetDp).coerceAtLeast(0).dp, vertical = 10.dp),
         )
+    }
 
+    Column(modifier = Modifier.fillMaxSize()) {
         if (catalog == null) {
+            browseTopBar(0)
+            browseSearch(0)
             when {
                 state.catalogLoading -> SkeletonGrid(state.settings.gridColumns)
                 state.catalogError != null -> ErrorState(state.catalogError) {
@@ -1687,14 +1698,6 @@ fun BrowseScreen(
                 .filterNot { it.categoryId in hiddenIds }
                 .groupingBy { it.categoryId }.eachCount()
         }
-        CategoryDropdown(
-            categories = categories,
-            counts = categoryCounts,
-            totalCount = categoryCounts.values.sum(),
-            selectedCategory = selectedCategory,
-            onSelect = { selectedCategory = it },
-        )
-        Spacer(Modifier.height(8.dp))
 
         val allItems = remember(catalog, type, hiddenIds) {
             when (type) {
@@ -1725,17 +1728,37 @@ fun BrowseScreen(
         var visibleCount by scroll::visibleCount
         val windowed = remember(sorted, visibleCount) { sorted.take(visibleCount) }
 
-        Text(
+        val browseHeader: @Composable (Int) -> Unit = { insetDp ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                browseTopBar(insetDp)
+                browseSearch(insetDp)
+                CategoryDropdown(
+                    categories = categories,
+                    counts = categoryCounts,
+                    totalCount = categoryCounts.values.sum(),
+                    selectedCategory = selectedCategory,
+                    onSelect = { selectedCategory = it },
+                    horizontalPadding = (20 - insetDp).coerceAtLeast(0),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
             "%,d items".format(java.util.Locale.US, sorted.size) +
                 if (state.catalogLoading || querying) " · refreshing…" else "",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = (20 - insetDp).coerceAtLeast(0).dp, vertical = 2.dp),
         )
+            }
+        }
 
         if (sorted.isEmpty() && !querying) {
-            EmptyState("No items match.")
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                item(key = "__browse_header", contentType = "header") { browseHeader(0) }
+                item(key = "__browse_empty", contentType = "empty") {
+                    EmptyState("No items match.")
+                }
+            }
         } else if (grid && type != ContentType.LIVE) {
             // Balanced masonry: natural-aspect full posters, consistent
             // card width + title block, heights intentionally varied.
@@ -1754,11 +1777,19 @@ fun BrowseScreen(
                 columns = StaggeredGridCells.Fixed(
                     state.settings.gridColumns.coerceIn(2, 6)
                 ),
-                contentPadding = PaddingValues(if (DesignPrefs.aurora) 14.dp else 20.dp),
+                contentPadding = PaddingValues(
+                    start = if (DesignPrefs.aurora) 14.dp else 20.dp,
+                    end = if (DesignPrefs.aurora) 14.dp else 20.dp,
+                    top = 0.dp, bottom = 14.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
                 verticalItemSpacing = 14.dp,
                 modifier = Modifier.fillMaxSize(),
             ) {
+                item(
+                    span = StaggeredGridItemSpan.FullLine,
+                    key = "__browse_header", contentType = "header",
+                ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
                 staggeredItems(
                     windowed,
                     key = { "${it.type}_${it.id}" },
@@ -1787,11 +1818,19 @@ fun BrowseScreen(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
-                contentPadding = PaddingValues(if (DesignPrefs.aurora) 14.dp else 20.dp),
+                contentPadding = PaddingValues(
+                    start = if (DesignPrefs.aurora) 14.dp else 20.dp,
+                    end = if (DesignPrefs.aurora) 14.dp else 20.dp,
+                    top = 0.dp, bottom = 14.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                item(
+                    span = { GridItemSpan(maxLineSpan) },
+                    key = "__browse_header", contentType = "header",
+                ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
                 gridItemsIndexed(
                     windowed,
                     key = { _, it -> "${it.type}_${it.id}" },
@@ -1819,10 +1858,11 @@ fun BrowseScreen(
             }
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(20.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                item(key = "__browse_header", contentType = "header") { browseHeader(20) }
                 itemsIndexed(
                     windowed,
                     key = { _, it -> "${it.type}_${it.id}" },
