@@ -42,6 +42,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -2575,6 +2580,7 @@ fun HeroCarousel(
                             modifier = Modifier.weight(1.05f),
                             compact = true,
                             glowingIcon = true,
+                            glowingIconScale = 0.70f,
                         )
                         GlassButton(
                             text = "Details",
@@ -2802,72 +2808,140 @@ private fun LiveNowRow(
  * Premium in-app update dialog with smart patch notes: every version
  * newer than installed (skipped ones included), grouped newest-first.
  * One tap downloads in-app with progress, verifies, then installs.
+ *
+ * v1.2.45: stylish glass/gradient design and DYNAMIC height — the
+ * dialog wraps short notes with no huge empty space, grows with the
+ * notes, stops at a max height, and long notes scroll inside.
  */
 @Composable
 fun UpdateDialog(vm: AppViewModel, state: UiState) {
     val latest = state.availableUpdates.firstOrNull() ?: return
     val downloading = state.updateProgress >= 0
-    AlertDialog(
+    val shape = RoundedCornerShape(28.dp)
+    Dialog(
         onDismissRequest = { if (!downloading) vm.dismissUpdate() },
-        title = {
-            Column {
-                Text(
-                    "Update available",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .shadow(18.dp, shape, clip = false)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF15132B),
+                            NovaColors.InkRaised,
+                            Color(0xFF070A18),
+                        )
+                    )
                 )
-                Text(
-                    "Streamora v" + latest.versionName +
-                        if (state.availableUpdates.size > 1) {
-                            "  ·  includes " +
-                                state.availableUpdates.size +
-                                " updates you missed"
-                        } else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NovaColors.Magenta,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        },
-        text = {
+                .border(1.2.dp, NovaColors.auroraRim, shape)
+                .padding(20.dp),
+        ) {
             Column {
-                LazyColumn(
+                // Header: orb + title + version pill.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NovaLogo(size = 46.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Update available",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                        )
+                        Text(
+                            "A new Streamora is ready",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NovaColors.TextSecondary,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient)
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            "v" + latest.versionName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+                if (state.availableUpdates.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Includes " + state.availableUpdates.size +
+                            " updates you missed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.Magenta,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                // Gradient hairline.
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp)
+                        .height(1.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient)
+                )
+                Spacer(Modifier.height(12.dp))
+                // Notes: wrap-content height (dynamic), capped, then
+                // scrolls inside — never a fixed tall empty box.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.045f))
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(18.dp),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    state.availableUpdates.forEach { release ->
-                        item(key = "head_" + release.tag) {
+                    state.availableUpdates.forEachIndexed { index, release ->
+                        if (index > 0) Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(NovaColors.accentGradient)
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 "v" + release.versionName,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(
-                                    top = 14.dp, bottom = 4.dp
-                                ),
+                                color = Color.White,
                             )
                         }
+                        Spacer(Modifier.height(4.dp))
                         val lines = com.neo.novastream.data.Updater
                             .cleanNotes(release.notes)
                         if (lines.isEmpty()) {
-                            item(key = "empty_" + release.tag) {
-                                Text(
-                                    "Bug fixes and improvements.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme
-                                        .onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                "Bug fixes and improvements.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NovaColors.TextSecondary,
+                            )
                         } else {
-                            items(lines) { line ->
+                            lines.forEach { line ->
                                 Text(
                                     line,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme
-                                        .onSurfaceVariant,
+                                    color = NovaColors.TextSecondary,
                                     modifier = Modifier.padding(
-                                        start = 4.dp, bottom = 3.dp
+                                        start = 15.dp, bottom = 3.dp
                                     ),
                                 )
                             }
@@ -2875,18 +2949,30 @@ fun UpdateDialog(vm: AppViewModel, state: UiState) {
                     }
                 }
                 if (downloading) {
-                    Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = {
-                            (state.updateProgress.coerceIn(0, 100)) / 100f
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = NovaColors.Magenta,
-                    )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(14.dp))
+                    // Stylish gradient progress bar.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.12f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(
+                                    (state.updateProgress.coerceIn(0, 100)) / 100f
+                                )
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(50))
+                                .background(NovaColors.accentGradient)
+                        )
+                    }
+                    Spacer(Modifier.height(7.dp))
                     Text(
                         "Downloading update… " + state.updateProgress + "%",
                         style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
                     )
                 } else if (state.updateStatus.isNotBlank() &&
@@ -2900,25 +2986,27 @@ fun UpdateDialog(vm: AppViewModel, state: UiState) {
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassButton(
+                        text = "Later",
+                        onClick = { if (!downloading) vm.dismissUpdate() },
+                        modifier = Modifier.weight(1f),
+                        compact = true,
+                    )
+                    GradientButton(
+                        text = if (downloading) "Downloading…" else "Update now",
+                        onClick = { vm.downloadAndInstallUpdate() },
+                        modifier = Modifier.weight(1.35f),
+                        compact = true,
+                        enabled = !downloading,
+                    )
+                }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { vm.downloadAndInstallUpdate() },
-                enabled = !downloading,
-            ) {
-                Text(
-                    if (downloading) "Downloading…" else "Update now",
-                    fontWeight = FontWeight.ExtraBold,
-                    color = NovaColors.Magenta,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = { vm.dismissUpdate() },
-                enabled = !downloading,
-            ) { Text("Later") }
-        },
-    )
+        }
+    }
 }

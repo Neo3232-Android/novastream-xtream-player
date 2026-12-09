@@ -331,7 +331,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        tween(durationMillis = if (flow) 16000 else 9000, easing = androidx.compose.animation.core.LinearEasing),
+                        tween(durationMillis = if (flow) 12000 else 9000, easing = androidx.compose.animation.core.LinearEasing),
                         RepeatMode.Restart,
                     ),
                     label = "auroraPhase",
@@ -343,7 +343,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     // Nebula Silk: slight overscan so the slow
                     // pan/zoom never reveals an edge. Aurora/Classic
                     // keep their larger blob-layer overscan.
-                    val baseScale = if (flow) 1.14f else 1.34f
+                    val baseScale = if (flow) 1.22f else 1.34f
                     scaleX = baseScale; scaleY = baseScale
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
@@ -353,11 +353,16 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                             // redraw/recomposition = lag-free): slow
                             // pan + breathing zoom + faint tilt over
                             // the 16s cycle, calm amplitudes.
-                            translationX = kotlin.math.sin(a) * 34f
-                            translationY = kotlin.math.cos(a) * 44f
-                            rotationZ = kotlin.math.sin(a) * 0.7f
-                            val breathe = baseScale + kotlin.math.sin(a) * 0.035f
-                            scaleX = breathe; scaleY = breathe
+                            // v1.2.45: visibly flowing, still calm.
+                            // Larger pan/tilt + differential breathing
+                            // (X/Y scale out of phase) makes the silk
+                            // ribbons appear to stream and swell rather
+                            // than merely drift. Overscan covers edges.
+                            translationX = kotlin.math.sin(a) * 72f
+                            translationY = kotlin.math.cos(a) * 92f
+                            rotationZ = kotlin.math.sin(a) * 1.6f
+                            scaleX = baseScale + kotlin.math.sin(a) * 0.055f
+                            scaleY = baseScale + kotlin.math.cos(a) * 0.070f
                         } else {
                             translationX = kotlin.math.sin(a) * 195f
                             translationY = kotlin.math.cos(a) * 150f
@@ -375,15 +380,35 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    // Second, mirrored copy of the same artwork at
+                    // low alpha, counter-moving (v1.2.45): layered
+                    // parallax so ribbons flow against each other
+                    // with real depth. Transform-only, decoded once.
+                    Image(
+                        painter = painterResource(R.drawable.nebula_silk),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            alpha = 0.30f
+                            scaleX = -1.30f
+                            scaleY = 1.30f
+                            if (phase != null) {
+                                val a = phase.value * 2f * Math.PI.toFloat()
+                                translationX = kotlin.math.cos(a) * 58f
+                                translationY = kotlin.math.sin(a) * -74f
+                                rotationZ = kotlin.math.cos(a) * -1.3f
+                            }
+                        },
+                    )
                     // Calm dim overlay: artwork stays premium and
                     // visible but never fights text/posters.
                     Box(
                         modifier = Modifier.fillMaxSize().background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.36f),
-                                    Color(0xFF02040D).copy(alpha = 0.48f),
-                                    Color.Black.copy(alpha = 0.58f),
+                                    Color.Black.copy(alpha = 0.30f),
+                                    Color(0xFF02040D).copy(alpha = 0.44f),
+                                    Color.Black.copy(alpha = 0.52f),
                                 )
                             )
                         )
@@ -437,14 +462,15 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
             if (aurora) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.28f; scaleY = 1.28f
+                    val particleScale = if (flow) 1.38f else 1.28f
+                    scaleX = particleScale; scaleY = particleScale
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        // Nebula Silk: gentle counter-drift against
-                        // the bitmap pan = calm parallax depth.
-                        translationX = kotlin.math.cos(a) * if (flow) -28f else -155f
-                        translationY = kotlin.math.sin(a) * if (flow) 34f else 125f
-                        rotationZ = kotlin.math.cos(a) * if (flow) -0.5f else -2.8f
+                        // Nebula Silk: stronger counter-drift against
+                        // both bitmap layers = clear parallax depth.
+                        translationX = kotlin.math.cos(a) * if (flow) -64f else -155f
+                        translationY = kotlin.math.sin(a) * if (flow) 78f else 125f
+                        rotationZ = kotlin.math.cos(a) * if (flow) -1.2f else -2.8f
                     }
                 }
             ) {
@@ -461,12 +487,12 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         NovaColors.Cyan, NovaColors.Violet,
                         NovaColors.Magenta, Color.White,
                     )
-                    for (i in 0 until if (flow) 36 else 72) {
+                    for (i in 0 until if (flow) 64 else 72) {
                         val fx = ((i * 173 + 41) % 997) / 997f
                         val fy = ((i * 311 + 97) % 997) / 997f
                         val center = Offset(w * fx, h * fy)
                         val color = particleColors[(i * 7) % particleColors.size]
-                        val haloAlpha = (0.16f + ((i * 19) % 10) / 10f * 0.22f) * if (flow) 0.55f else 1f
+                        val haloAlpha = (0.16f + ((i * 19) % 10) / 10f * 0.22f) * if (flow) 0.80f else 1f
                         val haloR = 9f + ((i * 11) % 5) * 2.4f
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -486,7 +512,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     // Tiny stars, slightly brighter than v1.2.41.
-                    for (i in 0 until if (flow) 60 else 110) {
+                    for (i in 0 until if (flow) 90 else 110) {
                         val fx = ((i * 197 + 13) % 997) / 997f
                         val fy = ((i * 337 + 53) % 997) / 997f
                         drawCircle(
@@ -668,6 +694,9 @@ fun GradientButton(
     // triangle matching the approved reference proportion,
     // button shape/size unchanged.
     glowingIcon: Boolean = false,
+    // Featured hero uses a smaller balanced glowing icon (v1.2.45);
+    // detail Play keeps the full approved size (scale 1).
+    glowingIconScale: Float = 1f,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -720,7 +749,7 @@ fun GradientButton(
                         // Box 40x34dp + 16dp vertical padding =
                         // existing 50dp button; shape/size unchanged.
                         Box(
-                            modifier = Modifier.size(width = 40.dp, height = 34.dp),
+                            modifier = Modifier.size(width = 40.dp * glowingIconScale, height = 34.dp * glowingIconScale),
                             contentAlignment = Alignment.Center,
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -741,10 +770,10 @@ fun GradientButton(
                                     radius = size.height * 0.62f,
                                     center = Offset(cx, cy),
                                 )
-                                val th = 22.dp.toPx()
-                                val tw = 18.dp.toPx()
+                                val th = 22.dp.toPx() * glowingIconScale
+                                val tw = 18.dp.toPx() * glowingIconScale
                                 val left = cx - tw * 0.40f
-                                val r = 4.dp.toPx() // corner rounding
+                                val r = 4.dp.toPx() * glowingIconScale // corner rounding
                                 val path = Path().apply {
                                     moveTo(left + r * 0.4f, cy - th / 2f + r * 0.2f)
                                     quadraticTo(
@@ -770,7 +799,7 @@ fun GradientButton(
                                     path,
                                     color = Color(0xFF38BDF8).copy(alpha = 0.38f),
                                     style = Stroke(
-                                        width = 11.dp.toPx(),
+                                        width = 11.dp.toPx() * glowingIconScale,
                                         join = StrokeJoin.Round,
                                     ),
                                 )
@@ -778,7 +807,7 @@ fun GradientButton(
                                     path,
                                     color = Color.White.copy(alpha = 0.55f),
                                     style = Stroke(
-                                        width = 6.dp.toPx(),
+                                        width = 6.dp.toPx() * glowingIconScale,
                                         join = StrokeJoin.Round,
                                     ),
                                 )
@@ -799,7 +828,7 @@ fun GradientButton(
                                     path,
                                     color = Color.White.copy(alpha = 0.9f),
                                     style = Stroke(
-                                        width = 1.6.dp.toPx(),
+                                        width = 1.6.dp.toPx() * glowingIconScale,
                                         join = StrokeJoin.Round,
                                     ),
                                 )
@@ -829,7 +858,7 @@ fun GradientButton(
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
-                val iconSpace = if (icon != null) (if (glowingIcon) 48.dp else 26.dp) else 0.dp
+                val iconSpace = if (icon != null) (if (glowingIcon) 48.dp * glowingIconScale else 26.dp) else 0.dp
                 val availablePx = with(density) { (maxWidth - iconSpace).toPx() }
                 val measuredPx = remember(text, baseStyle, density.fontScale) {
                     measurer.measure(text, baseStyle, maxLines = 1, softWrap = false).size.width
