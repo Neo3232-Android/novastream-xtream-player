@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -206,7 +207,10 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.heightIn(min = 22.dp),
+            ) {
                 ImdbRatingBadge(detail)
                 Spacer(Modifier.width(8.dp))
                 if (meta.isNotBlank()) {
@@ -253,6 +257,10 @@ fun ItemDetailScreen(
     ) { }
 
     LaunchedEffect(item.id) {
+        // Entrance hiccup fix (v1.2.33): same animation, but network
+        // fetches / cast merge / state updates landing mid-entrance
+        // stole frames and shifted layout. Let it settle first.
+        delay(420)
         vm.preconnectPlayback(item)
         vm.loadTmdbCast(item)
         when (item.type) {
@@ -417,7 +425,9 @@ fun ItemDetailScreen(
         if (loadingDetail) {
             item {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
@@ -760,6 +770,7 @@ fun ItemDetailScreen(
                 val similar by androidx.compose.runtime.produceState<List<StreamItem>?>(
                     initialValue = null, detail.id, detail.genre, detail.cast, catalog, hideAdult,
                 ) {
+                    delay(500)
                     val primaryGenre = detail.genre
                         .split(',', ';', '|', '/').firstOrNull().orEmpty()
                     val boost = com.neo.novastream.data.Featured
@@ -781,17 +792,21 @@ fun ItemDetailScreen(
                 }
                 val similarList = similar
                 if (similarList == null) {
-                    Text(
-                        "Finding similar titles…",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                    )
+                    Box(Modifier.heightIn(min = 240.dp)) {
+                        Text(
+                            "Finding similar titles…",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
                 } else if (similarList.isEmpty()) {
-                    Text(
-                        "No similar titles found on your server.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                    )
+                    Box(Modifier.heightIn(min = 240.dp)) {
+                        Text(
+                            "No similar titles found on your server.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
                 } else {
                     androidx.compose.foundation.lazy.LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
