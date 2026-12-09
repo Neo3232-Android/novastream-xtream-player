@@ -307,8 +307,10 @@ fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
     val aurora = dark && DesignPrefs.aurora
-    // Nebula Silk (v1.2.43): approved flowing aurora ribbons,
-    // colors calmed so they never distract from content.
+    // Nebula Silk (v1.2.44): REAL premium silk-aurora bitmap
+    // artwork embedded in the app (not Compose-drawn shapes —
+    // v1.2.43's stroked ribbons rendered as dark wavy bands on
+    // Mohammed's phone, nothing like the approved design).
     val flow = dark && DesignPrefs.nebulaSilk
     val moving = animated && aurora && AnimationPrefs.bouncy
     Box(
@@ -335,19 +337,58 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     label = "auroraPhase",
                 )
             } else null
-            // Layer 1: nebula clouds (soft radial blobs only).
+            // Layer 1: Nebula Silk bitmap / nebula clouds.
             Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.34f; scaleY = 1.34f
+                    // Nebula Silk: slight overscan so the slow
+                    // pan/zoom never reveals an edge. Aurora/Classic
+                    // keep their larger blob-layer overscan.
+                    val baseScale = if (flow) 1.14f else 1.34f
+                    scaleX = baseScale; scaleY = baseScale
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        // Flow drifts slowly/premium; Aurora keeps its pace.
-                        translationX = kotlin.math.sin(a) * if (flow) 95f else 195f
-                        translationY = kotlin.math.cos(a) * if (flow) 70f else 150f
-                        rotationZ = kotlin.math.sin(a) * if (flow) 2f else 5f
+                        if (flow) {
+                            // Premium dynamic, transform ONLY (GPU
+                            // compositor, bitmap decoded once, zero
+                            // redraw/recomposition = lag-free): slow
+                            // pan + breathing zoom + faint tilt over
+                            // the 16s cycle, calm amplitudes.
+                            translationX = kotlin.math.sin(a) * 34f
+                            translationY = kotlin.math.cos(a) * 44f
+                            rotationZ = kotlin.math.sin(a) * 0.7f
+                            val breathe = baseScale + kotlin.math.sin(a) * 0.035f
+                            scaleX = breathe; scaleY = breathe
+                        } else {
+                            translationX = kotlin.math.sin(a) * 195f
+                            translationY = kotlin.math.cos(a) * 150f
+                            rotationZ = kotlin.math.sin(a) * 5f
+                        }
                     }
                 }
             ) {
+                if (flow) {
+                    // The actual approved artwork, full-bleed behind
+                    // the UI (cards stay opaque above it).
+                    Image(
+                        painter = painterResource(R.drawable.nebula_silk),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // Calm dim overlay: artwork stays premium and
+                    // visible but never fights text/posters.
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.36f),
+                                    Color(0xFF02040D).copy(alpha = 0.48f),
+                                    Color.Black.copy(alpha = 0.58f),
+                                )
+                            )
+                        )
+                    )
+                }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
                     fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
@@ -366,55 +407,9 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     if (flow) {
-                        // Nebula Silk ribbons (v1.2.43, approved
-                        // reference, colors calmed): wide soft flowing
-                        // bands drawn as layered strokes (wide+faint to
-                        // narrow+brighter = soft glow, no hard edge),
-                        // pre-drawn once into this hardware layer; only
-                        // the layer transform animates = lag-free.
-                        // Background only: cards/UI stay opaque above.
-                        fun ribbon(
-                            points: List<Offset>, color: Color, alpha: Float, width: Float,
-                        ) {
-                            val path = Path().apply {
-                                moveTo(points[0].x, points[0].y)
-                                for (i in 1 until points.size - 1) {
-                                    val mid = Offset(
-                                        (points[i].x + points[i + 1].x) / 2f,
-                                        (points[i].y + points[i + 1].y) / 2f,
-                                    )
-                                    quadraticTo(points[i].x, points[i].y, mid.x, mid.y)
-                                }
-                                lineTo(points.last().x, points.last().y)
-                            }
-                            // Soft glow: 3 passes, calmed alphas.
-                            drawPath(path, color.copy(alpha = alpha * 0.35f),
-                                style = Stroke(width = width * 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                            drawPath(path, color.copy(alpha = alpha * 0.6f),
-                                style = Stroke(width = width * 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                            drawPath(path, color.copy(alpha = alpha),
-                                style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        }
-                        fun pt(x: Float, y: Float) = Offset(w * x, h * y)
-                        // Main teal curtain sweeping from top-left.
-                        ribbon(listOf(pt(-0.15f, -0.05f), pt(0.12f, 0.10f), pt(0.30f, 0.28f), pt(0.22f, 0.48f), pt(0.38f, 0.72f)),
-                            NovaColors.Cyan, 0.10f, w * 0.16f)
-                        ribbon(listOf(pt(0.02f, -0.08f), pt(0.30f, 0.06f), pt(0.48f, 0.22f), pt(0.40f, 0.42f)),
-                            NovaColors.Cyan, 0.07f, w * 0.10f)
-                        // Violet ribbon down the right side.
-                        ribbon(listOf(pt(1.12f, -0.04f), pt(0.88f, 0.14f), pt(0.98f, 0.36f), pt(0.84f, 0.58f), pt(0.96f, 0.84f)),
-                            NovaColors.Violet, 0.10f, w * 0.15f)
-                        ribbon(listOf(pt(0.82f, -0.08f), pt(0.68f, 0.10f), pt(0.78f, 0.30f), pt(0.66f, 0.50f)),
-                            NovaColors.Magenta, 0.05f, w * 0.09f)
-                        // Low sweeping ribbon across the bottom.
-                        ribbon(listOf(pt(-0.12f, 0.92f), pt(0.25f, 0.80f), pt(0.55f, 0.90f), pt(0.85f, 0.78f), pt(1.12f, 0.88f)),
-                            NovaColors.Violet, 0.07f, w * 0.13f)
-                        ribbon(listOf(pt(-0.10f, 1.02f), pt(0.30f, 0.92f), pt(0.62f, 1.00f), pt(1.05f, 0.94f)),
-                            NovaColors.Cyan, 0.05f, w * 0.09f)
-                        // Faint nebula pools under ribbons for depth.
-                        blob(0.08f, 0.06f, 0.70f, NovaColors.Cyan, 0.12f)
-                        blob(0.95f, 0.05f, 0.70f, NovaColors.Violet, 0.12f)
-                        blob(0.50f, 1.05f, 0.65f, NovaColors.Magenta, 0.05f)
+                        // Nebula Silk artwork is the embedded bitmap
+                        // above; no Compose-drawn ribbons (v1.2.43's
+                        // stroked bands looked nothing like the design).
                     } else if (aurora) {
                         // Reference layout: teal top-left, blue centre-top,
                         // violet top-right, deep space elsewhere.
@@ -445,9 +440,11 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     scaleX = 1.28f; scaleY = 1.28f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.cos(a) * if (flow) -70f else -155f
-                        translationY = kotlin.math.sin(a) * if (flow) 55f else 125f
-                        rotationZ = kotlin.math.cos(a) * if (flow) -1.2f else -2.8f
+                        // Nebula Silk: gentle counter-drift against
+                        // the bitmap pan = calm parallax depth.
+                        translationX = kotlin.math.cos(a) * if (flow) -28f else -155f
+                        translationY = kotlin.math.sin(a) * if (flow) 34f else 125f
+                        rotationZ = kotlin.math.cos(a) * if (flow) -0.5f else -2.8f
                     }
                 }
             ) {
