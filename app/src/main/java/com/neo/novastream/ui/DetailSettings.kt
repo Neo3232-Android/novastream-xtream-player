@@ -278,6 +278,9 @@ fun ItemDetailScreen(
                 vm.cachedSeriesDetail(item) == null
         )
     }
+    var similar by remember(item.id) {
+        mutableStateOf(vm.cachedSimilar(detail))
+    }
     var selectedSeason by remember(item.id) { mutableStateOf<Int?>(null) }
     var shortEpg by remember(item.id) { mutableStateOf<List<EpgProgram>>(emptyList()) }
     var fullEpg by remember(item.id) { mutableStateOf<List<EpgProgram>?>(null) }
@@ -290,9 +293,9 @@ fun ItemDetailScreen(
     ) { }
 
     LaunchedEffect(item.id) {
-        // More Like This starts at open (v1.2.50), usually already
-        // prefetched from the card — never waits for scroll-to-row.
-        vm.prefetchSimilar(item, priority = true)
+        // More Like This: one cheap bounded pass at open
+        // (v1.2.52), cached; no prefetch/index/network.
+        launch { similar = vm.similarFor(detail) }
         // Description fetch starts immediately (v1.2.34) — no
         // entrance delay. Only cast/preconnect wait for the
         // entrance to settle (v1.2.33 hiccup fix).
@@ -316,6 +319,22 @@ fun ItemDetailScreen(
                 shortEpg = vm.fetchShortEpg(item.id)
             }
         }
+    }
+
+    // Memoized derivations (v1.2.52): recomputing cast/director
+    // merges on every recomposition fed detail scroll jank.
+    val tmdbCast = state.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
+    val castMembers = remember(detail.castMembers, detail.cast, tmdbCast) {
+        TmdbCast.mergeCast(
+            CatalogQuery.mergeCastMembers(
+                detail.castMembers,
+                CatalogQuery.parseCastNames(detail.cast).map { CastMember(it) },
+            ),
+            tmdbCast,
+        )
+    }
+    val directors = remember(detail.director) {
+        CatalogQuery.parseCastNames(detail.director)
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -546,8 +565,10 @@ fun ItemDetailScreen(
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    com.neo.novastream.data.CatalogQuery.splitGenres(detail.genre)
-                        .take(6).forEach { genre ->
+                    remember(detail.genre) {
+                        com.neo.novastream.data.CatalogQuery
+                            .splitGenres(detail.genre).take(6)
+                    }.forEach { genre ->
                             NovaChip(genre, false, neonGlow = true) { onSearch(genre) }
                         }
                 }
@@ -558,14 +579,6 @@ fun ItemDetailScreen(
         // TMDB cast photos: one request per title (IMDb-ID meta, else
         // TMDB title search). Server photos win; per-person fallback
         // (TVmaze/Wikidata/Openverse) fills the rest.
-        val tmdbCast = state.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
-        val castMembers = TmdbCast.mergeCast(
-            CatalogQuery.mergeCastMembers(
-                detail.castMembers,
-                CatalogQuery.parseCastNames(detail.cast).map { CastMember(it) },
-            ),
-            tmdbCast,
-        )
         if (castMembers.isNotEmpty()) {
             item {
                 LaunchedEffect(castMembers.map { it.name }) {
@@ -619,7 +632,6 @@ fun ItemDetailScreen(
                 }
             }
         }
-        val directors = CatalogQuery.parseCastNames(detail.director)
         if (directors.isNotEmpty()) {
             item {
                 LaunchedEffect(directors) {
@@ -848,23 +860,12 @@ fun ItemDetailScreen(
             }
         }
 
-        // More Like This (v1.2.50 instant): prefetched off-main from
-        // the card / at detail open and LRU-cached in the VM; cached
-        // list paints on first frame, enriched refresh swaps in.
-        val catalog = state.catalog
-        if (catalog != null && detail.type != ContentType.LIVE) {
+        // More Like This (v1.2.52): computed once at open by the
+        // cheap bounded matcher and cached in the VM; this row
+        // only renders the result, never triggers work on scroll.
+        if (detail.type != ContentType.LIVE) {
             item { SectionHeader("More Like This") }
             item {
-                val hideAdult = adultHidden(state)
-                val similar by androidx.compose.runtime.produceState<List<StreamItem>?>(
-                    initialValue = vm.cachedSimilar(detail),
-                    // Stable keys only (v1.2.51): enriched genre/cast/
-                    // plot arriving must not restart/re-scan the row
-                    // mid-scroll.
-                    detail.id, detail.type, catalog.fetchedAt, hideAdult,
-                ) {
-                    value = vm.similarFor(detail)
-                }
                 val similarList = similar
                 if (similarList == null) {
                     Box(Modifier.heightIn(min = 240.dp)) {

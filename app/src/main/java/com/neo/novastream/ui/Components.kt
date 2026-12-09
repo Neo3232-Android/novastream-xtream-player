@@ -1483,9 +1483,9 @@ fun PersonAvatar(
     }
 }
 
-/** Set by NovaApp; cards prefetch detail (plot) + More Like This
- *  on press (priority=true) / when they stay visible, so both are
- *  instant on open. Prefetch is bounded/off-main in the VM. */
+/** Set by NovaApp; cards prefetch detail (plot) on press only.
+ *  Visible-card prefetch was removed in v1.2.52 — it competed
+ *  with scrolling. */
 object DetailPrefetcher {
     @Volatile var handler: ((StreamItem, Boolean) -> Unit)? = null
 }
@@ -1495,12 +1495,6 @@ private fun PrefetchDetailEffect(item: StreamItem, interaction: MutableInteracti
     val pressed by interaction.collectIsPressedAsState()
     LaunchedEffect(pressed, item.id) {
         if (pressed) DetailPrefetcher.handler?.invoke(item, true)
-    }
-    LaunchedEffect(item.id, item.type) {
-        // Only titles that stay on screen get prefetched; scrolling
-        // past cancels this before it fires.
-        kotlinx.coroutines.delay(900)
-        DetailPrefetcher.handler?.invoke(item, false)
     }
 }
 

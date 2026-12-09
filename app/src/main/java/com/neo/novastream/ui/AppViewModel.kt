@@ -60,10 +60,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -552,7 +549,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         derivedJob?.cancel()
         indexJob?.cancel()
-        prebuildSimilarIndexes(catalog)
         val hideAdult = adultHiddenNow()
         // Phase A — Home first paint only: single-pass bounded derivation
         // + item index. v1.2.4 gated the skeleton on ALL derived work
@@ -1453,205 +1449,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return result
     }
 
-    // ---- Instant More Like This (v1.2.50): was delay(500) + a
-    // blocking TMDB network fetch + a whole-pool scan, started only
-    // when the row composed — a couple of seconds. Now: prefetched
-    // off-main when a card is pressed / stays visible (same hook as
-    // detail prefetch), result LRU-cached, TMDB boost used only if
-    // already cached (fetched in background, never blocking), and
-    // the detail screen kicks it off at open, not at scroll-to-row.
-    // Bounded for zero scroll jank: ONE scan at a time on a
-    // limited-parallelism Default dispatcher, visible-prefetch queue
-    // capped (excess dropped), press queue capped higher.
-    private data class SimilarEntry(
-        val items: List<StreamItem>,
-        val enriched: Boolean,
-        val primaryGenre: String,
-        val type: ContentType,
-    )
+    // ---- More Like This (v1.2.52): v1.2.50/51 prefetch + index
+    // prebuild competed with detail opening/scrolling and made it
+    // slower. Now nothing runs until a title opens: one cheap
+    // bounded pass (CatalogQuery.similarFast) on Default, result
+    // LRU-cached. No prefetch, no index, no network, no queue.
     private val similarCache =
-        object : LinkedHashMap<String, SimilarEntry>(64, 0.75f, true) {
+        object : LinkedHashMap<String, List<StreamItem>>(64, 0.75f, true) {
             override fun removeEldestEntry(
-                e: MutableMap.MutableEntry<String, SimilarEntry>,
-            ) = size > 200
+                e: MutableMap.MutableEntry<String, List<StreamItem>>,
+            ) = size > 100
         }
-    private val similarInFlight = HashMap<String, Deferred<List<StreamItem>>>()
-    // Precomputed feature/bucket index per catalog+type (v1.2.51),
-    // built in background after publish so opening a title never
-    // scans/re-parses the whole pool.
-    private val similarIndexes =
-        HashMap<String, CatalogQuery.SimilarIndex>()
-    private var similarIndexJob: Job? = null
-
-    private fun similarIndexKey(catalog: Catalog, type: ContentType): String =
-        "${_state.value.activeProfileId}|${catalog.fetchedAt}|" +
-            "${catalog.vod.size}|${catalog.series.size}|$type"
-
-    private fun similarIndexFor(
-        catalog: Catalog,
-        type: ContentType,
-    ): CatalogQuery.SimilarIndex {
-        val key = similarIndexKey(catalog, type)
-        synchronized(similarIndexes) { similarIndexes[key]?.let { return it } }
-        val pool = when (type) {
-            ContentType.VOD -> catalog.vod
-            ContentType.SERIES -> catalog.series
-            ContentType.LIVE -> catalog.live
-        }
-        val built = CatalogQuery.SimilarIndex(pool)
-        synchronized(similarIndexes) {
-            // Keep only the current catalog's indexes.
-            similarIndexes.keys.retainAll {
-                it.startsWith(
-                    "${_state.value.activeProfileId}|${catalog.fetchedAt}|"
-                )
-            }
-            similarIndexes[key] = built
-        }
-        return built
-    }
-
-    /** Background-prebuild both indexes after a catalog publishes. */
-    private fun prebuildSimilarIndexes(catalog: Catalog) {
-        similarIndexJob?.cancel()
-        similarIndexJob = viewModelScope.launch(similarDispatcher) {
-            // Let Home first paint / entrance settle first.
-            delay(1500)
-            if (_state.value.catalog !== catalog) return@launch
-            similarIndexFor(catalog, ContentType.VOD)
-            if (_state.value.catalog !== catalog) return@launch
-            similarIndexFor(catalog, ContentType.SERIES)
-        }
-    }
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val similarDispatcher = Dispatchers.Default.limitedParallelism(1)
 
     private fun similarKey(item: StreamItem, hideAdult: Boolean): String {
         val catalog = _state.value.catalog
         return "${_state.value.activeProfileId}|${catalog?.fetchedAt ?: 0L}|" +
-            "${catalog?.vod?.size ?: 0}|${catalog?.series?.size ?: 0}|" +
             "${item.type}|${item.id}|$hideAdult"
     }
 
-    private fun isEnriched(item: StreamItem): Boolean =
-        item.plot.isNotBlank() || item.cast.isNotBlank() ||
-            item.director.isNotBlank() || item.castMembers.isNotEmpty()
-
-    /** Instant cached More Like This, or null if not computed yet. */
     fun cachedSimilar(item: StreamItem): List<StreamItem>? {
         if (item.type == ContentType.LIVE) return null
-        val key = similarKey(item, adultHiddenNow())
-        return synchronized(similarCache) { similarCache[key]?.items }
+        return synchronized(similarCache) {
+            similarCache[similarKey(item, adultHiddenNow())]
+        }
     }
 
-    /**
-     * Fire-and-forget prefetch from cards. [priority] = pressed
-     * (likely opening) vs merely visible. Deduped and capped so
-     * scrolling can never queue a scan storm.
-     */
-    fun prefetchSimilar(item: StreamItem, priority: Boolean = false) {
-        if (item.type == ContentType.LIVE || _state.value.catalog == null) return
-        if (cachedSimilar(item) != null) return
-        startSimilar(item, priority = priority, force = false)
-    }
-
-    /**
-     * Foreground request from the detail screen. Returns the cached
-     * list immediately when it is good enough; when only a base
-     * (catalog-fields) result is cached but the enriched detail is
-     * now known, the caller already paints the cached list while
-     * this refreshes it in the background and then returns the
-     * refreshed list.
-     */
     suspend fun similarFor(item: StreamItem): List<StreamItem> {
         if (item.type == ContentType.LIVE) return emptyList()
+        cachedSimilar(item)?.let { return it }
+        val catalog = _state.value.catalog ?: return emptyList()
         val hideAdult = adultHiddenNow()
-        val key = similarKey(item, hideAdult)
-        val entry = synchronized(similarCache) { similarCache[key] }
-        // v1.2.51: any cached list is final for this open — the old
-        // enriched-refresh re-scan made the row arrive late/swap
-        // and competed with detail scrolling.
-        if (entry != null) return entry.items
-        val deferred = startSimilar(item, priority = true, force = true)
-            ?: return emptyList()
-        return deferred.await()
-    }
-
-    private fun startSimilar(
-        item: StreamItem,
-        priority: Boolean,
-        force: Boolean,
-    ): Deferred<List<StreamItem>>? {
-        val catalog = _state.value.catalog ?: return null
-        val hideAdult = adultHiddenNow()
-        val key = similarKey(item, hideAdult)
-        synchronized(similarInFlight) {
-            similarInFlight[key]?.let { return it }
-            val cap = when {
-                force -> Int.MAX_VALUE
-                priority -> 8
-                else -> 3
-            }
-            if (similarInFlight.size >= cap) return null
-            val deferred = viewModelScope.async(similarDispatcher) {
-                computeSimilar(item, catalog, hideAdult, key)
-            }
-            similarInFlight[key] = deferred
-            deferred.invokeOnCompletion {
-                synchronized(similarInFlight) {
-                    if (similarInFlight[key] === deferred) {
-                        similarInFlight.remove(key)
-                    }
-                }
-            }
-            return deferred
+        val pool = when (item.type) {
+            ContentType.VOD -> catalog.vod
+            ContentType.SERIES -> catalog.series
+            ContentType.LIVE -> return emptyList()
         }
-    }
-
-    private fun computeSimilar(
-        item: StreamItem,
-        catalog: Catalog,
-        hideAdult: Boolean,
-        key: String,
-    ): List<StreamItem> {
-        val primaryGenre = item.genre
-            .split(',', ';', '|', '/').firstOrNull().orEmpty().trim()
-        val isSeries = item.type == ContentType.SERIES
-        // Cached TMDB boost only — network never blocks this scan.
-        val boost = Featured.cachedGenreBoost(primaryGenre, isSeries)
-        if (boost.isEmpty() && primaryGenre.isNotBlank()) {
-            // Background-refresh the boost for future titles; when it
-            // lands, drop same-genre cached results so the next open
-            // (prefetched again on press/visible) recomputes boosted.
-            viewModelScope.launch(Dispatchers.IO) {
-                val fetched = Featured.fetchGenreBoost(primaryGenre, isSeries)
-                if (fetched.isNotEmpty()) {
-                    synchronized(similarCache) {
-                        val stale = similarCache.entries
-                            .filter {
-                                it.value.type == item.type &&
-                                    it.value.primaryGenre.equals(
-                                        primaryGenre, ignoreCase = true,
-                                    )
-                            }
-                            .map { it.key }
-                        stale.forEach { similarCache.remove(it) }
-                    }
-                }
-            }
+        val result = withContext(Dispatchers.Default) {
+            CatalogQuery.similarFast(item, pool, hideAdult = hideAdult)
         }
-        // Bucket-only scoring over the precomputed index — no
-        // whole-pool scan/re-parse on open (v1.2.51).
-        val result = similarIndexFor(catalog, item.type).similar(
-            item, hideAdult = hideAdult, boostTitleKeys = boost,
-        )
-        synchronized(similarCache) {
-            similarCache[key] = SimilarEntry(
-                items = result,
-                enriched = isEnriched(item),
-                primaryGenre = primaryGenre,
-                type = item.type,
-            )
+        // Only cache if this catalog is still current.
+        if (_state.value.catalog === catalog) {
+            synchronized(similarCache) {
+                similarCache[similarKey(item, hideAdult)] = result
+            }
         }
         return result
     }

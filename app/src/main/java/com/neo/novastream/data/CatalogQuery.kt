@@ -1014,191 +1014,122 @@ object CatalogQuery {
     }
 
     /**
-     * Precomputed More Like This index (v1.2.51). Root cause of
-     * "not instant" + detail scroll lag: [similar] re-parsed
-     * genre/cast/director/plot/title for EVERY one of ~32k pool
-     * items on every open, on a single-thread dispatcher queued
-     * behind visible-card prefetches. This index extracts each
-     * item's features ONCE per catalog (background, after publish)
-     * and buckets candidates by genre/franchise/cast/director/
-     * category/titleKey, so an open only scores the relevant
-     * bucket with cheap set arithmetic — no scan, no re-parse.
+     * Lightweight More Like This (v1.2.52). The v1.2.51 index
+     * prebuilt feature sets for both catalogs on the same
+     * single-thread dispatcher that served detail requests, so a
+     * title opened while it built queued behind ~48k items of
+     * parsing; common-genre buckets then scored/sorted thousands.
+     * This is one allocation-light pass over already-loaded data:
+     * category/genre/franchise/cast string checks only, a bounded
+     * top-candidate list (no whole-pool sort), and titleKey dedupe
+     * only for those finalists. No index, no prefetch, no network.
      */
-    class SimilarIndex(pool: List<StreamItem>) {
-        private class Feature(
-            val item: StreamItem,
-            val titleKey: String,
-            val franchise: List<String>,
-            val genres: List<String>,
-            val genreSet: Set<String>,
-            val castKeys: Set<String>,
-            val directorKeys: Set<String>,
-            val keywords: Set<String>,
-            val script: Int,
-            val rating: Double,
-            val year: Int?,
-            val qualityRank: Int,
-            val adult: Boolean,
-        )
+    fun similarFast(
+        item: StreamItem,
+        pool: List<StreamItem>,
+        limit: Int = 18,
+        hideAdult: Boolean = false,
+    ): List<StreamItem> {
+        if (limit <= 0 || pool.isEmpty()) return emptyList()
+        val genres = genreList(item.genre)
+        val primaryGenre = genres.firstOrNull().orEmpty()
+        val franchise = franchiseTokens(item.name).firstOrNull()
+            ?.takeIf { it.length >= 5 }.orEmpty()
+        val castNames = (item.castMembers.map { it.name } +
+            parseCastNames(item.cast) + parseCastNames(item.director))
+            .filter { it.length >= 4 }.take(8)
+        val itemYear = item.releaseDate.take(4).toIntOrNull()
+        val itemRating = normalizeRating(item.rating)
+        val keep = maxOf(limit * 4, 48)
+        val top = ArrayList<Pair<StreamItem, Double>>(keep + 1)
+        var floor = Double.NEGATIVE_INFINITY
 
-        private fun featureOf(item: StreamItem): Feature {
-            val genres = genreList(item.genre)
-            val tokens = personKey(item.name).split(' ').toSet()
-            return Feature(
-                item = item,
-                titleKey = titleKey(item.name),
-                franchise = franchiseTokens(item.name),
-                genres = genres,
-                genreSet = genres.toSet(),
-                castKeys = (item.castMembers.map { it.name } +
-                    parseCastNames(item.cast))
-                    .map { personKey(it) }
-                    .filter { it.isNotBlank() }.toSet(),
-                directorKeys = parseCastNames(item.director)
-                    .map { personKey(it) }
-                    .filter { it.isNotBlank() }.toSet(),
-                keywords = if (item.plot.isBlank()) emptySet()
-                    else plotKeywords(item.plot),
-                script = scriptOf(item.name + item.plot),
-                rating = normalizeRating(item.rating),
-                year = yearOf(item),
-                qualityRank = when {
-                    "fhd" in tokens || "1080p" in tokens -> 0
-                    "hd" in tokens || "720p" in tokens -> 1
-                    "sd" in tokens -> 2
-                    "4k" in tokens || "uhd" in tokens ||
-                        "2160p" in tokens -> 4
-                    else -> 3
-                },
-                adult = AdultFilter.isAdult(item.name),
-            )
-        }
-
-        private val features: List<Feature> = pool.map { featureOf(it) }
-        private val byGenre = HashMap<String, MutableList<Int>>()
-        private val byFranchise = HashMap<String, MutableList<Int>>()
-        private val byPerson = HashMap<String, MutableList<Int>>()
-        private val byCategory = HashMap<String, MutableList<Int>>()
-        private val byTitleKey = HashMap<String, MutableList<Int>>()
-
-        init {
-            features.forEachIndexed { i, f ->
-                f.genreSet.forEach { byGenre.getOrPut(it) { mutableListOf() } += i }
-                f.franchise.firstOrNull()?.let {
-                    byFranchise.getOrPut(it) { mutableListOf() } += i
+        for (candidate in pool) {
+            if (candidate.type != item.type || candidate.id == item.id) continue
+            if (hideAdult && AdultFilter.isAdult(candidate.name)) continue
+            var score = 0.0
+            if (item.categoryId.isNotBlank() &&
+                candidate.categoryId == item.categoryId
+            ) score += 40.0
+            if (candidate.genre.isNotBlank() && genres.isNotEmpty()) {
+                if (primaryGenre.isNotEmpty() &&
+                    candidate.genre.contains(primaryGenre, ignoreCase = true)
+                ) score += 30.0
+                for (genre in genres.drop(1)) {
+                    if (candidate.genre.contains(genre, ignoreCase = true)) {
+                        score += 10.0
+                    }
                 }
-                (f.castKeys + f.directorKeys).forEach {
-                    byPerson.getOrPut(it) { mutableListOf() } += i
-                }
-                if (f.item.categoryId.isNotBlank()) {
-                    byCategory.getOrPut(f.item.categoryId) { mutableListOf() } += i
-                }
-                byTitleKey.getOrPut(f.titleKey) { mutableListOf() } += i
             }
-        }
-
-        val size: Int get() = features.size
-
-        /** Same scoring/dedupe as [similar], bucket candidates only. */
-        fun similar(
-            item: StreamItem,
-            limit: Int = 18,
-            hideAdult: Boolean = false,
-            boostTitleKeys: Set<String> = emptySet(),
-        ): List<StreamItem> {
-            val self = featureOf(item)
-            val candidates = HashSet<Int>()
-            self.genreSet.forEach { candidates += byGenre[it].orEmpty() }
-            self.franchise.firstOrNull()?.let {
-                candidates += byFranchise[it].orEmpty()
-            }
-            (self.castKeys + self.directorKeys).forEach {
-                candidates += byPerson[it].orEmpty()
-            }
-            boostTitleKeys.forEach { candidates += byTitleKey[it].orEmpty() }
-            // No genre/cast signal (bare catalog entry): category
-            // bucket is the fallback, still no whole-pool scan.
-            if (candidates.size < limit && item.categoryId.isNotBlank()) {
-                candidates += byCategory[item.categoryId].orEmpty()
-            }
-            val primaryGenre = self.genres.firstOrNull()
-            fun sameMovie(f: Feature, key: String, year: Int?): Boolean =
-                f.titleKey == key &&
-                    (year == null || f.year == null || f.year == year)
-            val ranked = ArrayList<Pair<Feature, Double>>(candidates.size)
-            for (i in candidates) {
-                val f = features[i]
-                val candidate = f.item
-                if (candidate.type != item.type ||
-                    candidate.id == item.id ||
-                    sameMovie(f, self.titleKey, self.year) ||
-                    (hideAdult && f.adult)
-                ) continue
-                val shared = self.genreSet.intersect(f.genreSet)
-                val isFranchise = sameFranchise(self.franchise, f.franchise)
-                if (self.genreSet.isNotEmpty() && f.genreSet.isNotEmpty() &&
-                    shared.isEmpty() && !isFranchise
-                ) continue
-                var score = 0.0
-                if (isFranchise) score += 60.0
-                if (self.genreSet.isNotEmpty() && f.genreSet.isNotEmpty()) {
-                    val union = self.genreSet.union(f.genreSet).size
-                    score += 30.0 * shared.size / union
-                    if (f.genres.firstOrNull() == primaryGenre) score += 15.0
-                    else if (primaryGenre != null &&
-                        primaryGenre in f.genreSet
+            if (franchise.isNotEmpty() &&
+                candidate.name.contains(franchise, ignoreCase = true)
+            ) score += 50.0
+            if (castNames.isNotEmpty() &&
+                (candidate.cast.isNotBlank() || candidate.director.isNotBlank())
+            ) {
+                for (name in castNames) {
+                    if (candidate.cast.contains(name, ignoreCase = true) ||
+                        candidate.director.contains(name, ignoreCase = true)
                     ) score += 8.0
                 }
-                if (f.titleKey in boostTitleKeys) score += 12.0
-                score += f.castKeys.intersect(self.castKeys).size * 6.0
-                if (f.directorKeys.intersect(self.directorKeys).isNotEmpty()) {
-                    score += 8.0
-                }
-                if (self.keywords.isNotEmpty() && f.keywords.isNotEmpty()) {
-                    val overlap = self.keywords.intersect(f.keywords).size
-                    if (overlap > 0) {
-                        val union = self.keywords.union(f.keywords).size
-                        score += 14.0 * overlap / union
-                    }
-                }
-                if (self.script != 0 && f.script != 0) {
-                    score += if (self.script == f.script) 4.0 else -6.0
-                }
-                if (candidate.categoryId.isNotBlank() &&
-                    candidate.categoryId == item.categoryId
-                ) score += 4.0
-                if (self.rating > 0 && f.rating > 0) {
-                    score += maxOf(
-                        0.0, 3.0 - kotlin.math.abs(self.rating - f.rating),
-                    )
-                }
-                if (self.year != null && f.year != null) {
-                    score += maxOf(
-                        0.0, 4.0 - kotlin.math.abs(self.year - f.year) * 0.4,
-                    )
-                }
-                if (score > 8.0) ranked += f to score
             }
-            ranked.sortWith(
-                compareByDescending<Pair<Feature, Double>> { it.second }
-                    .thenByDescending { it.first.rating }
-                    .thenBy { it.first.item.name.lowercase() }
-            )
-            val kept = ArrayList<Feature>(limit)
-            for ((candidate, _) in ranked) {
-                val dupIndex = kept.indexOfFirst {
-                    sameMovie(it, candidate.titleKey, candidate.year)
-                }
-                if (dupIndex >= 0) {
-                    if (candidate.qualityRank < kept[dupIndex].qualityRank) {
-                        kept[dupIndex] = candidate
-                    }
-                } else if (kept.size < limit) {
-                    kept.add(candidate)
-                }
+            // Bare catalog entries often have no genre/cast: same
+            // category (above) is the signal; rating/recency only
+            // break ties, they never qualify a title on their own.
+            if (score <= 0.0) continue
+            val rating = normalizeRating(candidate.rating)
+            if (itemRating > 0 && rating > 0) {
+                score += maxOf(0.0, 3.0 - kotlin.math.abs(itemRating - rating))
             }
-            return kept.map { it.item }
+            val year = candidate.releaseDate.take(4).toIntOrNull()
+            if (itemYear != null && year != null) {
+                score += maxOf(0.0, 4.0 - kotlin.math.abs(itemYear - year) * 0.4)
+            }
+            if (top.size >= keep && score <= floor) continue
+            top += candidate to score
+            // Batch-trim only: sorting on every insert past the
+            // cap would make a 10k same-category pool expensive.
+            if (top.size >= keep * 2) {
+                top.sortByDescending { it.second }
+                top.subList(keep, top.size).clear()
+                floor = top.last().second
+            }
         }
+        if (top.isEmpty()) return emptyList()
+        top.sortWith(
+            compareByDescending<Pair<StreamItem, Double>> { it.second }
+                .thenByDescending { normalizeRating(it.first.rating) }
+                .thenByDescending { it.first.added }
+        )
+        // Dedupe finalists only: same movie in FHD/4K/HD collapses,
+        // keeping FHD, never 4K when a better copy exists.
+        val itemKey = titleKey(item.name)
+        val kept = ArrayList<StreamItem>(limit)
+        val keptKeys = ArrayList<String>(limit)
+        fun qualityRank(name: String): Int {
+            val n = name.lowercase()
+            return when {
+                "fhd" in n || "1080p" in n -> 0
+                "hd" in n || "720p" in n -> 1
+                "sd" in n -> 2
+                "4k" in n || "uhd" in n || "2160p" in n -> 4
+                else -> 3
+            }
+        }
+        for ((candidate, _) in top) {
+            val key = titleKey(candidate.name)
+            if (key == itemKey) continue
+            val dup = keptKeys.indexOf(key)
+            if (dup >= 0) {
+                if (qualityRank(candidate.name) < qualityRank(kept[dup].name)) {
+                    kept[dup] = candidate
+                }
+            } else if (kept.size < limit) {
+                kept += candidate
+                keptKeys += key
+            }
+        }
+        return kept
     }
 
     /**

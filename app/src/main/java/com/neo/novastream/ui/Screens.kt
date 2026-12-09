@@ -270,9 +270,11 @@ fun NovaApp(vm: AppViewModel) {
     }
 
     androidx.compose.runtime.SideEffect {
+        // Press only (v1.2.52): visible-card prefetch storms
+        // competed with scrolling; More Like This is computed
+        // cheaply at detail open instead of prefetched.
         DetailPrefetcher.handler = { item, pressed ->
-            vm.prefetchDetail(item)
-            vm.prefetchSimilar(item, priority = pressed)
+            if (pressed) vm.prefetchDetail(item)
         }
     }
     NovaStreamTheme(state.settings) {

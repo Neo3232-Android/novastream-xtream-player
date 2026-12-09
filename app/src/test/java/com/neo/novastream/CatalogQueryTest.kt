@@ -490,7 +490,7 @@ class CatalogQueryTest {
     }
 
     @Test
-    fun `similar index matches scan ranking and dedupe`() {
+    fun `similar fast keeps FHD dedupe and genre match`() {
         val base = item(1, "Extraction 2020 FHD").copy(
             genre = "Action, Thriller", cast = "Jane Doe",
             releaseDate = "2020-01-01", rating = 7.0)
@@ -509,10 +509,10 @@ class CatalogQueryTest {
             item(6, "Third Action 2022").copy(
                 genre = "Action", releaseDate = "2022-01-01", rating = 7.0),
         )
-        val scanned = CatalogQuery.similar(base, pool).map { it.id }
-        val indexed = CatalogQuery.SimilarIndex(pool).similar(base)
-            .map { it.id }
-        assertEquals(scanned, indexed)
-        assertTrue(indexed.contains("3"))
+        val fast = CatalogQuery.similarFast(base, pool).map { it.id }
+        assertTrue(fast.contains("3"))
+        assertFalse(fast.contains("2"))
+        assertFalse(fast.contains("4"))
+        assertFalse(fast.contains("5"))
     }
 }
