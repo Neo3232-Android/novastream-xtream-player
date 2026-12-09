@@ -858,9 +858,10 @@ fun ItemDetailScreen(
                 val hideAdult = adultHidden(state)
                 val similar by androidx.compose.runtime.produceState<List<StreamItem>?>(
                     initialValue = vm.cachedSimilar(detail),
-                    detail.id, detail.type, detail.genre, detail.cast,
-                    detail.director, detail.plot.length,
-                    catalog.fetchedAt, hideAdult,
+                    // Stable keys only (v1.2.51): enriched genre/cast/
+                    // plot arriving must not restart/re-scan the row
+                    // mid-scroll.
+                    detail.id, detail.type, catalog.fetchedAt, hideAdult,
                 ) {
                     value = vm.similarFor(detail)
                 }

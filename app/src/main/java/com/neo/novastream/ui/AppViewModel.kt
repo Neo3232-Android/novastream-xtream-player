@@ -552,6 +552,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         derivedJob?.cancel()
         indexJob?.cancel()
+        prebuildSimilarIndexes(catalog)
         val hideAdult = adultHiddenNow()
         // Phase A — Home first paint only: single-pass bounded derivation
         // + item index. v1.2.4 gated the skeleton on ALL derived work
@@ -1475,6 +1476,53 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ) = size > 200
         }
     private val similarInFlight = HashMap<String, Deferred<List<StreamItem>>>()
+    // Precomputed feature/bucket index per catalog+type (v1.2.51),
+    // built in background after publish so opening a title never
+    // scans/re-parses the whole pool.
+    private val similarIndexes =
+        HashMap<String, CatalogQuery.SimilarIndex>()
+    private var similarIndexJob: Job? = null
+
+    private fun similarIndexKey(catalog: Catalog, type: ContentType): String =
+        "${_state.value.activeProfileId}|${catalog.fetchedAt}|" +
+            "${catalog.vod.size}|${catalog.series.size}|$type"
+
+    private fun similarIndexFor(
+        catalog: Catalog,
+        type: ContentType,
+    ): CatalogQuery.SimilarIndex {
+        val key = similarIndexKey(catalog, type)
+        synchronized(similarIndexes) { similarIndexes[key]?.let { return it } }
+        val pool = when (type) {
+            ContentType.VOD -> catalog.vod
+            ContentType.SERIES -> catalog.series
+            ContentType.LIVE -> catalog.live
+        }
+        val built = CatalogQuery.SimilarIndex(pool)
+        synchronized(similarIndexes) {
+            // Keep only the current catalog's indexes.
+            similarIndexes.keys.retainAll {
+                it.startsWith(
+                    "${_state.value.activeProfileId}|${catalog.fetchedAt}|"
+                )
+            }
+            similarIndexes[key] = built
+        }
+        return built
+    }
+
+    /** Background-prebuild both indexes after a catalog publishes. */
+    private fun prebuildSimilarIndexes(catalog: Catalog) {
+        similarIndexJob?.cancel()
+        similarIndexJob = viewModelScope.launch(similarDispatcher) {
+            // Let Home first paint / entrance settle first.
+            delay(1500)
+            if (_state.value.catalog !== catalog) return@launch
+            similarIndexFor(catalog, ContentType.VOD)
+            if (_state.value.catalog !== catalog) return@launch
+            similarIndexFor(catalog, ContentType.SERIES)
+        }
+    }
     @OptIn(ExperimentalCoroutinesApi::class)
     private val similarDispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -1520,21 +1568,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val hideAdult = adultHiddenNow()
         val key = similarKey(item, hideAdult)
         val entry = synchronized(similarCache) { similarCache[key] }
-        if (entry != null && (entry.enriched || !isEnriched(item))) {
-            return entry.items
-        }
+        // v1.2.51: any cached list is final for this open — the old
+        // enriched-refresh re-scan made the row arrive late/swap
+        // and competed with detail scrolling.
+        if (entry != null) return entry.items
         val deferred = startSimilar(item, priority = true, force = true)
-            ?: return entry?.items ?: emptyList()
-        val result = deferred.await()
-        // The in-flight job may have been a base prefetch that
-        // started before the enriched detail arrived; refresh once
-        // with cast/plot/director while the base list stays on screen.
-        val after = synchronized(similarCache) { similarCache[key] }
-        if (isEnriched(item) && after != null && !after.enriched) {
-            val refresh = startSimilar(item, priority = true, force = true)
-            if (refresh != null) return refresh.await()
-        }
-        return result
+            ?: return emptyList()
+        return deferred.await()
     }
 
     private fun startSimilar(
@@ -1550,7 +1590,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val cap = when {
                 force -> Int.MAX_VALUE
                 priority -> 8
-                else -> 6
+                else -> 3
             }
             if (similarInFlight.size >= cap) return null
             val deferred = viewModelScope.async(similarDispatcher) {
@@ -1600,14 +1640,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        val pool = when (item.type) {
-            ContentType.VOD -> catalog.vod
-            ContentType.SERIES -> catalog.series
-            ContentType.LIVE -> catalog.live
-        }
-        // Weighted scoring + FHD-keep/never-4K dedupe (CatalogQuery).
-        val result = CatalogQuery.similar(
-            item, pool, hideAdult = hideAdult, boostTitleKeys = boost,
+        // Bucket-only scoring over the precomputed index — no
+        // whole-pool scan/re-parse on open (v1.2.51).
+        val result = similarIndexFor(catalog, item.type).similar(
+            item, hideAdult = hideAdult, boostTitleKeys = boost,
         )
         synchronized(similarCache) {
             similarCache[key] = SimilarEntry(

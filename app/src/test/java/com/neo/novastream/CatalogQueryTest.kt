@@ -488,4 +488,31 @@ class CatalogQueryTest {
         assertEquals(1, names.count { it.startsWith("Other Action") })
         assertTrue(names.contains("Other Action 2021 FHD"))
     }
+
+    @Test
+    fun `similar index matches scan ranking and dedupe`() {
+        val base = item(1, "Extraction 2020 FHD").copy(
+            genre = "Action, Thriller", cast = "Jane Doe",
+            releaseDate = "2020-01-01", rating = 7.0)
+        val pool = listOf(
+            base,
+            item(2, "Extraction 2020 4K").copy(
+                genre = "Action", releaseDate = "2020-01-01", rating = 7.0),
+            item(3, "Other Action 2021 FHD").copy(
+                genre = "Action, Thriller", cast = "Jane Doe",
+                releaseDate = "2021-01-01", rating = 7.0),
+            item(4, "Other Action 2021 4K").copy(
+                genre = "Action, Thriller", cast = "Jane Doe",
+                releaseDate = "2021-01-01", rating = 7.0),
+            item(5, "Comedy One 2022").copy(
+                genre = "Comedy", releaseDate = "2022-01-01", rating = 7.0),
+            item(6, "Third Action 2022").copy(
+                genre = "Action", releaseDate = "2022-01-01", rating = 7.0),
+        )
+        val scanned = CatalogQuery.similar(base, pool).map { it.id }
+        val indexed = CatalogQuery.SimilarIndex(pool).similar(base)
+            .map { it.id }
+        assertEquals(scanned, indexed)
+        assertTrue(indexed.contains("3"))
+    }
 }
