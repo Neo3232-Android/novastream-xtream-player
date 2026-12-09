@@ -97,6 +97,7 @@ import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,12 +118,12 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
-            if (index in 1..8) kotlinx.coroutines.delay(index * 26L)
+            if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
             progress.animateTo(
                 1f,
                 androidx.compose.animation.core.spring(
-                    dampingRatio = 0.55f,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+                    dampingRatio = 0.48f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
                 ),
             )
         } else {
@@ -130,12 +131,78 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
         }
     }
     return this.graphicsLayer {
+        // t overshoots past 1 (spring), so every term below naturally
+        // swings past rest and settles — the fancy bounce. All reads
+        // are draw-phase only; no alpha (offscreen layer per card).
         val t = progress.value
-        translationY = (1f - t) * 56f
-        val scale = 0.90f + 0.10f * t
+        val rest = 1f - t
+        translationY = rest * 84f
+        // Squash-and-stretch: rises slightly stretched, lands squashed.
+        scaleX = 1f - rest * 0.16f
+        scaleY = 1f - rest * 0.10f
+        rotationZ = rest * -3.2f
+        // Subtle 3D tilt as it rises, flat at rest.
+        rotationX = rest * 7f
+        cameraDistance = 14f * density
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
+    }
+}
+
+/**
+ * Whole-screen entrance (v1.2.31): the incoming screen springs in
+ * with a rise + gentle scale (detail/actor slide from the right).
+ * Entrance-only — the outgoing screen is NOT kept composed, so no
+ * double-composition jank like AnimatedContent on huge sections.
+ * One graphicsLayer, draw-phase reads, no alpha.
+ */
+@Composable
+fun Modifier.screenEntrance(fromRight: Boolean = false): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (AnimationPrefs.bouncy) {
+            progress.animateTo(1f, AnimationPrefs.screenSpec())
+        } else {
+            progress.snapTo(1f)
+        }
+    }
+    return this.graphicsLayer {
+        val rest = 1f - progress.value
+        if (fromRight) {
+            translationX = rest * size.width * 0.16f
+            translationY = rest * 26f
+        } else {
+            translationY = rest * 64f
+        }
+        val scale = 1f - rest * 0.035f
         scaleX = scale
         scaleY = scale
-        rotationZ = (1f - t) * -2f
+    }
+}
+
+/**
+ * Hero pop entrance for a single focal element (detail poster):
+ * springs up from 0.78 scale with a slight tilt, overshoots, settles.
+ */
+@Composable
+fun Modifier.popEntrance(delayMillis: Long = 0L): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (AnimationPrefs.bouncy) {
+            if (delayMillis > 0) kotlinx.coroutines.delay(delayMillis)
+            progress.animateTo(1f, AnimationPrefs.popSpec())
+        } else {
+            progress.snapTo(1f)
+        }
+    }
+    return this.graphicsLayer {
+        val rest = 1f - progress.value
+        translationY = rest * 56f
+        val scale = 1f - rest * 0.22f
+        scaleX = scale
+        scaleY = scale
+        rotationZ = rest * -2.4f
+        rotationX = rest * 6f
+        cameraDistance = 16f * density
     }
 }
 
@@ -148,12 +215,16 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
     // lag hunt). graphicsLayer reads it in the draw phase instead.
     val scale = animateFloatAsState(
         targetValue = if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
-        animationSpec = AnimationPrefs.springSpec(),
+        animationSpec = AnimationPrefs.pressSpec(),
         label = "pressScale",
     )
     return this.graphicsLayer {
-        scaleX = scale.value
-        scaleY = scale.value
+        // Squash-and-stretch: pressed = shorter + wider, release
+        // overshoots taller + narrower, then settles. Draw-phase only.
+        val s = scale.value
+        scaleY = s
+        scaleX = 1f - (1f - s) * 0.55f
+        translationY = (1f - s) * 14f
     }
 }
 
@@ -161,14 +232,19 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
 @Composable
 fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Boolean = true) {
     val scale = remember { Animatable(1f) }
+    val wiggle = remember { Animatable(0f) }
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(isFavorite) {
         if (first) {
             first = false
         } else if (AnimationPrefs.bouncy) {
-            scale.snapTo(0.55f)
-            scale.animateTo(1.15f, AnimationPrefs.springSpec())
-            scale.animateTo(1f, AnimationPrefs.springSpec())
+            scale.snapTo(0.45f)
+            wiggle.snapTo(-16f)
+            // Pop big with overshoot while the tilt swings back to 0.
+            kotlinx.coroutines.coroutineScope {
+                launch { wiggle.animateTo(0f, AnimationPrefs.popSpec()) }
+                scale.animateTo(1f, AnimationPrefs.popSpec())
+            }
         }
     }
     Icon(
@@ -182,6 +258,7 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
         modifier = modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
+            rotationZ = wiggle.value
         },
     )
 }
@@ -646,8 +723,23 @@ fun NovaChip(
     val interaction = remember { MutableInteractionSource() }
     val dark = LocalNovaDark.current
     val shape = RoundedCornerShape(50)
+    // Selected pop: chip springs up when it becomes the chosen one.
+    val pop = remember { Animatable(1f) }
+    var chipFirst by remember { mutableStateOf(true) }
+    LaunchedEffect(selected) {
+        if (chipFirst) {
+            chipFirst = false
+        } else if (selected && AnimationPrefs.bouncy) {
+            pop.snapTo(0.86f)
+            pop.animateTo(1f, AnimationPrefs.popSpec())
+        }
+    }
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pop.value
+                scaleY = pop.value
+            }
             .pressBounce(interaction, 0.92f)
             .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }

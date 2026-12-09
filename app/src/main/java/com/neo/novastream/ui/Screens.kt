@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -396,6 +397,21 @@ fun NovaApp(vm: AppViewModel) {
                         }
                         val actor = actorPerson
                         val detail = detailItem
+                        // Screen entrance (v1.2.31): keyed so each new
+                        // screen springs in; outgoing screen is not kept
+                        // composed (no AnimatedContent double-compose).
+                        val screenKey = actor?.let { "actor_${it.name}" }
+                            ?: detail?.let { "detail_${it.type}_${it.id}" }
+                            ?: overlay
+                            ?: currentSection.name
+                        key(screenKey) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .screenEntrance(
+                                    fromRight = actor != null || detail != null || overlay != null,
+                                ),
+                        ) {
                         if (actor != null) {
                             BackHandler { actorPerson = null }
                             ActorScreen(
@@ -489,6 +505,8 @@ fun NovaApp(vm: AppViewModel) {
                                 vm, state,
                                 onProfiles = { showProfiles = true },
                             )
+                        }
+                        }
                         }
                         }
                     }
@@ -1396,11 +1414,16 @@ private fun CategoryDropdown(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.width(6.dp))
+                val chevron = animateFloatAsState(
+                    targetValue = if (expanded) 180f else 0f,
+                    animationSpec = AnimationPrefs.popSpec(),
+                    label = "categoryChevron",
+                )
                 Icon(
                     Icons.Filled.KeyboardArrowDown,
                     contentDescription = if (expanded) "Close categories" else "Open categories",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                    modifier = Modifier.graphicsLayer { rotationZ = chevron.value },
                 )
             }
             if (expanded) {
@@ -2201,12 +2224,23 @@ fun FloatingGlassNav(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
+                        val iconPop = animateFloatAsState(
+                            targetValue = if (selected) 1.18f else 1f,
+                            animationSpec = AnimationPrefs.popSpec(),
+                            label = "navIconPop",
+                        )
                         Icon(
                             s.icon,
                             contentDescription = s.label,
                             tint = if (selected) Color.White
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    scaleX = iconPop.value
+                                    scaleY = iconPop.value
+                                    translationY = (1f - iconPop.value) * 10f
+                                },
                         )
                         if (s == Section.SETTINGS && updateAvailable) {
                             Box(
@@ -2282,12 +2316,22 @@ fun GlassRail(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box {
+                    val railPop = animateFloatAsState(
+                        targetValue = if (selected) 1.18f else 1f,
+                        animationSpec = AnimationPrefs.popSpec(),
+                        label = "railIconPop",
+                    )
                     Icon(
                         s.icon,
                         contentDescription = s.label,
                         tint = if (selected) Color.White
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                scaleX = railPop.value
+                                scaleY = railPop.value
+                            },
                     )
                     if (s == Section.SETTINGS && updateAvailable) {
                         Box(
@@ -2353,13 +2397,16 @@ fun HeroCarousel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        // Cover-flow feel, draw-phase only, no alpha
+                        // (alpha forces an offscreen layer per page).
                         val pageOffset = runCatching {
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
                         val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-                        scaleX = 1f - distance * 0.04f
-                        scaleY = 1f - distance * 0.04f
-                        alpha = 1f - distance * 0.25f
+                        scaleX = 1f - distance * 0.07f
+                        scaleY = 1f - distance * 0.07f
+                        rotationY = pageOffset.coerceIn(-1f, 1f) * -9f
+                        cameraDistance = 18f * density
                     }
                     .pressBounce(interaction, 0.98f)
                     .shadow(3.dp, RoundedCornerShape(28.dp), clip = false)
@@ -2372,6 +2419,15 @@ fun HeroCarousel(
             ) {
                 // Art container sized to the art aspect: full
                 // backdrop/poster, no cropping, no bars.
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        // Art drifts slower than the card: parallax depth.
+                        val pageOffset = runCatching {
+                            pagerState.getOffsetDistanceInPages(page)
+                        }.getOrDefault(0f)
+                        translationX = pageOffset.coerceIn(-1f, 1f) * -34f
+                    },
+                ) {
                 if (item.type == ContentType.LIVE) {
                     PosterImage(
                         url = item.icon,
@@ -2384,6 +2440,7 @@ fun HeroCarousel(
                     )
                 } else {
                     WideArtImage(item = item, modifier = Modifier.fillMaxWidth())
+                }
                 }
                 Column(
                     modifier = Modifier.padding(20.dp)
@@ -2455,9 +2512,18 @@ fun HeroCarousel(
             ) {
                 items.indices.forEach { i ->
                     val selected = pagerState.currentPage == i
+                    val dotPop = animateFloatAsState(
+                        targetValue = if (selected) 1.3f else 1f,
+                        animationSpec = AnimationPrefs.popSpec(),
+                        label = "heroDotPop",
+                    )
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
+                            .graphicsLayer {
+                                scaleX = dotPop.value
+                                scaleY = dotPop.value
+                            }
                             .animateContentSize(animationSpec = AnimationPrefs.springSpec())
                             .width(if (selected) 22.dp else 7.dp)
                             .height(7.dp)

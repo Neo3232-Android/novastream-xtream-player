@@ -163,7 +163,9 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
             )
         }
         Box(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .popEntrance(),
             contentAlignment = Alignment.Center,
         ) {
             if (detail.type == ContentType.LIVE) {
@@ -192,6 +194,7 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .bouncyEntrance(1)
                 .padding(start = 16.dp, end = 16.dp, top = 18.dp),
         ) {
             Text(
@@ -282,6 +285,7 @@ fun ItemDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bouncyEntrance(2)
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,

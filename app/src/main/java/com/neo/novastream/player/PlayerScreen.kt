@@ -14,6 +14,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -148,6 +150,7 @@ import com.neo.novastream.ui.LiveBadge
 import com.neo.novastream.ui.NovaLogo
 import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.NovaColors
+import com.neo.novastream.ui.bouncyEntrance
 import com.neo.novastream.ui.pressBounce
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.delay
@@ -1114,9 +1117,11 @@ fun PlayerScreen(
         AnimatedVisibility(
             visible = showControls && !locked && !inPip,
             enter = fadeIn(AnimationPrefs.springSpec()) +
-                slideInVertically(AnimationPrefs.springSpec()) { it / 12 },
+                scaleIn(AnimationPrefs.popSpec(), initialScale = 0.96f) +
+                slideInVertically(AnimationPrefs.springSpec()) { it / 10 },
             exit = fadeOut(AnimationPrefs.springSpec()) +
-                slideOutVertically(AnimationPrefs.springSpec()) { it / 12 },
+                scaleOut(AnimationPrefs.springSpec(), targetScale = 0.97f) +
+                slideOutVertically(AnimationPrefs.springSpec()) { it / 10 },
             modifier = Modifier.fillMaxSize(),
         ) {
           Box(modifier = Modifier.fillMaxSize()) {
@@ -1235,6 +1240,7 @@ fun PlayerScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
+                    .bouncyEntrance(0)
                     // Landscape: sit clear above the compact bottom strip.
                     .offset(y = CatalogQuery.playerCenterOffsetDp(landscape).dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1280,11 +1286,21 @@ fun PlayerScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    val playPop = animateFloatAsState(
+                        targetValue = if (isPlaying) 1f else 1.12f,
+                        animationSpec = AnimationPrefs.popSpec(),
+                        label = "playIconPop",
+                    )
                     Icon(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(if (landscape) 40.dp else 48.dp),
+                        modifier = Modifier
+                            .size(if (landscape) 40.dp else 48.dp)
+                            .graphicsLayer {
+                                scaleX = playPop.value
+                                scaleY = playPop.value
+                            },
                     )
                 }
                 if (!isLive) {
