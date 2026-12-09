@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,7 +57,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +79,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -495,6 +500,14 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     }
                 }
             }
+            // Layer 1.5 (v1.2.47): REAL aurora borealis — AGSL
+            // RuntimeShader curtains with many individual vertical
+            // rays shimmering/moving independently (fbm-warped),
+            // over the dimmed silk bitmap. Android 13+; older
+            // devices keep the bitmap silk fallback above.
+            if (flow && android.os.Build.VERSION.SDK_INT >= 33) {
+                AuroraBorealisLayer(animated = moving)
+            }
             // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
             if (aurora) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -571,6 +584,135 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     )
                 }
             }
+        }
+    }
+}
+
+
+/**
+ * Real aurora borealis (v1.2.47): AGSL RuntimeShader (Android 13+).
+ * Mohammed: individual rays moving like real aurora — bitmap layers
+ * panning never gave that. Three fbm-warped curtains; each ray is a
+ * high-frequency noise streak along x, warped by y/time, so hundreds
+ * of vertical rays shimmer, brighten, fade and drift independently,
+ * with teal->green->violet vertical colour falloff like real aurora.
+ * No drawn straight bands anywhere.
+ *
+ * Performance: rendered at HALF resolution (layer scaled 2x by the
+ * GPU compositor — aurora is soft, upscaling is invisible), time
+ * uniform updated at ~30fps max, state read only in the draw phase
+ * (zero recomposition). Scrolling stays lag-free at 60/90/120Hz.
+ */
+private const val AURORA_AGSL = """
+uniform float2 iResolution;
+uniform float iTime;
+
+float hash(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+float noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + float2(1.0, 0.0)), u.x),
+               mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), u.x), u.y);
+}
+float fbm(float2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += a * noise(p);
+        p = p * 2.03 + float2(17.3, 9.1);
+        a *= 0.5;
+    }
+    return v;
+}
+// One aurora curtain: wavy top edge, rays hanging below it.
+float3 curtain(float2 uv, float t, float seed, float baseY, float amp,
+               float3 colLow, float3 colHigh) {
+    // Wavy, slowly travelling top edge of the curtain.
+    float edge = baseY + (fbm(float2(uv.x * 2.1 + seed + t * 0.035, seed * 3.7)) - 0.5) * amp
+               + sin(uv.x * 5.0 + seed * 9.0 + t * 0.22) * 0.012;
+    float d = uv.y - edge; // >0 below the top edge (y grows downward)
+    // Curtain body: soft top, long downward falloff.
+    float body = smoothstep(-0.03, 0.05, d) * exp(-max(d, 0.0) * 3.4);
+    // Individual rays: high-frequency streaks along x, warped by
+    // fbm + y so each ray bends and shimmers on its own clock.
+    float warp = fbm(float2(uv.x * 3.0 + seed * 5.0, uv.y * 1.6 - t * 0.06));
+    float rx = uv.x * 150.0 + warp * 22.0 + sin(uv.y * 7.0 + seed * 4.0 - t * 0.35) * 2.5;
+    float ray = noise(float2(rx, seed * 11.0 + t * 0.30));
+    ray = pow(ray, 2.4) * 1.9;
+    float rayFine = noise(float2(rx * 2.7 + 40.0, seed * 7.0 - t * 0.45));
+    ray += pow(rayFine, 3.0) * 0.9;
+    // Large-scale patches: curtain brightens/fades along its length.
+    float patch = smoothstep(0.32, 0.78,
+        fbm(float2(uv.x * 1.5 + seed * 8.0 - t * 0.025, seed * 2.3)));
+    // Slow breathing of the whole curtain.
+    float pulse = 0.75 + 0.25 * sin(t * 0.35 + seed * 6.28);
+    float intensity = body * (0.22 + ray) * patch * pulse;
+    // Colour: bright teal-green near the lower border, violet above.
+    float grad = clamp(d * 2.6, 0.0, 1.0);
+    float3 col = mix(colHigh, colLow, grad);
+    // Bright lower border line where rays end, like real aurora.
+    float border = exp(-abs(d - 0.30) * 10.0) * (0.25 + ray * 0.6) * patch;
+    col += colLow * border * 0.7;
+    return col * intensity;
+}
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / iResolution;
+    float t = iTime;
+    float3 col = float3(0.0);
+    col += curtain(uv, t, 1.0, 0.02, 0.34,
+        float3(0.10, 0.95, 0.72), float3(0.42, 0.30, 1.00));
+    col += curtain(uv, t * 0.85, 2.7, 0.30, 0.30,
+        float3(0.15, 0.90, 0.80), float3(0.55, 0.32, 0.98));
+    col += curtain(uv, t * 0.7, 4.9, 0.58, 0.26,
+        float3(0.20, 0.85, 0.85), float3(0.62, 0.35, 0.95));
+    // Twinkling stars behind the curtains.
+    float2 g = floor(fragCoord / 3.0);
+    float star = step(0.9985, hash(g)) *
+        (0.35 + 0.65 * abs(sin(t * 1.7 + hash(g + 7.0) * 40.0)));
+    col += float3(star) * 0.5;
+    // Calm premium: overall dimmed so UI/text stay readable.
+    col *= 0.62;
+    float alpha = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
+    return half4(half3(col), half(alpha));
+}
+"""
+
+@Composable
+private fun AuroraBorealisLayer(animated: Boolean) {
+    val shader = remember { android.graphics.RuntimeShader(AURORA_AGSL) }
+    val time = remember { mutableFloatStateOf(12f) }
+    if (animated) {
+        LaunchedEffect(Unit) {
+            var start = -1L
+            var lastUpdate = 0L
+            while (true) {
+                withFrameMillis { frame ->
+                    if (start < 0L) start = frame
+                    // Cap uniform updates at ~30fps: aurora motion is
+                    // slow, this halves GPU work vs 60/90/120Hz.
+                    if (frame - lastUpdate >= 33L) {
+                        lastUpdate = frame
+                        time.floatValue = 12f + (frame - start) / 1000f
+                    }
+                }
+            }
+        }
+    }
+    Box(
+        modifier = Modifier.fillMaxSize().graphicsLayer {
+            // Half-resolution render, GPU-upscaled (soft aurora,
+            // invisible) = quarter of the fragment cost.
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = 2f; scaleY = 2f
+        }
+    ) {
+        Canvas(modifier = Modifier.fillMaxWidth(0.5f).fillMaxHeight(0.5f)) {
+            shader.setFloatUniform("iResolution", size.width, size.height)
+            shader.setFloatUniform("iTime", time.floatValue)
+            drawRect(brush = ShaderBrush(shader))
         }
     }
 }
