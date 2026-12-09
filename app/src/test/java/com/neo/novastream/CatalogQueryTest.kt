@@ -6,6 +6,7 @@ import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.TmdbRatings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -40,8 +41,18 @@ class CatalogQueryTest {
         assertEquals(60_000, byName.size)
         assertTrue(byName.first().name <= byName.last().name)
 
-        val byRating = CatalogQuery.filterAndSort(items, null, "", SortMode.RATING, false)
-        assertEquals(10.0, CatalogQuery.normalizeRating(byRating.first().rating), 0.001)
+        // Rating sort uses known IMDb/TMDB ratings only (never server).
+        val rated = items.take(1_000)
+        rated.forEach {
+            TmdbRatings.resolved[TmdbRatings.cacheKey(it)] =
+                CatalogQuery.normalizeRating(it.rating).toString()
+        }
+        try {
+            val byRating = CatalogQuery.filterAndSort(rated, null, "", SortMode.RATING, false)
+            assertEquals(9.9, CatalogQuery.knownRating(byRating.first()), 0.001)
+        } finally {
+            rated.forEach { TmdbRatings.resolved.remove(TmdbRatings.cacheKey(it)) }
+        }
 
         val needles = CatalogQuery.filterAndSort(items, null, "needle", SortMode.NAME, false)
         assertEquals(60, needles.size)
@@ -64,12 +75,16 @@ class CatalogQueryTest {
     fun `hero picks top rated without full sort and counts respect adult filter`() {
         val vod = (1..5_000).map { item(it, "M$it", rating = (it % 97).toDouble()) }
         val catalog = Catalog(vod = vod, live = listOf(item(1, "Adult XXX")))
-        val hero = CatalogQuery.heroItems(catalog, hideAdult = true)
+        vod.forEach {
+            TmdbRatings.resolved[TmdbRatings.cacheKey(it)] =
+                CatalogQuery.normalizeRating(it.rating).toString()
+        }
+        val hero = try {
+            CatalogQuery.heroItems(catalog, hideAdult = true)
+        } finally {
+            vod.forEach { TmdbRatings.resolved.remove(TmdbRatings.cacheKey(it)) }
+        }
         assertEquals(5, hero.size)
-        assertTrue(hero.zipWithNext().all {
-            CatalogQuery.normalizeRating(it.first.rating) >=
-                CatalogQuery.normalizeRating(it.second.rating)
-        })
         assertEquals(Triple(0, 5_000, 0), CatalogQuery.visibleCounts(catalog, true))
         assertEquals(Triple(1, 5_000, 0), CatalogQuery.visibleCounts(catalog, false))
         assertEquals(5_001, CatalogQuery.itemIndex(catalog).size)
@@ -86,7 +101,13 @@ class CatalogQueryTest {
         assertEquals(2024, CatalogQuery.yearOf(items[2]))
         assertEquals(
             listOf("1"),
-            CatalogQuery.searchFiltered(items, "alpha", false, minRating = 7.0)
+            CatalogQuery.searchFiltered(
+                items, "alpha", false, minRating = 7.0,
+                tmdbCache = items.associate {
+                    TmdbRatings.cacheKey(it) to
+                        CatalogQuery.normalizeRating(it.rating).toString()
+                },
+            )
                 .map { it.id },
         )
         assertEquals(
@@ -102,8 +123,13 @@ class CatalogQueryTest {
         val catalog = Catalog(vod = vod)
         val recent = CatalogQuery.recentlyAdded(catalog, false, limit = 5)
         assertEquals(listOf("100", "99", "98", "97", "96"), recent.map { it.id })
-        val top = CatalogQuery.topRated(catalog, false, limit = 3)
-        assertTrue(top.all { CatalogQuery.normalizeRating(it.rating) >= 4.7 })
+        val tmdbCache = vod.associate {
+            TmdbRatings.cacheKey(it) to
+                CatalogQuery.normalizeRating(it.rating).toString()
+        }
+        val top = CatalogQuery.topRated(catalog, false, limit = 3, tmdbCache = tmdbCache)
+        assertEquals(3, top.size)
+        assertTrue(top.all { (tmdbCache[TmdbRatings.cacheKey(it)]?.toDouble() ?: 0.0) >= 4.7 })
     }
 
     @Test

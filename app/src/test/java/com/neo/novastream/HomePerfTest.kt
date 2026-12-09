@@ -7,6 +7,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.HomeSnapshot
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.TmdbRatings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,9 +61,13 @@ class HomePerfTest {
     @Test
     fun `home derivation over 60k catalog is bounded and correct`() {
         val catalog = syntheticCatalog()
+        // Known TMDB ratings for a slice (server rating never used).
+        val tmdbCache = catalog.vod.take(2_000).associate {
+            TmdbRatings.cacheKey(it) to it.rating.toString()
+        }
         val startNs = System.nanoTime()
         val home = CatalogQuery.homeDerived(
-            catalog, hideAdult = false, dayOfYear = 342,
+            catalog, hideAdult = false, dayOfYear = 342, tmdbCache = tmdbCache,
         )
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
         println("homeDerived 60k: ${elapsedMs}ms")
@@ -79,7 +84,9 @@ class HomePerfTest {
         val added = home.recentlyAdded.map { it.added }
         assertEquals(added.sortedDescending(), added)
         // Top rated is rating-descending, best possible is 9.9.
-        val ratings = home.topRated.map { CatalogQuery.normalizeRating(it.rating) }
+        val ratings = home.topRated.map {
+            tmdbCache[TmdbRatings.cacheKey(it)]?.toDouble() ?: 0.0
+        }
         assertEquals(ratings.sortedDescending(), ratings)
         assertEquals(9.9, ratings.first(), 0.001)
         assertTrue(home.spotlightTitle.isNotBlank())
@@ -96,11 +103,14 @@ class HomePerfTest {
             .take(20)
         assertEquals(expectedRecent.map { it.id to it.type }, recent.map { it.id to it.type })
 
-        val top = CatalogQuery.topRated(catalog, false, limit = 20)
+        val tmdbCache = catalog.vod.take(2_000).associate {
+            TmdbRatings.cacheKey(it) to it.rating.toString()
+        }
+        val top = CatalogQuery.topRated(catalog, false, limit = 20, tmdbCache = tmdbCache)
         assertEquals(20, top.size)
         assertEquals(
             9.9,
-            CatalogQuery.normalizeRating(top.first().rating),
+            tmdbCache[TmdbRatings.cacheKey(top.first())]?.toDouble() ?: 0.0,
             0.001,
         )
     }
