@@ -1572,7 +1572,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         }
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         item {
             Text(
                 "Settings",
@@ -1582,7 +1586,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
         }
 
-        item { SectionHeader("Profiles") }
+        item { SectionHeader("Profiles", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             SettingsRow(
                 title = "Manage profiles",
@@ -1591,11 +1595,14 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
         }
 
-        item { SectionHeader("Appearance") }
+        item { SectionHeader("Appearance", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text("Theme", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ThemeMode.entries.forEach { mode ->
                         NovaChip(label = mode.name.lowercase()
                                         .replaceFirstChar { c -> c.uppercase() }, selected = settings.themeMode == mode, onClick = { vm.updateSettings { it.copy(themeMode = mode) } })
@@ -1604,7 +1611,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text("Accent color", style = MaterialTheme.typography.bodyLarge)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(vertical = 8.dp),
                 ) {
                     AppSettings.ACCENTS.forEach { accent ->
@@ -1673,7 +1680,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(vertical = 8.dp),
                 ) {
                     listOf("Auto", "120", "90", "60").forEach { option ->
@@ -1686,7 +1693,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
                         .padding(vertical = 8.dp),
@@ -1705,7 +1712,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 )
                 SettingsSwitch(
                     title = "Data saver",
-                    subtitle = "Smaller posters, no hero auto-play or bouncy motion",
+                    subtitle = "Smaller posters and calmer motion (no bouncy or ambient animation)",
                     checked = settings.dataSaver,
                     onChecked = { v -> vm.updateSettings { it.copy(dataSaver = v) } },
                 )
@@ -1734,7 +1741,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 )
                 Text("Start section", style = MaterialTheme.typography.bodyLarge)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     StartSection.entries.forEach { section ->
@@ -1745,17 +1752,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("Playback") }
+        item { SectionHeader("Playback", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text("Live stream format", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NovaChip(label = "HLS (.m3u8)", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
                     NovaChip(label = "MPEG-TS (.ts)", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Buffer profile", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BufferProfile.entries.forEach { profile ->
                         NovaChip(label = profile.name.lowercase()
                                         .replaceFirstChar { c -> c.uppercase() }, selected = settings.bufferProfile == profile, onClick = { vm.updateSettings { it.copy(bufferProfile = profile) } })
@@ -1764,7 +1774,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text("User agent", style = MaterialTheme.typography.bodyLarge)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     AppSettings.UA_PRESETS.forEach { preset ->
@@ -1799,9 +1809,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("Catalog refresh") }
+        item { SectionHeader("Catalog refresh", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     "Automatic refresh",
                     style = MaterialTheme.typography.bodyLarge,
@@ -1814,7 +1827,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
                         .padding(vertical = 8.dp),
@@ -1866,9 +1879,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("Player extras") }
+        item { SectionHeader("Player extras", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 SettingsSwitch(
                     title = "Auto-play next episode",
                     subtitle = "Countdown at the end of an episode, tap to cancel",
@@ -1916,7 +1932,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     valueRange = 12f..32f,
                 )
                 Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AppSettings.SUBTITLE_COLORS.forEach { color ->
                         NovaChip(color, settings.subtitleColor == color) {
                             vm.updateSettings { it.copy(subtitleColor = color) }
@@ -1934,7 +1950,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Text("Preferred audio language",
                     style = MaterialTheme.typography.bodyLarge)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     AppSettings.LANGUAGES.forEach { lang ->
@@ -1950,7 +1966,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Text("Preferred subtitle language",
                     style = MaterialTheme.typography.bodyLarge)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     AppSettings.LANGUAGES.forEach { lang ->
@@ -1965,9 +1981,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("Security & kids") }
+        item { SectionHeader("Security & kids", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 if (settings.appLockEnabled) {
                     Text(
                         "App lock is on (PIN + fingerprint/face when available).",
@@ -2009,9 +2028,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("Parental control") }
+        item { SectionHeader("Parental control", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 if (settings.parentalEnabled) {
                     Text(
                         "Adult categories are hidden behind your PIN.",
@@ -2037,9 +2059,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("Data") }
+        item { SectionHeader("Data", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SettingsRow(
                     title = "Clear catalog cache",
                     subtitle = "Cached catalogs: ${vm.cacheSizeBytes() / 1024} KB",
@@ -2086,9 +2108,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        item { SectionHeader("About") }
+        item { SectionHeader("About", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 SettingsRow(
                     title = if (state.updateAvailable) {
                         "Update available: v" +
@@ -2178,15 +2203,15 @@ private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .padding(horizontal = 20.dp, vertical = 6.dp)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 16.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             subtitle,
             style = MaterialTheme.typography.bodySmall,
@@ -2205,10 +2230,13 @@ private fun SettingsSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
                 subtitle,
