@@ -177,18 +177,41 @@ object NovaColors {
     /** Aurora design (v1.2.35): cyan -> violet -> magenta rim and
      *  tinted glass card fill, matching the approved reference. */
     val auroraRim = Brush.linearGradient(
-        listOf(
-            Color(0xFF22D3EE).copy(alpha = 0.75f),
-            Color(0xFF8B5CF6).copy(alpha = 0.65f),
-            Color(0xFFEC4899).copy(alpha = 0.75f),
-        )
+        listOf(Color(0xFF67E8F9), Color(0xFF22D3EE), Color(0xFFA78BFA), Color(0xFFF472B6), Color(0xFF67E8F9))
     )
     val auroraCardFill = Brush.verticalGradient(
-        listOf(Color(0xFF1B1B30), Color(0xFF241A3E))
+        listOf(Color(0xFF1E2A5A), Color(0xFF3B1470), Color(0xFF57104E))
     )
     val auroraGlassFill = Brush.verticalGradient(
-        listOf(Color.White.copy(alpha = 0.11f), Color(0xFF8B5CF6).copy(alpha = 0.10f))
+        listOf(Color(0xFF164E63).copy(alpha = 0.55f), Color(0xFF4C1D95).copy(alpha = 0.55f), Color(0xFF831843).copy(alpha = 0.45f))
     )
+
+    // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
+    // glass body + glowing rim (like the approved reference, where
+    // each card glows in its own colour), picked deterministically
+    // from the title so it is stable and scroll-cheap.
+    val auroraTints: List<Pair<Color, Color>> = listOf(
+        Color(0xFF0E7490) to Color(0xFF312E81), // cyan -> indigo
+        Color(0xFF9A3412) to Color(0xFF713F12), // ember orange
+        Color(0xFF86198F) to Color(0xFF500724), // magenta
+        Color(0xFF115E59) to Color(0xFF134E4A), // teal
+        Color(0xFF1D4ED8) to Color(0xFF581C87), // blue -> violet
+        Color(0xFF9D174D) to Color(0xFF4A044E), // pink -> plum
+        Color(0xFF166534) to Color(0xFF14532D), // emerald
+        Color(0xFF7C2D12) to Color(0xFF831843), // rust -> rose
+    )
+    fun auroraTint(seed: String): Pair<Color, Color> =
+        auroraTints[(seed.hashCode() and Int.MAX_VALUE) % auroraTints.size]
+    fun auroraCardBrush(seed: String): Brush {
+        val (a, b) = auroraTint(seed)
+        return Brush.verticalGradient(listOf(a.copy(alpha = 0.85f), b, Color(0xFF12081F)))
+    }
+    fun auroraRimBrush(seed: String): Brush {
+        val (a, _) = auroraTint(seed)
+        return Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.95f), a, Color(0xFFA78BFA), Color(0xFFF472B6), Color.White.copy(alpha = 0.85f))
+        )
+    }
 
     /** Poster placeholder art gradients, picked deterministically by title. */
     val posterGradients: List<Brush> = listOf(
