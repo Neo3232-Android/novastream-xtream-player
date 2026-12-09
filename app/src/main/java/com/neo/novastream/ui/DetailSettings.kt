@@ -84,7 +84,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -202,11 +201,10 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                         .fillMaxWidth(if (DesignPrefs.aurora) 0.68f else 0.52f)
                         .then(
                             if (DesignPrefs.aurora) {
-                                Modifier.shadow(
-                                    24.dp, RoundedCornerShape(22.dp), clip = false,
-                                    ambientColor = Color(0xFF8B5CF6).copy(alpha = 0.55f),
-                                    spotColor = Color(0xFF22D3EE).copy(alpha = 0.55f),
-                                )
+                                // Cheap radial glow, not a 24dp
+                                // coloured shadow blur redrawn every
+                                // scroll frame (v1.2.57).
+                                Modifier.auroraGlow(Color(0xFF8B5CF6), 22.dp)
                             } else Modifier
                         )
                         .clip(RoundedCornerShape(22.dp))
@@ -592,7 +590,7 @@ fun ItemDetailScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    items(castMembers, key = { CatalogQuery.personKey(it.name) }) { member ->
+                    items(castMembers, key = { CatalogQuery.personKey(it.name) }, contentType = { "cast" }) { member ->
                         Column(
                             modifier = Modifier
                                 .width(92.dp)
@@ -644,7 +642,7 @@ fun ItemDetailScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    items(directors, key = { CatalogQuery.personKey(it) }) { director ->
+                    items(directors, key = { CatalogQuery.personKey(it) }, contentType = { "cast" }) { director ->
                         val knownPhoto = TmdbCast.photoFor(director, tmdbCast).ifBlank {
                             state.personPhotos[
                             CatalogQuery.personKey(director)
@@ -839,7 +837,7 @@ fun ItemDetailScreen(
                         )
                     }
                 }
-                items(episodes, key = { it.id }) { episode ->
+                items(episodes, key = { it.id }, contentType = { "episode" }) { episode ->
                     EpisodeRow(
                         episode = episode,
                         onPlay = {
@@ -888,7 +886,7 @@ fun ItemDetailScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(similarList, key = { "sim_${it.type}_${it.id}" }) { sim ->
+                        items(similarList, key = { "sim_${it.type}_${it.id}" }, contentType = { "card" }) { sim ->
                             ItemGridCard(
                                 item = sim,
                                 isFavorite = "${sim.type}_${sim.id}" in state.favoriteKeys,
@@ -1118,7 +1116,7 @@ fun ProfilesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {
-            items(state.profiles, key = { it.id }) { profile ->
+            items(state.profiles, key = { it.id }, contentType = { "profile" }) { profile ->
                 val isActive = profile.id == state.activeProfileId
                 GlassCard(
                     onClick = {
@@ -1550,7 +1548,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
                 )
             }
-            items(selected.entries, key = { it.downloadId }) { entry ->
+            items(selected.entries, key = { it.downloadId }, contentType = { "download" }) { entry ->
                 val (status, progress, _) =
                     statuses[entry.downloadId] ?: Triple(-1, 0, "")
                 val playable = status == DownloadManager.STATUS_SUCCESSFUL &&
@@ -1644,7 +1642,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     verticalItemSpacing = 14.dp,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    staggeredItems(groups, key = { it.key }) { group ->
+                    staggeredItems(groups, key = { it.key }, contentType = { "card" }) { group ->
                         val catalogItem =
                             state.itemIndex["${group.type}_${group.itemId}"]
                         val cardItem = catalogItem ?: StreamItem(
@@ -1659,10 +1657,12 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                         }
                         Box {
                             ItemGridCard(
-                                item = cardItem.copy(
-                                    name = group.title,
-                                    icon = group.poster.ifBlank { cardItem.icon },
-                                ),
+                                item = remember(group.key, group.title, group.poster, cardItem) {
+                                    cardItem.copy(
+                                        name = group.title,
+                                        icon = group.poster.ifBlank { cardItem.icon },
+                                    )
+                                },
                                 isFavorite = false,
                                 onClick = { selectedKey = group.key },
                                 onToggleFavorite = { selectedKey = group.key },

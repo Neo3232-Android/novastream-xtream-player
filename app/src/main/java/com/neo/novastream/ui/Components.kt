@@ -100,7 +100,6 @@ import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -209,6 +208,59 @@ fun Modifier.popEntrance(delayMillis: Long = 0L): Modifier {
     }
 }
 
+/**
+ * Card motion in ONE graphicsLayer (v1.2.57 scroll audit): cards
+ * previously stacked bouncyEntrance layer + pressBounce layer +
+ * heart layer — three hardware layers per card, each re-composited
+ * every frame of a fling. Same bounce math, one layer. Press also
+ * drives detail prefetch (was a second collectIsPressedAsState +
+ * LaunchedEffect per card).
+ */
+@Composable
+fun Modifier.cardMotion(
+    index: Int,
+    interaction: MutableInteractionSource,
+    item: StreamItem,
+    pressedScale: Float = 0.94f,
+): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (AnimationPrefs.bouncy) {
+            if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
+            progress.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = 0.48f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                ),
+            )
+        } else {
+            progress.snapTo(1f)
+        }
+    }
+    val pressed by interaction.collectIsPressedAsState()
+    LaunchedEffect(pressed, item.id) {
+        if (pressed) DetailPrefetcher.handler?.invoke(item, true)
+    }
+    val press = animateFloatAsState(
+        targetValue = if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
+        animationSpec = AnimationPrefs.pressSpec(),
+        label = "cardPress",
+    )
+    return this.graphicsLayer {
+        val t = progress.value
+        val rest = 1f - t
+        val s = press.value
+        translationY = rest * 84f + (1f - s) * 14f
+        scaleX = (1f - rest * 0.16f) * (1f - (1f - s) * 0.55f)
+        scaleY = (1f - rest * 0.10f) * s
+        rotationZ = rest * -3.2f
+        rotationX = rest * 7f
+        cameraDistance = 14f * density
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
+    }
+}
+
 /** Press scale with spring bounce-back. */
 @Composable
 fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Float = 0.94f): Modifier {
@@ -234,20 +286,15 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
 /** Heart icon that pops with spring overshoot when toggled. */
 @Composable
 fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Boolean = true) {
+    // One Animatable (v1.2.57): tilt derives from pop progress.
     val scale = remember { Animatable(1f) }
-    val wiggle = remember { Animatable(0f) }
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(isFavorite) {
         if (first) {
             first = false
         } else if (AnimationPrefs.bouncy) {
             scale.snapTo(0.45f)
-            wiggle.snapTo(-16f)
-            // Pop big with overshoot while the tilt swings back to 0.
-            kotlinx.coroutines.coroutineScope {
-                launch { wiggle.animateTo(0f, AnimationPrefs.popSpec()) }
-                scale.animateTo(1f, AnimationPrefs.popSpec())
-            }
+            scale.animateTo(1f, AnimationPrefs.popSpec())
         }
     }
     Icon(
@@ -261,7 +308,7 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
         modifier = modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
-            rotationZ = wiggle.value
+            rotationZ = (scale.value - 1f) * 29f
         },
     )
 }
@@ -328,7 +375,7 @@ private fun argb(color: Color, alpha: Float): Int =
 /** Aurora nebula + particles + stars + vignette, baked at half
  *  resolution (soft glows upscale invisibly) into one bitmap. */
 private fun renderAuroraBitmap(): android.graphics.Bitmap {
-    val w = 720; val h = 1584
+    val w = 540; val h = 1188
     val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bmp)
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -506,7 +553,13 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             label = "auroraPhase",
         )
     } else null
-    Box(modifier = modifier.background(Color(0xFF03040D))) {
+    // No full-screen colour fill under the bitmap (extra overdraw
+    // every frame); solid only while the bitmap is still rendering.
+    Box(
+        modifier = if (bitmapState.value == null) {
+            modifier.background(Color(0xFF03040D))
+        } else modifier
+    ) {
         bitmapState.value?.let { bmp ->
             Image(
                 bitmap = bmp.asImageBitmap(),
@@ -515,11 +568,11 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     if (!flow) {
                         // Overscan + slow translation drift only.
-                        scaleX = 1.20f; scaleY = 1.20f
+                        scaleX = 1.12f; scaleY = 1.12f
                         if (phase != null) {
                             val a = phase.value * 2f * Math.PI.toFloat()
-                            translationX = kotlin.math.sin(a) * 100f
-                            translationY = kotlin.math.cos(a) * 120f
+                            translationX = kotlin.math.sin(a) * 42f
+                            translationY = kotlin.math.cos(a) * 50f
                         }
                     }
                 },
@@ -560,7 +613,7 @@ fun GlassCard(
 ) {
     val dark = LocalNovaDark.current
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
@@ -964,24 +1017,27 @@ fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 44.dp)
 @Composable
 fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     if (item.type == ContentType.LIVE) return
-    LaunchedEffect(item.type, item.name) {
-        // Scroll perf (v1.2.29): resolving on first composition fired
-        // two network lookups for every card flung past. Wait until the
-        // card has actually settled on screen; scrolling away cancels.
-        kotlinx.coroutines.delay(400)
-        ImdbRatings.resolve(item)
-        if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
-    }
-    // derivedStateOf: cache-key building + parse only when the cached
-    // value actually changes, not on every card recomposition.
-    val imdb by remember(item.type, item.name) {
-        androidx.compose.runtime.derivedStateOf {
-            ImdbRatings.ratingFor(item)
-        }
-    }
-    val tmdb by remember(item.type, item.name) {
-        androidx.compose.runtime.derivedStateOf {
-            TmdbRatings.ratingFor(item)
+    // Keys built once per card (v1.2.57): cacheKey() normalizes the
+    // title; derivedStateOf x2 + an unconditional delay coroutine
+    // per card was scroll churn. Direct snapshot-map reads below
+    // recompose only this badge when ITS entry lands.
+    val imdbKey = remember(item.type, item.name) { ImdbRatings.cacheKey(item) }
+    val tmdbKey = remember(item.type, item.name) { TmdbRatings.cacheKey(item) }
+    val imdbRaw = ImdbRatings.resolved[imdbKey]
+    val tmdbRaw = TmdbRatings.resolved[tmdbKey]
+    val imdb = imdbRaw?.takeUnless { it.startsWith("!") }
+        ?.substringBefore('|')?.toDoubleOrNull()?.takeIf { it > 0 }
+    val tmdb = tmdbRaw?.takeUnless { it.startsWith("!") }
+        ?.substringBefore('|')?.toDoubleOrNull()?.takeIf { it > 0 }
+    // Only cards with no cached answer get a settle-delay coroutine;
+    // known hits/misses compose with zero effects.
+    if (imdbRaw == null || (imdb == null && tmdbRaw == null)) {
+        LaunchedEffect(imdbKey) {
+            // Scroll perf (v1.2.29): wait until the card settles;
+            // scrolling away cancels before any network fires.
+            kotlinx.coroutines.delay(400)
+            ImdbRatings.resolve(item)
+            if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
         }
     }
     if (imdb != null) {
@@ -1239,10 +1295,8 @@ fun PosterImage(
     var serverFailed by remember(url, title) { mutableStateOf(false) }
     // Channel logo resolver: server icon first; on missing/error, the
     // iptv-org/Wikidata logo; monogram art as the final fallback.
-    LaunchedEffect(title, url, serverFailed) {
-        if (isLive && title.isNotBlank() && (url.isBlank() || serverFailed)) {
-            ChannelLogos.resolve(title)
-        }
+    if (isLive && title.isNotBlank() && (url.isBlank() || serverFailed)) {
+        LaunchedEffect(title) { ChannelLogos.resolve(title) }
     }
     val resolvedLogo = if (isLive && title.isNotBlank()) {
         ChannelLogos.logoFor(title)
@@ -1259,7 +1313,12 @@ fun PosterImage(
                 if (naturalAspect) Modifier.aspectRatio(reservedAspect)
                 else Modifier
             )
-            .background(Color(0xFF14142B)),
+            // Fill only behind monogram/loading art: a solid fill
+            // under every loaded poster is pure overdraw (v1.2.57).
+            .then(
+                if (effectiveUrl.isBlank()) Modifier.background(Color(0xFF14142B))
+                else Modifier
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (effectiveUrl.isBlank()) {
@@ -1474,7 +1533,6 @@ fun PersonAvatar(
     Box(
         modifier = modifier
             .size(size)
-            .shadow(2.dp, CircleShape, clip = false)
             .clip(CircleShape)
             .background(NovaColors.posterGradient(name.ifBlank { "?" }))
             .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
@@ -1521,15 +1579,9 @@ object DetailPrefetcher {
     @Volatile var handler: ((StreamItem, Boolean) -> Unit)? = null
 }
 
-@Composable
-private fun PrefetchDetailEffect(item: StreamItem, interaction: MutableInteractionSource) {
-    val pressed by interaction.collectIsPressedAsState()
-    LaunchedEffect(pressed, item.id) {
-        if (pressed) DetailPrefetcher.handler?.invoke(item, true)
-    }
-}
-
 // ------------------------------------------------------------ item cards
+
+private val CardShape20 = RoundedCornerShape(20.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1547,25 +1599,21 @@ fun ItemGridCard(
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
-    PrefetchDetailEffect(item, interaction)
     val dark = LocalNovaDark.current
-    val shape = RoundedCornerShape(20.dp)
+    val shape = CardShape20
     val isLive = item.type == ContentType.LIVE
     Box(
         modifier = modifier
-            .bouncyEntrance(index)
-            .pressBounce(interaction, 0.94f)
+            .cardMotion(index, interaction, item, 0.94f)
             .clip(shape)
-            .background(
+            .then(
                 when {
-                    dark && DesignPrefs.aurora -> NovaColors.auroraCardBrush(item.name)
-                    dark -> Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surfaceContainer,
-                            MaterialTheme.colorScheme.surfaceContainer,
-                        )
+                    dark && DesignPrefs.aurora ->
+                        Modifier.background(NovaColors.auroraCardBrush(item.name))
+                    dark -> Modifier.background(
+                        MaterialTheme.colorScheme.surfaceContainer
                     )
-                    else -> Brush.verticalGradient(listOf(Color.White, Color.White))
+                    else -> Modifier.background(Color.White)
                 }
             )
             .then(
@@ -1705,12 +1753,11 @@ fun ItemListRow(
     watched: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    PrefetchDetailEffect(item, interaction)
     val isLive = item.type == ContentType.LIVE
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .bouncyEntrance(index),
+            .cardMotion(index, interaction, item, 0.98f),
         cornerRadius = 18.dp,
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),

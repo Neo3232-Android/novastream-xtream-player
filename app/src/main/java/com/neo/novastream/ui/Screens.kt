@@ -998,7 +998,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(continueItems, key = { it.key }) { item ->
+                    items(continueItems, key = { it.key }, contentType = { "continue" }) { item ->
                         var showMenu by remember(item.key) { mutableStateOf(false) }
                         GlassCard(
                             onClick = null,
@@ -1119,7 +1119,7 @@ fun HomeScreen(
                         item {
                             NovaChip("All", selectedGroupId == null) { selectedGroupId = null }
                         }
-                        items(groups, key = { it.id }) { group ->
+                        items(groups, key = { it.id }, contentType = { "group" }) { group ->
                             NovaChip(group.name, selectedGroupId == group.id) {
                                 selectedGroupId =
                                     if (selectedGroupId == group.id) null else group.id
@@ -1134,7 +1134,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(favorites, key = { "${it.type}_${it.id}" }) { streamItem ->
+                    items(favorites, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
                         ItemGridCard(
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
@@ -1165,7 +1165,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }) { hist ->
+                    items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }, contentType = { "card" }) { hist ->
                         val streamItem = state.itemIndex["${hist.type}_${hist.itemId}"]
                             ?: StreamItem(
                                 id = hist.itemId, name = hist.name, icon = hist.icon,
@@ -1226,7 +1226,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(state.recentlyAdded, key = { "ra_${it.type}_${it.id}" }) { item ->
+                    items(state.recentlyAdded, key = { "ra_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
@@ -1246,7 +1246,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(state.topRated, key = { "tr_${it.type}_${it.id}" }) { item ->
+                    items(state.topRated, key = { "tr_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
@@ -1269,7 +1269,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.bouncyEntrance(6),
                 ) {
-                    items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }) { item ->
+                    items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
@@ -1730,6 +1730,11 @@ fun BrowseScreen(
         // switching filter restores that filter's place, and returning
         // from a title restores this one exactly (no reset to top).
         val scroll = uiState.scrollFor("$selectedCategory|$query|$sort")
+        // Stable card callbacks (v1.2.57): fresh lambdas per item made
+        // every visible card non-skippable, so window expansion /
+        // favorite toggles recomposed the whole viewport mid-fling.
+        val sortedState = rememberUpdatedState(sorted)
+        val openState = rememberUpdatedState(onOpenItem)
         var visibleCount by scroll::visibleCount
         val windowed = remember(sorted, visibleCount) { sorted.take(visibleCount) }
 
@@ -1770,10 +1775,11 @@ fun BrowseScreen(
             val staggeredState = scroll.staggeredState
             LaunchedEffect(staggeredState, sorted.size) {
                 snapshotFlow {
-                    staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                }.collect { last ->
-                    if (last >= visibleCount - 30 && visibleCount < sorted.size) {
-                        visibleCount = (visibleCount + 90).coerceAtMost(sorted.size)
+                    (staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
+                        visibleCount - 60
+                }.collect { nearEnd ->
+                    if (nearEnd && visibleCount < sorted.size) {
+                        visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
             }
@@ -1800,12 +1806,17 @@ fun BrowseScreen(
                     key = { "${it.type}_${it.id}" },
                     contentType = { "card" },
                 ) { item ->
+                    val cardKey = "${item.type}_${item.id}"
                     ItemGridCard(
                         item = item,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, sorted) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        isFavorite = cardKey in state.favoriteKeys,
+                        onClick = remember(cardKey) {
+                            { openState.value(item, sortedState.value) }
+                        },
+                        onToggleFavorite = remember(cardKey) {
+                            { vm.toggleFavorite(item) }
+                        },
+                        watched = cardKey in state.watchedKeys,
                         naturalAspect = true,
                     )
                 }
@@ -1813,12 +1824,14 @@ fun BrowseScreen(
         } else if (grid) {
             val gridState = scroll.gridState
             LaunchedEffect(gridState, sorted.size) {
-                snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-                    .collect { last ->
-                        if (last >= visibleCount - 30 && visibleCount < sorted.size) {
-                            visibleCount = (visibleCount + 90).coerceAtMost(sorted.size)
-                        }
+                snapshotFlow {
+                    (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
+                        visibleCount - 60
+                }.collect { nearEnd ->
+                    if (nearEnd && visibleCount < sorted.size) {
+                        visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
+                }
             }
             LazyVerticalGrid(
                 state = gridState,
@@ -1841,25 +1854,32 @@ fun BrowseScreen(
                     key = { _, it -> "${it.type}_${it.id}" },
                     contentType = { _, _ -> "card" },
                 ) { index, item ->
+                    val cardKey = "${item.type}_${item.id}"
                     ItemGridCard(
                         item = item,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, sorted) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        isFavorite = cardKey in state.favoriteKeys,
+                        onClick = remember(cardKey) {
+                            { openState.value(item, sortedState.value) }
+                        },
+                        onToggleFavorite = remember(cardKey) {
+                            { vm.toggleFavorite(item) }
+                        },
                         index = index,
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        watched = cardKey in state.watchedKeys,
                     )
                 }
             }
         } else {
             val listState = scroll.listState
             LaunchedEffect(listState, sorted.size) {
-                snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-                    .collect { last ->
-                        if (last >= visibleCount - 30 && visibleCount < sorted.size) {
-                            visibleCount = (visibleCount + 90).coerceAtMost(sorted.size)
-                        }
+                snapshotFlow {
+                    (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
+                        visibleCount - 60
+                }.collect { nearEnd ->
+                    if (nearEnd && visibleCount < sorted.size) {
+                        visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
+                }
             }
             LazyColumn(
                 state = listState,
@@ -1873,13 +1893,18 @@ fun BrowseScreen(
                     key = { _, it -> "${it.type}_${it.id}" },
                     contentType = { _, _ -> "row" },
                 ) { index, item ->
+                    val cardKey = "${item.type}_${item.id}"
                     ItemListRow(
                         item = item,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, sorted) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        isFavorite = cardKey in state.favoriteKeys,
+                        onClick = remember(cardKey) {
+                            { openState.value(item, sortedState.value) }
+                        },
+                        onToggleFavorite = remember(cardKey) {
+                            { vm.toggleFavorite(item) }
+                        },
                         index = index,
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        watched = cardKey in state.watchedKeys,
                     )
                 }
             }
@@ -1901,7 +1926,7 @@ fun BrowseScreen(
                         ContentType.SERIES -> catalogNow.seriesCategories
                     }
                     LazyColumn(modifier = Modifier.height(420.dp)) {
-                        items(cats, key = { it.id }) { cat ->
+                        items(cats, key = { it.id }, contentType = { "cat" }) { cat ->
                             val hidden = vm.isCategoryHidden(type, cat.id)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2150,7 +2175,7 @@ fun SearchScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.searchHistory, key = { it }) { past ->
+                    items(state.searchHistory, key = { it }, contentType = { "history" }) { past ->
                         NovaChip(past, false) { query = past }
                     }
                     item {
@@ -2228,7 +2253,7 @@ fun SearchScreen(
             }
             if (live.isNotEmpty()) {
                 item { SectionHeader("Live (${live.size})") }
-                items(live.take(50), key = { "live_${it.id}" }) { item ->
+                items(live.take(50), key = { "live_${it.id}" }, contentType = { "row" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, live) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
@@ -2237,7 +2262,7 @@ fun SearchScreen(
             }
             if (vod.isNotEmpty()) {
                 item { SectionHeader("Movies (${vod.size})") }
-                items(vod.take(50), key = { "vod_${it.id}" }) { item ->
+                items(vod.take(50), key = { "vod_${it.id}" }, contentType = { "row" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, vod) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
@@ -2246,7 +2271,7 @@ fun SearchScreen(
             }
             if (series.isNotEmpty()) {
                 item { SectionHeader("Series (${series.size})") }
-                items(series.take(50), key = { "series_${it.id}" }) { item ->
+                items(series.take(50), key = { "series_${it.id}" }, contentType = { "row" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, series) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
@@ -2784,7 +2809,7 @@ private fun LiveNowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.bouncyEntrance(2),
     ) {
-        items(channels, key = { "ln_${it.id}" }) { channel ->
+        items(channels, key = { "ln_${it.id}" }, contentType = { "channel" }) { channel ->
             val program = epgByChannel[channel.id]
             GlassCard(
                 onClick = { onPlay(vm.playRequestFor(channel, channels)) },

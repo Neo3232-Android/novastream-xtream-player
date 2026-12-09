@@ -338,12 +338,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         ChannelLogos.init(application, emptyMap())
-        ChannelLogos.persist = { map ->
-            viewModelScope.launch(Dispatchers.IO) { store.saveChannelLogos(map) }
+        // Debounced cache persistence (v1.2.57): every rating/logo
+        // resolution used to copy + DataStore-write the WHOLE map,
+        // and the collector then re-read it — disk churn exactly
+        // while scrolling settled. Coalesce to one write per burst.
+        fun debouncedPersist(
+            save: suspend (Map<String, String>) -> Unit,
+        ): (Map<String, String>) -> Unit {
+            var job: kotlinx.coroutines.Job? = null
+            var latest: Map<String, String>? = null
+            return { map ->
+                latest = map
+                job?.cancel()
+                job = viewModelScope.launch(Dispatchers.IO) {
+                    delay(2_000)
+                    latest?.let { save(it) }
+                }
+            }
         }
-        ImdbRatings.persist = { map ->
-            viewModelScope.launch(Dispatchers.IO) { store.saveImdbRatings(map) }
-        }
+        ChannelLogos.persist = debouncedPersist { store.saveChannelLogos(it) }
+        ImdbRatings.persist = debouncedPersist { store.saveImdbRatings(it) }
         viewModelScope.launch {
             delay(900)
             store.channelLogos.collect { map -> ChannelLogos.loadCached(map) }
@@ -352,16 +366,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             delay(900)
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
-        TmdbRatings.persist = { map ->
-            viewModelScope.launch(Dispatchers.IO) { store.saveTmdbRatings(map) }
-        }
+        TmdbRatings.persist = debouncedPersist { store.saveTmdbRatings(it) }
         viewModelScope.launch {
             delay(900)
             store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
         }
-        com.neo.novastream.data.BackdropArt.persist = { map ->
-            viewModelScope.launch(Dispatchers.IO) { store.saveBackdropArt(map) }
-        }
+        com.neo.novastream.data.BackdropArt.persist =
+            debouncedPersist { store.saveBackdropArt(it) }
         viewModelScope.launch {
             delay(900)
             // One-shot: collecting forever re-decoded the whole map
@@ -370,9 +381,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 store.backdropArt.first()
             )
         }
-        SkipSegments.persist = { map ->
-            viewModelScope.launch(Dispatchers.IO) { store.saveSkipSegments(map) }
-        }
+        SkipSegments.persist = debouncedPersist { store.saveSkipSegments(it) }
         viewModelScope.launch {
             delay(900)
             store.skipSegments.collect { map -> SkipSegments.loadCached(map) }

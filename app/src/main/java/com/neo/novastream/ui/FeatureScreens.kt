@@ -264,6 +264,7 @@ fun ActorScreen(
                 staggeredItems(
                     filtered.take(visibleCount),
                     key = { "actor_${it.type}_${it.id}" },
+                    contentType = { "card" },
                 ) { item ->
                     ItemGridCard(
                         item = item,
@@ -335,7 +336,7 @@ fun MyListScreen(
                         selectedGroupId = null
                     }
                 }
-                items(groups, key = { it.id }) { group ->
+                items(groups, key = { it.id }, contentType = { "group" }) { group ->
                     NovaChip(
                         "${group.name} (${group.itemKeys.size})",
                         selectedGroupId == group.id,
@@ -364,7 +365,7 @@ fun MyListScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(shown, key = { "${it.type}_${it.id}" }) { streamItem ->
+            items(shown, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
                 ItemGridCard(
                     item = streamItem,
                     isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
@@ -412,7 +413,7 @@ fun TvGuideScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(channels, key = { it.id }) { channel ->
+            items(channels, key = { it.id }, contentType = { "channel" }) { channel ->
                 val programs = guide[channel.id]
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -712,7 +713,7 @@ fun KidsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(favorites, key = { "${it.type}_${it.itemId}" }) { fav ->
+                    items(favorites, key = { "${it.type}_${it.itemId}" }, contentType = { "card" }) { fav ->
                         val streamItem = state.itemIndex["${fav.type}_${fav.itemId}"]
                             ?: StreamItem(
                                 id = fav.itemId, name = fav.name, icon = fav.icon,

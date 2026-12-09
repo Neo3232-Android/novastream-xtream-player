@@ -61,6 +61,21 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                         callFactory = {
                             OkHttpClient.Builder()
                                 .addInterceptor(uaInterceptor)
+                                // v1.2.57 scroll audit: default
+                                // dispatcher caps 5 requests/host, so
+                                // posters entering during a fling
+                                // queued behind flung-past requests.
+                                .dispatcher(
+                                    okhttp3.Dispatcher().apply {
+                                        maxRequests = 64
+                                        maxRequestsPerHost = 16
+                                    }
+                                )
+                                .connectionPool(
+                                    okhttp3.ConnectionPool(
+                                        16, 5, java.util.concurrent.TimeUnit.MINUTES
+                                    )
+                                )
                                 .build()
                         },
                     )
