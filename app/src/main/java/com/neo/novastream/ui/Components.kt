@@ -398,26 +398,30 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
-                    // Particles (v1.2.40, more impressive): dense
-                    // bokeh + glowing dust + stars, all deterministic
-                    // and drawn ONCE into this hardware layer — only
-                    // the layer transform animates (parallax drift),
-                    // so hundreds of particles cost nothing per frame
-                    // and scrolling stays lag-free.
+                    // Particles (v1.2.41): subtle tiny soft glowing
+                    // dust + stars ONLY. v1.2.40's solid flat halo
+                    // discs + large white bokeh rendered as cheap
+                    // gray ring/donut dots on device — removed.
+                    // Every mote here is a radial gradient fading
+                    // to fully transparent (no hard edge, no ring,
+                    // no dull gray circle) or a 1-2px star core.
+                    // Still drawn ONCE into this hardware layer;
+                    // only the layer transform animates, so it
+                    // costs nothing per frame and stays lag-free.
                     val particleColors = NovaColors.accentColors + Color.White
-                    // Bokeh: soft glowing orbs in pack colours.
-                    for (i in 0 until 64) {
-                        val fx = ((i * 137 + 29) % 997) / 997f
-                        val fy = ((i * 251 + 71) % 997) / 997f
-                        val r = w * (0.006f + ((i * 29) % 10) / 10f * 0.034f)
+                    // Soft glowing dust: tiny gradient motes.
+                    for (i in 0 until 90) {
+                        val fx = ((i * 173 + 41) % 997) / 997f
+                        val fy = ((i * 311 + 97) % 997) / 997f
                         val center = Offset(w * fx, h * fy)
-                        val color = particleColors[i % particleColors.size]
-                        val alpha = 0.06f + ((i * 17) % 10) / 10f * 0.16f
+                        val color = particleColors[(i * 7) % particleColors.size]
+                        val alpha = 0.10f + ((i * 19) % 10) / 10f * 0.22f
+                        val r = 3.5f + ((i * 11) % 5) * 1.6f
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colorStops = arrayOf(
                                     0f to color.copy(alpha = alpha),
-                                    0.55f to color.copy(alpha = alpha * 0.40f),
+                                    0.35f to color.copy(alpha = alpha * 0.45f),
                                     1f to Color.Transparent,
                                 ),
                                 center = center, radius = r,
@@ -425,30 +429,13 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                             radius = r, center = center,
                         )
                     }
-                    // Glowing dust: bright core + soft halo.
-                    for (i in 0 until 110) {
-                        val fx = ((i * 173 + 41) % 997) / 997f
-                        val fy = ((i * 311 + 97) % 997) / 997f
-                        val center = Offset(w * fx, h * fy)
-                        val color = particleColors[(i * 7) % particleColors.size]
-                        val alpha = 0.25f + ((i * 19) % 10) / 10f * 0.55f
-                        val core = 1.2f + ((i * 11) % 4) * 0.8f
-                        drawCircle(
-                            color = color.copy(alpha = alpha * 0.22f),
-                            radius = core * 4.5f, center = center,
-                        )
-                        drawCircle(
-                            color = color.copy(alpha = alpha),
-                            radius = core, center = center,
-                        )
-                    }
-                    // Tiny stars.
-                    for (i in 0 until 190) {
+                    // Tiny stars: 1-2px soft cores, low alpha.
+                    for (i in 0 until 150) {
                         val fx = ((i * 197 + 13) % 997) / 997f
                         val fy = ((i * 337 + 53) % 997) / 997f
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.12f + ((i * 13) % 10) / 10f * 0.45f),
-                            radius = 0.8f + ((i * 7) % 3) * 0.7f,
+                            color = Color.White.copy(alpha = 0.08f + ((i * 13) % 10) / 10f * 0.30f),
+                            radius = 0.7f + ((i * 7) % 3) * 0.55f,
                             center = Offset(w * fx, h * fy),
                         )
                     }
@@ -621,8 +608,9 @@ fun GradientButton(
     enabled: Boolean = true,
     compact: Boolean = false,
     fitText: Boolean = false,
-    // Approved Play design (v1.2.40): glowing play icon, word/icon
-    // a bit smaller, button shape/size unchanged.
+    // Approved Play design (v1.2.41): large glowing white play
+    // triangle matching the approved reference proportion,
+    // button shape/size unchanged.
     glowingIcon: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -657,33 +645,58 @@ fun GradientButton(
         val baseStyle = MaterialTheme.typography.labelLarge.copy(
             fontWeight = FontWeight.Bold,
             fontSize = MaterialTheme.typography.labelLarge.fontSize *
-                if (glowingIcon) 0.92f else 1f,
+                if (glowingIcon) 1.14f else 1f,
         )
         @Composable
         fun Content(fontSize: androidx.compose.ui.unit.TextUnit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 if (icon != null) {
                     if (glowingIcon) {
-                        // Soft white/pack-colour halo behind a
-                        // slightly smaller icon; halo fits inside
-                        // the existing button height.
+                        // Approved reference (v1.2.41): the triangle
+                        // itself is ~half the button height. The
+                        // Material PlayArrow glyph only fills ~58%
+                        // of its icon box, so a 17dp Icon rendered
+                        // a ~10dp triangle (tiny/plain on device).
+                        // Draw the triangle directly instead: 24dp
+                        // tall white triangle with a soft halo,
+                        // inside a 34dp box — content height 34dp
+                        // + 16dp vertical padding = the existing
+                        // 50dp button, so shape/size are unchanged.
                         Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.65f),
-                                            NovaColors.auroraGlowColor.copy(alpha = 0.35f),
-                                            Color.Transparent,
-                                        )
-                                    ),
-                                    CircleShape,
-                                ),
+                            modifier = Modifier.size(34.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(icon, contentDescription = null, tint = Color.White,
-                                modifier = Modifier.size(17.dp))
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                // Soft halo, fading to transparent.
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colorStops = arrayOf(
+                                            0f to Color.White.copy(alpha = 0.55f),
+                                            0.45f to NovaColors.auroraGlowColor.copy(alpha = 0.30f),
+                                            1f to Color.Transparent,
+                                        ),
+                                        center = Offset(cx, cy),
+                                        radius = size.minDimension / 2f,
+                                    ),
+                                    radius = size.minDimension / 2f,
+                                    center = Offset(cx, cy),
+                                )
+                                // Triangle: 24dp tall, 19dp wide,
+                                // slightly right of centre like the
+                                // reference.
+                                val th = 24.dp.toPx()
+                                val tw = 19.dp.toPx()
+                                val left = cx - tw * 0.38f
+                                val path = androidx.compose.ui.graphics.Path().apply {
+                                    moveTo(left, cy - th / 2f)
+                                    lineTo(left + tw, cy)
+                                    lineTo(left, cy + th / 2f)
+                                    close()
+                                }
+                                drawPath(path, color = Color.White)
+                            }
                         }
                     } else {
                         Icon(icon, contentDescription = null, tint = Color.White,
@@ -709,7 +722,7 @@ fun GradientButton(
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
-                val iconSpace = if (icon != null) (if (glowingIcon) 36.dp else 26.dp) else 0.dp
+                val iconSpace = if (icon != null) (if (glowingIcon) 42.dp else 26.dp) else 0.dp
                 val availablePx = with(density) { (maxWidth - iconSpace).toPx() }
                 val measuredPx = remember(text, baseStyle, density.fontScale) {
                     measurer.measure(text, baseStyle, maxLines = 1, softWrap = false).size.width
