@@ -15,6 +15,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -38,8 +41,11 @@ object DataSaverPrefs { var enabled: Boolean = false }
  *  glass design with moving nebula lights; Classic = previous look.
  *  Mirrored from settings like AnimationPrefs. */
 object DesignPrefs {
-    var aurora: Boolean = true
-    var nebulaSilk: Boolean = false
+    // Snapshot state (v1.2.56): plain vars let Compose skip
+    // AmbientBackdrop on a theme switch, so Nebula Silk could keep
+    // showing Aurora's backdrop. State-backed reads recompose.
+    var aurora: Boolean by mutableStateOf(true)
+    var nebulaSilk: Boolean by mutableStateOf(false)
 }
 
 /** Global animation preference, mirrored from settings (read by components). */

@@ -304,8 +304,19 @@ fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
  * is ONE full-screen image layer, like Classic.
  */
 private object BackdropCache {
-    @Volatile var key: String? = null
-    @Volatile var bitmap: android.graphics.Bitmap? = null
+    // One slot PER theme (v1.2.56). The old single slot plus
+    // produceState retaining its previous value across a key change
+    // meant switching Aurora -> Nebula Silk kept Aurora's bitmap:
+    // the producer saw value != null and never loaded Nebula.
+    private val bitmaps = mutableMapOf<String, android.graphics.Bitmap?>()
+
+    @Synchronized
+    fun get(key: String): android.graphics.Bitmap? = bitmaps[key]
+
+    @Synchronized
+    fun put(key: String, bitmap: android.graphics.Bitmap?) {
+        bitmaps[key] = bitmap
+    }
 }
 
 private fun argb(color: Color, alpha: Float): Int =
@@ -462,16 +473,24 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val context = LocalContext.current
     val cacheKey = if (flow) "nebula" else "aurora-" + NovaColors.accentColors.hashCode()
     val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
-        initialValue = if (BackdropCache.key == cacheKey) BackdropCache.bitmap else null,
+        initialValue = BackdropCache.get(cacheKey),
         cacheKey,
     ) {
-        if (value == null) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                val bmp = if (flow) renderNebulaBitmap(context) else renderAuroraBitmap()
-                BackdropCache.key = cacheKey
-                BackdropCache.bitmap = bmp
-                bmp
+        // produceState does NOT reset value when keys change, so on a
+        // theme switch value still holds the PREVIOUS theme's bitmap.
+        // Always resolve against this theme's own cache slot and clear
+        // the stale bitmap first — Nebula Silk must show its still
+        // glowy aurora borealis artwork, never Aurora's nebula.
+        val cached = BackdropCache.get(cacheKey)
+        if (cached != null) {
+            value = cached
+        } else {
+            value = null
+            val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                if (flow) renderNebulaBitmap(context) else renderAuroraBitmap()
             }
+            BackdropCache.put(cacheKey, bmp)
+            value = bmp
         }
     }
     val moving = animated && !flow && AnimationPrefs.bouncy
