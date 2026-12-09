@@ -123,9 +123,11 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
             if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
             progress.animateTo(
                 1f,
+                // v1.2.53 fast-scroll: firmer spring settles in
+                // ~half the frames; bounce kept, layer churn cut.
                 androidx.compose.animation.core.spring(
-                    dampingRatio = 0.48f,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    dampingRatio = 0.52f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
                 ),
             )
         } else {
@@ -138,14 +140,13 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
         // are draw-phase only; no alpha (offscreen layer per card).
         val t = progress.value
         val rest = 1f - t
-        translationY = rest * 84f
+        translationY = rest * 52f
         // Squash-and-stretch: rises slightly stretched, lands squashed.
-        scaleX = 1f - rest * 0.16f
-        scaleY = 1f - rest * 0.10f
-        rotationZ = rest * -3.2f
-        // Subtle 3D tilt as it rises, flat at rest.
-        rotationX = rest * 7f
-        cameraDistance = 14f * density
+        // No rotationX/cameraDistance (v1.2.53): 3D tilt forced a
+        // perspective layer per card during fast flings.
+        scaleX = 1f - rest * 0.12f
+        scaleY = 1f - rest * 0.08f
+        rotationZ = rest * -1.6f
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
 }
@@ -340,7 +341,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     // Nebula Silk is still: no overscan/transform.
                     // Aurora/Classic keep their blob-layer overscan.
-                    val baseScale = if (flow) 1f else 1.34f
+                    val baseScale = if (flow) 1f else 1.20f
                     scaleX = baseScale; scaleY = baseScale
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
@@ -373,7 +374,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     )
                 }
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                if (!flow) Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
                     fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
                         val center = Offset(w * cx, h * cy)
@@ -420,7 +421,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
             if (aurora && !flow) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    val particleScale = if (flow) 1.38f else 1.28f
+                    val particleScale = if (flow) 1.38f else 1.16f
                     scaleX = particleScale; scaleY = particleScale
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
@@ -445,7 +446,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         NovaColors.Cyan, NovaColors.Violet,
                         NovaColors.Magenta, Color.White,
                     )
-                    for (i in 0 until if (flow) 64 else 72) {
+                    for (i in 0 until if (flow) 64 else 48) {
                         val fx = ((i * 173 + 41) % 997) / 997f
                         val fy = ((i * 311 + 97) % 997) / 997f
                         val center = Offset(w * fx, h * fy)
@@ -470,7 +471,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         )
                     }
                     // Tiny stars, slightly brighter than v1.2.41.
-                    for (i in 0 until if (flow) 90 else 110) {
+                    for (i in 0 until if (flow) 90 else 70) {
                         val fx = ((i * 197 + 13) % 997) / 997f
                         val fy = ((i * 337 + 53) % 997) / 997f
                         drawCircle(
@@ -937,7 +938,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
         // Scroll perf (v1.2.29): resolving on first composition fired
         // two network lookups for every card flung past. Wait until the
         // card has actually settled on screen; scrolling away cancels.
-        kotlinx.coroutines.delay(400)
+        kotlinx.coroutines.delay(800)
         ImdbRatings.resolve(item)
         if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
     }
@@ -1239,8 +1240,11 @@ fun PosterImage(
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
                     .size(
-                        if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 300,
-                        if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
+                        // v1.2.53: 256x384 = 27% fewer pixels to
+                        // decode/upload per poster during a fling;
+                        // card is ~110dp wide so still sharp.
+                        if (fitLogo) 256 else if (DataSaverPrefs.enabled) 180 else 256,
+                        if (fitLogo) 160 else if (DataSaverPrefs.enabled) 270 else 384,
                     )
                     .crossfade(false)
                     // Hardware bitmaps: GPU-resident posters, smooth
