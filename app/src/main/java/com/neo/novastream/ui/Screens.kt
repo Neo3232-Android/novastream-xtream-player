@@ -596,7 +596,8 @@ fun HomeScreen(
                     icon = Icons.Filled.Refresh,
                     contentDescription = "Refresh catalog",
                     onClick = { vm.refreshCatalog() },
-                    tint = NovaColors.Cyan,
+                    // Same colour as the profile icon beside it.
+                    tint = NovaColors.Magenta,
                 )
                 Spacer(Modifier.width(10.dp))
                 GlassIconButton(
