@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -14,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -52,7 +56,13 @@ object Updater {
         "Streamora/1.2.10 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
+    // Dedicated dispatcher: OkHttp's default caps 5 concurrent
+    // requests per host, which would serialise segment downloads.
     private val client = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 16
+        })
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -208,7 +218,7 @@ object Updater {
     /**
      * Download [release]'s APK as fast as possible (v1.2.9): an
      * already-downloaded verified APK is reused instantly; otherwise
-     * 4 parallel HTTP range segments (GitHub's CDN supports ranges)
+     * 8 parallel HTTP range segments (GitHub's CDN supports ranges)
      * with 256KB buffers, falling back to a single stream when ranges
      * are refused. Size + sha256 are verified (streaming digest)
      * before the installer ever sees the file. Progress 0..100.
@@ -218,12 +228,12 @@ object Updater {
         release: ReleaseInfo,
         onProgress: (Int) -> Unit,
     ): File? = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(dir, "Streamora-${release.versionName}.apk")
             if (target.exists() && digestMatches(target, release)) {
                 onProgress(100)
-                return@runCatching target
+                return@withContext target
             }
             val tmp = File(dir, target.name + ".part")
             tmp.delete()
@@ -239,19 +249,22 @@ object Updater {
                     onProgress(percent)
                 }
             }
-            val parallelOk = release.apkSize > 8L * 1024 * 1024 &&
+            // v1.2.51 root cause of slow updates: the old >8MB gate
+            // meant the ~5.5MB APK ALWAYS used one single stream.
+            // Parallel ranges now engage for anything over 1MB.
+            val parallelOk = release.apkSize > 1024L * 1024 &&
                 downloadParallel(release, tmp, received) { report() }
             if (!parallelOk) {
                 received.set(0)
                 lastPercent.set(-1)
                 if (!downloadSingle(release, tmp, received) { report() }) {
                     tmp.delete()
-                    return@runCatching null
+                    return@withContext null
                 }
             }
             if (!digestMatches(tmp, release)) {
                 tmp.delete()
-                return@runCatching null
+                return@withContext null
             }
             if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
@@ -260,17 +273,21 @@ object Updater {
             }
             onProgress(100)
             target
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
     }
 
-    /** 4 range segments in parallel; false => caller falls back. */
+    /** 8 range segments in parallel; false => caller falls back. */
     private suspend fun downloadParallel(
         release: ReleaseInfo,
         tmp: File,
         received: java.util.concurrent.atomic.AtomicLong,
         report: () -> Unit,
-    ): Boolean = runCatching {
-        val ranges = segmentRanges(release.apkSize, 4)
+    ): Boolean = try {
+        val ranges = segmentRanges(release.apkSize, 8)
         val parts = ranges.mapIndexed { i, _ ->
             File(tmp.parentFile, tmp.name + ".seg$i")
         }
@@ -278,36 +295,72 @@ object Updater {
             coroutineScope {
                 ranges.mapIndexed { i, range ->
                     async(Dispatchers.IO) {
-                        val request = Request.Builder()
-                            .url(release.apkUrl)
-                            .header("User-Agent", UA)
-                            .header(
-                                "Range",
-                                "bytes=${range.first}-${range.last}",
-                            )
-                            .build()
-                        client.newCall(request).execute().use { response ->
-                            if (response.code != 206) {
-                                error("range refused: ${response.code}")
-                            }
-                            val body = response.body ?: error("no body")
-                            body.byteStream().use { input ->
-                                parts[i].outputStream()
-                                    .buffered(256 * 1024).use { output ->
-                                        val buffer = ByteArray(256 * 1024)
-                                        while (true) {
-                                            val read = input.read(buffer)
-                                            if (read < 0) break
-                                            output.write(buffer, 0, read)
-                                            received.addAndGet(read.toLong())
-                                            report()
+                        // Retry a flaky segment instead of discarding
+                        // all progress into the slow single-stream
+                        // fallback; accounting stays exact by
+                        // subtracting this segment's bytes on retry.
+                        var attempt = 0
+                        while (true) {
+                            val segReceived =
+                                java.util.concurrent.atomic.AtomicLong(0)
+                            try {
+                                val request = Request.Builder()
+                                    .url(release.apkUrl)
+                                    .header("User-Agent", UA)
+                                    .header(
+                                        "Range",
+                                        "bytes=${range.first}-${range.last}",
+                                    )
+                                    .build()
+                                client.newCall(request).execute()
+                                    .use { response ->
+                                        if (response.code != 206) {
+                                            error(
+                                                "range refused: " +
+                                                    response.code
+                                            )
+                                        }
+                                        val body = response.body
+                                            ?: error("no body")
+                                        body.byteStream().use { input ->
+                                            parts[i].outputStream()
+                                                .buffered(256 * 1024)
+                                                .use { output ->
+                                                    val buffer =
+                                                        ByteArray(256 * 1024)
+                                                    while (true) {
+                                                        currentCoroutineContext()
+                                                            .ensureActive()
+                                                        val read =
+                                                            input.read(buffer)
+                                                        if (read < 0) break
+                                                        output.write(
+                                                            buffer, 0, read
+                                                        )
+                                                        segReceived
+                                                            .addAndGet(
+                                                                read.toLong()
+                                                            )
+                                                        received.addAndGet(
+                                                            read.toLong()
+                                                        )
+                                                        report()
+                                                    }
+                                                }
                                         }
                                     }
+                                check(parts[i].length() ==
+                                    range.last - range.first + 1) {
+                                    "segment size mismatch"
+                                }
+                                break
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                received.addAndGet(-segReceived.get())
+                                report()
+                                if (++attempt >= 3) throw e
                             }
-                        }
-                        check(parts[i].length() ==
-                            range.last - range.first + 1) {
-                            "segment size mismatch"
                         }
                     }
                 }.awaitAll()
@@ -324,15 +377,19 @@ object Updater {
         } finally {
             parts.forEach { it.delete() }
         }
-    }.getOrDefault(false)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
 
     /** Single-stream fallback, 256KB buffers, no throttling. */
-    private fun downloadSingle(
+    private suspend fun downloadSingle(
         release: ReleaseInfo,
         tmp: File,
         received: java.util.concurrent.atomic.AtomicLong,
         report: () -> Unit,
-    ): Boolean = runCatching {
+    ): Boolean = try {
         val request = Request.Builder()
             .url(release.apkUrl)
             .header("User-Agent", UA)
@@ -344,6 +401,7 @@ object Updater {
                 tmp.outputStream().buffered(256 * 1024).use { output ->
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
@@ -354,7 +412,11 @@ object Updater {
             }
             true
         }
-    }.getOrDefault(false)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
 
     sealed interface InstallResult {
         data object Launched : InstallResult

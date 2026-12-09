@@ -876,10 +876,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** "Later": close now, remind again after 24h (badge remains). */
+    /** In-flight update download, so "Later" can cancel it. */
+    private var updateDownloadJob: Job? = null
+
+    /**
+     * "Later": close now, remind again after 24h (badge remains).
+     * Works WHILE downloading too (v1.2.51: it was gated on
+     * !downloading, so tapping Later during a download did nothing):
+     * cancels the download job and resets progress.
+     */
     fun dismissUpdate() {
         val latest = _state.value.availableUpdates.firstOrNull()
-        _state.update { it.copy(showUpdateDialog = false) }
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _state.update {
+            it.copy(
+                showUpdateDialog = false,
+                updateProgress = -1,
+                updateStatus = if (latest != null) {
+                    "Update available: v" + latest.versionName
+                } else it.updateStatus,
+            )
+        }
         if (latest != null) {
             viewModelScope.launch {
                 store.setUpdateDismissed(
@@ -900,12 +918,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val latest = _state.value.availableUpdates.firstOrNull() ?: return
         if (_state.value.updateProgress >= 0) return
         val app = getApplication<Application>()
-        viewModelScope.launch {
+        updateDownloadJob = viewModelScope.launch {
             _state.update {
                 it.copy(updateProgress = 0, updateStatus = "Downloading…")
             }
-            val file = Updater.downloadApk(app, latest) { percent ->
-                _state.update { it.copy(updateProgress = percent) }
+            val file = try {
+                Updater.downloadApk(app, latest) { percent ->
+                    _state.update { it.copy(updateProgress = percent) }
+                }
+            } catch (e: CancellationException) {
+                // "Later" cancelled us; dismissUpdate already reset UI.
+                throw e
             }
             if (file == null) {
                 _state.update {

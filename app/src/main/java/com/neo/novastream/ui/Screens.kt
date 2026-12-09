@@ -2862,7 +2862,7 @@ fun UpdateDialog(vm: AppViewModel, state: UiState) {
     val downloading = state.updateProgress >= 0
     val shape = RoundedCornerShape(28.dp)
     Dialog(
-        onDismissRequest = { if (!downloading) vm.dismissUpdate() },
+        onDismissRequest = { vm.dismissUpdate() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
@@ -3037,7 +3037,7 @@ fun UpdateDialog(vm: AppViewModel, state: UiState) {
                 ) {
                     GlassButton(
                         text = "Later",
-                        onClick = { if (!downloading) vm.dismissUpdate() },
+                        onClick = { vm.dismissUpdate() },
                         modifier = Modifier.weight(1f),
                         compact = true,
                     )
