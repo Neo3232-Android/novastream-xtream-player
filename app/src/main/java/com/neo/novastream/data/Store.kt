@@ -71,6 +71,7 @@ class Store(private val context: Context) {
         val TMDB_RATINGS = stringPreferencesKey("tmdb_ratings_v1")
         val SKIP_SEGMENTS = stringPreferencesKey("skip_segments_v1")
         val TMDB_CAST = stringPreferencesKey("tmdb_cast_v1")
+        val BACKDROP_ART = stringPreferencesKey("backdrop_art_v1")
         val HOME_SNAPSHOT = stringPreferencesKey("home_snapshot_v1")
         val UPDATE_LAST_CHECK = stringPreferencesKey("update_last_check")
         val UPDATE_DISMISSED = stringPreferencesKey("update_dismissed")
@@ -255,6 +256,12 @@ class Store(private val context: Context) {
 
     suspend fun saveTmdbCast(map: Map<String, String>) =
         saveStringMap(Keys.TMDB_CAST, map, 2000)
+
+    /** cacheKey -> "backdrop\nposter" wide-art fallback (BackdropArt). */
+    val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART)
+
+    suspend fun saveBackdropArt(map: Map<String, String>) =
+        saveStringMap(Keys.BACKDROP_ART, map, 5000)
 
     /** Last Home rows, for instant first paint on relaunch. */
     val homeSnapshot: Flow<HomeSnapshot?> = context.safeData.map { prefs ->

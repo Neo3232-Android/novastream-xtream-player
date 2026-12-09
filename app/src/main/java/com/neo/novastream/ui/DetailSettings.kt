@@ -126,14 +126,11 @@ import coil3.request.crossfade
 
 
 /**
- * Detail hero that never crops a person: true wide backdrop fills 16:9
- * (top-center crop); portrait-only poster becomes blurred/darkened fill
- * with a sharp poster card in front (Netflix style); live logos fit.
+ * Detail hero: wide backdrop fills 16:9 edge-to-edge, no bars
+ * (WideArtImage fallback chain); live logos fit.
  */
 @Composable
 private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
-    val context = LocalContext.current
-    val backdrop = detail.backdrop.takeIf { it.isNotBlank() && it != detail.icon }
     val meta = listOf(
         detail.releaseDate.take(4),
         detail.genre,
@@ -145,43 +142,19 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
             .aspectRatio(16f / 9f)
             .background(NovaColors.Ink),
     ) {
-        when {
-            backdrop != null -> {
-                val request = remember(backdrop) {
-                    ImageRequest.Builder(context).data(backdrop)
-                        .size(1280, 720).crossfade(false).build()
-                }
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            detail.icon.isNotBlank() -> {
-                val fillRequest = remember(detail.icon) {
-                    ImageRequest.Builder(context).data(detail.icon)
-                        .size(480, 270).crossfade(false).build()
-                }
-                AsyncImage(
-                    model = fillRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                                Modifier.blur(28.dp)
-                            } else Modifier
-                        ),
-                )
-                Box(
-                    Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                )
-            }
+        if (detail.type == ContentType.LIVE) {
+            PosterImage(
+                url = detail.icon,
+                type = detail.type,
+                title = detail.name,
+                fitLogo = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            // Wide art fills 16:9 with no bars: server backdrop ->
+            // fetched TMDB backdrop/poster -> server poster, broken
+            // URLs advance instead of a black hero (Insidious).
+            WideArtImage(item = detail, modifier = Modifier.fillMaxSize())
         }
         Box(
             modifier = Modifier
@@ -220,19 +193,6 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (backdrop == null && detail.icon.isNotBlank()) {
-                // Sharp poster card: whole poster, never cropped.
-                PosterImage(
-                    url = detail.icon,
-                    type = detail.type,
-                    title = detail.name,
-                    fitLogo = detail.type == ContentType.LIVE,
-                    modifier = Modifier
-                        .width(104.dp)
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(14.dp)),
-                )
-            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     detail.name,
@@ -1825,7 +1785,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
                 ) {
                     listOf("Auto", "120", "90", "60").forEach { option ->
                         NovaChip(

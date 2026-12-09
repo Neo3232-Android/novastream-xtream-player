@@ -646,6 +646,7 @@ fun NovaChip(
         Text(
             label,
             maxLines = 1,
+            softWrap = false,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
@@ -819,6 +820,66 @@ fun PosterImage(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (fitLogo) Modifier.padding(14.dp) else Modifier),
+            )
+        }
+    }
+}
+
+/**
+ * Wide hero art that FILLS its frame — no bars left/right.
+ *
+ * PosterImage uses ContentScale.Fit (full poster, never cropped),
+ * which letterboxes a portrait poster inside a wide Featured/detail
+ * hero — the bars Mohammed flagged. Heroes instead try, in order:
+ * server backdrop -> fetched TMDB backdrop -> fetched poster ->
+ * server poster, each Crop-filled top-center; a broken URL advances
+ * to the next candidate instead of leaving a black hero (Insidious).
+ * Monogram art only when every candidate fails/is absent.
+ */
+@Composable
+fun WideArtImage(
+    item: StreamItem,
+    modifier: Modifier = Modifier,
+) {
+    LaunchedEffect(item.id, item.type) {
+        com.neo.novastream.data.BackdropArt.resolve(item)
+    }
+    val fetched = com.neo.novastream.data.BackdropArt.artFor(item)
+    val candidates = remember(item.backdrop, item.icon, fetched) {
+        listOf(item.backdrop, fetched.backdrop, fetched.poster, item.icon)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    var index by remember(candidates) { mutableStateOf(0) }
+    Box(
+        modifier = modifier.background(
+            NovaColors.posterGradient(item.name.ifBlank { item.icon })
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val url = candidates.getOrNull(index)
+        if (url == null) {
+            MonogramArt(title = item.name, type = item.type)
+        } else {
+            val context = LocalContext.current
+            val request = remember(url) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(1280, 720)
+                    .crossfade(false)
+                    .allowHardware(true)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                placeholder = ColorPainter(Color.Transparent),
+                error = ColorPainter(Color.Transparent),
+                onError = { index += 1 },
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

@@ -2360,13 +2360,19 @@ fun HeroCarousel(
                         onOpen(item)
                     }
             ) {
-                PosterImage(
-                    url = item.icon,
-                    type = item.type,
-                    title = item.name,
-                    fitLogo = item.type == ContentType.LIVE,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (item.type == ContentType.LIVE) {
+                    PosterImage(
+                        url = item.icon,
+                        type = item.type,
+                        title = item.name,
+                        fitLogo = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    // Wide backdrop art fills the hero — portrait
+                    // posters letterboxed with bars left/right.
+                    WideArtImage(item = item, modifier = Modifier.fillMaxSize())
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

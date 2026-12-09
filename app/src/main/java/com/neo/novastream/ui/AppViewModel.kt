@@ -359,6 +359,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             delay(900)
             store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
         }
+        com.neo.novastream.data.BackdropArt.persist = { map ->
+            viewModelScope.launch { store.saveBackdropArt(map) }
+        }
+        viewModelScope.launch {
+            delay(900)
+            store.backdropArt.collect { map ->
+                com.neo.novastream.data.BackdropArt.loadCached(map)
+            }
+        }
         SkipSegments.persist = { map ->
             viewModelScope.launch { store.saveSkipSegments(map) }
         }
