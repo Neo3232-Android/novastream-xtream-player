@@ -517,6 +517,7 @@ fun GlassButton(
     icon: ImageVector? = null,
     compact: Boolean = false,
     neonGlow: Boolean = false,
+    small: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -526,19 +527,23 @@ fun GlassButton(
             .pressBounce(interaction, 0.96f)
             .classicButton(shape, dark, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .heightIn(min = 50.dp)
-            .padding(horizontal = if (compact) 6.dp else 18.dp, vertical = 8.dp),
+            .heightIn(min = if (small) 40.dp else 50.dp)
+            .padding(
+                horizontal = when { compact -> 6.dp; small -> 14.dp; else -> 18.dp },
+                vertical = if (small) 6.dp else 8.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(if (small) 17.dp else 20.dp))
+                Spacer(Modifier.width(if (compact) 4.dp else if (small) 6.dp else 8.dp))
             }
             Text(
                 text,
                 color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (small) MaterialTheme.typography.labelMedium
+                    else MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 1,

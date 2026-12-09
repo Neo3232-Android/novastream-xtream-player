@@ -582,18 +582,35 @@ fun HomeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     val hour = java.util.Calendar.getInstance()
                         .get(java.util.Calendar.HOUR_OF_DAY)
-                    Text(
-                        when (hour) {
-                            in 5..11 -> "Good morning"
-                            in 12..17 -> "Good afternoon"
-                            in 18..22 -> "Good evening"
-                            else -> "Good night"
-                        },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // Auto-fit greeting: "Good afternoon" shrinks to
+                    // fit its column instead of truncating (v1.2.31).
+                    val greeting = when (hour) {
+                        in 5..11 -> "Good morning"
+                        in 12..17 -> "Good afternoon"
+                        in 18..22 -> "Good evening"
+                        else -> "Good night"
+                    }
+                    androidx.compose.foundation.layout.BoxWithConstraints {
+                        val base = MaterialTheme.typography.headlineSmall
+                            .copy(fontWeight = FontWeight.ExtraBold)
+                        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                        val density = androidx.compose.ui.platform.LocalDensity.current
+                        val measured = remember(greeting, base) {
+                            measurer.measure(greeting, base, maxLines = 1, softWrap = false)
+                                .size.width
+                        }
+                        val available = with(density) { maxWidth.toPx() }
+                        val fit = if (measured > 0 && available > 0) {
+                            (available / measured).coerceIn(0.7f, 1f)
+                        } else 1f
+                        Text(
+                            greeting,
+                            style = base.copy(fontSize = base.fontSize * fit),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                        )
+                    }
                     Text(
                         profile?.name ?: "Streamora",
                         style = MaterialTheme.typography.bodyMedium,
@@ -660,18 +677,18 @@ fun HomeScreen(
                 modifier = Modifier.padding(vertical = 8.dp),
             ) {
                 item {
-                    GlassButton(text = "Surprise Me", icon = Icons.Filled.Shuffle, onClick = {
+                    GlassButton(text = "Surprise Me", icon = Icons.Filled.Shuffle, small = true, onClick = {
                         vm.surprisePick()?.let { pick -> onOpenItem(pick, emptyList()) }
                     })
                 }
                 item {
-                    GlassButton(text = "My List", icon = Icons.Filled.Bookmark, onClick = onMyList)
+                    GlassButton(text = "My List", icon = Icons.Filled.Bookmark, small = true, onClick = onMyList)
                 }
                 item {
-                    GlassButton(text = "TV Guide", icon = Icons.Filled.CalendarMonth, onClick = onGuide)
+                    GlassButton(text = "TV Guide", icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
                 }
                 item {
-                    GlassButton(text = "Refresh", icon = Icons.Filled.Refresh, onClick = {
+                    GlassButton(text = "Refresh", icon = Icons.Filled.Refresh, small = true, onClick = {
                         vm.refreshCatalog()
                     })
                 }
