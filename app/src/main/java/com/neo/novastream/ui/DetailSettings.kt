@@ -171,12 +171,10 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 modifier = Modifier.size(26.dp),
             )
         }
-        // No popEntrance here: LazyColumn disposes the hero
-        // when scrolled away, so the spring replayed on every
-        // return and fed detail scroll jank (v1.2.58). The
-        // whole-screen entrance already animates opening.
         Box(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .popEntrance(),
             contentAlignment = Alignment.Center,
         ) {
             if (detail.type == ContentType.LIVE) {
@@ -209,6 +207,7 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .bouncyEntrance(1)
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp),
         ) {
             Text(
@@ -368,6 +367,7 @@ fun ItemDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bouncyEntrance(2)
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
                 // Tighter gaps + smaller circles give Play/Resume
                 // real breathing room (v1.2.38: "Resume E1 · 9:08"
@@ -901,7 +901,6 @@ fun ItemDetailScreen(
                                 onToggleFavorite = { vm.toggleFavorite(sim) },
                                 modifier = Modifier.width(130.dp),
                                 watched = "${sim.type}_${sim.id}" in state.watchedKeys,
-                                animateEntrance = false,
                             )
                         }
                     }

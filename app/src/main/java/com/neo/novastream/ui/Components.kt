@@ -674,21 +674,15 @@ fun Modifier.classicButton(
 ): Modifier {
     return this
         .then(
-            // Cheap halo, NOT Modifier.shadow: an 8dp coloured
-            // shadow is a blur pass for every button/chip on
-            // screen, redrawn on every scroll frame — title
-            // details has ~10 of them (v1.2.58). One translucent
-            // rounded rect behind reads as the same subtle glow.
-            if (neonGlow) Modifier.drawBehind {
-                val spread = 7.dp.toPx()
-                drawRoundRect(
-                    color = NovaColors.auroraGlowColor.copy(alpha = 0.20f),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2, size.height + spread * 2),
-                    cornerRadius = CornerRadius(size.height / 2f + spread),
-                )
-            } else if (primary) Modifier.shadow(4.dp, shape, clip = false)
-            else Modifier
+            // Approved subtle neon glow (restored v1.2.59):
+            // soft coloured shadow blur. The v1.2.58 hard-edged
+            // translucent halo rect read as a bad glow ring
+            // around every button on device.
+            if (neonGlow) Modifier.shadow(
+                8.dp, shape, clip = false,
+                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+            ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
         )
         .clip(shape)
         .background(
@@ -721,14 +715,11 @@ fun Modifier.classicButton(
 fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
     return this
         .then(
-            if (neonGlow) Modifier.drawBehind {
-                val spread = 7.dp.toPx()
-                drawCircle(
-                    color = NovaColors.auroraGlowColor.copy(alpha = 0.20f),
-                    radius = size.minDimension / 2f + spread,
-                    center = center,
-                )
-            } else Modifier
+            if (neonGlow) Modifier.shadow(
+                8.dp, CircleShape, clip = false,
+                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+            ) else Modifier
         )
         .clip(CircleShape)
         .background(
@@ -1180,22 +1171,13 @@ fun NovaChip(
             pop.animateTo(1f, AnimationPrefs.popSpec())
         }
     }
-    val pressed by interaction.collectIsPressedAsState()
-    val press = animateFloatAsState(
-        targetValue = if (pressed && AnimationPrefs.bouncy) 0.92f else 1f,
-        animationSpec = AnimationPrefs.pressSpec(),
-        label = "chipPress",
-    )
     Box(
         modifier = modifier
-            // ONE layer for pop+press (was two stacked layers
-            // per chip, v1.2.58).
             .graphicsLayer {
-                val s = press.value
-                scaleX = pop.value * (1f - (1f - s) * 0.55f)
-                scaleY = pop.value * s
-                translationY = (1f - s) * 14f
+                scaleX = pop.value
+                scaleY = pop.value
             }
+            .pressBounce(interaction, 0.92f)
             .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 48.dp)
@@ -1577,37 +1559,34 @@ fun PersonAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .then(
-                if (photoUrl.isBlank()) Modifier.background(
-                    NovaColors.posterGradient(name.ifBlank { "?" })
-                ) else Modifier
-            )
+            // Gradient + initials ALWAYS under the photo
+            // (restored v1.2.59): v1.2.58 dropped them when a
+            // photo URL existed, so a slow/failed director
+            // photo rendered as an empty circle.
+            .background(NovaColors.posterGradient(name.ifBlank { "?" }))
             .border(1.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (photoUrl.isBlank()) {
-            val initials = remember(name) {
-                name.trim().split(whitespaceRegex)
-                    .filter { it.isNotBlank() }.take(2)
-                    .joinToString("") { it.first().uppercase() }
-                    .ifBlank { "?" }
-            }
-            Text(
-                initials,
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
-                else MaterialTheme.typography.titleMedium,
-            )
+        val initials = remember(name) {
+            name.trim().split(whitespaceRegex)
+                .filter { it.isNotBlank() }.take(2)
+                .joinToString("") { it.first().uppercase() }
+                .ifBlank { "?" }
         }
+        Text(
+            initials,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
+            else MaterialTheme.typography.titleMedium,
+        )
         if (photoUrl.isNotBlank()) {
             val context = LocalContext.current
             val request = remember(photoUrl) {
                 ImageRequest.Builder(context)
                     .data(photoUrl)
-                    .size(256, 256)
-                    .crossfade(false)
-                    .allowHardware(true)
+                    .size(320, 320)
+                    .crossfade(250)
                     .build()
             }
             AsyncImage(
