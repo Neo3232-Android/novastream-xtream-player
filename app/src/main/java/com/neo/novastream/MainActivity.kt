@@ -66,8 +66,6 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                     )
                 )
             }
-            // No connectivity observer callbacks competing with scroll.
-            .networkObserverEnabled(false)
             .memoryCache {
                 MemoryCache.Builder()
                     .maxSizePercent(context, 0.20)
