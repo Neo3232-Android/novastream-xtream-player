@@ -241,10 +241,17 @@ fun ItemDetailScreen(
     onOpenActor: (CastMember) -> Unit = {},
 ) {
     val context = LocalContext.current
-    var detail by remember(item.id) { mutableStateOf(item) }
-    var seriesDetail by remember(item.id) { mutableStateOf<SeriesDetail?>(null) }
+    // Instant description: cached detail (prefetched / previously
+    // opened) or catalog plot shows on first frame, no "Loading".
+    var detail by remember(item.id) { mutableStateOf(vm.cachedDetail(item) ?: item) }
+    var seriesDetail by remember(item.id) { mutableStateOf(vm.cachedSeriesDetail(item)) }
     var seriesError by remember(item.id) { mutableStateOf<String?>(null) }
-    var loadingDetail by remember(item.id) { mutableStateOf(item.type != ContentType.LIVE) }
+    var loadingDetail by remember(item.id) {
+        mutableStateOf(
+            item.type != ContentType.LIVE && detail.plot.isBlank() &&
+                vm.cachedSeriesDetail(item) == null
+        )
+    }
     var selectedSeason by remember(item.id) { mutableStateOf<Int?>(null) }
     var shortEpg by remember(item.id) { mutableStateOf<List<EpgProgram>>(emptyList()) }
     var fullEpg by remember(item.id) { mutableStateOf<List<EpgProgram>?>(null) }
@@ -257,12 +264,10 @@ fun ItemDetailScreen(
     ) { }
 
     LaunchedEffect(item.id) {
-        // Entrance hiccup fix (v1.2.33): same animation, but network
-        // fetches / cast merge / state updates landing mid-entrance
-        // stole frames and shifted layout. Let it settle first.
-        delay(420)
-        vm.preconnectPlayback(item)
-        vm.loadTmdbCast(item)
+        // Description fetch starts immediately (v1.2.34) — no
+        // entrance delay. Only cast/preconnect wait for the
+        // entrance to settle (v1.2.33 hiccup fix).
+        launch { delay(420); vm.preconnectPlayback(item); vm.loadTmdbCast(item) }
         when (item.type) {
             ContentType.VOD -> {
                 detail = vm.fetchVodDetail(item)
@@ -422,7 +427,7 @@ fun ItemDetailScreen(
             }
         }
 
-        if (loadingDetail) {
+        if (loadingDetail && detail.plot.isBlank()) {
             item {
                 Row(
                     modifier = Modifier

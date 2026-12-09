@@ -262,6 +262,9 @@ fun NovaApp(vm: AppViewModel) {
         }
     }
 
+    androidx.compose.runtime.SideEffect {
+        DetailPrefetcher.handler = { vm.prefetchDetail(it) }
+    }
     NovaStreamTheme(state.settings) {
         if (state.ready && state.settings.appLockEnabled && !appUnlocked &&
             playRequest == null

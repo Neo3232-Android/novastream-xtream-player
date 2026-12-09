@@ -1140,6 +1140,26 @@ fun PersonAvatar(
     }
 }
 
+/** Set by NovaApp; cards prefetch detail (plot) on press / when
+ *  they stay visible, so the description is instant on open. */
+object DetailPrefetcher {
+    @Volatile var handler: ((StreamItem) -> Unit)? = null
+}
+
+@Composable
+private fun PrefetchDetailEffect(item: StreamItem, interaction: MutableInteractionSource) {
+    val pressed by interaction.collectIsPressedAsState()
+    LaunchedEffect(pressed, item.id) {
+        if (pressed) DetailPrefetcher.handler?.invoke(item)
+    }
+    LaunchedEffect(item.id, item.type) {
+        // Only titles that stay on screen get prefetched; scrolling
+        // past cancels this before it fires.
+        kotlinx.coroutines.delay(900)
+        DetailPrefetcher.handler?.invoke(item)
+    }
+}
+
 // ------------------------------------------------------------ item cards
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1158,6 +1178,7 @@ fun ItemGridCard(
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
+    PrefetchDetailEffect(item, interaction)
     val dark = LocalNovaDark.current
     val shape = RoundedCornerShape(20.dp)
     val isLive = item.type == ContentType.LIVE
@@ -1298,6 +1319,7 @@ fun ItemListRow(
     watched: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    PrefetchDetailEffect(item, interaction)
     val isLive = item.type == ContentType.LIVE
     GlassCard(
         modifier = modifier

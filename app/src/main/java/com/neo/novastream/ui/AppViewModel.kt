@@ -1358,20 +1358,71 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(updated) }
     }
 
+    // ---- Instant detail (v1.2.34): description must not say
+    // "Loading" for 2s. Catalog items carry no plot (memory), so
+    // fetched details are cached in-memory (LRU) and prefetched
+    // when a card is pressed / stays visible. Reopening a title,
+    // or opening a prefetched one, shows the plot instantly.
+    private val detailCache = object : LinkedHashMap<String, StreamItem>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, StreamItem>) = size > 200
+    }
+    private val seriesCache = object : LinkedHashMap<String, SeriesDetail>(32, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, SeriesDetail>) = size > 100
+    }
+    private val detailInFlight = mutableSetOf<String>()
+    private val detailSemaphore = kotlinx.coroutines.sync.Semaphore(2)
+    private fun detailKey(item: StreamItem) =
+        "${_state.value.activeProfileId}_${item.type}_${item.id}"
+
+    fun cachedDetail(item: StreamItem): StreamItem? =
+        synchronized(detailCache) { detailCache[detailKey(item)] }
+    fun cachedSeriesDetail(item: StreamItem): SeriesDetail? =
+        synchronized(seriesCache) { seriesCache[detailKey(item)] }
+
+    /** Fire-and-forget prefetch; deduped, max 2 concurrent, drops
+     *  excess so scrolling never queues a request storm. */
+    fun prefetchDetail(item: StreamItem) {
+        if (item.type == ContentType.LIVE || item.plot.isNotBlank()) return
+        val key = detailKey(item)
+        synchronized(detailInFlight) {
+            if (key in detailInFlight || detailInFlight.size >= 8) return
+            if (cachedDetail(item) != null || cachedSeriesDetail(item) != null) return
+            detailInFlight += key
+        }
+        viewModelScope.launch {
+            try {
+                detailSemaphore.acquire()
+                try {
+                    if (item.type == ContentType.SERIES) fetchSeriesDetail(item)
+                    else fetchVodDetail(item)
+                } finally { detailSemaphore.release() }
+            } finally { synchronized(detailInFlight) { detailInFlight -= key } }
+        }
+    }
+
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {
+        cachedDetail(item)?.let { return it }
         val profile = _state.value.activeProfile ?: return item
         if (profile.type != ProfileType.XTREAM) return item
         val detail = runCatching { api().vodInfo(profile, passwordFor(profile), item) }
             .getOrDefault(item)
+        if (detail !== item) {
+            synchronized(detailCache) { detailCache[detailKey(item)] = detail }
+        }
         recordCastIndex(detail)
         return detail
     }
 
     suspend fun fetchSeriesDetail(item: StreamItem): Result<SeriesDetail> {
+        cachedSeriesDetail(item)?.let { return Result.success(it) }
         val profile = _state.value.activeProfile
             ?: return Result.failure(Exception("No active profile"))
         val result = runCatching { api().seriesInfo(profile, passwordFor(profile), item) }
-        result.onSuccess { recordCastIndex(it.item) }
+        result.onSuccess {
+            synchronized(seriesCache) { seriesCache[detailKey(item)] = it }
+            synchronized(detailCache) { detailCache[detailKey(item)] = it.item }
+            recordCastIndex(it.item)
+        }
         return result
     }
 
