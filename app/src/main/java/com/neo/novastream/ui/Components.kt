@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -325,7 +326,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        tween(durationMillis = 12000, easing = androidx.compose.animation.core.LinearEasing),
+                        tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
                         RepeatMode.Restart,
                     ),
                     label = "auroraPhase",
@@ -334,12 +335,12 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 1: nebula clouds (soft radial blobs only).
             Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.26f; scaleY = 1.26f
+                    scaleX = 1.34f; scaleY = 1.34f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.sin(a) * 135f
-                        translationY = kotlin.math.cos(a) * 105f
-                        rotationZ = kotlin.math.sin(a) * 3.5f
+                        translationX = kotlin.math.sin(a) * 195f
+                        translationY = kotlin.math.cos(a) * 150f
+                        rotationZ = kotlin.math.sin(a) * 5f
                     }
                 }
             ) {
@@ -387,55 +388,59 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
             if (aurora) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.2f; scaleY = 1.2f
+                    scaleX = 1.28f; scaleY = 1.28f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.cos(a) * -105f
-                        translationY = kotlin.math.sin(a) * 85f
-                        rotationZ = kotlin.math.cos(a) * -1.8f
+                        translationX = kotlin.math.cos(a) * -155f
+                        translationY = kotlin.math.sin(a) * 125f
+                        rotationZ = kotlin.math.cos(a) * -2.8f
                     }
                 }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
-                    // Particles (v1.2.41): subtle tiny soft glowing
-                    // dust + stars ONLY. v1.2.40's solid flat halo
-                    // discs + large white bokeh rendered as cheap
-                    // gray ring/donut dots on device — removed.
-                    // Every mote here is a radial gradient fading
-                    // to fully transparent (no hard edge, no ring,
-                    // no dull gray circle) or a 1-2px star core.
-                    // Still drawn ONCE into this hardware layer;
-                    // only the layer transform animates, so it
-                    // costs nothing per frame and stays lag-free.
-                    val particleColors = NovaColors.accentColors + Color.White
-                    // Soft glowing dust: tiny gradient motes.
-                    for (i in 0 until 90) {
+                    // Particles (v1.2.42): moderate glowy dust, not
+                    // confetti. Each mote = soft colored halo fading
+                    // to transparent + tiny bright core (cyan/violet/
+                    // pink/white from the pack trio). No solid disc,
+                    // no gray ring/donut (v1.2.40's failure), no hard
+                    // edge. Drawn ONCE into this hardware layer; only
+                    // the layer transform animates = lag-free.
+                    val particleColors = listOf(
+                        NovaColors.Cyan, NovaColors.Violet,
+                        NovaColors.Magenta, Color.White,
+                    )
+                    for (i in 0 until 72) {
                         val fx = ((i * 173 + 41) % 997) / 997f
                         val fy = ((i * 311 + 97) % 997) / 997f
                         val center = Offset(w * fx, h * fy)
                         val color = particleColors[(i * 7) % particleColors.size]
-                        val alpha = 0.10f + ((i * 19) % 10) / 10f * 0.22f
-                        val r = 3.5f + ((i * 11) % 5) * 1.6f
+                        val haloAlpha = 0.16f + ((i * 19) % 10) / 10f * 0.22f
+                        val haloR = 9f + ((i * 11) % 5) * 2.4f
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colorStops = arrayOf(
-                                    0f to color.copy(alpha = alpha),
-                                    0.35f to color.copy(alpha = alpha * 0.45f),
+                                    0f to color.copy(alpha = haloAlpha),
+                                    0.4f to color.copy(alpha = haloAlpha * 0.4f),
                                     1f to Color.Transparent,
                                 ),
-                                center = center, radius = r,
+                                center = center, radius = haloR,
                             ),
-                            radius = r, center = center,
+                            radius = haloR, center = center,
+                        )
+                        drawCircle(
+                            color = color.copy(alpha = 0.5f + ((i * 13) % 10) / 10f * 0.45f),
+                            radius = 1.5f + ((i * 7) % 3) * 0.7f,
+                            center = center,
                         )
                     }
-                    // Tiny stars: 1-2px soft cores, low alpha.
-                    for (i in 0 until 150) {
+                    // Tiny stars, slightly brighter than v1.2.41.
+                    for (i in 0 until 110) {
                         val fx = ((i * 197 + 13) % 997) / 997f
                         val fy = ((i * 337 + 53) % 997) / 997f
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.08f + ((i * 13) % 10) / 10f * 0.30f),
-                            radius = 0.7f + ((i * 7) % 3) * 0.55f,
+                            color = Color.White.copy(alpha = 0.14f + ((i * 13) % 10) / 10f * 0.4f),
+                            radius = 0.8f + ((i * 7) % 3) * 0.6f,
                             center = Offset(w * fx, h * fy),
                         )
                     }
@@ -608,7 +613,7 @@ fun GradientButton(
     enabled: Boolean = true,
     compact: Boolean = false,
     fitText: Boolean = false,
-    // Approved Play design (v1.2.41): large glowing white play
+    // Approved Play design (v1.2.42): rounded glowing white play
     // triangle matching the approved reference proportion,
     // button shape/size unchanged.
     glowingIcon: Boolean = false,
@@ -652,50 +657,101 @@ fun GradientButton(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 if (icon != null) {
                     if (glowingIcon) {
-                        // Approved reference (v1.2.41): the triangle
-                        // itself is ~half the button height. The
-                        // Material PlayArrow glyph only fills ~58%
-                        // of its icon box, so a 17dp Icon rendered
-                        // a ~10dp triangle (tiny/plain on device).
-                        // Draw the triangle directly instead: 24dp
-                        // tall white triangle with a soft halo,
-                        // inside a 34dp box — content height 34dp
-                        // + 16dp vertical padding = the existing
-                        // 50dp button, so shape/size are unchanged.
+                        // Approved reference, redone v1.2.42:
+                        // v1.2.41's flat sharp triangle + faint
+                        // circular halo washed out on the bright
+                        // gradient (plain, no visible glow on
+                        // device). Now: rounded-corner triangle
+                        // with layered blurred glow strokes around
+                        // the triangle shape itself (cyan outer,
+                        // white inner), inner white->ice gradient
+                        // + top shine, balanced 22dp height.
+                        // Box 40x34dp + 16dp vertical padding =
+                        // existing 50dp button; shape/size unchanged.
                         Box(
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(width = 40.dp, height = 34.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val cx = size.width / 2f
                                 val cy = size.height / 2f
-                                // Soft halo, fading to transparent.
+                                // Strong soft halo behind triangle.
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colorStops = arrayOf(
-                                            0f to Color.White.copy(alpha = 0.55f),
-                                            0.45f to NovaColors.auroraGlowColor.copy(alpha = 0.30f),
+                                            0f to Color.White.copy(alpha = 0.85f),
+                                            0.35f to Color(0xFF7DD3FC).copy(alpha = 0.55f),
+                                            0.7f to NovaColors.auroraGlowColor.copy(alpha = 0.25f),
                                             1f to Color.Transparent,
                                         ),
                                         center = Offset(cx, cy),
-                                        radius = size.minDimension / 2f,
+                                        radius = size.height * 0.62f,
                                     ),
-                                    radius = size.minDimension / 2f,
+                                    radius = size.height * 0.62f,
                                     center = Offset(cx, cy),
                                 )
-                                // Triangle: 24dp tall, 19dp wide,
-                                // slightly right of centre like the
-                                // reference.
-                                val th = 24.dp.toPx()
-                                val tw = 19.dp.toPx()
-                                val left = cx - tw * 0.38f
-                                val path = androidx.compose.ui.graphics.Path().apply {
-                                    moveTo(left, cy - th / 2f)
-                                    lineTo(left + tw, cy)
-                                    lineTo(left, cy + th / 2f)
+                                val th = 22.dp.toPx()
+                                val tw = 18.dp.toPx()
+                                val left = cx - tw * 0.40f
+                                val r = 4.dp.toPx() // corner rounding
+                                val path = Path().apply {
+                                    moveTo(left + r * 0.4f, cy - th / 2f + r * 0.2f)
+                                    quadraticTo(
+                                        left, cy - th / 2f,
+                                        left + r, cy - th / 2f + r * 0.55f,
+                                    )
+                                    lineTo(left + tw - r * 0.9f, cy - r * 0.45f)
+                                    quadraticTo(
+                                        left + tw, cy,
+                                        left + tw - r * 0.9f, cy + r * 0.45f,
+                                    )
+                                    lineTo(left + r, cy + th / 2f - r * 0.55f)
+                                    quadraticTo(
+                                        left, cy + th / 2f,
+                                        left + r * 0.4f, cy + th / 2f - r * 0.2f,
+                                    )
                                     close()
                                 }
-                                drawPath(path, color = Color.White)
+                                // Layered glow: wide faint cyan,
+                                // then tighter white — visibly
+                                // blurred around the triangle.
+                                drawPath(
+                                    path,
+                                    color = Color(0xFF38BDF8).copy(alpha = 0.38f),
+                                    style = Stroke(
+                                        width = 11.dp.toPx(),
+                                        join = StrokeJoin.Round,
+                                    ),
+                                )
+                                drawPath(
+                                    path,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    style = Stroke(
+                                        width = 6.dp.toPx(),
+                                        join = StrokeJoin.Round,
+                                    ),
+                                )
+                                // Inner gradient fill + shine.
+                                drawPath(
+                                    path,
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.White,
+                                            Color(0xFFE0F2FE),
+                                            Color(0xFFBAE6FD),
+                                        ),
+                                        start = Offset(left, cy - th / 2f),
+                                        end = Offset(left + tw, cy + th / 2f),
+                                    ),
+                                )
+                                drawPath(
+                                    path,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    style = Stroke(
+                                        width = 1.6.dp.toPx(),
+                                        join = StrokeJoin.Round,
+                                    ),
+                                )
                             }
                         }
                     } else {
@@ -722,7 +778,7 @@ fun GradientButton(
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
-                val iconSpace = if (icon != null) (if (glowingIcon) 42.dp else 26.dp) else 0.dp
+                val iconSpace = if (icon != null) (if (glowingIcon) 48.dp else 26.dp) else 0.dp
                 val availablePx = with(density) { (maxWidth - iconSpace).toPx() }
                 val measuredPx = remember(text, baseStyle, density.fontScale) {
                     measurer.measure(text, baseStyle, maxLines = 1, softWrap = false).size.width
