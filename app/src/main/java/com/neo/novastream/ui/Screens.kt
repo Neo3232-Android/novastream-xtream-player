@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -351,6 +352,11 @@ fun NovaApp(vm: AppViewModel) {
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
+                        // Insets already applied via padding: children
+                        // using statusBarsPadding must not add them a
+                        // second time (detail poster sat far down the
+                        // screen, v1.2.27).
+                        .consumeWindowInsets(padding)
                 ) {
                     if (wide && detailItem == null && actorPerson == null) {
                         GlassRail(

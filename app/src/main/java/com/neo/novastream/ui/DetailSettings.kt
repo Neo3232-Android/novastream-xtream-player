@@ -139,17 +139,20 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
         detail.genre,
         formatDuration(detail.durationSecs),
     ).filter { it.isNotBlank() }.joinToString(" · ")
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
+    // No solid background here (v1.2.27): the ambient backdrop behind
+    // the Scaffold shows through, so the top of the detail page is one
+    // uniform color instead of a violet band above a black hero.
+    Column(modifier = Modifier.fillMaxWidth()) {
         // Plain back arrow, no aurora circle (chosen reference).
+        // statusBarsPadding is a no-op inside the Scaffold (its insets
+        // are consumed there) and only applies when the detail page is
+        // shown standalone (kids mode) — no double top spacing pushing
+        // the poster down (v1.2.27).
         IconButton(
             onClick = onBack,
             modifier = Modifier
                 .statusBarsPadding()
-                .padding(start = 8.dp, top = 4.dp),
+                .padding(start = 8.dp),
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
