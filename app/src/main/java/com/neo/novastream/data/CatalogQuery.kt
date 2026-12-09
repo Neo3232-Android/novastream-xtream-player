@@ -915,7 +915,8 @@ object CatalogQuery {
             ContentType.LIVE -> catalog.live
             ContentType.VOD -> catalog.vod
             ContentType.SERIES -> catalog.series
-            null -> catalog.vod + catalog.series + catalog.live
+            // Surprise Me: movies/series only, never live channels.
+            null -> catalog.vod + catalog.series
         }.filter { !hideAdult || !AdultFilter.isAdult(it.name) }
         if (pool.isEmpty()) return null
         return pool[kotlin.random.Random(seed).nextInt(pool.size)]

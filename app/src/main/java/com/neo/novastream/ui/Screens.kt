@@ -950,12 +950,33 @@ fun HomeScreen(
 
         val allFavorites = state.favorites.filter { it.profileId == state.activeProfileId }
         val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
-        val favorites = if (selectedGroupId == null) allFavorites else {
-            val keys = groups.firstOrNull { it.id == selectedGroupId }?.itemKeys?.toSet()
-                ?: emptySet()
-            allFavorites.filter { "${it.type}_${it.itemId}" in keys }
+        // Group items resolve from the catalog — visible even when
+        // not hearted (filtering favorites hid them). Section shows
+        // whenever favorites OR groups exist.
+        val savedByKey = (state.favorites + state.watchlist)
+            .filter { it.profileId == state.activeProfileId }
+            .associateBy { "${it.type}_${it.itemId}" }
+        val favorites: List<StreamItem> = if (selectedGroupId == null) {
+            allFavorites.map { fav ->
+                state.itemIndex["${fav.type}_${fav.itemId}"]
+                    ?: StreamItem(
+                        id = fav.itemId, name = fav.name, icon = fav.icon,
+                        type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
+                    )
+            }
+        } else {
+            val keys = groups.firstOrNull { it.id == selectedGroupId }
+                ?.itemKeys.orEmpty()
+            keys.mapNotNull { key ->
+                state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
+                    StreamItem(
+                        id = fav.itemId, name = fav.name, icon = fav.icon,
+                        type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
+                    )
+                }
+            }
         }
-        if (allFavorites.isNotEmpty() && catalog != null) {
+        if ((allFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
@@ -984,15 +1005,10 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(favorites, key = { "${it.type}_${it.itemId}" }) { fav ->
-                        val streamItem = state.itemIndex["${fav.type}_${fav.itemId}"]
-                            ?: StreamItem(
-                                id = fav.itemId, name = fav.name, icon = fav.icon,
-                                type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
-                            )
+                    items(favorites, key = { "${it.type}_${it.id}" }) { streamItem ->
                         ItemGridCard(
                             item = streamItem,
-                            isFavorite = true,
+                            isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                             onClick = { onOpenItem(streamItem, emptyList()) },
                             onToggleFavorite = { vm.toggleFavorite(streamItem) },
                             modifier = Modifier.width(130.dp),

@@ -309,7 +309,11 @@ private fun TrailerMedia3Player(
     val player = remember(stream.videoUrl, stream.audioUrl) {
         val dataSourceFactory = OkHttpDataSource.Factory(PlaybackNet.client)
             .setUserAgent(
-                "Mozilla/5.0 (Linux; Android 14; Mobile) " +
+                // googlevideo URLs are bound to the issuing InnerTube
+                // client's UA; a browser UA here 403s (real cause of
+                // trailer failing in our player).
+                stream.userAgent
+                    ?: "Mozilla/5.0 (Linux; Android 14; Mobile) " +
                     "AppleWebKit/537.36 (KHTML, like Gecko) " +
                     "Chrome/124.0 Mobile Safari/537.36"
             )

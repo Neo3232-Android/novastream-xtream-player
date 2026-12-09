@@ -135,6 +135,11 @@ class CatalogQueryTest {
             CatalogQuery.shufflePick(catalog, false, 1, ContentType.LIVE)?.type,
         )
         assertNull(CatalogQuery.shufflePick(Catalog(), false, 1))
+        // Surprise Me (no type): movies/series only, never live.
+        repeat(200) { seed ->
+            val pick = CatalogQuery.shufflePick(catalog, false, seed.toLong())
+            assertTrue(pick?.type != ContentType.LIVE)
+        }
     }
 
     @Test

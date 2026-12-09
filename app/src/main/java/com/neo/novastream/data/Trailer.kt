@@ -37,6 +37,12 @@ data class TrailerStream(
     val audioUrl: String? = null,
     val mimeType: String? = null,
     val qualityLabel: String = "",
+    /**
+     * User-Agent of the InnerTube client that issued these URLs.
+     * googlevideo binds URLs to that client (c= param): fetching with
+     * a different UA 403s. Probe and player must send this exact UA.
+     */
+    val userAgent: String? = null,
 )
 
 /**
@@ -209,9 +215,10 @@ object TrailerSearch {
                 val attempts = runCatching {
                     fetchInnerTube(clientSpec, videoId)
                 }.getOrNull().orEmpty()
-                if (attempts.isNotEmpty() && probeAttempt(attempts.first())) {
-                    return@withContext attempts
-                }
+                // Probe each attempt (open-ended range, client UA);
+                // return from the first that really serves bytes.
+                val start = attempts.indexOfFirst { probeAttempt(it) }
+                if (start >= 0) return@withContext attempts.drop(start)
             }
 
             val endpoints: List<Pair<String, (String) -> List<TrailerStream>>> =
@@ -272,7 +279,27 @@ object TrailerSearch {
     )
 
     private val innerTubeClients = listOf(
-        // No PO token required; direct unciphered adaptive URLs.
+        // Primary: VISIONOS (Apple Vision Pro app, as NewPipe uses).
+        // Direct unciphered URLs, no PO token, and its googlevideo
+        // URLs serve open-ended ranges — ANDROID_VR adaptive URLs
+        // are now GVS-PO-token gated and 403 on open-ended ranges
+        // (only bounded ~1MiB ranges / muxed format 18 survive),
+        // which is why trailers failed in Media3 despite a passing
+        // 1KB probe. UA must match on probe + playback.
+        InnerTubeClient(
+            clientName = "VISIONOS",
+            clientVersion = "1.02",
+            clientIdHeader = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) " +
+                "AppleWebKit/605.1.15 (KHTML, like Gecko) " +
+                "Version/18.0 Safari/605.1.15",
+            contextFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "RealityDevice17,1",
+                "osName" to "visionOS",
+                "osVersion" to "26.5.23O471",
+            ),
+        ),
         InnerTubeClient(
             clientName = "ANDROID_VR",
             clientVersion = "1.65.10",
@@ -303,49 +330,84 @@ object TrailerSearch {
         ),
     )
 
+    @Volatile
+    private var visitorData: String = ""
+
     private fun fetchInnerTube(
         spec: InnerTubeClient,
         videoId: String,
     ): List<TrailerStream> {
-        val body = buildJsonObject {
-            putJsonObject("context") {
-                putJsonObject("client") {
-                    put("clientName", spec.clientName)
-                    put("clientVersion", spec.clientVersion)
-                    put("hl", "en")
-                    put("gl", "US")
-                    put("utcOffsetMinutes", 0)
-                    for ((key, value) in spec.contextFields) {
-                        when (value) {
-                            is Int -> put(key, value)
-                            else -> put(key, value.toString())
+        fun call(withVisitor: String): String? {
+            val body = buildJsonObject {
+                putJsonObject("context") {
+                    putJsonObject("client") {
+                        put("clientName", spec.clientName)
+                        put("clientVersion", spec.clientVersion)
+                        put("hl", "en")
+                        put("gl", "US")
+                        put("utcOffsetMinutes", 0)
+                        if (withVisitor.isNotBlank()) {
+                            put("visitorData", withVisitor)
+                        }
+                        for ((key, value) in spec.contextFields) {
+                            when (value) {
+                                is Int -> put(key, value)
+                                else -> put(key, value.toString())
+                            }
                         }
                     }
                 }
-            }
-            put("videoId", videoId)
-            putJsonObject("playbackContext") {
-                putJsonObject("contentPlaybackContext") {
-                    put("html5Preference", "HTML5_PREF_WANTS")
+                put("videoId", videoId)
+                putJsonObject("playbackContext") {
+                    putJsonObject("contentPlaybackContext") {
+                        put("html5Preference", "HTML5_PREF_WANTS")
+                    }
                 }
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
             }
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
+            val builder = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .header("User-Agent", spec.userAgent)
+                .header("X-YouTube-Client-Name", spec.clientIdHeader)
+                .header("X-YouTube-Client-Version", spec.clientVersion)
+            if (withVisitor.isNotBlank()) {
+                builder.header("X-Goog-Visitor-Id", withVisitor)
+            }
+            val request = builder
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            return runCatching {
+                streamClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null
+                    else response.body?.string()
+                }
+            }.getOrNull()
         }
-        val request = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .header("User-Agent", spec.userAgent)
-            .header("X-YouTube-Client-Name", spec.clientIdHeader)
-            .header("X-YouTube-Client-Version", spec.clientVersion)
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        val text = runCatching {
-            streamClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null
-                else response.body?.string()
+
+        var text = call(visitorData) ?: return emptyList()
+        var attempts = parseInnerTubeStream(text)
+        if (attempts.isEmpty()) {
+            // Bot check / no formats: harvest visitorData from the
+            // response and retry once with it (session identity is
+            // what the bot check wants; no PO token needed here).
+            val fresh = extractVisitorData(text)
+            if (fresh.isNotBlank() && fresh != visitorData) {
+                visitorData = fresh
+                text = call(fresh) ?: return emptyList()
+                attempts = parseInnerTubeStream(text)
             }
-        }.getOrNull() ?: return emptyList()
-        return parseInnerTubeStream(text)
+        }
+        // Stamp issuing client's UA — googlevideo checks it.
+        return attempts.map { it.copy(userAgent = spec.userAgent) }
+    }
+
+    internal fun extractVisitorData(body: String): String {
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull() ?: return ""
+        val context = root["responseContext"] as? JsonObject ?: return ""
+        return strField(context, "visitorData")
     }
 
     private val probeClient = OkHttpClient.Builder()
@@ -362,13 +424,21 @@ object TrailerSearch {
      */
     private fun probeAttempt(attempt: TrailerStream): Boolean {
         fun probe(url: String): Boolean = runCatching {
+            // Open-ended range + issuing client's UA: exactly how
+            // Media3 will fetch. A bounded 1KB probe passed URLs
+            // (ANDROID_VR adaptive) that then 403'd in the player.
             val request = Request.Builder().url(url)
-                .header("User-Agent", UA)
-                .header("Range", "bytes=0-1023")
+                .header("User-Agent", attempt.userAgent ?: UA)
+                .header("Range", "bytes=0-")
                 .build()
             probeClient.newCall(request).execute().use { response ->
-                (response.code == 200 || response.code == 206) &&
-                    (response.body?.bytes()?.isNotEmpty() == true)
+                if (response.code != 200 && response.code != 206) {
+                    false
+                } else {
+                    val stream = response.body?.byteStream()
+                    val first = stream?.read() ?: -1
+                    first >= 0
+                }
             }
         }.getOrDefault(false)
         if (!probe(attempt.videoUrl)) return false

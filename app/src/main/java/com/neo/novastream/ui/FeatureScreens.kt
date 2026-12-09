@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -295,10 +296,67 @@ fun MyListScreen(
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
     val items = state.watchlist.filter { it.profileId == state.activeProfileId }
+    // Groups always show in My List — even when the heart list is
+    // empty — and group items resolve from the catalog, so a title
+    // added to a group is visible whether or not it was hearted.
+    val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
+    var selectedGroupId by remember(state.activeProfileId) {
+        mutableStateOf<String?>(null)
+    }
+    val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
+    val savedByKey = (state.favorites + state.watchlist)
+        .filter { it.profileId == state.activeProfileId }
+        .associateBy { "${it.type}_${it.itemId}" }
+    val shown: List<StreamItem> = if (selectedGroup == null) {
+        items.map { entry ->
+            state.itemIndex["${entry.type}_${entry.itemId}"]
+                ?: StreamItem(
+                    id = entry.itemId, name = entry.name, icon = entry.icon,
+                    type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
+                )
+        }
+    } else {
+        selectedGroup.itemKeys.mapNotNull { key ->
+            state.itemIndex[key] ?: savedByKey[key]?.let { entry ->
+                StreamItem(
+                    id = entry.itemId, name = entry.name, icon = entry.icon,
+                    type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
+                )
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("My List", onBack)
-        if (items.isEmpty()) {
-            EmptyState("Your list is empty. Tap the heart on any title to add it.")
+        if (groups.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    NovaChip("All", selectedGroupId == null) {
+                        selectedGroupId = null
+                    }
+                }
+                items(groups, key = { it.id }) { group ->
+                    NovaChip(
+                        "${group.name} (${group.itemKeys.size})",
+                        selectedGroupId == group.id,
+                    ) {
+                        selectedGroupId =
+                            if (selectedGroupId == group.id) null else group.id
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (shown.isEmpty()) {
+            EmptyState(
+                if (selectedGroup != null) {
+                    "Nothing in \"${selectedGroup.name}\" yet."
+                } else {
+                    "Your list is empty. Tap the heart on any title to add it."
+                }
+            )
             return@Column
         }
         LazyVerticalGrid(
@@ -308,18 +366,13 @@ fun MyListScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(items, key = { "${it.type}_${it.itemId}" }) { entry ->
-                val streamItem = state.itemIndex["${entry.type}_${entry.itemId}"]
-                    ?: StreamItem(
-                        id = entry.itemId, name = entry.name, icon = entry.icon,
-                        type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
-                    )
+            items(shown, key = { "${it.type}_${it.id}" }) { streamItem ->
                 ItemGridCard(
                     item = streamItem,
-                    isFavorite = "${entry.type}_${entry.itemId}" in state.favoriteKeys,
+                    isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                     onClick = { onOpenItem(streamItem, emptyList()) },
                     onToggleFavorite = { vm.toggleFavorite(streamItem) },
-                    watched = "${entry.type}_${entry.itemId}" in state.watchedKeys,
+                    watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
                 )
             }
         }
