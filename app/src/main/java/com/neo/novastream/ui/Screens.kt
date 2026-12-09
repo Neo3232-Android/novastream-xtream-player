@@ -29,6 +29,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -2339,10 +2340,9 @@ fun HeroCarousel(
         ) { page ->
             val item = items[page]
             val interaction = remember { MutableInteractionSource() }
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp)
                     .graphicsLayer {
                         val pageOffset = runCatching {
                             pagerState.getOffsetDistanceInPages(page)
@@ -2356,40 +2356,28 @@ fun HeroCarousel(
                     .shadow(10.dp, RoundedCornerShape(28.dp), clip = false)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))
+                    .background(NovaColors.InkCard)
                     .clickable(interactionSource = interaction, indication = null) {
                         onOpen(item)
                     }
             ) {
+                // Art container sized to the art aspect: full
+                // backdrop/poster, no cropping, no bars.
                 if (item.type == ContentType.LIVE) {
                     PosterImage(
                         url = item.icon,
                         type = item.type,
                         title = item.name,
                         fitLogo = true,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f),
                     )
                 } else {
-                    // Wide backdrop art fills the hero — portrait
-                    // posters letterboxed with bars left/right.
-                    WideArtImage(item = item, modifier = Modifier.fillMaxSize())
+                    WideArtImage(item = item, modifier = Modifier.fillMaxWidth())
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.25f),
-                                    Color.Black.copy(alpha = 0.88f),
-                                )
-                            )
-                        )
-                )
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(20.dp)
+                    modifier = Modifier.padding(20.dp)
                 ) {
                     if (item.type == ContentType.LIVE) {
                         LiveBadge()

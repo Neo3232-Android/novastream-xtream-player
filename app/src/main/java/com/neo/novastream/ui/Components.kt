@@ -826,15 +826,14 @@ fun PosterImage(
 }
 
 /**
- * Wide hero art that FILLS its frame — no bars left/right.
+ * Hero art with NO cropping and NO bars: the container is sized to
+ * the art's own aspect ratio and the full image is Fit inside it.
  *
- * PosterImage uses ContentScale.Fit (full poster, never cropped),
- * which letterboxes a portrait poster inside a wide Featured/detail
- * hero — the bars Mohammed flagged. Heroes instead try, in order:
- * server backdrop -> fetched TMDB backdrop -> fetched poster ->
- * server poster, each Crop-filled top-center; a broken URL advances
- * to the next candidate instead of leaving a black hero (Insidious).
- * Monogram art only when every candidate fails/is absent.
+ * Candidates in order: server backdrop -> fetched TMDB backdrop ->
+ * fetched poster -> server poster; a broken URL advances instead of
+ * a black hero (Insidious). Aspect defaults by candidate kind
+ * (backdrop 16:9, poster 2:3), then corrects to the loaded image's
+ * intrinsic aspect. Monogram only when every candidate fails.
  */
 @Composable
 fun WideArtImage(
@@ -845,28 +844,40 @@ fun WideArtImage(
         com.neo.novastream.data.BackdropArt.resolve(item)
     }
     val fetched = com.neo.novastream.data.BackdropArt.artFor(item)
+    // (url, defaultAspect) — backdrops wide, posters portrait.
     val candidates = remember(item.backdrop, item.icon, fetched) {
-        listOf(item.backdrop, fetched.backdrop, fetched.poster, item.icon)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
+        listOf(
+            item.backdrop to (16f / 9f),
+            fetched.backdrop to (16f / 9f),
+            fetched.poster to (2f / 3f),
+            item.icon to (2f / 3f),
+        ).map { (url, aspect) -> url.trim() to aspect }
+            .filter { it.first.isNotBlank() }
+            .distinctBy { it.first }
     }
     var index by remember(candidates) { mutableStateOf(0) }
+    val current = candidates.getOrNull(index)
+    var aspect by remember(current?.first) {
+        mutableStateOf(
+            current?.let { PosterAspects.byUrl[it.first] } ?: current?.second
+                ?: (16f / 9f)
+        )
+    }
     Box(
-        modifier = modifier.background(
-            NovaColors.posterGradient(item.name.ifBlank { item.icon })
-        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(aspect.coerceIn(0.5f, 2.4f))
+            .background(NovaColors.posterGradient(item.name.ifBlank { item.icon })),
         contentAlignment = Alignment.Center,
     ) {
-        val url = candidates.getOrNull(index)
-        if (url == null) {
+        if (current == null) {
             MonogramArt(title = item.name, type = item.type)
         } else {
             val context = LocalContext.current
-            val request = remember(url) {
+            val request = remember(current.first) {
                 ImageRequest.Builder(context)
-                    .data(url)
-                    .size(1280, 720)
+                    .data(current.first)
+                    .size(1280, 1280)
                     .crossfade(false)
                     .allowHardware(true)
                     .build()
@@ -874,11 +885,22 @@ fun WideArtImage(
             AsyncImage(
                 model = request,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
+                // Full art, never cropped; container matches its
+                // aspect, so no bars either.
+                contentScale = ContentScale.Fit,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
                 onError = { index += 1 },
+                onSuccess = { result ->
+                    val size = result.painter.intrinsicSize
+                    if (size.width > 0 && size.height > 0 &&
+                        size.width.isFinite() && size.height.isFinite()
+                    ) {
+                        val real = size.width / size.height
+                        PosterAspects.byUrl[current.first] = real
+                        if (kotlin.math.abs(real - aspect) > 0.01f) aspect = real
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -126,8 +126,8 @@ import coil3.request.crossfade
 
 
 /**
- * Detail hero: wide backdrop fills 16:9 edge-to-edge, no bars
- * (WideArtImage fallback chain); live logos fit.
+ * Detail hero: container sized to the art aspect — full
+ * backdrop/poster, no cropping, no bars (WideArtImage chain).
  */
 @Composable
 private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
@@ -139,7 +139,6 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
             .background(NovaColors.Ink),
     ) {
         if (detail.type == ContentType.LIVE) {
@@ -148,13 +147,11 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 type = detail.type,
                 title = detail.name,
                 fitLogo = true,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
             )
         } else {
-            // Wide art fills 16:9 with no bars: server backdrop ->
-            // fetched TMDB backdrop/poster -> server poster, broken
-            // URLs advance instead of a black hero (Insidious).
-            WideArtImage(item = detail, modifier = Modifier.fillMaxSize())
+            // Container follows art aspect: full art, no crop, no bars.
+            WideArtImage(item = detail, modifier = Modifier.fillMaxWidth())
         }
         Box(
             modifier = Modifier
