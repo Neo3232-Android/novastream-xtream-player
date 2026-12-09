@@ -621,6 +621,9 @@ fun GradientButton(
     enabled: Boolean = true,
     compact: Boolean = false,
     fitText: Boolean = false,
+    // Approved Play design (v1.2.40): glowing play icon, word/icon
+    // a bit smaller, button shape/size unchanged.
+    glowingIcon: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -651,13 +654,41 @@ fun GradientButton(
         // expand Play to the full row and push heart/download/Trailer off-screen.
         // The Box contentAlignment=Center keeps icon+word centered at natural size
         // (and centered within weighted width in the Featured hero).
-        val baseStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        val baseStyle = MaterialTheme.typography.labelLarge.copy(
+            fontWeight = FontWeight.Bold,
+            fontSize = MaterialTheme.typography.labelLarge.fontSize *
+                if (glowingIcon) 0.92f else 1f,
+        )
         @Composable
         fun Content(fontSize: androidx.compose.ui.unit.TextUnit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 if (icon != null) {
-                    Icon(icon, contentDescription = null, tint = Color.White,
-                        modifier = Modifier.size(20.dp))
+                    if (glowingIcon) {
+                        // Soft white/pack-colour halo behind a
+                        // slightly smaller icon; halo fits inside
+                        // the existing button height.
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.65f),
+                                            NovaColors.auroraGlowColor.copy(alpha = 0.35f),
+                                            Color.Transparent,
+                                        )
+                                    ),
+                                    CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, contentDescription = null, tint = Color.White,
+                                modifier = Modifier.size(17.dp))
+                        }
+                    } else {
+                        Icon(icon, contentDescription = null, tint = Color.White,
+                            modifier = Modifier.size(20.dp))
+                    }
                     Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
                 }
                 Text(
@@ -678,7 +709,7 @@ fun GradientButton(
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
-                val iconSpace = if (icon != null) 26.dp else 0.dp
+                val iconSpace = if (icon != null) (if (glowingIcon) 36.dp else 26.dp) else 0.dp
                 val availablePx = with(density) { (maxWidth - iconSpace).toPx() }
                 val measuredPx = remember(text, baseStyle, density.fontScale) {
                     measurer.measure(text, baseStyle, maxLines = 1, softWrap = false).size.width

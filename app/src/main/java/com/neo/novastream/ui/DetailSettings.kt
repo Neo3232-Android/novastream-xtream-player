@@ -365,6 +365,7 @@ fun ItemDetailScreen(
                         icon = Icons.Filled.PlayArrow,
                         enabled = target != null,
                         fitText = true,
+                        glowingIcon = true,
                         modifier = Modifier.weight(1.55f),
                     )
                 } else {
@@ -372,6 +373,7 @@ fun ItemDetailScreen(
                         text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
                         onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
                         icon = Icons.Filled.PlayArrow,
+                        glowingIcon = true,
                         modifier = Modifier.weight(1.2f),
                     )
                 }

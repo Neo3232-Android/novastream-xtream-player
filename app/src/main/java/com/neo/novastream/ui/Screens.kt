@@ -2574,6 +2574,7 @@ fun HeroCarousel(
                             icon = Icons.Filled.PlayArrow,
                             modifier = Modifier.weight(1.05f),
                             compact = true,
+                            glowingIcon = true,
                         )
                         GlassButton(
                             text = "Details",
