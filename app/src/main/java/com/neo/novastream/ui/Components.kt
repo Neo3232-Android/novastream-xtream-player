@@ -265,13 +265,15 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
 }
 
 /**
- * Dynamic aurora background (v1.2.36 real upgrade): sweeping
- * planet-arc light ribbons (teal/violet/magenta, like the approved
- * reference) that clearly MOVE behind the whole app. Two oversized
- * hardware layers drift/rotate in opposite directions; transforms
- * are read in graphicsLayer (draw phase, GPU compositor only — the
- * canvas is drawn once, zero recomposition/redraw per frame, so
- * scrolling stays zero-lag). Classic/data-saver/bouncy-off: static.
+ * Dynamic aurora background (v1.2.37, exact approved reference):
+ * deep near-black navy with SOFT nebula clouds — teal aurora glow
+ * top-left, blue/violet glow top-right, faint magenta/teal pools —
+ * plus bokeh orbs and tiny stars. No hard ribbons/arcs (v1.2.36's
+ * solid bands were rejected). Two oversized hardware layers drift
+ * in opposite directions; transforms are read in graphicsLayer
+ * (draw phase, GPU compositor only — canvas drawn once, zero
+ * recomposition/redraw per frame, scrolling stays zero-lag).
+ * Classic: static soft pools. Data-saver/bouncy-off: still.
  */
 @Composable
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
@@ -282,7 +284,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         modifier = modifier.background(
             when {
                 aurora -> Brush.verticalGradient(
-                    listOf(Color(0xFF0B1030), Color(0xFF160A33), Color(0xFF05050F))
+                    listOf(Color(0xFF04061A), Color(0xFF03040D), Color(0xFF010208))
                 )
                 dark -> NovaColors.backdropGradient
                 else -> Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
@@ -296,85 +298,126 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
+                        tween(durationMillis = 18000, easing = androidx.compose.animation.core.LinearEasing),
                         RepeatMode.Restart,
                     ),
                     label = "auroraPhase",
                 )
             } else null
-            // Layer 1: big glowing planet arcs + ribbons, drifting.
+            // Layer 1: nebula clouds (soft radial blobs only).
             Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.6f; scaleY = 1.6f
+                    scaleX = 1.45f; scaleY = 1.45f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.sin(a) * 170f
-                        translationY = kotlin.math.cos(a) * 130f
-                        rotationZ = kotlin.math.sin(a) * 6f
+                        translationX = kotlin.math.sin(a) * 110f
+                        translationY = kotlin.math.cos(a) * 85f
+                        rotationZ = kotlin.math.sin(a) * 2.5f
                     }
                 }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
-                    // Sweeping aurora arcs (the reference's planet rim).
-                    drawArc(
-                        brush = Brush.linearGradient(
-                            listOf(Color(0xFF2DD4BF).copy(alpha = 0.85f), Color(0xFF6366F1).copy(alpha = 0.75f), Color(0xFFD946EF).copy(alpha = 0.65f), Color.Transparent)
-                        ),
-                        startAngle = 105f, sweepAngle = 150f, useCenter = false,
-                        topLeft = Offset(-w * 0.55f, h * 0.02f),
-                        size = Size(w * 1.7f, w * 1.7f),
-                        style = Stroke(width = w * 0.16f, cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        brush = Brush.linearGradient(
-                            listOf(Color.Transparent, Color(0xFF22D3EE).copy(alpha = 0.9f), Color.White.copy(alpha = 0.75f), Color(0xFFA855F7).copy(alpha = 0.8f))
-                        ),
-                        startAngle = 118f, sweepAngle = 120f, useCenter = false,
-                        topLeft = Offset(-w * 0.55f, h * 0.02f),
-                        size = Size(w * 1.7f, w * 1.7f),
-                        style = Stroke(width = w * 0.022f, cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        brush = Brush.linearGradient(
-                            listOf(Color(0xFFEC4899).copy(alpha = 0.7f), Color(0xFF8B5CF6).copy(alpha = 0.6f), Color.Transparent)
-                        ),
-                        startAngle = 285f, sweepAngle = 130f, useCenter = false,
-                        topLeft = Offset(w * 0.25f, h * 0.45f),
-                        size = Size(w * 1.5f, w * 1.5f),
-                        style = Stroke(width = w * 0.13f, cap = StrokeCap.Round),
-                    )
-                    // Bright light pools.
-                    drawCircle(Brush.radialGradient(listOf(Color(0xFF7C3AED).copy(alpha = 0.55f), Color.Transparent)), radius = w * 0.85f, center = Offset(w * 0.95f, -h * 0.05f))
-                    drawCircle(Brush.radialGradient(listOf(Color(0xFF06B6D4).copy(alpha = 0.42f), Color.Transparent)), radius = w * 0.7f, center = Offset(-w * 0.1f, h * 0.5f))
-                    drawCircle(Brush.radialGradient(listOf(Color(0xFFEC4899).copy(alpha = 0.38f), Color.Transparent)), radius = w * 0.65f, center = Offset(w * 1.05f, h * 0.95f))
+                    fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
+                        val center = Offset(w * cx, h * cy)
+                        val radius = w * r
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0f to color.copy(alpha = alpha),
+                                    0.45f to color.copy(alpha = alpha * 0.42f),
+                                    1f to Color.Transparent,
+                                ),
+                                center = center, radius = radius,
+                            ),
+                            radius = radius, center = center,
+                        )
+                    }
+                    if (aurora) {
+                        // Reference layout: teal top-left, blue centre-top,
+                        // violet top-right, deep space elsewhere.
+                        blob(0.02f, 0.06f, 0.95f, Color(0xFF0E7490), 0.62f)
+                        blob(0.18f, 0.16f, 0.70f, Color(0xFF14B8A6), 0.34f)
+                        blob(0.52f, -0.08f, 0.85f, Color(0xFF1D4ED8), 0.50f)
+                        blob(0.98f, 0.04f, 0.95f, Color(0xFF7C3AED), 0.62f)
+                        blob(1.05f, 0.28f, 0.65f, Color(0xFFA855F7), 0.30f)
+                        blob(0.88f, 0.62f, 0.70f, Color(0xFF6D28D9), 0.20f)
+                        blob(0.05f, 0.72f, 0.75f, Color(0xFF155E75), 0.24f)
+                        blob(0.45f, 1.05f, 0.90f, Color(0xFF312E81), 0.30f)
+                        blob(1.02f, 1.0f, 0.60f, Color(0xFF831843), 0.18f)
+                        // Soft diagonal aurora curtains: overlapping blobs
+                        // along a diagonal, never a stroked band.
+                        for (i in 0..6) {
+                            val t = i / 6f
+                            blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, Color(0xFF2DD4BF), 0.16f)
+                            blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, Color(0xFF8B5CF6), 0.16f)
+                        }
+                    } else {
+                        blob(0.85f, -0.05f, 0.85f, Color(0xFF7C3AED), 0.30f)
+                        blob(-0.05f, 0.45f, 0.70f, Color(0xFF06B6D4), 0.18f)
+                    }
                 }
             }
-            // Layer 2: counter-drifting ribbons for clear parallax motion.
+            // Layer 2: bokeh orbs + stars, counter-drifting (parallax).
             if (aurora) Box(
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.5f; scaleY = 1.5f
+                    scaleX = 1.3f; scaleY = 1.3f
                     if (phase != null) {
                         val a = phase.value * 2f * Math.PI.toFloat()
-                        translationX = kotlin.math.cos(a) * -150f
-                        translationY = kotlin.math.sin(a) * 110f
-                        rotationZ = kotlin.math.cos(a) * -5f
+                        translationX = kotlin.math.cos(a) * -85f
+                        translationY = kotlin.math.sin(a) * 65f
+                        rotationZ = kotlin.math.cos(a) * -1.8f
                     }
                 }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
-                    val ribbon = Path().apply {
-                        moveTo(-w * 0.3f, h * 0.38f)
-                        cubicTo(w * 0.25f, h * 0.18f, w * 0.55f, h * 0.52f, w * 1.3f, h * 0.3f)
+                    // Bokeh: deterministic soft orbs like the reference.
+                    val bokehColors = listOf(
+                        Color(0xFF67E8F9), Color(0xFFA78BFA),
+                        Color(0xFFF0ABFC), Color.White,
+                    )
+                    for (i in 0 until 42) {
+                        val fx = ((i * 37 + 13) % 100) / 100f
+                        val fy = ((i * 53 + 7) % 100) / 100f
+                        val r = w * (0.008f + ((i * 29) % 10) / 10f * 0.030f)
+                        val center = Offset(w * fx, h * fy)
+                        val color = bokehColors[i % bokehColors.size]
+                        val alpha = 0.05f + ((i * 17) % 10) / 10f * 0.13f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0f to color.copy(alpha = alpha),
+                                    0.7f to color.copy(alpha = alpha * 0.45f),
+                                    1f to Color.Transparent,
+                                ),
+                                center = center, radius = r,
+                            ),
+                            radius = r, center = center,
+                        )
                     }
-                    drawPath(ribbon, Brush.linearGradient(listOf(Color.Transparent, Color(0xFF2DD4BF).copy(alpha = 0.55f), Color(0xFF818CF8).copy(alpha = 0.65f), Color(0xFFF472B6).copy(alpha = 0.5f), Color.Transparent)), style = Stroke(width = w * 0.07f, cap = StrokeCap.Round))
-                    drawPath(ribbon, Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.65f), Color.Transparent)), style = Stroke(width = w * 0.012f, cap = StrokeCap.Round))
-                    val ribbon2 = Path().apply {
-                        moveTo(-w * 0.3f, h * 0.85f)
-                        cubicTo(w * 0.3f, h * 0.62f, w * 0.6f, h * 0.98f, w * 1.3f, h * 0.72f)
+                    // Tiny stars.
+                    for (i in 0 until 110) {
+                        val fx = ((i * 41 + 3) % 100) / 100f
+                        val fy = ((i * 67 + 11) % 100) / 100f
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.10f + ((i * 13) % 10) / 10f * 0.35f),
+                            radius = 1f + ((i * 7) % 3) * 0.7f,
+                            center = Offset(w * fx, h * fy),
+                        )
                     }
-                    drawPath(ribbon2, Brush.linearGradient(listOf(Color.Transparent, Color(0xFFA855F7).copy(alpha = 0.5f), Color(0xFF22D3EE).copy(alpha = 0.45f), Color.Transparent)), style = Stroke(width = w * 0.06f, cap = StrokeCap.Round))
+                    // Gentle vignette so edges fall to black like reference.
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Transparent,
+                                0.72f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.42f),
+                            ),
+                            center = Offset(w * 0.5f, h * 0.42f),
+                            radius = w * 0.95f,
+                        )
+                    )
                 }
             }
         }
@@ -471,7 +514,19 @@ fun Modifier.classicButton(
         .clip(shape)
         .background(
             when {
+                // Reference Play: violet -> blue -> teal.
+                primary && dark && DesignPrefs.aurora -> Brush.horizontalGradient(
+                    listOf(Color(0xFF7C3AED), Color(0xFF2563EB), Color(0xFF2DD4BF))
+                )
                 primary -> NovaColors.accentGradient
+                // Reference glass: teal/violet translucent fill.
+                dark && DesignPrefs.aurora -> Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF155E75).copy(alpha = 0.55f),
+                        Color(0xFF312E81).copy(alpha = 0.50f),
+                        Color(0xFF134E4A).copy(alpha = 0.55f),
+                    )
+                )
                 dark -> Brush.horizontalGradient(
                     listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.05f))
                 )
@@ -479,7 +534,18 @@ fun Modifier.classicButton(
             }
         )
         .then(
-            if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), shape)
+            if (dark && DesignPrefs.aurora && !primary) Modifier.border(
+                1.dp,
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF67E8F9).copy(alpha = 0.85f),
+                        Color(0xFFA78BFA).copy(alpha = 0.55f),
+                        Color(0xFF67E8F9).copy(alpha = 0.85f),
+                    )
+                ),
+                shape,
+            )
+            else if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), shape)
             else Modifier
         )
 }
@@ -496,9 +562,29 @@ fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
             ) else Modifier
         )
         .clip(CircleShape)
-        .background(Color.Black.copy(alpha = 0.38f))
+        .background(
+            if (DesignPrefs.aurora) Brush.horizontalGradient(
+                listOf(
+                    Color(0xFF155E75).copy(alpha = 0.60f),
+                    Color(0xFF312E81).copy(alpha = 0.55f),
+                )
+            ) else Brush.horizontalGradient(
+                listOf(Color.Black.copy(alpha = 0.38f), Color.Black.copy(alpha = 0.38f))
+            )
+        )
         .then(
-            if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), CircleShape)
+            if (DesignPrefs.aurora) Modifier.border(
+                1.dp,
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF67E8F9).copy(alpha = 0.85f),
+                        Color(0xFFA78BFA).copy(alpha = 0.55f),
+                        Color(0xFF67E8F9).copy(alpha = 0.85f),
+                    )
+                ),
+                CircleShape,
+            )
+            else if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), CircleShape)
             else Modifier
         )
 }

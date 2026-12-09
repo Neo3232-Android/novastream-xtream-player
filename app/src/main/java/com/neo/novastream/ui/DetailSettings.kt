@@ -380,16 +380,41 @@ fun ItemDetailScreen(
                 ) {
                     FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp))
                 }
-                if (detail.type == ContentType.VOD) {
+                if (detail.type != ContentType.LIVE) {
+                    // All buttons present for series too (v1.2.37):
+                    // series download = selected season's episodes.
                     GlassIconButton(
                         icon = Icons.Filled.Download,
                         contentDescription = "Download",
                         onClick = {
-                            val ok = vm.download(vm.playRequestFor(detail))
+                            val sd = seriesDetail
+                            val message = when {
+                                detail.type == ContentType.VOD ->
+                                    if (vm.download(vm.playRequestFor(detail)))
+                                        "Download started"
+                                    else "This stream can't be downloaded"
+                                sd == null -> "Episodes still loading…"
+                                else -> {
+                                    val season = selectedSeason
+                                        ?: sd.seasons.firstOrNull()
+                                    val episodes = sd.episodes.filter {
+                                        it.season == season
+                                    }
+                                    val started = vm.downloadSeason(
+                                        episodes.map { episode ->
+                                            vm.playRequestForEpisode(
+                                                detail, episode, sd.episodes,
+                                            )
+                                        },
+                                    )
+                                    if (started > 0)
+                                        "Downloading $started episodes one at a time"
+                                    else
+                                        "Season already downloaded or can't be downloaded"
+                                }
+                            }
                             Toast.makeText(
-                                context,
-                                if (ok) "Download started" else "This stream can't be downloaded",
-                                Toast.LENGTH_SHORT,
+                                context, message, Toast.LENGTH_SHORT,
                             ).show()
                         },
                         tint = Color.White,
