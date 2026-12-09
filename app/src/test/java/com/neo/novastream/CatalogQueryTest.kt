@@ -42,7 +42,11 @@ class CatalogQueryTest {
         assertTrue(byName.first().name <= byName.last().name)
 
         // Rating sort uses known IMDb/TMDB ratings only (never server).
-        val rated = items.take(1_000)
+        val rated = listOf(
+            item(1, "Alpha Film", rating = 55.0),
+            item(2, "Beta Film", rating = 99.0),
+            item(3, "Gamma Film", rating = 70.0),
+        )
         rated.forEach {
             TmdbRatings.resolved[TmdbRatings.cacheKey(it)] =
                 CatalogQuery.normalizeRating(it.rating).toString()
