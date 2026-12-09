@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -74,7 +75,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -341,6 +344,7 @@ fun GradientButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     compact: Boolean = false,
+    fitText: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -357,29 +361,59 @@ fun GradientButton(
                 enabled = enabled,
             ) { onClick() }
             .heightIn(min = 50.dp)
-            .padding(horizontal = if (compact) 6.dp else 20.dp, vertical = 8.dp),
+            .padding(
+                horizontal = when {
+                    compact -> 6.dp
+                    fitText -> 12.dp
+                    else -> 20.dp
+                },
+                vertical = 8.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         // NOTE: no fillMaxWidth here — inside a Row (title details) it would
         // expand Play to the full row and push heart/download/Trailer off-screen.
         // The Box contentAlignment=Center keeps icon+word centered at natural size
         // (and centered within weighted width in the Featured hero).
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Color.White,
-                    modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
+        val baseStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        @Composable
+        fun Content(fontSize: androidx.compose.ui.unit.TextUnit) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = Color.White,
+                        modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
+                }
+                Text(
+                    text,
+                    color = Color.White,
+                    style = baseStyle.copy(fontSize = fontSize),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 1,
+                    overflow = if (compact || fitText) TextOverflow.Visible else TextOverflow.Ellipsis,
+                    softWrap = false,
+                )
             }
-            Text(
-                text,
-                color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                maxLines = 1,
-                overflow = if (compact) TextOverflow.Visible else TextOverflow.Ellipsis,
-                softWrap = false,
-            )
+        }
+        if (fitText) {
+            // Long labels (e.g. "Resume S1 E2 · 24:10") shrink to fit the
+            // width the Row allocated — full label, never an ellipsis,
+            // and heart/Trailer beside it keep their space.
+            BoxWithConstraints(contentAlignment = Alignment.Center) {
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val iconSpace = if (icon != null) 28.dp else 0.dp
+                val availablePx = with(density) { (maxWidth - iconSpace).toPx() }
+                val measuredPx = remember(text, baseStyle) {
+                    measurer.measure(text, baseStyle, maxLines = 1, softWrap = false).size.width
+                }
+                val scale = if (measuredPx > 0 && availablePx > 0) {
+                    (availablePx / measuredPx).coerceIn(0.65f, 1f)
+                } else 1f
+                Content(baseStyle.fontSize * scale)
+            }
+        } else {
+            Content(baseStyle.fontSize)
         }
     }
 }

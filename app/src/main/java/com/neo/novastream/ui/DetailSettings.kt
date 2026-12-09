@@ -324,8 +324,9 @@ fun ItemDetailScreen(
                     // saved position, else play the first unwatched one
                     // (S1E1 when fresh). Heart/Trailer stay beside it;
                     // weight(fill=false) caps the longer Resume label so
-                    // it can never push them off-screen. Disabled until
-                    // episodes load.
+                    // it can never push them off-screen, and fitText
+                    // shrinks it to fit fully (no ellipsis). Disabled
+                    // until episodes load.
                     val target = seriesDetail?.let { sd ->
                         SeriesPlay.target(
                             seriesId = detail.id,
@@ -349,6 +350,7 @@ fun ItemDetailScreen(
                         },
                         icon = Icons.Filled.PlayArrow,
                         enabled = target != null,
+                        fitText = true,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 } else {
