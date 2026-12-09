@@ -398,20 +398,26 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
-                    // Bokeh: deterministic soft orbs like the reference.
-                    val bokehColors = NovaColors.accentColors + Color.White
-                    for (i in 0 until 28) {
-                        val fx = ((i * 37 + 13) % 100) / 100f
-                        val fy = ((i * 53 + 7) % 100) / 100f
-                        val r = w * (0.008f + ((i * 29) % 10) / 10f * 0.030f)
+                    // Particles (v1.2.40, more impressive): dense
+                    // bokeh + glowing dust + stars, all deterministic
+                    // and drawn ONCE into this hardware layer — only
+                    // the layer transform animates (parallax drift),
+                    // so hundreds of particles cost nothing per frame
+                    // and scrolling stays lag-free.
+                    val particleColors = NovaColors.accentColors + Color.White
+                    // Bokeh: soft glowing orbs in pack colours.
+                    for (i in 0 until 64) {
+                        val fx = ((i * 137 + 29) % 997) / 997f
+                        val fy = ((i * 251 + 71) % 997) / 997f
+                        val r = w * (0.006f + ((i * 29) % 10) / 10f * 0.034f)
                         val center = Offset(w * fx, h * fy)
-                        val color = bokehColors[i % bokehColors.size]
-                        val alpha = 0.05f + ((i * 17) % 10) / 10f * 0.13f
+                        val color = particleColors[i % particleColors.size]
+                        val alpha = 0.06f + ((i * 17) % 10) / 10f * 0.16f
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colorStops = arrayOf(
                                     0f to color.copy(alpha = alpha),
-                                    0.7f to color.copy(alpha = alpha * 0.45f),
+                                    0.55f to color.copy(alpha = alpha * 0.40f),
                                     1f to Color.Transparent,
                                 ),
                                 center = center, radius = r,
@@ -419,13 +425,30 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                             radius = r, center = center,
                         )
                     }
-                    // Tiny stars.
-                    for (i in 0 until 70) {
-                        val fx = ((i * 41 + 3) % 100) / 100f
-                        val fy = ((i * 67 + 11) % 100) / 100f
+                    // Glowing dust: bright core + soft halo.
+                    for (i in 0 until 110) {
+                        val fx = ((i * 173 + 41) % 997) / 997f
+                        val fy = ((i * 311 + 97) % 997) / 997f
+                        val center = Offset(w * fx, h * fy)
+                        val color = particleColors[(i * 7) % particleColors.size]
+                        val alpha = 0.25f + ((i * 19) % 10) / 10f * 0.55f
+                        val core = 1.2f + ((i * 11) % 4) * 0.8f
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.10f + ((i * 13) % 10) / 10f * 0.35f),
-                            radius = 1f + ((i * 7) % 3) * 0.7f,
+                            color = color.copy(alpha = alpha * 0.22f),
+                            radius = core * 4.5f, center = center,
+                        )
+                        drawCircle(
+                            color = color.copy(alpha = alpha),
+                            radius = core, center = center,
+                        )
+                    }
+                    // Tiny stars.
+                    for (i in 0 until 190) {
+                        val fx = ((i * 197 + 13) % 997) / 997f
+                        val fy = ((i * 337 + 53) % 997) / 997f
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.12f + ((i * 13) % 10) / 10f * 0.45f),
+                            radius = 0.8f + ((i * 7) % 3) * 0.7f,
                             center = Offset(w * fx, h * fy),
                         )
                     }
