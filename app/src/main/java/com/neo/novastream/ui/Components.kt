@@ -363,20 +363,20 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     if (aurora) {
                         // Reference layout: teal top-left, blue centre-top,
                         // violet top-right, deep space elsewhere.
-                        blob(0.02f, 0.04f, 0.80f, Color(0xFF0E7490), 0.42f)
-                        blob(0.14f, 0.12f, 0.55f, Color(0xFF14B8A6), 0.18f)
-                        blob(0.55f, -0.10f, 0.70f, Color(0xFF1D4ED8), 0.34f)
-                        blob(0.98f, 0.02f, 0.80f, Color(0xFF7C3AED), 0.42f)
-                        blob(1.05f, 0.24f, 0.50f, Color(0xFFA855F7), 0.15f)
-                        blob(0.92f, 0.66f, 0.55f, Color(0xFF6D28D9), 0.10f)
-                        blob(0.02f, 0.78f, 0.55f, Color(0xFF155E75), 0.12f)
-                        blob(0.45f, 1.08f, 0.70f, Color(0xFF312E81), 0.14f)
+                        blob(0.02f, 0.04f, 0.80f, NovaColors.Cyan, 0.30f)
+                        blob(0.14f, 0.12f, 0.55f, NovaColors.Cyan, 0.14f)
+                        blob(0.55f, -0.10f, 0.70f, NovaColors.Violet, 0.26f)
+                        blob(0.98f, 0.02f, 0.80f, NovaColors.Violet, 0.30f)
+                        blob(1.05f, 0.24f, 0.50f, NovaColors.Magenta, 0.12f)
+                        blob(0.92f, 0.66f, 0.55f, NovaColors.Violet, 0.08f)
+                        blob(0.02f, 0.78f, 0.55f, NovaColors.Cyan, 0.09f)
+                        blob(0.45f, 1.08f, 0.70f, NovaColors.Magenta, 0.10f)
                         // Soft diagonal aurora curtains: overlapping blobs
                         // along a diagonal, never a stroked band.
                         for (i in 0..6) {
                             val t = i / 6f
-                            blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, Color(0xFF2DD4BF), 0.08f)
-                            blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, Color(0xFF8B5CF6), 0.08f)
+                            blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, NovaColors.Cyan, 0.06f)
+                            blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, NovaColors.Violet, 0.06f)
                         }
                     } else {
                         blob(0.85f, -0.05f, 0.85f, Color(0xFF7C3AED), 0.30f)
@@ -399,10 +399,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width; val h = size.height
                     // Bokeh: deterministic soft orbs like the reference.
-                    val bokehColors = listOf(
-                        Color(0xFF67E8F9), Color(0xFFA78BFA),
-                        Color(0xFFF0ABFC), Color.White,
-                    )
+                    val bokehColors = NovaColors.accentColors + Color.White
                     for (i in 0 until 28) {
                         val fx = ((i * 37 + 13) % 100) / 100f
                         val fy = ((i * 53 + 7) % 100) / 100f
@@ -532,26 +529,19 @@ fun Modifier.classicButton(
         .then(
             if (neonGlow) Modifier.shadow(
                 8.dp, shape, clip = false,
-                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
-                spotColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
+                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
             ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
         )
         .clip(shape)
         .background(
             when {
-                // Reference Play: violet -> blue -> teal.
-                primary && dark && DesignPrefs.aurora -> Brush.horizontalGradient(
-                    listOf(Color(0xFF7C3AED), Color(0xFF2563EB), Color(0xFF2DD4BF))
-                )
+                // Primary = theme-pack accent gradient in BOTH
+                // designs (v1.2.40: Aurora previously hardcoded
+                // violet/blue/teal, so theme packs did nothing).
                 primary -> NovaColors.accentGradient
-                // Reference glass: teal/violet translucent fill.
-                dark && DesignPrefs.aurora -> Brush.horizontalGradient(
-                    listOf(
-                        Color(0xFF155E75).copy(alpha = 0.55f),
-                        Color(0xFF312E81).copy(alpha = 0.50f),
-                        Color(0xFF134E4A).copy(alpha = 0.55f),
-                    )
-                )
+                // Aurora glass: pack-tinted translucent fill.
+                dark && DesignPrefs.aurora -> NovaColors.auroraButtonFill
                 dark -> Brush.horizontalGradient(
                     listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.05f))
                 )
@@ -561,13 +551,7 @@ fun Modifier.classicButton(
         .then(
             if (dark && DesignPrefs.aurora && !primary) Modifier.border(
                 1.dp,
-                Brush.horizontalGradient(
-                    listOf(
-                        Color(0xFF67E8F9).copy(alpha = 0.85f),
-                        Color(0xFFA78BFA).copy(alpha = 0.55f),
-                        Color(0xFF67E8F9).copy(alpha = 0.85f),
-                    )
-                ),
+                NovaColors.auroraButtonBorder,
                 shape,
             )
             else if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), shape)
@@ -582,31 +566,21 @@ fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
         .then(
             if (neonGlow) Modifier.shadow(
                 8.dp, CircleShape, clip = false,
-                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
-                spotColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
+                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
             ) else Modifier
         )
         .clip(CircleShape)
         .background(
-            if (DesignPrefs.aurora) Brush.horizontalGradient(
-                listOf(
-                    Color(0xFF155E75).copy(alpha = 0.60f),
-                    Color(0xFF312E81).copy(alpha = 0.55f),
-                )
-            ) else Brush.horizontalGradient(
+            if (DesignPrefs.aurora) NovaColors.auroraButtonFill
+            else Brush.horizontalGradient(
                 listOf(Color.Black.copy(alpha = 0.38f), Color.Black.copy(alpha = 0.38f))
             )
         )
         .then(
             if (DesignPrefs.aurora) Modifier.border(
                 1.dp,
-                Brush.horizontalGradient(
-                    listOf(
-                        Color(0xFF67E8F9).copy(alpha = 0.85f),
-                        Color(0xFFA78BFA).copy(alpha = 0.55f),
-                        Color(0xFF67E8F9).copy(alpha = 0.85f),
-                    )
-                ),
+                NovaColors.auroraButtonBorder,
                 CircleShape,
             )
             else if (neonGlow) Modifier.border(0.75.dp, Brush.horizontalGradient(listOf(Color(0xFFBFF3FF).copy(alpha = 0.75f), Color(0xFF7DEBFF).copy(alpha = 0.45f), Color(0xFFBFF3FF).copy(alpha = 0.75f))), CircleShape)

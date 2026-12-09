@@ -298,9 +298,24 @@ fun PlayerScreen(
     }
 
     val saveContinueState = rememberUpdatedState(onSaveContinue)
+    // Last known position/duration from the 250ms ticker, so the
+    // exit save never reads a released player (position 0) and
+    // loses the resume spot (v1.2.40).
+    val lastPositionState = rememberUpdatedState(positionMs)
+    val lastDurationState = rememberUpdatedState(durationMs)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
 
-    BackHandler { onBack() }
+    // Save resume position while the player is still alive, then leave.
+    val exitPlayer: () -> Unit = {
+        val pos = runCatching { player.currentPosition }.getOrDefault(0L)
+            .coerceAtLeast(lastPositionState.value)
+        val dur = runCatching { player.duration }.getOrDefault(0L)
+            .coerceAtLeast(lastDurationState.value)
+        saveContinueState.value(pos, dur)
+        onBack()
+    }
+
+    BackHandler { exitPlayer() }
 
     DisposableEffect(player) {
         onDispose { player.release() }
@@ -379,7 +394,11 @@ fun PlayerScreen(
         player.playWhenReady = true
         onRecordHistory()
         onDispose {
-            saveContinueState.value(player.currentPosition, player.duration)
+            val pos = runCatching { player.currentPosition }.getOrDefault(0L)
+                .coerceAtLeast(lastPositionState.value)
+            val dur = runCatching { player.duration }.getOrDefault(0L)
+                .coerceAtLeast(lastDurationState.value)
+            saveContinueState.value(pos, dur)
             player.removeListener(listener)
             PlayerHolder.reset()
             activity?.clearAutoPipParams()
@@ -1091,7 +1110,7 @@ fun PlayerScreen(
                         player.prepare()
                         player.play()
                     }) { Text("Retry") }
-                    TextButton(onClick = onBack) { Text("Back") }
+                    TextButton(onClick = exitPlayer) { Text("Back") }
                 }
             }
         }
@@ -1153,7 +1172,7 @@ fun PlayerScreen(
                     GlassIconButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        onClick = onBack,
+                        onClick = exitPlayer,
                         size = 46.dp,
                         iconSize = 22.dp,
                     )

@@ -202,6 +202,17 @@ data class HistoryItem(
     val ext: String = "",
     val directUrl: String = "",
     val watchedAt: Long = 0L,
+    /**
+     * v1.2.40: null = legacy entry (recorded before progress was
+     * tracked, treated as watched); false = started but not
+     * finished (resume this episode); true = finished.
+     * History is recorded when playback STARTS, so without this a
+     * merely-started episode counted as watched and Play skipped
+     * to the next episode when no Continue entry survived.
+     */
+    val finished: Boolean? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
 )
 
 @Serializable

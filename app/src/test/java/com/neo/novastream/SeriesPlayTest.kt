@@ -19,9 +19,18 @@ class SeriesPlayTest {
         ep("e3", 1, 3), ep("e1", 1, 1), ep("e2", 1, 2), ep("e4", 2, 1),
     )
 
-    private fun history(name: String, profileId: String = "p1") = HistoryItem(
+    private fun history(
+        name: String,
+        profileId: String = "p1",
+        finished: Boolean? = null,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L,
+        watchedAt: Long = 0L,
+    ) = HistoryItem(
         profileId = profileId, type = ContentType.SERIES,
         itemId = "s1", name = name,
+        finished = finished, positionMs = positionMs,
+        durationMs = durationMs, watchedAt = watchedAt,
     )
 
     private fun cont(
@@ -106,6 +115,58 @@ class SeriesPlayTest {
             emptyList(),
         )
         assertEquals("Resume E2 · 10:00", resume?.label())
+    }
+
+    @Test
+    fun startedUnfinishedResumesSameEpisodeNotNext() {
+        // v1.2.40: history is recorded at playback start; with no
+        // Continue entry the button must still say Resume for the
+        // same episode, not Play the next one.
+        val target = SeriesPlay.target(
+            "s1", "p1", episodes, emptyList(),
+            listOf(
+                history(
+                    "Show — S1 E1 Ep 1", finished = false,
+                    positionMs = 548_000, durationMs = 1_440_000,
+                    watchedAt = 100,
+                ),
+            ),
+        )
+        assertEquals("e1", target?.episode?.id)
+        assertEquals(548_000L, target?.resumePositionMs)
+        assertEquals("Resume S1 E1 · 9:08", target?.label())
+    }
+
+    @Test
+    fun finishedEpisodeAdvancesToNext() {
+        val target = SeriesPlay.target(
+            "s1", "p1", episodes, emptyList(),
+            listOf(
+                history(
+                    "Show — S1 E1 Ep 1", finished = true,
+                    positionMs = 1_440_000, durationMs = 1_440_000,
+                    watchedAt = 100,
+                ),
+            ),
+        )
+        assertEquals("e2", target?.episode?.id)
+        assertEquals("Play S1 E2", target?.label())
+    }
+
+    @Test
+    fun singleSeasonUnfinishedResumeLabel() {
+        val oneSeason = listOf(ep("e2", 1, 2), ep("e1", 1, 1), ep("e3", 1, 3))
+        val target = SeriesPlay.target(
+            "s1", "p1", oneSeason, emptyList(),
+            listOf(
+                history(
+                    "Show — S1 E2 Ep 2", finished = false,
+                    positionMs = 600_000, durationMs = 0L, watchedAt = 100,
+                ),
+            ),
+        )
+        assertEquals("e2", target?.episode?.id)
+        assertEquals("Resume E2 · 10:00", target?.label())
     }
 
     @Test

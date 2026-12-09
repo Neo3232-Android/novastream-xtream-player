@@ -120,6 +120,9 @@ object NovaColors {
     var accentGradientDiagonal: Brush = Brush.linearGradient(accentColors)
         private set
 
+    private fun Color.darken(factor: Float): Color =
+        Color(red * factor, green * factor, blue * factor, alpha)
+
     private fun setAccents(colors: List<Color>) {
         accentColors = colors
         Violet = colors[0]
@@ -127,6 +130,42 @@ object NovaColors {
         Cyan = colors[2]
         accentGradient = Brush.horizontalGradient(colors)
         accentGradientDiagonal = Brush.linearGradient(colors)
+        // Aurora design follows the chosen theme pack (v1.2.40):
+        // rim/glass/button brushes are derived from the pack trio
+        // instead of hardcoded teal/violet, so Sunset/Ocean/etc.
+        // actually recolor Aurora buttons like they do Classic.
+        auroraRim = Brush.linearGradient(
+            listOf(colors[2], colors[0], colors[1], colors[2])
+        )
+        auroraGlassFill = Brush.verticalGradient(
+            listOf(
+                colors[2].darken(0.22f).copy(alpha = 0.72f),
+                colors[0].darken(0.20f).copy(alpha = 0.72f),
+                Color(0xFF070B18).copy(alpha = 0.78f),
+            )
+        )
+        auroraButtonFill = Brush.horizontalGradient(
+            listOf(
+                colors[2].darken(0.35f).copy(alpha = 0.55f),
+                colors[0].darken(0.30f).copy(alpha = 0.50f),
+                colors[1].darken(0.30f).copy(alpha = 0.55f),
+            )
+        )
+        auroraButtonBorder = Brush.horizontalGradient(
+            listOf(
+                colors[2].copy(alpha = 0.85f),
+                colors[0].copy(alpha = 0.55f),
+                colors[2].copy(alpha = 0.85f),
+            )
+        )
+        auroraGlowColor = colors[2]
+        auroraCardFill = Brush.verticalGradient(
+            listOf(
+                colors[0].darken(0.16f),
+                colors[2].darken(0.10f),
+                Color(0xFF04060F),
+            )
+        )
     }
 
     fun applyPack(pack: String) {
@@ -174,19 +213,42 @@ object NovaColors {
     val glassBorder = Color.White.copy(alpha = 0.13f)
     val glassBorderSoft = Color.White.copy(alpha = 0.08f)
 
-    /** Aurora design (v1.2.35): cyan -> violet -> magenta rim and
-     *  tinted glass card fill, matching the approved reference. */
-    val auroraRim = Brush.linearGradient(
-        listOf(Color(0xFF67E8F9), Color(0xFF22D3EE), Color(0xFFA78BFA), Color(0xFFF472B6), Color(0xFF67E8F9))
+    /** Aurora design (v1.2.35): rim/glass/button brushes derived
+     *  from the selected theme pack in setAccents (v1.2.40) —
+     *  defaults below are the Nova pack, replaced on applyPack /
+     *  applyDynamic before content composes. */
+    var auroraRim: Brush = Brush.linearGradient(
+        listOf(Color(0xFF22D3EE), Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
     )
-    // v1.2.39 redo: reference is deep near-black navy glass, NOT
-    // saturated rainbow tints (muddy brown/orange card bodies).
-    val auroraCardFill = Brush.verticalGradient(
+        private set
+    // Deep near-black glass, NOT saturated rainbow tints
+    // (muddy brown/orange card bodies, v1.2.39).
+    var auroraCardFill: Brush = Brush.verticalGradient(
         listOf(Color(0xFF0C1428), Color(0xFF070B18), Color(0xFF04060F))
     )
-    val auroraGlassFill = Brush.verticalGradient(
+        private set
+    var auroraGlassFill: Brush = Brush.verticalGradient(
         listOf(Color(0xFF0E2233).copy(alpha = 0.72f), Color(0xFF141033).copy(alpha = 0.72f), Color(0xFF070B18).copy(alpha = 0.78f))
     )
+        private set
+    var auroraButtonFill: Brush = Brush.horizontalGradient(
+        listOf(
+            Color(0xFF155E75).copy(alpha = 0.55f),
+            Color(0xFF312E81).copy(alpha = 0.50f),
+            Color(0xFF134E4A).copy(alpha = 0.55f),
+        )
+    )
+        private set
+    var auroraButtonBorder: Brush = Brush.horizontalGradient(
+        listOf(
+            Color(0xFF67E8F9).copy(alpha = 0.85f),
+            Color(0xFFA78BFA).copy(alpha = 0.55f),
+            Color(0xFF67E8F9).copy(alpha = 0.85f),
+        )
+    )
+        private set
+    var auroraGlowColor: Color = Color(0xFF22D3EE)
+        private set
 
     // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
     // glass body + glowing rim (like the approved reference, where
@@ -207,8 +269,9 @@ object NovaColors {
     // Precomputed once (v1.2.38): allocating a fresh Brush for every
     // card on every recomposition was scroll churn. Richer diagonal
     // glass: bright tint corner -> deep body -> dark base.
-    private val auroraCardBrushes: List<Brush> = auroraTints.map { auroraCardFill }
-    private val auroraRimBrushes: List<Brush> = auroraTints.map { auroraRim }
+    // Computed, not cached: aurora fills change with the theme pack.
+    private val auroraCardBrushes: List<Brush> get() = auroraTints.map { auroraCardFill }
+    private val auroraRimBrushes: List<Brush> get() = auroraTints.map { auroraRim }
     private fun auroraIndex(seed: String): Int =
         (seed.hashCode() and Int.MAX_VALUE) % auroraTints.size
     fun auroraCardBrush(seed: String): Brush = auroraCardBrushes[auroraIndex(seed)]

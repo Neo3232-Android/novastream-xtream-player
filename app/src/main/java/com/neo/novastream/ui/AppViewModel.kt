@@ -1622,30 +1622,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun recordHistory(request: PlayRequest) {
         viewModelScope.launch {
             val pid = _state.value.activeProfileId
+            // Preserve progress a saveContinue may have already
+            // written for this title (the two race at playback
+            // start); starting playback must not erase it or mark
+            // the episode watched (v1.2.40 resume fix).
+            val existing = _state.value.history.firstOrNull {
+                it.profileId == pid && it.type == request.type &&
+                    it.itemId == request.itemId && it.name == request.title
+            }
             val entry = HistoryItem(
                 profileId = pid, type = request.type, itemId = request.itemId,
                 name = request.title, icon = request.icon, ext = request.ext,
                 directUrl = request.directUrl, watchedAt = System.currentTimeMillis(),
+                finished = if (request.type == ContentType.LIVE) null else false,
+                positionMs = maxOf(existing?.positionMs ?: 0L, request.resumePositionMs),
+                durationMs = existing?.durationMs ?: 0L,
             )
             val updated = (listOf(entry) + _state.value.history.filterNot {
                 it.profileId == pid && it.type == entry.type &&
                     it.itemId == entry.itemId && it.name == entry.name
             }).take(100)
+            _state.update { it.copy(history = updated) }
             store.saveHistory(updated)
         }
     }
 
     fun saveContinue(request: PlayRequest, episodeId: String, positionMs: Long, durationMs: Long) {
         if (request.type == ContentType.LIVE && !request.isCatchup) return
-        if (durationMs <= 0) return
+        if (positionMs < 0L) return
         viewModelScope.launch {
             val pid = _state.value.activeProfileId
             val key = "${request.type}_${request.itemId}_$episodeId"
             val current = _state.value.continueWatching.toMutableList()
             current.removeAll { it.profileId == pid && it.key == key }
-            // Finished (or barely started) items drop off the row.
-            val fraction = positionMs.toFloat() / durationMs.toFloat()
-            if (fraction in 0.02f..0.95f) {
+            // Keep the entry from 5s in — even when the stream
+            // reports no duration, and even under the old 2%
+            // floor (a long episode left at 9:08 could fall under
+            // it) — so going back shows Resume at the saved spot.
+            // Only a finished title (>95%) drops off.
+            val fraction = if (durationMs > 0L) {
+                positionMs.toFloat() / durationMs.toFloat()
+            } else 0f
+            val finished = durationMs > 0L && fraction > 0.95f
+            if (positionMs >= 5_000L && !finished) {
                 current.add(
                     0,
                     ContinueItem(
@@ -1658,7 +1677,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-            store.saveContinue(current.take(50))
+            val continueList = current.take(50)
+            // Mirror progress into history so SeriesPlay can resume
+            // the same episode even if the Continue entry is gone,
+            // and only counts it watched once actually finished.
+            val history = _state.value.history.toMutableList()
+            val hIdx = history.indexOfFirst {
+                it.profileId == pid && it.type == request.type &&
+                    it.itemId == request.itemId && it.name == request.title
+            }
+            val progress = HistoryItem(
+                profileId = pid, type = request.type, itemId = request.itemId,
+                name = request.title, icon = request.icon, ext = request.ext,
+                directUrl = request.directUrl,
+                watchedAt = System.currentTimeMillis(),
+                finished = finished,
+                positionMs = positionMs, durationMs = durationMs,
+            )
+            if (hIdx >= 0) history[hIdx] = progress else history.add(0, progress)
+            val historyList = history.take(100)
+            // Optimistic state: returning to the detail screen shows
+            // Resume immediately, not after a DataStore round-trip.
+            _state.update {
+                it.copy(continueWatching = continueList, history = historyList)
+            }
+            store.saveContinue(continueList)
+            store.saveHistory(historyList)
             if (request.url.startsWith("file://")) {
                 val updated = _state.value.downloads.map { entry ->
                     if (entry.title == request.title &&

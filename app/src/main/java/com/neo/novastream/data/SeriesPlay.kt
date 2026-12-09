@@ -7,9 +7,14 @@ package com.neo.novastream.data
  *  1. Resume — the most recently updated Continue Watching entry for
  *     this series/profile whose episode still exists and is not
  *     finished; playback continues at its saved position.
- *  2. Play — the first unwatched episode in season/episode order
- *     (S1E1 for a fresh series). "Watched" comes from watch history,
- *     whose series entries are titled "Series — S1 E2 Episode title".
+ *  2. Resume from history — latest started-but-unfinished episode
+ *     (v1.2.40) when no Continue entry survived (duration unknown,
+ *     barely-started cleanup, save race on exit). History is
+ *     recorded at playback start, so it must not by itself mark
+ *     an episode watched or Play skips to the next episode.
+ *  3. Play — the first unwatched episode in season/episode order
+ *     (S1E1 for a fresh series). "Watched" = finished (or legacy)
+ *     history entries titled "Series — S1 E2 Episode title".
  *     If every episode was watched, Play restarts at the first one.
  */
 data class SeriesPlayTarget(
@@ -99,13 +104,43 @@ object SeriesPlay {
             )
         }
 
-        // 2) First unwatched episode (history titles carry S/E codes).
-        val watched = history
+        val seriesHistory = history.filter {
+            it.profileId == profileId &&
+                it.type == ContentType.SERIES &&
+                it.itemId == seriesId
+        }
+
+        // 2) Started but unfinished (history progress) — resume the
+        // same episode at its saved position, never skip ahead.
+        val unfinished = seriesHistory
             .filter {
-                it.profileId == profileId &&
-                    it.type == ContentType.SERIES &&
-                    it.itemId == seriesId
+                it.finished == false && it.positionMs > 0L &&
+                    (it.durationMs <= 0L ||
+                        it.positionMs < it.durationMs * 0.95)
             }
+            .maxByOrNull { it.watchedAt }
+        if (unfinished != null) {
+            val code = episodeCode.find(unfinished.name)
+            val episode = code?.let { match ->
+                ordered.firstOrNull {
+                    it.season == match.groupValues[1].toInt() &&
+                        it.episodeNum == match.groupValues[2].toInt()
+                }
+            }
+            if (episode != null) {
+                return SeriesPlayTarget(
+                    episode = episode,
+                    resumePositionMs = unfinished.positionMs,
+                    seasonCount = seasonCount,
+                    isFirstEpisode = episode.id == firstId,
+                )
+            }
+        }
+
+        // 3) First unwatched episode. Only finished (or legacy,
+        // finished == null) history counts as watched.
+        val watched = seriesHistory
+            .filter { it.finished != false }
             .mapNotNull { entry ->
                 episodeCode.find(entry.name)?.let { match ->
                     match.groupValues[1].toInt() to match.groupValues[2].toInt()
