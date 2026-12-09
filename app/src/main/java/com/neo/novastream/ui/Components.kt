@@ -680,6 +680,7 @@ half4 main(float2 fragCoord) {
 }
 """
 
+@androidx.annotation.RequiresApi(33)
 @Composable
 private fun AuroraBorealisLayer(animated: Boolean) {
     val shader = remember { android.graphics.RuntimeShader(AURORA_AGSL) }
