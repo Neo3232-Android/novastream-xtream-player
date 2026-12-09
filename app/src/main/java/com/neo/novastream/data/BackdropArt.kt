@@ -4,6 +4,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -40,6 +42,17 @@ object BackdropArt {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(4)
     private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    @Volatile private var persistJob: Job? = null
+
+    /** Coalesce persists: one whole-map DataStore write per burst. */
+    private fun schedulePersist() {
+        persistJob?.cancel()
+        persistJob = scope.launch {
+            delay(2_000)
+            persist?.invoke(resolved.toMap())
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -85,7 +98,7 @@ object BackdropArt {
                     ) {
                         "${found.backdrop}\n${found.poster}"
                     } else "!$today"
-                    persist?.invoke(resolved.toMap())
+                    schedulePersist()
                 }
             } finally {
                 inFlight.remove(key)

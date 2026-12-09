@@ -339,10 +339,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         ChannelLogos.init(application, emptyMap())
         ChannelLogos.persist = { map ->
-            viewModelScope.launch { store.saveChannelLogos(map) }
+            viewModelScope.launch(Dispatchers.IO) { store.saveChannelLogos(map) }
         }
         ImdbRatings.persist = { map ->
-            viewModelScope.launch { store.saveImdbRatings(map) }
+            viewModelScope.launch(Dispatchers.IO) { store.saveImdbRatings(map) }
         }
         viewModelScope.launch {
             delay(900)
@@ -353,23 +353,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
         TmdbRatings.persist = { map ->
-            viewModelScope.launch { store.saveTmdbRatings(map) }
+            viewModelScope.launch(Dispatchers.IO) { store.saveTmdbRatings(map) }
         }
         viewModelScope.launch {
             delay(900)
             store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
         }
         com.neo.novastream.data.BackdropArt.persist = { map ->
-            viewModelScope.launch { store.saveBackdropArt(map) }
+            viewModelScope.launch(Dispatchers.IO) { store.saveBackdropArt(map) }
         }
         viewModelScope.launch {
             delay(900)
-            store.backdropArt.collect { map ->
-                com.neo.novastream.data.BackdropArt.loadCached(map)
-            }
+            // One-shot: collecting forever re-decoded the whole map
+            // on every DataStore emission (any pref change).
+            com.neo.novastream.data.BackdropArt.loadCached(
+                store.backdropArt.first()
+            )
         }
         SkipSegments.persist = { map ->
-            viewModelScope.launch { store.saveSkipSegments(map) }
+            viewModelScope.launch(Dispatchers.IO) { store.saveSkipSegments(map) }
         }
         viewModelScope.launch {
             delay(900)
@@ -1353,7 +1355,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .joinToString("|") { it.replace('|', ' ') }
         val updated = _state.value.trailerCache + (key to value)
         _state.update { it.copy(trailerCache = updated) }
-        viewModelScope.launch { store.saveTrailerCache(updated) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(updated) }
     }
 
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {
@@ -1759,7 +1761,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             ) + _state.value.downloads).take(100)
             _state.update { it.copy(downloads = updated) }
-            viewModelScope.launch { store.saveDownloads(updated) }
+            viewModelScope.launch(Dispatchers.IO) { store.saveDownloads(updated) }
             return true
         }
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -1778,7 +1780,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         ) + _state.value.downloads).take(100)
         _state.update { it.copy(downloads = updated) }
-        viewModelScope.launch { store.saveDownloads(updated) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveDownloads(updated) }
         return true
     }
 
@@ -1920,15 +1922,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun cacheSizeBytes(): Long = store.cacheSizeBytes()
 
     fun clearHistory() {
-        viewModelScope.launch { store.saveHistory(emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveHistory(emptyList()) }
     }
 
     fun clearFavorites() {
-        viewModelScope.launch { store.saveFavorites(emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveFavorites(emptyList()) }
     }
 
     fun clearContinue() {
-        viewModelScope.launch { store.saveContinue(emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveContinue(emptyList()) }
     }
 
 
@@ -2026,7 +2028,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearSearchHistory() {
-        viewModelScope.launch { store.saveSearchHistory(emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveSearchHistory(emptyList()) }
     }
 
     /** Schedule an EPG reminder 5 minutes before the programme. False if too late. */

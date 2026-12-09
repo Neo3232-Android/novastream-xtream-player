@@ -2343,6 +2343,9 @@ fun HeroCarousel(
             state = pagerState,
             contentPadding = PaddingValues(horizontal = 20.dp),
             pageSpacing = 14.dp,
+            // Precompose the next page so its art decodes before the
+            // swipe/auto-advance animation, not during it (v1.2.28).
+            beyondViewportPageCount = 1,
         ) { page ->
             val item = items[page]
             val interaction = remember { MutableInteractionSource() }
@@ -2359,7 +2362,7 @@ fun HeroCarousel(
                         alpha = 1f - distance * 0.25f
                     }
                     .pressBounce(interaction, 0.98f)
-                    .shadow(10.dp, RoundedCornerShape(28.dp), clip = false)
+                    .shadow(3.dp, RoundedCornerShape(28.dp), clip = false)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))
                     .background(NovaColors.InkCard)

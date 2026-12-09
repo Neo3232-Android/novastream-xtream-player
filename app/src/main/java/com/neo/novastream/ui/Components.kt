@@ -841,8 +841,14 @@ fun WideArtImage(
     modifier: Modifier = Modifier,
     posterFirst: Boolean = false,
 ) {
-    LaunchedEffect(item.id, item.type) {
-        com.neo.novastream.data.BackdropArt.resolve(item)
+    // Only fetch TMDB art when the primary art is actually missing.
+    // v1.2.25 resolved unconditionally: every Featured page + detail
+    // fired a network search, persisted the whole cache, then swapped
+    // candidates and relaid out the hero mid-scroll (lag, v1.2.28).
+    val needFetch = if (posterFirst) item.icon.isBlank()
+        else item.backdrop.isBlank()
+    LaunchedEffect(item.id, item.type, needFetch) {
+        if (needFetch) com.neo.novastream.data.BackdropArt.resolve(item)
     }
     val fetched = com.neo.novastream.data.BackdropArt.artFor(item)
     // (url, defaultAspect) — backdrops wide, posters portrait.
@@ -868,7 +874,11 @@ fun WideArtImage(
             .filter { it.first.isNotBlank() }
             .distinctBy { it.first }
     }
-    var index by remember(candidates) { mutableStateOf(0) }
+    // Keyed by item, not candidates: a fetched-art arrival must not
+    // reset the index and reload/flash the image already showing.
+    var index by remember(item.id, item.type, posterFirst) {
+        mutableStateOf(0)
+    }
     val current = candidates.getOrNull(index)
     var aspect by remember(current?.first) {
         mutableStateOf(
@@ -886,10 +896,13 @@ fun WideArtImage(
             MonogramArt(title = item.name, type = item.type)
         } else {
             val context = LocalContext.current
-            val request = remember(current.first) {
+            // Decode at display size, not 1280x1280: detail poster is
+            // ~52% of screen width, hero backdrop ~full width 16:9.
+            val wide = current.second >= 1f
+            val request = remember(current.first, wide) {
                 ImageRequest.Builder(context)
                     .data(current.first)
-                    .size(1280, 1280)
+                    .size(if (wide) 1152 else 720, if (wide) 648 else 1080)
                     .crossfade(false)
                     .allowHardware(true)
                     .build()
@@ -910,7 +923,7 @@ fun WideArtImage(
                     ) {
                         val real = size.width / size.height
                         PosterAspects.byUrl[current.first] = real
-                        if (kotlin.math.abs(real - aspect) > 0.01f) aspect = real
+                        if (kotlin.math.abs(real - aspect) > 0.02f) aspect = real
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
