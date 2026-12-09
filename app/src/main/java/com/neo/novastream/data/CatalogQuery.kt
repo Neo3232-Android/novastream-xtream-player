@@ -931,6 +931,15 @@ object CatalogQuery {
     fun shouldFailover(primaryFailed: Boolean, backupServer: String, alreadyTriedBackup: Boolean): Boolean =
         primaryFailed && backupServer.isNotBlank() && !alreadyTriedBackup
 
+    /**
+     * Keys shown by My List "All": every hearted title plus every
+     * title in any group, de-duplicated (hearted first). Group-only
+     * titles must appear in All too — showing only hearted titles
+     * made All look empty while a group showed its items.
+     */
+    fun myListAllKeys(heartedKeys: List<String>, groups: List<FavGroup>): List<String> =
+        (heartedKeys + groups.flatMap { it.itemKeys }).distinct()
+
     fun toggleGroupItem(groups: List<FavGroup>, groupId: String, itemKey: String): List<FavGroup> =
         groups.map { group ->
             if (group.id != groupId) group

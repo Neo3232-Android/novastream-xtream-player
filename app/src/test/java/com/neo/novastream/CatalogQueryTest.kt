@@ -174,6 +174,24 @@ class CatalogQueryTest {
     }
 
     @Test
+    fun `my list all includes hearted and all group items deduped`() {
+        val groups = listOf(
+            com.neo.novastream.data.FavGroup("g1", "p1", "m", listOf("VOD_1", "SERIES_2")),
+            com.neo.novastream.data.FavGroup("g2", "p1", "n", listOf("SERIES_2", "VOD_3")),
+        )
+        // Nothing hearted: All still shows the group titles.
+        assertEquals(
+            listOf("VOD_1", "SERIES_2", "VOD_3"),
+            CatalogQuery.myListAllKeys(emptyList(), groups),
+        )
+        // Hearted first, duplicates across heart/groups removed.
+        assertEquals(
+            listOf("VOD_9", "VOD_1", "SERIES_2", "VOD_3"),
+            CatalogQuery.myListAllKeys(listOf("VOD_9", "VOD_1"), groups),
+        )
+    }
+
+    @Test
     fun `search history dedupes and caps`() {
         var history = emptyList<String>()
         history = CatalogQuery.updatedSearchHistory(history, "Dune")

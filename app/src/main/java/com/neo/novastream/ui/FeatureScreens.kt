@@ -295,7 +295,6 @@ fun MyListScreen(
     onBack: () -> Unit,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
-    val items = state.watchlist.filter { it.profileId == state.activeProfileId }
     // Groups always show in My List — even when the heart list is
     // empty — and group items resolve from the catalog, so a title
     // added to a group is visible whether or not it was hearted.
@@ -307,22 +306,21 @@ fun MyListScreen(
     val savedByKey = (state.favorites + state.watchlist)
         .filter { it.profileId == state.activeProfileId }
         .associateBy { "${it.type}_${it.itemId}" }
-    val shown: List<StreamItem> = if (selectedGroup == null) {
-        items.map { entry ->
-            state.itemIndex["${entry.type}_${entry.itemId}"]
-                ?: StreamItem(
-                    id = entry.itemId, name = entry.name, icon = entry.icon,
-                    type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
-                )
-        }
+    // "All" = hearted titles + every group title (de-duplicated).
+    // It previously read only the legacy watchlist (migrated into
+    // favorites and cleared), so All looked empty while a group
+    // showed its items.
+    val shownKeys = if (selectedGroup == null) {
+        CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
     } else {
-        selectedGroup.itemKeys.mapNotNull { key ->
-            state.itemIndex[key] ?: savedByKey[key]?.let { entry ->
-                StreamItem(
-                    id = entry.itemId, name = entry.name, icon = entry.icon,
-                    type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
-                )
-            }
+        selectedGroup.itemKeys
+    }
+    val shown: List<StreamItem> = shownKeys.mapNotNull { key ->
+        state.itemIndex[key] ?: savedByKey[key]?.let { entry ->
+            StreamItem(
+                id = entry.itemId, name = entry.name, icon = entry.icon,
+                type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
+            )
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {

@@ -956,24 +956,21 @@ fun HomeScreen(
         val savedByKey = (state.favorites + state.watchlist)
             .filter { it.profileId == state.activeProfileId }
             .associateBy { "${it.type}_${it.itemId}" }
-        val favorites: List<StreamItem> = if (selectedGroupId == null) {
-            allFavorites.map { fav ->
-                state.itemIndex["${fav.type}_${fav.itemId}"]
-                    ?: StreamItem(
-                        id = fav.itemId, name = fav.name, icon = fav.icon,
-                        type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
-                    )
-            }
+        // "All" = hearted titles + every group title (de-duplicated),
+        // matching My List; hearted-only made All look empty while a
+        // group showed its items.
+        val shownKeys = if (selectedGroupId == null) {
+            CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
         } else {
-            val keys = groups.firstOrNull { it.id == selectedGroupId }
+            groups.firstOrNull { it.id == selectedGroupId }
                 ?.itemKeys.orEmpty()
-            keys.mapNotNull { key ->
-                state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
-                    StreamItem(
-                        id = fav.itemId, name = fav.name, icon = fav.icon,
-                        type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
-                    )
-                }
+        }
+        val favorites: List<StreamItem> = shownKeys.mapNotNull { key ->
+            state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
+                StreamItem(
+                    id = fav.itemId, name = fav.name, icon = fav.icon,
+                    type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
+                )
             }
         }
         if ((allFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null) {

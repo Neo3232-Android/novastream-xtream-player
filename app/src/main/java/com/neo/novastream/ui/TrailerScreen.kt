@@ -41,10 +41,15 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
@@ -55,6 +60,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.StreamItem
@@ -145,9 +151,42 @@ fun TrailerScreen(
     val list = candidates.orEmpty()
     val current = list.getOrNull(index)
 
+    // True fullscreen: a decor-not-fitting dialog escapes the
+    // Scaffold/system-bar padding of the detail screen (that padding
+    // left the purple/black strips in Mohammed's screenshot), and
+    // the video zoom-crops to fill every edge — no letterbox bars.
+    Dialog(
+        onDismissRequest = onBack,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        val dialogWindow =
+            (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(dialogWindow) {
+            val controller = dialogWindow?.let {
+                WindowInsetsControllerCompat(it, it.decorView)
+            }
+            if (dialogWindow != null) {
+                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    dialogWindow.attributes = dialogWindow.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams
+                                .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                controller?.systemBarsBehavior =
+                    WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     // Video fills the WHOLE screen; the header floats over it.
-    // A header row above the video stole height, so the 16:9 trailer
-    // letterboxed with black sides/bottom (Mohammed's screenshot).
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -288,6 +327,7 @@ fun TrailerScreen(
             }
         }
     }
+    }
 }
 
 
@@ -380,6 +420,8 @@ private fun TrailerMedia3Player(
         factory = { ctx ->
             PlayerView(ctx).apply {
                 this.player = player
+                // Fill the whole screen (crop), never letterbox bars.
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 useController = true
                 setShowNextButton(false)
                 setShowPreviousButton(false)
@@ -388,7 +430,10 @@ private fun TrailerMedia3Player(
                 setBackgroundColor(android.graphics.Color.BLACK)
             }
         },
-        update = { view -> view.player = player },
+        update = { view ->
+            view.player = player
+            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        },
     )
 }
 
@@ -419,8 +464,10 @@ private fun TrailerWebView(videoId: String, modifier: Modifier = Modifier) {
                 val html = """
                     <!DOCTYPE html><html><head>
                     <meta name="viewport" content="width=device-width, initial-scale=1">
-                    <style>html,body{margin:0;padding:0;background:#000;height:100%}
-                    iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+                    <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
+                    iframe{position:absolute;left:50%;top:50%;border:0;
+                    width:100vw;height:56.25vw;min-width:177.78vh;min-height:100vh;
+                    transform:translate(-50%,-50%)}</style>
                     </head><body>
                     <iframe src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
                       allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
