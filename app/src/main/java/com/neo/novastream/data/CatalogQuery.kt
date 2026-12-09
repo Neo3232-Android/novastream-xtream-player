@@ -904,6 +904,91 @@ object CatalogQuery {
             .toList()
     }
 
+    /**
+     * Smart recommendations from watch history: builds a taste
+     * profile (genres weighted most, then cast/director, category
+     * and movie-vs-series preference; recent watches count more)
+     * and ranks unwatched movies/series against it. Titles already
+     * in [excludeKeys] (history/watched) never come back.
+     */
+    fun recommendations(
+        history: List<StreamItem>,
+        pool: List<StreamItem>,
+        excludeKeys: Set<String> = emptySet(),
+        limit: Int = 18,
+        hideAdult: Boolean = false,
+    ): List<StreamItem> {
+        val watched = history.filter { it.type != ContentType.LIVE }
+            .distinctBy { "${it.type}_${it.id}" }.take(30)
+        if (watched.isEmpty()) return emptyList()
+        val genreWeight = mutableMapOf<String, Double>()
+        val castWeight = mutableMapOf<String, Double>()
+        val directorWeight = mutableMapOf<String, Double>()
+        val categoryWeight = mutableMapOf<String, Double>()
+        var vodWeight = 0.0
+        var seriesWeight = 0.0
+        watched.forEachIndexed { index, item ->
+            val w = 1.0 / (1.0 + index * 0.15) // recent counts more
+            genreList(item.genre).forEachIndexed { gi, genre ->
+                val gw = if (gi == 0) w * 2.0 else w
+                genreWeight[genre] = (genreWeight[genre] ?: 0.0) + gw
+            }
+            (item.castMembers.map { it.name } + parseCastNames(item.cast))
+                .map { personKey(it) }.filter { it.isNotBlank() }
+                .forEach { castWeight[it] = (castWeight[it] ?: 0.0) + w }
+            parseCastNames(item.director).map { personKey(it) }
+                .filter { it.isNotBlank() }
+                .forEach { directorWeight[it] = (directorWeight[it] ?: 0.0) + w }
+            if (item.categoryId.isNotBlank()) {
+                categoryWeight[item.categoryId] =
+                    (categoryWeight[item.categoryId] ?: 0.0) + w
+            }
+            if (item.type == ContentType.VOD) vodWeight += w else seriesWeight += w
+        }
+        val historyKeys = watched.map { "${it.type}_${it.id}" }.toSet()
+        return pool.asSequence()
+            .filter {
+                it.type != ContentType.LIVE &&
+                    "${it.type}_${it.id}" !in historyKeys &&
+                    "${it.type}_${it.id}" !in excludeKeys &&
+                    (!hideAdult || !AdultFilter.isAdult(it.name))
+            }
+            .mapNotNull { candidate ->
+                var score = 0.0
+                genreList(candidate.genre).forEachIndexed { gi, genre ->
+                    val gw = genreWeight[genre] ?: 0.0
+                    score += if (gi == 0) gw * 6.0 else gw * 3.0
+                }
+                if (score <= 0.0 && genreWeight.isNotEmpty()) {
+                    return@mapNotNull null // no genre taste match
+                }
+                val candidateCast = (candidate.castMembers.map { it.name } +
+                    parseCastNames(candidate.cast))
+                    .map { personKey(it) }.toSet()
+                score += candidateCast.sumOf { (castWeight[it] ?: 0.0) * 2.0 }
+                score += parseCastNames(candidate.director)
+                    .map { personKey(it) }.toSet()
+                    .sumOf { (directorWeight[it] ?: 0.0) * 3.0 }
+                score += (categoryWeight[candidate.categoryId] ?: 0.0) * 1.5
+                score += if (candidate.type == ContentType.VOD) {
+                    vodWeight * 0.5
+                } else {
+                    seriesWeight * 0.5
+                }
+                val rating = normalizeRating(candidate.rating)
+                if (rating > 0) score += rating * 0.4
+                if (score <= 0.0) null else candidate to score
+            }
+            .sortedWith(
+                compareByDescending<Pair<StreamItem, Double>> { it.second }
+                    .thenByDescending { normalizeRating(it.first.rating) }
+                    .thenBy { it.first.name.lowercase() }
+            )
+            .take(limit)
+            .map { it.first }
+            .toList()
+    }
+
     /** Deterministic shuffle pick (seeded so it is unit-testable). */
     fun shufflePick(
         catalog: Catalog,

@@ -524,6 +524,25 @@ fun HomeScreen(
             if (result == SnackbarResult.ActionPerformed) undo()
         }
     }
+    val hideAdultRecs = adultHidden(state)
+    val recommendations by produceState<List<StreamItem>>(
+        initialValue = emptyList(), state.history, catalog,
+        state.itemIndex, state.watchedKeys, hideAdultRecs,
+        state.activeProfileId,
+    ) {
+        val cat = catalog
+        value = if (cat == null) emptyList() else withContext(Dispatchers.Default) {
+            val historyItems = state.history
+                .filter { it.profileId == state.activeProfileId }
+                .mapNotNull { state.itemIndex["${it.type}_${it.itemId}"] }
+            CatalogQuery.recommendations(
+                history = historyItems,
+                pool = cat.vod + cat.series,
+                excludeKeys = state.watchedKeys,
+                hideAdult = hideAdultRecs,
+            )
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -1058,6 +1077,33 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+
+        // Smart recommendations from watch history (computed above)
+        if (recommendations.isNotEmpty()) {
+                item { SectionHeader("Recommended for you") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            recommendations,
+                            key = { "rec_${it.type}_${it.id}" },
+                        ) { item ->
+                            ItemGridCard(
+                                item = item,
+                                isFavorite = "${item.type}_${item.id}" in
+                                    state.favoriteKeys,
+                                onClick = { onOpenItem(item, recommendations) },
+                                onToggleFavorite = { vm.toggleFavorite(item) },
+                                modifier = Modifier.width(130.dp),
+                                watched = "${item.type}_${item.id}" in
+                                    state.watchedKeys,
+                            )
+                        }
+                    }
+                }
         }
 
         // Recently Added + Top Rated (precomputed off-main)

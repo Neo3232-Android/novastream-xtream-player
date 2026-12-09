@@ -192,6 +192,36 @@ class CatalogQueryTest {
     }
 
     @Test
+    fun `recommendations follow watch history taste and exclude watched`() {
+        fun item(id: String, genre: String, type: com.neo.novastream.data.ContentType =
+            com.neo.novastream.data.ContentType.VOD) =
+            com.neo.novastream.data.StreamItem(
+                id = id, name = "Title $id", type = type, genre = genre,
+                rating = 7.0,
+            )
+        val history = listOf(
+            item("h1", "Action / Thriller"),
+            item("h2", "Action / Drama"),
+        )
+        val pool = listOf(
+            item("h1", "Action / Thriller"), // already watched
+            item("a1", "Action / Thriller"),
+            item("a2", "Thriller / Action"),
+            item("c1", "Comedy"),
+            item("d1", "Drama"),
+            item("l1", "Action", com.neo.novastream.data.ContentType.LIVE),
+        )
+        val recs = CatalogQuery.recommendations(history, pool)
+        assertEquals(listOf("a1", "a2", "d1"), recs.map { it.id })
+        assertTrue(CatalogQuery.recommendations(emptyList(), pool).isEmpty())
+        assertEquals(
+            listOf("a2", "d1"),
+            CatalogQuery.recommendations(history, pool, excludeKeys = setOf("VOD_a1"))
+                .map { it.id },
+        )
+    }
+
+    @Test
     fun `search history dedupes and caps`() {
         var history = emptyList<String>()
         history = CatalogQuery.updatedSearchHistory(history, "Dune")

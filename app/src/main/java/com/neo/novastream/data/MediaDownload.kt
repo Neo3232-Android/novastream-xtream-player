@@ -24,6 +24,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -54,6 +56,9 @@ object MediaDownloads {
     val progress: StateFlow<Map<Long, MediaDownloadProgress>> = _progress
 
     private val jobs = ConcurrentHashMap<Long, Job>()
+
+    /** One active download at a time; season downloads queue here. */
+    internal val gate = Semaphore(1)
 
     internal fun register(id: Long, job: Job) {
         jobs[id] = job
@@ -402,7 +407,8 @@ class MediaDownloadService : Service() {
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             val dest = dir?.let { File(it, fileName) }
             var lastNotify = 0L
-            val ok = dest != null && SegmentedDownloader.download(
+            val ok = dest != null && MediaDownloads.gate.withPermit {
+                SegmentedDownloader.download(
                 url = url,
                 dest = dest,
                 userAgent = userAgent,
@@ -419,6 +425,7 @@ class MediaDownloadService : Service() {
                         0
                     }
                     notify(id, buildNotification(title, percent, true))
+                }
                 }
             }
             MediaDownloads.update(

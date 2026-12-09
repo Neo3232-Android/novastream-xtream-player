@@ -1671,6 +1671,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Downloads ----
 
+    private val downloadIdCounter = java.util.concurrent.atomic.AtomicLong(0)
+
+    /**
+     * Download a whole season: queues every episode not already
+     * downloaded. The download service runs them one at a time, so
+     * the server never sees a burst of parallel connections.
+     * Returns how many episodes were queued.
+     */
+    fun downloadSeason(requests: List<PlayRequest>): Int {
+        val existingTitles = _state.value.downloads.map { it.title }.toSet()
+        var started = 0
+        requests.forEach { request ->
+            if (request.title !in existingTitles && download(request)) {
+                started++
+            }
+        }
+        return started
+    }
+
     fun download(request: PlayRequest): Boolean {
         val url = request.url
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
@@ -1698,24 +1717,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // per-connection server throttling (Mohammed's report), so it
         // is only the fallback when the service cannot start.
         // Negative id = in-app download; positive = DownloadManager.
-        val ownId = -System.currentTimeMillis()
+        val ownId = -(System.currentTimeMillis() * 1000L +
+            downloadIdCounter.incrementAndGet() % 1000L)
         if (MediaDownloadService.start(
                 context, ownId, request.url, request.title, fileName,
                 _state.value.settings.effectiveUserAgent(),
             )
         ) {
-            viewModelScope.launch {
-                store.saveDownloads(
-                    (listOf(
-                        DownloadEntry(
-                            ownId, request.title, fileName,
-                            System.currentTimeMillis(),
-                            poster = request.icon, itemId = request.itemId,
-                            type = request.type,
-                        )
-                    ) + _state.value.downloads).take(100)
+            val updated = (listOf(
+                DownloadEntry(
+                    ownId, request.title, fileName,
+                    System.currentTimeMillis(),
+                    poster = request.icon, itemId = request.itemId,
+                    type = request.type,
                 )
-            }
+            ) + _state.value.downloads).take(100)
+            _state.update { it.copy(downloads = updated) }
+            viewModelScope.launch { store.saveDownloads(updated) }
             return true
         }
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -1726,18 +1744,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName)
             .addRequestHeader("User-Agent", _state.value.settings.effectiveUserAgent())
         val id = runCatching { dm.enqueue(dmRequest) }.getOrElse { return false }
-        viewModelScope.launch {
-            store.saveDownloads(
-                (listOf(
-                    DownloadEntry(
-                        id, request.title, fileName, System.currentTimeMillis(),
-                        poster = request.icon, itemId = request.itemId,
-                        type = request.type,
-                    )
-                ) +
-                    _state.value.downloads).take(100)
+        val updated = (listOf(
+            DownloadEntry(
+                id, request.title, fileName, System.currentTimeMillis(),
+                poster = request.icon, itemId = request.itemId,
+                type = request.type,
             )
-        }
+        ) + _state.value.downloads).take(100)
+        _state.update { it.copy(downloads = updated) }
+        viewModelScope.launch { store.saveDownloads(updated) }
         return true
     }
 

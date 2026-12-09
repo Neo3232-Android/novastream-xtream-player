@@ -718,6 +718,39 @@ fun ItemDetailScreen(
                     }
                 }
                 val episodes = sd.episodes.filter { it.season == selectedSeason }
+                if (episodes.isNotEmpty()) {
+                    item {
+                        GlassButton(
+                            text = "Download Season $selectedSeason " +
+                                "(${episodes.size} episodes)",
+                            icon = Icons.Filled.Download,
+                            onClick = {
+                                val started = vm.downloadSeason(
+                                    episodes.map { episode ->
+                                        vm.playRequestForEpisode(
+                                            detail, episode, sd.episodes,
+                                        )
+                                    },
+                                )
+                                Toast.makeText(
+                                    context,
+                                    when {
+                                        started > 0 ->
+                                            "Downloading $started episodes " +
+                                                "one at a time"
+                                        else ->
+                                            "Season already downloaded " +
+                                                "or can't be downloaded"
+                                    },
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 if (episodes.isEmpty() && !loadingDetail) {
                     item {
                         Text(
@@ -1433,14 +1466,16 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     cornerRadius = 20.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Same poster style as Movies/Series: full
+                        // poster at its natural aspect, no fixed box.
                         PosterImage(
                             url = entry.poster,
                             type = entry.type,
                             title = entry.title,
+                            naturalAspect = entry.type != ContentType.LIVE,
                             modifier = Modifier
-                                .width(54.dp)
-                                .height(76.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                                .width(64.dp)
+                                .clip(RoundedCornerShape(14.dp)),
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
