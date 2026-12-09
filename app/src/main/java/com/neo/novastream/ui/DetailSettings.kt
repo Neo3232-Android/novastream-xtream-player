@@ -329,7 +329,7 @@ fun ItemDetailScreen(
                 // Tighter gaps + smaller circles give Play/Resume
                 // real breathing room (v1.2.38: "Resume E1 · 9:08"
                 // was cramped and shrunk against the pill edges).
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (detail.type == ContentType.SERIES) {
@@ -365,7 +365,7 @@ fun ItemDetailScreen(
                         icon = Icons.Filled.PlayArrow,
                         enabled = target != null,
                         fitText = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.55f),
                     )
                 } else {
                     GradientButton(
@@ -377,7 +377,7 @@ fun ItemDetailScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .classicCircle(neonGlow = true)
                         .clickable { vm.toggleFavorite(detail) },
                     contentAlignment = Alignment.Center,
@@ -422,7 +422,7 @@ fun ItemDetailScreen(
                             ).show()
                         },
                         tint = Color.White,
-                        size = 46.dp,
+                        size = 44.dp,
                         iconSize = 24.dp,
                         neonGlow = true,
                     )
@@ -433,8 +433,8 @@ fun ItemDetailScreen(
                         text = "Trailer",
                         onClick = { showTrailer = true },
                         neonGlow = true,
-                        horizontalPadding = 14.dp,
-                        modifier = Modifier.weight(1f),
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(0.95f),
                     )
                 }
             }
@@ -448,19 +448,19 @@ fun ItemDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 NovaChip(
                     label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
                     selected = vm.isWatched(detail),
-                    modifier = Modifier.weight(1.15f),
+                    modifier = Modifier.weight(1.25f),
                     neonGlow = true,
                     onClick = { vm.toggleWatched(detail) },
                 )
-                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.15f), neonGlow = true, onClick = {
+                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.25f), neonGlow = true, onClick = {
                     showGroups = true
                 })
-                NovaChip(label = "Share", selected = false, modifier = Modifier.weight(0.8f), neonGlow = true, onClick = {
+                NovaChip(label = "Share", selected = false, modifier = Modifier.weight(0.75f), neonGlow = true, onClick = {
                     // Text info card only — never stream URL or credentials.
                     val text = buildString {
                         append(detail.name)

@@ -363,21 +363,20 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     if (aurora) {
                         // Reference layout: teal top-left, blue centre-top,
                         // violet top-right, deep space elsewhere.
-                        blob(0.02f, 0.06f, 0.95f, Color(0xFF0E7490), 0.78f)
-                        blob(0.18f, 0.16f, 0.70f, Color(0xFF14B8A6), 0.34f)
-                        blob(0.52f, -0.08f, 0.85f, Color(0xFF1D4ED8), 0.64f)
-                        blob(0.98f, 0.04f, 0.95f, Color(0xFF7C3AED), 0.78f)
-                        blob(1.05f, 0.28f, 0.65f, Color(0xFFA855F7), 0.30f)
-                        blob(0.88f, 0.62f, 0.70f, Color(0xFF6D28D9), 0.20f)
-                        blob(0.05f, 0.72f, 0.75f, Color(0xFF155E75), 0.24f)
-                        blob(0.45f, 1.05f, 0.90f, Color(0xFF312E81), 0.30f)
-                        blob(1.02f, 1.0f, 0.60f, Color(0xFF831843), 0.18f)
+                        blob(0.02f, 0.04f, 0.80f, Color(0xFF0E7490), 0.42f)
+                        blob(0.14f, 0.12f, 0.55f, Color(0xFF14B8A6), 0.18f)
+                        blob(0.55f, -0.10f, 0.70f, Color(0xFF1D4ED8), 0.34f)
+                        blob(0.98f, 0.02f, 0.80f, Color(0xFF7C3AED), 0.42f)
+                        blob(1.05f, 0.24f, 0.50f, Color(0xFFA855F7), 0.15f)
+                        blob(0.92f, 0.66f, 0.55f, Color(0xFF6D28D9), 0.10f)
+                        blob(0.02f, 0.78f, 0.55f, Color(0xFF155E75), 0.12f)
+                        blob(0.45f, 1.08f, 0.70f, Color(0xFF312E81), 0.14f)
                         // Soft diagonal aurora curtains: overlapping blobs
                         // along a diagonal, never a stroked band.
                         for (i in 0..6) {
                             val t = i / 6f
-                            blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, Color(0xFF2DD4BF), 0.16f)
-                            blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, Color(0xFF8B5CF6), 0.16f)
+                            blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, Color(0xFF2DD4BF), 0.08f)
+                            blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, Color(0xFF8B5CF6), 0.08f)
                         }
                     } else {
                         blob(0.85f, -0.05f, 0.85f, Color(0xFF7C3AED), 0.30f)
@@ -487,7 +486,6 @@ fun GlassCard(
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
-            .then(if (dark && DesignPrefs.aurora) Modifier.auroraGlow(Color(0xFF7C3AED), cornerRadius) else Modifier)
             .clip(shape)
             .background(
                 when {
@@ -533,9 +531,9 @@ fun Modifier.classicButton(
     return this
         .then(
             if (neonGlow) Modifier.shadow(
-                18.dp, shape, clip = false,
-                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
-                spotColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
+                8.dp, shape, clip = false,
+                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
+                spotColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
             ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
         )
         .clip(shape)
@@ -583,9 +581,9 @@ fun Modifier.classicCircle(neonGlow: Boolean = false): Modifier {
     return this
         .then(
             if (neonGlow) Modifier.shadow(
-                18.dp, CircleShape, clip = false,
-                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
-                spotColor = Color(0xFF38E1FF).copy(alpha = 0.55f),
+                8.dp, CircleShape, clip = false,
+                ambientColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
+                spotColor = Color(0xFF38E1FF).copy(alpha = 0.32f),
             ) else Modifier
         )
         .clip(CircleShape)
@@ -645,7 +643,7 @@ fun GradientButton(
             .padding(
                 horizontal = when {
                     compact -> 6.dp
-                    fitText -> 16.dp
+                    fitText -> 10.dp
                     else -> 20.dp
                 },
                 vertical = 8.dp,
@@ -683,13 +681,16 @@ fun GradientButton(
             BoxWithConstraints(contentAlignment = Alignment.Center) {
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
-                val iconSpace = if (icon != null) 28.dp else 0.dp
+                val iconSpace = if (icon != null) 26.dp else 0.dp
                 val availablePx = with(density) { (maxWidth - iconSpace).toPx() }
-                val measuredPx = remember(text, baseStyle) {
+                val measuredPx = remember(text, baseStyle, density.fontScale) {
                     measurer.measure(text, baseStyle, maxLines = 1, softWrap = false).size.width
                 }
+                // v1.2.39: old 0.65 floor was the cutoff — a long
+                // Resume label in a narrow pill needs ~0.55 and was
+                // clipped at the pill edge instead of shrinking.
                 val scale = if (measuredPx > 0 && availablePx > 0) {
-                    (availablePx / measuredPx).coerceIn(0.65f, 1f)
+                    (availablePx * 0.98f / measuredPx).coerceIn(0.50f, 1f)
                 } else 1f
                 Content(baseStyle.fontSize * scale)
             }
@@ -941,17 +942,31 @@ fun NovaChip(
             .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
             .heightIn(min = 48.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         // Without this the Box top-aligns the label and the min-height
         // slack collects below it ("Mark watched" sat above center).
         contentAlignment = Alignment.Center,
     ) {
+        // Fit-to-width (v1.2.39): "Mark watched" was clipped in its
+        // weighted share. Shrink the label, never cut it off.
+        val chipStyle = MaterialTheme.typography.labelLarge
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            val measurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val availablePx = with(density) { maxWidth.toPx() }
+            val measuredPx = remember(label, chipStyle, density.fontScale) {
+                measurer.measure(label, chipStyle, maxLines = 1, softWrap = false).size.width
+            }
+            val scale = if (measuredPx > 0 && availablePx > 0) {
+                (availablePx * 0.98f / measuredPx).coerceIn(0.55f, 1f)
+            } else 1f
         Text(
             label,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Visible,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            style = MaterialTheme.typography.labelLarge,
+            style = chipStyle.copy(fontSize = chipStyle.fontSize * scale),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = when {
                 selected -> Color.White
@@ -959,6 +974,7 @@ fun NovaChip(
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
+        }
     }
 }
 
@@ -1378,11 +1394,6 @@ fun ItemGridCard(
         modifier = modifier
             .bouncyEntrance(index)
             .pressBounce(interaction, 0.94f)
-            .then(
-                if (dark && DesignPrefs.aurora) {
-                    Modifier.auroraGlow(NovaColors.auroraTint(item.name).first)
-                } else Modifier
-            )
             .clip(shape)
             .background(
                 when {
@@ -1398,7 +1409,7 @@ fun ItemGridCard(
             )
             .then(
                 if (dark && DesignPrefs.aurora) {
-                    Modifier.border(2.dp, NovaColors.auroraRimBrush(item.name), shape)
+                    Modifier.border(1.dp, NovaColors.auroraRimBrush(item.name), shape)
                 } else {
                     Modifier.border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
                 }
@@ -1425,31 +1436,6 @@ fun ItemGridCard(
                             else Modifier.aspectRatio(if (isLive) 16f / 10f else 2f / 3f)
                         ),
                 )
-                if (dark && DesignPrefs.aurora) {
-                    // Glass sheen across the poster top (v1.2.38).
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)
-                                )
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Transparent, NovaColors.auroraTint(item.name).first.copy(alpha = 0.55f))
-                                )
-                            )
-                    )
-                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)

@@ -179,11 +179,13 @@ object NovaColors {
     val auroraRim = Brush.linearGradient(
         listOf(Color(0xFF67E8F9), Color(0xFF22D3EE), Color(0xFFA78BFA), Color(0xFFF472B6), Color(0xFF67E8F9))
     )
+    // v1.2.39 redo: reference is deep near-black navy glass, NOT
+    // saturated rainbow tints (muddy brown/orange card bodies).
     val auroraCardFill = Brush.verticalGradient(
-        listOf(Color(0xFF1E2A5A), Color(0xFF3B1470), Color(0xFF57104E))
+        listOf(Color(0xFF0C1428), Color(0xFF070B18), Color(0xFF04060F))
     )
     val auroraGlassFill = Brush.verticalGradient(
-        listOf(Color(0xFF164E63).copy(alpha = 0.55f), Color(0xFF4C1D95).copy(alpha = 0.55f), Color(0xFF831843).copy(alpha = 0.45f))
+        listOf(Color(0xFF0E2233).copy(alpha = 0.72f), Color(0xFF141033).copy(alpha = 0.72f), Color(0xFF070B18).copy(alpha = 0.78f))
     )
 
     // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
@@ -205,20 +207,8 @@ object NovaColors {
     // Precomputed once (v1.2.38): allocating a fresh Brush for every
     // card on every recomposition was scroll churn. Richer diagonal
     // glass: bright tint corner -> deep body -> dark base.
-    private val auroraCardBrushes: List<Brush> = auroraTints.map { (a, b) ->
-        Brush.linearGradient(
-            listOf(a.copy(alpha = 0.95f), b, Color(0xFF1B0B33), Color(0xFF0D0618))
-        )
-    }
-    private val auroraRimBrushes: List<Brush> = auroraTints.map { (a, _) ->
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.95f), a, Color(0xFF67E8F9),
-                Color(0xFFA78BFA), Color(0xFFF472B6),
-                Color.White.copy(alpha = 0.85f),
-            )
-        )
-    }
+    private val auroraCardBrushes: List<Brush> = auroraTints.map { auroraCardFill }
+    private val auroraRimBrushes: List<Brush> = auroraTints.map { auroraRim }
     private fun auroraIndex(seed: String): Int =
         (seed.hashCode() and Int.MAX_VALUE) % auroraTints.size
     fun auroraCardBrush(seed: String): Brush = auroraCardBrushes[auroraIndex(seed)]
