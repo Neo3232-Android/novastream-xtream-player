@@ -8,6 +8,7 @@ import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.TmdbRatings
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -108,7 +109,14 @@ class LogoImdbRemoveTest {
         )
         val cache = mapOf(ImdbRatings.cacheKey(item) to "8.0")
         assertEquals(8.0, ImdbRatings.effectiveRating(item, cache), 0.001)
-        assertEquals(6.7, ImdbRatings.effectiveRating(item, emptyMap()), 0.001)
+        // Server rating (6.7) is never used: unknown IMDb/TMDB -> 0.
+        assertEquals(0.0, ImdbRatings.effectiveRating(item, emptyMap()), 0.001)
+        val tmdbCache = mapOf(TmdbRatings.cacheKey(item) to "7.4")
+        assertEquals(
+            7.4,
+            ImdbRatings.effectiveRating(item, emptyMap(), tmdbCache),
+            0.001,
+        )
     }
 
     @Test

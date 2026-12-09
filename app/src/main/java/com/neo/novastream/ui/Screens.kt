@@ -2012,13 +2012,13 @@ fun SearchScreen(
                     else CatalogQuery.byGenre(items, genreFilter, hideAdult)
                 Triple(
                     if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(pool(catalog.live), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.live), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(pool(catalog.vod), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.vod), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(pool(catalog.series), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.series), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
                     } else emptyList(),
                 )
             }

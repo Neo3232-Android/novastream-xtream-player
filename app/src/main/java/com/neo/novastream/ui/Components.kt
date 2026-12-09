@@ -92,6 +92,7 @@ import com.neo.novastream.R
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 import java.text.SimpleDateFormat
@@ -502,42 +503,28 @@ fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 44.dp)
 
 // ------------------------------------------------------------ badges & chips
 
-@Composable
-fun RatingBadge(rating: Double, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.55f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.Star, contentDescription = null, tint = NovaColors.Gold,
-            modifier = Modifier.size(12.dp))
-        Spacer(Modifier.width(3.dp))
-        Text(
-            "%.1f".format(java.util.Locale.US, CatalogQuery.normalizeRating(rating)),
-            color = Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
 /**
- * IMDb rating badge for movie/series cards: gold "IMDb 8.0" once the
- * Cinemeta rating resolves; muted server rating while resolving; server
- * rating (unlabelled) when IMDb has no match.
+ * Rating badge for movie/series cards: gold "IMDb 8.0" when Cinemeta
+ * resolves; otherwise "TMDB 6.8" (TMDB brand navy/cyan) once the TMDB
+ * rating resolves. Server rating is never shown (v1.2.23).
  */
 @Composable
 fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     if (item.type == ContentType.LIVE) return
-    LaunchedEffect(item.type, item.name) { ImdbRatings.resolve(item) }
+    LaunchedEffect(item.type, item.name) {
+        ImdbRatings.resolve(item)
+        TmdbRatings.resolve(item)
+    }
     // derivedStateOf: cache-key building + parse only when the cached
     // value actually changes, not on every card recomposition.
     val imdb by remember(item.type, item.name) {
         androidx.compose.runtime.derivedStateOf {
             ImdbRatings.ratingFor(item)
+        }
+    }
+    val tmdb by remember(item.type, item.name) {
+        androidx.compose.runtime.derivedStateOf {
+            TmdbRatings.ratingFor(item)
         }
     }
     if (imdb != null) {
@@ -562,8 +549,29 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.ExtraBold,
             )
         }
-    } else if (item.rating > 0) {
-        RatingBadge(item.rating, modifier)
+    } else if (tmdb != null) {
+        Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF0D253F))
+                .border(1.dp, Color(0xFF01B4E4), RoundedCornerShape(50))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "TMDB",
+                color = Color(0xFF01B4E4),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                "%.1f".format(java.util.Locale.US, tmdb),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
     }
 }
 

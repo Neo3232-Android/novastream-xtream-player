@@ -62,15 +62,23 @@ object ImdbRatings {
         resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
             ?.substringAfter('|', "")?.takeIf { it.startsWith("tt") }
 
-    /** Rating to sort/filter by: IMDb when cached, else server rating. */
-    fun effectiveRating(item: StreamItem, cache: Map<String, String>): Double {
+    /**
+     * Rating to sort/filter by: IMDb when cached, else TMDB when
+     * cached, else 0. Server rating is never used anywhere (v1.2.23).
+     */
+    fun effectiveRating(
+        item: StreamItem,
+        cache: Map<String, String>,
+        tmdbCache: Map<String, String> = emptyMap(),
+    ): Double {
         // Skip building the cache key (title normalization) entirely
         // when nothing is cached — this runs per item in Home derivation.
-        if (cache.isEmpty()) return CatalogQuery.normalizeRating(item.rating)
-        val imdb = cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+        if (cache.isEmpty() && tmdbCache.isEmpty()) return 0.0
+        val key = cacheKey(item)
+        val imdb = cache[key]?.takeUnless { it.startsWith("!") }
             ?.substringBefore('|')?.toDoubleOrNull()
-        return if (imdb != null && imdb > 0) imdb
-        else CatalogQuery.normalizeRating(item.rating)
+        if (imdb != null && imdb > 0) return imdb
+        return TmdbRatings.ratingFromCache(item, tmdbCache) ?: 0.0
     }
 
     /** Kick off resolution for a displayed title (no-op if known). */

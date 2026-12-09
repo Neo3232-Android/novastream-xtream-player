@@ -105,7 +105,9 @@ import com.neo.novastream.data.SeriesPlay
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamFormat
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.TmdbCast
+import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -421,12 +423,11 @@ fun ItemDetailScreen(
                         append(detail.name)
                         val meta = listOf(
                             detail.releaseDate.take(4), detail.genre,
-                            if (detail.rating > 0) {
-                                "★ %.1f".format(
-                                    java.util.Locale.US,
-                                    CatalogQuery.normalizeRating(detail.rating),
-                                )
-                            } else "",
+                            ImdbRatings.ratingFor(detail)?.let {
+                                "IMDb %.1f".format(java.util.Locale.US, it)
+                            } ?: TmdbRatings.ratingFor(detail)?.let {
+                                "TMDB %.1f".format(java.util.Locale.US, it)
+                            } ?: "",
                         ).filter { it.isNotBlank() }.joinToString(" · ")
                         if (meta.isNotBlank()) append("\n").append(meta)
                         if (detail.plot.isNotBlank()) append("\n\n").append(detail.plot)

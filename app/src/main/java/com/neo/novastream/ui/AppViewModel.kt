@@ -22,6 +22,7 @@ import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.HomeSnapshot
 import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.Episode
@@ -344,6 +345,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
+        TmdbRatings.persist = { map ->
+            viewModelScope.launch { store.saveTmdbRatings(map) }
+        }
+        viewModelScope.launch {
+            store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
+        }
         SkipSegments.persist = { map ->
             viewModelScope.launch { store.saveSkipSegments(map) }
         }
@@ -536,6 +543,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     java.util.Calendar.getInstance()
                         .get(java.util.Calendar.DAY_OF_YEAR),
                     imdbCache = ImdbRatings.resolved.toMap(),
+                    tmdbCache = TmdbRatings.resolved.toMap(),
                 )
                 derived to CatalogQuery.itemIndex(catalog)
             }

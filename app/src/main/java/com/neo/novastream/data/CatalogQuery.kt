@@ -15,6 +15,10 @@ object CatalogQuery {
         else -> rating.coerceIn(0.0, 10.0)
     }
 
+    /** IMDb/TMDB rating from live caches; server rating never used. */
+    fun knownRating(item: StreamItem): Double =
+        ImdbRatings.effectiveRating(item, ImdbRatings.resolved, TmdbRatings.resolved)
+
     /** Fresh-launch default sort: Movies/Series recently added, Live A-Z. */
     fun defaultSortFor(type: ContentType): SortMode = when (type) {
         ContentType.VOD, ContentType.SERIES -> SortMode.RECENT
@@ -190,7 +194,7 @@ object CatalogQuery {
                     it.first.added
                 }.thenByDescending { yearOf(it.first) ?: 0 }
                 SortMode.RATING -> compareByDescending {
-                    normalizeRating(it.first.rating)
+                    knownRating(it.first)
                 }
             }
             return scored
@@ -207,7 +211,10 @@ object CatalogQuery {
                     .thenByDescending { it.id.toLongOrNull() ?: 0L }
                     .thenBy { it.name.lowercase() }
             )
-            SortMode.RATING -> filtered.sortedByDescending { normalizeRating(it.rating) }
+            SortMode.RATING -> filtered
+                .map { it to knownRating(it) }
+                .sortedByDescending { it.second }
+                .map { it.first }
         }
     }
 
@@ -219,9 +226,9 @@ object CatalogQuery {
         val top = ArrayList<StreamItem>(6)
         fun consider(item: StreamItem) {
             if (hideAdult && AdultFilter.isAdult(item.name)) return
-            val r = normalizeRating(item.rating)
+            val r = knownRating(item)
             if (r <= 0.0) return
-            var i = top.indexOfFirst { normalizeRating(it.rating) < r }
+            var i = top.indexOfFirst { knownRating(it) < r }
             if (i < 0) i = top.size
             if (i < 5) {
                 top.add(i, item)
@@ -299,10 +306,11 @@ object CatalogQuery {
         minRating: Double = 0.0,
         year: Int? = null,
         imdbCache: Map<String, String> = emptyMap(),
+        tmdbCache: Map<String, String> = emptyMap(),
     ): List<StreamItem> {
         val q = query.trim()
         val pool = items.filter { item ->
-            ImdbRatings.effectiveRating(item, imdbCache) >= minRating &&
+            ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) >= minRating &&
                 (year == null || yearOf(item) == year)
         }
         return if (q.isEmpty()) {
@@ -358,16 +366,17 @@ object CatalogQuery {
         hideAdult: Boolean,
         limit: Int = 20,
         imdbCache: Map<String, String> = emptyMap(),
+        tmdbCache: Map<String, String> = emptyMap(),
     ): List<StreamItem> {
         val top = TopN(limit)
         for (item in catalog.vod) {
             if (hideAdult && AdultFilter.isAdult(item.name)) continue
-            val rating = ImdbRatings.effectiveRating(item, imdbCache)
+            val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) top.offer(item, rating)
         }
         for (item in catalog.series) {
             if (hideAdult && AdultFilter.isAdult(item.name)) continue
-            val rating = ImdbRatings.effectiveRating(item, imdbCache)
+            val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) top.offer(item, rating)
         }
         return top.items
@@ -398,6 +407,7 @@ object CatalogQuery {
         hideAdult: Boolean,
         dayOfYear: Int,
         imdbCache: Map<String, String> = emptyMap(),
+        tmdbCache: Map<String, String> = emptyMap(),
     ): HomeDerived {
         val hero = TopN(5)
         val recent = TopN(20)
@@ -414,7 +424,7 @@ object CatalogQuery {
             } else {
                 seriesCount++
             }
-            val rating = ImdbRatings.effectiveRating(item, imdbCache)
+            val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) {
                 hero.offer(item, rating)
                 top.offer(item, rating)
@@ -452,7 +462,7 @@ object CatalogQuery {
                 for (item in catalog.vod) {
                     if (item.categoryId != chosen.id) continue
                     if (hideAdult && AdultFilter.isAdult(item.name)) continue
-                    spot.offer(item, normalizeRating(item.rating))
+                    spot.offer(item, ImdbRatings.effectiveRating(item, imdbCache, tmdbCache))
                 }
                 spotlightTitle = chosen.name
                 spotlightItems = spot.items
@@ -497,7 +507,7 @@ object CatalogQuery {
         for (item in catalog.vod) {
             if (item.categoryId != chosen.id) continue
             if (hideAdult && AdultFilter.isAdult(item.name)) continue
-            spot.offer(item, normalizeRating(item.rating))
+            spot.offer(item, ImdbRatings.effectiveRating(item, imdbCache, tmdbCache))
         }
         return chosen.name to spot.items
     }
