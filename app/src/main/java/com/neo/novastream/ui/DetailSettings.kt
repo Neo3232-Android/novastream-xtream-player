@@ -126,8 +126,11 @@ import coil3.request.crossfade
 
 
 /**
- * Detail hero: container sized to the art aspect — full
- * backdrop/poster, no cropping, no bars (WideArtImage chain).
+ * Detail header (v1.2.26, approved preview): small centered poster
+ * at its natural aspect — full art, no cropping, no bars — with
+ * title/meta below the poster (readable, not overlaid on art) and
+ * the action buttons beneath (next item in the detail list).
+ * Rollback: previous full-width hero is commit ecb50b0 (v1.2.25).
  */
 @Composable
 private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
@@ -136,80 +139,77 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
         detail.genre,
         formatDuration(detail.durationSecs),
     ).filter { it.isNotBlank() }.joinToString(" · ")
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(NovaColors.Ink),
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        if (detail.type == ContentType.LIVE) {
-            PosterImage(
-                url = detail.icon,
-                type = detail.type,
-                title = detail.name,
-                fitLogo = true,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-            )
-        } else {
-            // Container follows art aspect: full art, no crop, no bars.
-            WideArtImage(item = detail, modifier = Modifier.fillMaxWidth())
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.30f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.55f),
-                            NovaColors.Ink,
-                        )
-                    )
-                )
-        )
         // Plain back arrow, no aurora circle (chosen reference).
         IconButton(
             onClick = onBack,
             modifier = Modifier
-                .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(8.dp),
+                .padding(start = 8.dp, top = 4.dp),
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back",
-                tint = Color.White,
+                tint = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.size(26.dp),
             )
         }
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    detail.name,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            if (detail.type == ContentType.LIVE) {
+                PosterImage(
+                    url = detail.icon,
+                    type = detail.type,
+                    title = detail.name,
+                    fitLogo = true,
+                    modifier = Modifier
+                        .fillMaxWidth(0.52f)
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(18.dp)),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ImdbRatingBadge(detail)
-                    Spacer(Modifier.width(8.dp))
-                    if (meta.isNotBlank()) {
-                        Text(
-                            meta,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            } else {
+                // Small poster, container follows art aspect:
+                // full art, no crop, no bars.
+                WideArtImage(
+                    item = detail,
+                    posterFirst = true,
+                    modifier = Modifier
+                        .fillMaxWidth(0.52f)
+                        .clip(RoundedCornerShape(18.dp)),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 18.dp),
+        ) {
+            Text(
+                detail.name,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ImdbRatingBadge(detail)
+                Spacer(Modifier.width(8.dp))
+                if (meta.isNotBlank()) {
+                    Text(
+                        meta,
+                        color = MaterialTheme.colorScheme.onBackground
+                            .copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

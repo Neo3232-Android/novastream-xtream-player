@@ -839,19 +839,32 @@ fun PosterImage(
 fun WideArtImage(
     item: StreamItem,
     modifier: Modifier = Modifier,
+    posterFirst: Boolean = false,
 ) {
     LaunchedEffect(item.id, item.type) {
         com.neo.novastream.data.BackdropArt.resolve(item)
     }
     val fetched = com.neo.novastream.data.BackdropArt.artFor(item)
     // (url, defaultAspect) — backdrops wide, posters portrait.
-    val candidates = remember(item.backdrop, item.icon, fetched) {
-        listOf(
-            item.backdrop to (16f / 9f),
-            fetched.backdrop to (16f / 9f),
-            fetched.poster to (2f / 3f),
-            item.icon to (2f / 3f),
-        ).map { (url, aspect) -> url.trim() to aspect }
+    // Detail page (v1.2.26) is poster-first: small centered poster;
+    // Featured keeps backdrop-first.
+    val candidates = remember(item.backdrop, item.icon, fetched, posterFirst) {
+        val ordered = if (posterFirst) {
+            listOf(
+                item.icon to (2f / 3f),
+                fetched.poster to (2f / 3f),
+                item.backdrop to (16f / 9f),
+                fetched.backdrop to (16f / 9f),
+            )
+        } else {
+            listOf(
+                item.backdrop to (16f / 9f),
+                fetched.backdrop to (16f / 9f),
+                fetched.poster to (2f / 3f),
+                item.icon to (2f / 3f),
+            )
+        }
+        ordered.map { (url, aspect) -> url.trim() to aspect }
             .filter { it.first.isNotBlank() }
             .distinctBy { it.first }
     }
@@ -865,7 +878,6 @@ fun WideArtImage(
     }
     Box(
         modifier = modifier
-            .fillMaxWidth()
             .aspectRatio(aspect.coerceIn(0.5f, 2.4f))
             .background(NovaColors.posterGradient(item.name.ifBlank { item.icon })),
         contentAlignment = Alignment.Center,

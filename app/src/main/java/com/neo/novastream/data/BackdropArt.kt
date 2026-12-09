@@ -47,7 +47,7 @@ object BackdropArt {
         .build()
 
     private const val UA =
-        "Streamora/1.2.25 (Android IPTV player; " +
+        "Streamora/1.2.26 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/novastream-xtream-player)"
 
     fun cacheKey(item: StreamItem): String = ImdbRatings.cacheKey(item)
