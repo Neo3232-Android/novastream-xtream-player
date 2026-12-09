@@ -74,6 +74,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1822,25 +1823,38 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     checked = settings.dataSaver,
                     onChecked = { v -> vm.updateSettings { it.copy(dataSaver = v) } },
                 )
+                // Local slider state, commit on release only (v1.2.29):
+                // writing settings per tick persisted to DataStore and
+                // recomposed the whole app (new typography) every tick.
+                var fontScaleLocal by remember(settings.fontScale) {
+                    mutableFloatStateOf(settings.fontScale)
+                }
                 Text(
-                    "Font size: ${(settings.fontScale * 100).toInt()}%",
+                    "Font size: ${(fontScaleLocal * 100).toInt()}%",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Slider(
-                    value = settings.fontScale,
-                    onValueChange = { v ->
-                        vm.updateSettings { it.copy(fontScale = v) }
+                    value = fontScaleLocal,
+                    onValueChange = { v -> fontScaleLocal = v },
+                    onValueChangeFinished = {
+                        vm.updateSettings { it.copy(fontScale = fontScaleLocal) }
                     },
                     valueRange = 0.85f..1.3f,
                 )
+                var gridLocal by remember(settings.gridColumns) {
+                    mutableFloatStateOf(settings.gridColumns.toFloat())
+                }
                 Text(
-                    "Grid columns: ${settings.gridColumns}",
+                    "Grid columns: ${gridLocal.toInt()}",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Slider(
-                    value = settings.gridColumns.toFloat(),
-                    onValueChange = { v ->
-                        vm.updateSettings { it.copy(gridColumns = v.toInt().coerceIn(2, 6)) }
+                    value = gridLocal,
+                    onValueChange = { v -> gridLocal = v },
+                    onValueChangeFinished = {
+                        vm.updateSettings {
+                            it.copy(gridColumns = gridLocal.toInt().coerceIn(2, 6))
+                        }
                     },
                     valueRange = 2f..6f,
                     steps = 3,
