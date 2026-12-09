@@ -78,6 +78,7 @@ data class Category(
     val type: ContentType,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class StreamItem(
     val id: String,

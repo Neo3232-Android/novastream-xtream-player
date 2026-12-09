@@ -194,11 +194,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = false) {
                     // Cache the static glow in its own layer: three
                     // full-screen radial gradients must not redraw on
                     // every state-driven recomposition (v1.2.9).
-                    .graphicsLayer {
-                        alpha = glowAlpha
-                        compositingStrategy =
-                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                    }
+                    .graphicsLayer { alpha = glowAlpha }
             ) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -514,8 +510,12 @@ fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 44.dp)
 fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     if (item.type == ContentType.LIVE) return
     LaunchedEffect(item.type, item.name) {
+        // Scroll perf (v1.2.29): resolving on first composition fired
+        // two network lookups for every card flung past. Wait until the
+        // card has actually settled on screen; scrolling away cancels.
+        kotlinx.coroutines.delay(400)
         ImdbRatings.resolve(item)
-        TmdbRatings.resolve(item)
+        if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
     }
     // derivedStateOf: cache-key building + parse only when the cached
     // value actually changes, not on every card recomposition.
@@ -774,7 +774,7 @@ fun PosterImage(
                 if (naturalAspect) Modifier.aspectRatio(reservedAspect)
                 else Modifier
             )
-            .background(NovaColors.posterGradient(title.ifBlank { url })),
+            .background(Color(0xFF14142B)),
         contentAlignment = Alignment.Center,
     ) {
         if (effectiveUrl.isBlank()) {
@@ -1039,7 +1039,7 @@ fun ItemGridCard(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
-    index: Int = 0,
+    index: Int = -1,
     watched: Boolean = false,
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
@@ -1052,7 +1052,7 @@ fun ItemGridCard(
     val isLive = item.type == ContentType.LIVE
     Box(
         modifier = modifier
-            .then(if (index < 12) Modifier.bouncyEntrance(index) else Modifier)
+            .then(if (index in 0..11) Modifier.bouncyEntrance(index) else Modifier)
             .pressBounce(interaction, 0.94f)
             .clip(shape)
             .background(if (dark) MaterialTheme.colorScheme.surfaceContainer else Color.White)
@@ -1078,18 +1078,6 @@ fun ItemGridCard(
                             if (naturalAspect && !isLive) Modifier
                             else Modifier.aspectRatio(if (isLive) 16f / 10f else 2f / 3f)
                         ),
-                )
-                // Bottom scrim for legibility
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
-                            )
-                        )
                 )
                 Column(
                     modifier = Modifier
@@ -1163,10 +1151,10 @@ fun ItemGridCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.height(40.dp),
                 )
-                val meta = listOf(
-                    item.releaseDate.take(4),
-                    item.genre.substringBefore(",").trim(),
-                ).filter { it.isNotBlank() }.joinToString(" · ")
+                val meta = remember(item.releaseDate, item.genre) {
+                    listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                }
                 Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1195,7 +1183,7 @@ fun ItemListRow(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
-    index: Int = 0,
+    index: Int = -1,
     watched: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1203,7 +1191,7 @@ fun ItemListRow(
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (index < 12) Modifier.bouncyEntrance(index) else Modifier),
+            .then(if (index in 0..11) Modifier.bouncyEntrance(index) else Modifier),
         cornerRadius = 18.dp,
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),
@@ -1236,10 +1224,10 @@ fun ItemListRow(
                     if (isLive) LiveBadge()
                     ImdbRatingBadge(item)
                     if (watched) WatchedBadge()
-                    val meta = listOf(
-                        item.releaseDate.take(4),
-                        item.genre.substringBefore(",").trim(),
-                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    val meta = remember(item.releaseDate, item.genre) {
+                        listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                    }
                     if (meta.isNotBlank()) {
                         Text(
                             meta,
