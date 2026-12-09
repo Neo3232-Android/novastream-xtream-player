@@ -348,7 +348,6 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                         translationY = kotlin.math.cos(a) * 150f
                         rotationZ = kotlin.math.sin(a) * 5f
                     }
-                    }
                 }
             ) {
                 if (flow) {
