@@ -980,11 +980,32 @@ object CatalogQuery {
             // One entry per movie: FHD/4K/HD copies collapse to the
             // best-ranked one.
             .let { ranked ->
+                // Quality preference: keep FHD, never 4K when an
+                // FHD/HD copy of the same movie exists.
+                fun qualityRank(name: String): Int {
+                    val tokens = personKey(name).split(' ').toSet()
+                    return when {
+                        "fhd" in tokens || "1080p" in tokens -> 0
+                        "hd" in tokens || "720p" in tokens -> 1
+                        "sd" in tokens -> 2
+                        "4k" in tokens || "uhd" in tokens ||
+                            "2160p" in tokens -> 4
+                        else -> 3
+                    }
+                }
                 val kept = ArrayList<StreamItem>(limit)
                 for (candidate in ranked) {
-                    if (kept.size >= limit) break
                     val key = titleKey(candidate.name)
-                    if (kept.none { sameMovie(it, key, yearOf(candidate)) }) {
+                    val dupIndex = kept.indexOfFirst {
+                        sameMovie(it, key, yearOf(candidate))
+                    }
+                    if (dupIndex >= 0) {
+                        if (qualityRank(candidate.name) <
+                            qualityRank(kept[dupIndex].name)
+                        ) {
+                            kept[dupIndex] = candidate
+                        }
+                    } else if (kept.size < limit) {
                         kept.add(candidate)
                     }
                 }

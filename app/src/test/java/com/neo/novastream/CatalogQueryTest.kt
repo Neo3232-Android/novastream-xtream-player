@@ -486,5 +486,6 @@ class CatalogQueryTest {
         assertEquals(2, names.size)
         assertTrue(names.none { it.startsWith("Extraction") })
         assertEquals(1, names.count { it.startsWith("Other Action") })
+        assertTrue(names.contains("Other Action 2021 FHD"))
     }
 }
