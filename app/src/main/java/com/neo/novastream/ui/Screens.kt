@@ -107,8 +107,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import com.neo.novastream.data.CatalogQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -153,6 +156,47 @@ enum class Section(val label: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
+/** Scroll window for one browse filter combination (v1.2.32). */
+class BrowseScroll {
+    val staggeredState = LazyStaggeredGridState()
+    val gridState = LazyGridState()
+    val listState = LazyListState()
+    var visibleCount by mutableIntStateOf(90)
+}
+
+/**
+ * Browse UI state hoisted above the detail screen (v1.2.32): opening a
+ * title disposes BrowseScreen, so category/query/sort/layout, the sorted
+ * list and every lazy scroll position live here instead. Back from a
+ * title returns to the exact place, per section and per
+ * category/search/sort combination.
+ */
+class BrowseUiState(initialSort: SortMode) {
+    var selectedCategory by mutableStateOf<String?>(null)
+    var query by mutableStateOf("")
+    var sort by mutableStateOf(initialSort)
+    var grid by mutableStateOf(true)
+    var sorted by mutableStateOf<List<StreamItem>>(emptyList())
+    var querying by mutableStateOf(true)
+    private val scrollByFilter = mutableMapOf<String, BrowseScroll>()
+    fun scrollFor(filterKey: String): BrowseScroll =
+        scrollByFilter.getOrPut(filterKey) { BrowseScroll() }
+}
+
+/** Search UI state hoisted the same way (v1.2.32). */
+class SearchUiState {
+    var query by mutableStateOf("")
+    var genreFilter by mutableStateOf("")
+    var typeFilter by mutableStateOf<ContentType?>(null)
+    var minRating by mutableStateOf(0.0)
+    var yearText by mutableStateOf("")
+    var lastSeedGenre: String? = null
+    var results by mutableStateOf(
+        Triple(emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>())
+    )
+    val listState = LazyListState()
+}
+
 @androidx.media3.common.util.UnstableApi
 @Composable
 fun NovaApp(vm: AppViewModel) {
@@ -170,6 +214,13 @@ fun NovaApp(vm: AppViewModel) {
     var lastChannel by remember { mutableStateOf<StreamItem?>(null) }
     var resumedLastLive by remember { mutableStateOf(false) }
     val playState = rememberUpdatedState(playRequest)
+    // v1.2.32: browse/search/home scroll + filter state survives opening
+    // a title (detail replaces the section screen). Reset per profile.
+    val browseStates = remember(state.activeProfileId) {
+        ContentType.entries.associateWith { BrowseUiState(vm.sortFor(it)) }
+    }
+    val searchUiState = remember(state.activeProfileId) { SearchUiState() }
+    val homeListState = remember(state.activeProfileId) { LazyListState() }
 
     // Auto-refresh due-check while open: defer while watching, background while browsing.
     LaunchedEffect(state.ready) {
@@ -467,6 +518,7 @@ fun NovaApp(vm: AppViewModel) {
                             Section.HOME -> HomeScreen(
                                 vm = vm,
                                 state = state,
+                                listState = homeListState,
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
@@ -478,24 +530,28 @@ fun NovaApp(vm: AppViewModel) {
                             )
                             Section.LIVE -> BrowseScreen(
                                 vm, state, ContentType.LIVE,
+                                uiState = browseStates.getValue(ContentType.LIVE),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
                             )
                             Section.VOD -> BrowseScreen(
                                 vm, state, ContentType.VOD,
+                                uiState = browseStates.getValue(ContentType.VOD),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
                             )
                             Section.SERIES -> BrowseScreen(
                                 vm, state, ContentType.SERIES,
+                                uiState = browseStates.getValue(ContentType.SERIES),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
                             )
                             Section.SEARCH -> SearchScreen(
                                 vm, state, seedGenre = searchGenre,
+                                uiState = searchUiState,
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
@@ -525,6 +581,7 @@ fun adultHidden(state: UiState): Boolean =
 fun HomeScreen(
     vm: AppViewModel,
     state: UiState,
+    listState: LazyListState = rememberLazyListState(),
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onPlay: (PlayRequest) -> Unit,
     onSection: (Section) -> Unit,
@@ -569,7 +626,7 @@ fun HomeScreen(
         }
     }
     Box(modifier = Modifier.fillMaxSize()) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
             Row(
                 modifier = Modifier
@@ -1514,13 +1571,16 @@ fun BrowseScreen(
     vm: AppViewModel,
     state: UiState,
     type: ContentType,
+    uiState: BrowseUiState,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
     val catalog = state.catalog
-    var selectedCategory by remember(type, state.activeProfileId) { mutableStateOf<String?>(null) }
-    var query by remember(type) { mutableStateOf("") }
-    var sort by remember(type) { mutableStateOf(vm.sortFor(type)) }
-    var grid by remember(type) { mutableStateOf(true) }
+    // v1.2.32: hoisted state — survives opening a title, so back
+    // returns to the exact category/search/scroll position.
+    var selectedCategory by uiState::selectedCategory
+    var query by uiState::query
+    var sort by uiState::sort
+    var grid by uiState::grid
     var showSortDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
@@ -1639,10 +1699,8 @@ fun BrowseScreen(
         }
         // Filter + sort ~32k items OFF the main thread, debounced for typing.
         // Previous list stays on screen while the new one computes.
-        var sorted by remember(type, state.activeProfileId) {
-            mutableStateOf<List<StreamItem>>(emptyList())
-        }
-        var querying by remember(type) { mutableStateOf(true) }
+        var sorted by uiState::sorted
+        var querying by uiState::querying
         LaunchedEffect(allItems, selectedCategory, query, sort, hideAdult) {
             querying = true
             if (query.isNotBlank()) delay(160)
@@ -1654,8 +1712,11 @@ fun BrowseScreen(
 
         // Windowed rendering: reveal in chunks as the user scrolls so the
         // lazy grid never has to manage 32k items at once.
-        var visibleCount by remember(type, state.activeProfileId) { mutableIntStateOf(90) }
-        LaunchedEffect(selectedCategory, query, sort) { visibleCount = 90 }
+        // One scroll window per category/search/sort combination:
+        // switching filter restores that filter's place, and returning
+        // from a title restores this one exactly (no reset to top).
+        val scroll = uiState.scrollFor("$selectedCategory|$query|$sort")
+        var visibleCount by scroll::visibleCount
         val windowed = remember(sorted, visibleCount) { sorted.take(visibleCount) }
 
         Text(
@@ -1672,7 +1733,7 @@ fun BrowseScreen(
         } else if (grid && type != ContentType.LIVE) {
             // Balanced masonry: natural-aspect full posters, consistent
             // card width + title block, heights intentionally varied.
-            val staggeredState = rememberLazyStaggeredGridState()
+            val staggeredState = scroll.staggeredState
             LaunchedEffect(staggeredState, sorted.size) {
                 snapshotFlow {
                     staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -1708,7 +1769,7 @@ fun BrowseScreen(
                 }
             }
         } else if (grid) {
-            val gridState = rememberLazyGridState()
+            val gridState = scroll.gridState
             LaunchedEffect(gridState, sorted.size) {
                 snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                     .collect { last ->
@@ -1741,7 +1802,7 @@ fun BrowseScreen(
                 }
             }
         } else {
-            val listState = rememberLazyListState()
+            val listState = scroll.listState
             LaunchedEffect(listState, sorted.size) {
                 snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                     .collect { last ->
@@ -1897,13 +1958,21 @@ fun SearchScreen(
     vm: AppViewModel,
     state: UiState,
     seedGenre: String = "",
+    uiState: SearchUiState,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var genreFilter by remember(seedGenre) { mutableStateOf(seedGenre) }
-    var typeFilter by remember { mutableStateOf<ContentType?>(null) }
-    var minRating by remember { mutableStateOf(0.0) }
-    var yearText by remember { mutableStateOf("") }
+    // v1.2.32: hoisted state — back from a title keeps query, filters,
+    // results and scroll position. A new genre seed (genre chip on a
+    // title page) still applies.
+    if (seedGenre != uiState.lastSeedGenre) {
+        uiState.lastSeedGenre = seedGenre
+        if (seedGenre.isNotBlank()) uiState.genreFilter = seedGenre
+    }
+    var query by uiState::query
+    var genreFilter by uiState::genreFilter
+    var typeFilter by uiState::typeFilter
+    var minRating by uiState::minRating
+    var yearText by uiState::yearText
     val catalog = state.catalog
     val context = androidx.compose.ui.platform.LocalContext.current
     val voiceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -2047,9 +2116,8 @@ fun SearchScreen(
         val hideAdult = adultHidden(state)
         val year = yearText.toIntOrNull()
         val results by produceState(
-            initialValue = Triple(
-                emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>()
-            ),
+            // Previous results paint instantly on return from a title.
+            initialValue = uiState.results,
             catalog, query, genreFilter, hideAdult, typeFilter, minRating, year,
         ) {
             delay(180)
@@ -2069,6 +2137,7 @@ fun SearchScreen(
                     } else emptyList(),
                 )
             }
+            uiState.results = value
         }
         val (live, vod, series) = results
         val suggestion = remember(query, results) {
@@ -2091,6 +2160,7 @@ fun SearchScreen(
             }
         }
         LazyColumn(
+            state = uiState.listState,
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
