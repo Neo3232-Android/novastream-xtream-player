@@ -222,7 +222,7 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .bouncyEntrance(1)
-                .padding(start = 16.dp, end = 16.dp, top = 18.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp),
         ) {
             Text(
                 detail.name,
@@ -325,7 +325,7 @@ fun ItemDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .bouncyEntrance(2)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
                 // Tighter gaps + smaller circles give Play/Resume
                 // real breathing room (v1.2.38: "Resume E1 · 9:08"
                 // was cramped and shrunk against the pill edges).
@@ -372,6 +372,7 @@ fun ItemDetailScreen(
                         text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
                         onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
                         icon = Icons.Filled.PlayArrow,
+                        modifier = Modifier.weight(1.2f),
                     )
                 }
                 Box(
@@ -433,29 +434,33 @@ fun ItemDetailScreen(
                         onClick = { showTrailer = true },
                         neonGlow = true,
                         horizontalPadding = 14.dp,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
 
         item {
+            // Full-width row, evenly weighted (v1.2.38): buttons
+            // align edge-to-edge like the Play row above instead
+            // of clustering at random widths on the left.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 NovaChip(
                     label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
                     selected = vm.isWatched(detail),
+                    modifier = Modifier.weight(1.15f),
                     neonGlow = true,
                     onClick = { vm.toggleWatched(detail) },
                 )
-                NovaChip(label = "Add to group", selected = false, neonGlow = true, onClick = {
+                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.15f), neonGlow = true, onClick = {
                     showGroups = true
                 })
-                NovaChip(label = "Share", selected = false, neonGlow = true, onClick = {
+                NovaChip(label = "Share", selected = false, modifier = Modifier.weight(0.8f), neonGlow = true, onClick = {
                     // Text info card only — never stream URL or credentials.
                     val text = buildString {
                         append(detail.name)
@@ -503,7 +508,7 @@ fun ItemDetailScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 18.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 14.dp),
                         cornerRadius = 20.dp,
                     ) {
                         Text(
@@ -523,7 +528,7 @@ fun ItemDetailScreen(
                         textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, top = 18.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 14.dp),
                     )
                 }
             }
@@ -533,7 +538,7 @@ fun ItemDetailScreen(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     com.neo.novastream.data.CatalogQuery.splitGenres(detail.genre)
@@ -566,7 +571,7 @@ fun ItemDetailScreen(
             }
             item {
                 androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(castMembers, key = { CatalogQuery.personKey(it.name) }) { member ->
@@ -619,7 +624,7 @@ fun ItemDetailScreen(
             }
             item {
                 androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(directors, key = { CatalogQuery.personKey(it) }) { director ->
@@ -767,7 +772,7 @@ fun ItemDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         sd.seasons.forEach { season ->
@@ -805,7 +810,7 @@ fun ItemDetailScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                         )
                     }
                 }
@@ -873,7 +878,7 @@ fun ItemDetailScreen(
                         Text(
                             "Finding similar titles…",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                 } else if (similarList.isEmpty()) {
@@ -881,12 +886,12 @@ fun ItemDetailScreen(
                         Text(
                             "No similar titles found on your server.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                 } else {
                     androidx.compose.foundation.lazy.LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(similarList, key = { "sim_${it.type}_${it.id}" }) { sim ->
@@ -928,7 +933,7 @@ private fun EpgRow(
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         cornerRadius = 18.dp,
         onClick = if (canCatchup) onCatchup else null,
         contentPadding = PaddingValues(14.dp),
@@ -1002,7 +1007,7 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
         onClick = onPlay,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
@@ -1799,7 +1804,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("Appearance", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Theme", style = MaterialTheme.typography.bodyLarge)
@@ -1989,7 +1994,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("Playback", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Live stream format", style = MaterialTheme.typography.bodyLarge)
@@ -2046,7 +2051,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("Catalog refresh", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -2116,7 +2121,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("Player extras", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SettingsSwitch(
@@ -2218,7 +2223,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("Security & kids", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (settings.appLockEnabled) {
@@ -2265,7 +2270,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("Parental control", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (settings.parentalEnabled) {
@@ -2345,7 +2350,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item { SectionHeader("About", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
         item {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SettingsRow(
