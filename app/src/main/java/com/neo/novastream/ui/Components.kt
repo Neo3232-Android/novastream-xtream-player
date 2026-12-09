@@ -103,25 +103,39 @@ import java.util.Locale
 
 // ------------------------------------------------------------ animation
 
-/** Staggered fade+rise entrance with spring overshoot (graphicsLayer only). */
+/**
+ * Fancy bouncy entrance for EVERY card, kept scroll-cheap (v1.2.30):
+ * one Animatable read ONLY in graphicsLayer (draw phase — zero
+ * recomposition per frame), and NO alpha fade: alpha < 1 forces an
+ * offscreen compositing layer per card, which was a real scroll-jank
+ * source. Rise + scale overshoot + slight tilt gives the bounce with
+ * a plain hardware layer. Stagger delay only for the first screenful
+ * (index 0..8); cards scrolled into view bounce immediately.
+ */
 @Composable
 fun Modifier.bouncyEntrance(index: Int): Modifier {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
-            kotlinx.coroutines.delay((index.coerceAtMost(8) * 26).toLong())
-            progress.animateTo(1f, AnimationPrefs.springSpec())
+            if (index in 1..8) kotlinx.coroutines.delay(index * 26L)
+            progress.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = 0.55f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+                ),
+            )
         } else {
             progress.snapTo(1f)
         }
     }
     return this.graphicsLayer {
         val t = progress.value
-        alpha = t.coerceIn(0f, 1f)
-        translationY = (1f - t) * 44f
-        val scale = 0.92f + 0.08f * t
+        translationY = (1f - t) * 56f
+        val scale = 0.90f + 0.10f * t
         scaleX = scale
         scaleY = scale
+        rotationZ = (1f - t) * -2f
     }
 }
 
@@ -1052,7 +1066,7 @@ fun ItemGridCard(
     val isLive = item.type == ContentType.LIVE
     Box(
         modifier = modifier
-            .then(if (index in 0..11) Modifier.bouncyEntrance(index) else Modifier)
+            .bouncyEntrance(index)
             .pressBounce(interaction, 0.94f)
             .clip(shape)
             .background(if (dark) MaterialTheme.colorScheme.surfaceContainer else Color.White)
@@ -1191,7 +1205,7 @@ fun ItemListRow(
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (index in 0..11) Modifier.bouncyEntrance(index) else Modifier),
+            .bouncyEntrance(index),
         cornerRadius = 18.dp,
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),

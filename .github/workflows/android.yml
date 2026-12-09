@@ -58,24 +58,24 @@ jobs:
           fi
           echo "$STREAMORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/streamora.jks"
 
-      - name: Assemble debug APK
+      - name: Assemble release APK (R8, non-debuggable)
         env:
           STREAMORA_KEYSTORE_PATH: ${{ runner.temp }}/streamora.jks
           STREAMORA_KEYSTORE_PASSWORD: ${{ secrets.STREAMORA_KEYSTORE_PASSWORD }}
           STREAMORA_KEY_ALIAS: ${{ secrets.STREAMORA_KEY_ALIAS }}
           STREAMORA_KEY_PASSWORD: ${{ secrets.STREAMORA_KEY_PASSWORD }}
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleRelease --stacktrace
 
       - name: Verify APK signing certificate
         run: |
           APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)"
-          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: novastream-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: novastream-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
   smoke:
@@ -89,7 +89,7 @@ jobs:
       - name: Download APK
         uses: actions/download-artifact@v4
         with:
-          name: novastream-debug-apk
+          name: novastream-release-apk
 
       - name: Enable KVM
         run: |
@@ -105,7 +105,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash .github/scripts/smoke.sh app-debug.apk
+          script: bash .github/scripts/smoke.sh app-release.apk
 
       - name: Upload logcat and screenshot
         if: always()

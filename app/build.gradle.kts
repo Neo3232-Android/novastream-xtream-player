@@ -13,8 +13,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 33
-        versionName = "1.2.29"
+        versionCode = 34
+        versionName = "1.2.30"
     }
 
     // ONE stable signing key for every shipped APK. CI decodes it from
@@ -38,7 +38,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // v1.2.30: ship the RELEASE build. Every prior APK was a
+            // debuggable debug build — Compose debug overhead alone
+            // causes scroll jank no animation tuning can fix. R8 +
+            // resource shrinking + non-debuggable for real 120Hz.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
             if (!System.getenv("STREAMORA_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("streamora")
             }
