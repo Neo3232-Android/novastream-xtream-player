@@ -12,11 +12,13 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.neo.novastream.data.AccountInfo
+import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastIndexEntry
+import com.neo.novastream.data.CastIndexDb
 import com.neo.novastream.data.CatalogProgress
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ChannelLogos
@@ -169,6 +171,7 @@ private data class BackupData(
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = Store(application)
+    private val castDb by lazy { CastIndexDb(application) }
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -753,19 +756,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         indexJob = viewModelScope.launch {
             delay(250)
             val startNs = System.nanoTime()
-            val (people, title) = withContext(Dispatchers.Default) {
-                val peopleIndex = CatalogQuery.buildPeopleIndex(catalog)
-                yield()
-                val titleIndex = CatalogQuery.buildTitleIndex(catalog)
-                peopleIndex to titleIndex
+            // SQLite cast index instead of the in-memory people map:
+            // chunked off-main build, only when the catalog changed.
+            val profileId = _state.value.activeProfileId
+            runCatching {
+                if (!castDb.isBuiltFor(profileId, catalog.fetchedAt)) {
+                    castDb.build(profileId, catalog)
+                }
+            }
+            val title = withContext(Dispatchers.Default) {
+                CatalogQuery.buildTitleIndex(catalog)
             }
             if (_state.value.catalog !== catalog) return@launch
-            _state.update {
-                it.copy(peopleIndex = people, titleIndex = title)
-            }
+            _state.update { it.copy(titleIndex = title) }
             Log.d(
                 "StreamoraPerf",
-                "people+title indexes in " +
+                cast-db+title indexes in " +
                     "${(System.nanoTime() - startNs) / 1_000_000}ms",
             )
             // Warm smart-search tokens last, in chunks with yields.
@@ -1248,6 +1254,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * server gave none. Cached persistently incl. misses (retried after
      * 30 days); throttled inside PersonPhoto; never blocks UI.
      */
+    /**
+     * Actor titles via the SQLite cast index (indexed query, FHD
+     * dedupe); falls back to the previous lookup while the index is
+     * still building or if it failed. Always off-main.
+     */
+    suspend fun actorTitlesFor(personName: String): List<StreamItem> {
+        val st = _state.value
+        val catalog = st.catalog ?: return emptyList()
+        val hideAdult = st.settings.parentalEnabled && !st.adultUnlocked
+        return withContext(Dispatchers.Default) {
+            if (runCatching {
+                    castDb.isBuiltFor(st.activeProfileId, catalog.fetchedAt)
+                }.getOrDefault(false)
+            ) {
+                val fromDb = castDb.titleKeysFor(st.activeProfileId, personName)
+                    .mapNotNull { st.itemIndex[it] }
+                    .filter { !hideAdult || !AdultFilter.isAdult(it.name) }
+                val fromCastIndex = st.castIndex
+                    .filter {
+                        it.profileId == st.activeProfileId &&
+                            CatalogQuery.personMatches(personName, it.personName) &&
+                            (!hideAdult || !AdultFilter.isAdult(it.itemName))
+                    }
+                    .map {
+                        st.itemIndex["${it.itemType}_${it.itemId}"] ?: StreamItem(
+                            id = it.itemId, name = it.itemName,
+                            icon = it.itemIcon, type = it.itemType,
+                        )
+                    }
+                CatalogQuery.dedupeActorTitles(fromDb + fromCastIndex)
+            } else {
+                CatalogQuery.dedupeActorTitles(
+                    CatalogQuery.actorTitles(
+                        index = st.castIndex,
+                        profileId = st.activeProfileId,
+                        personName = personName,
+                        catalogItems = catalog.vod + catalog.series,
+                        hideAdult = hideAdult,
+                        peopleIndex = st.peopleIndex,
+                    )
+                )
+            }
+        }
+    }
+
     fun resolvePersonPhoto(name: String) {
         val key = CatalogQuery.personKey(name)
         if (key.isBlank()) return

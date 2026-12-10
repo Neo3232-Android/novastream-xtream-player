@@ -469,6 +469,34 @@ class CatalogQueryTest {
     }
 
     @Test
+    fun `canonical english name and key unify arabic latin`() {
+        assertEquals(
+            "Karim Abdel Aziz",
+            CatalogQuery.canonicalPersonName("كريم عبد العزيز"),
+        )
+        assertEquals(
+            CatalogQuery.personKey("Karim Abdel Aziz"),
+            CatalogQuery.personKey("كريم عبد العزيز"),
+        )
+        assertEquals(
+            "Karim Abdel Aziz",
+            CatalogQuery.canonicalPersonName("Karim Abdel Aziz"),
+        )
+    }
+
+    @Test
+    fun `actor titles dedupe keeps fhd never 4k`() {
+        val titles = CatalogQuery.dedupeActorTitles(listOf(
+            item(1, "Extraction 2020 4K"),
+            item(2, "Extraction 2020 FHD"),
+            item(3, "Other 2021"),
+        ))
+        assertEquals(2, titles.size)
+        assertTrue(titles.any { it.name.contains("FHD") })
+        assertFalse(titles.any { it.name.contains("4K") })
+    }
+
+    @Test
     fun `more like this dedupes same movie different qualities`() {
         val base = item(1, "Extraction 2020 FHD").copy(
             genre = "Action", releaseDate = "2020-01-01", rating = 7.0)

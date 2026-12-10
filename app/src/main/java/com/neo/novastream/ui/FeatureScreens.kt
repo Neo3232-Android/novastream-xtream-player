@@ -127,18 +127,7 @@ fun ActorScreen(
         initialValue = null, person.name, catalog, state.castIndex,
         state.peopleIndex, hideAdult,
     ) {
-        value = withContext(Dispatchers.Default) {
-            val pool = if (catalog == null) emptyList()
-            else catalog.vod + catalog.series
-            CatalogQuery.actorTitles(
-                index = state.castIndex,
-                profileId = state.activeProfileId,
-                personName = person.name,
-                catalogItems = pool,
-                hideAdult = hideAdult,
-                peopleIndex = state.peopleIndex,
-            )
-        }
+        value = vm.actorTitlesFor(person.name)
     }
     LaunchedEffect(person.name) {
         if (person.photoUrl.isBlank()) vm.resolvePersonPhoto(person.name)
@@ -162,17 +151,17 @@ fun ActorScreen(
     else allTitles.filter { it.name.contains(query.trim(), ignoreCase = true) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OverlayHeader(person.name, onBack)
+        OverlayHeader(CatalogQuery.canonicalPersonName(person.name), onBack)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            PersonAvatar(name = person.name, photoUrl = knownPhoto, size = 116.dp)
+            PersonAvatar(name = CatalogQuery.canonicalPersonName(person.name), photoUrl = knownPhoto, size = 116.dp)
             Spacer(Modifier.height(12.dp))
             Text(
-                person.name,
+                CatalogQuery.canonicalPersonName(person.name),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,

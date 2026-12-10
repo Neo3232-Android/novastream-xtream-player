@@ -571,7 +571,9 @@ object CatalogQuery {
         val tokens = decomposed.split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.isNotBlank() }
         if (tokens.any { it in arabicNameLatin }) {
-            return tokens.joinToString(" ") { arabicNameLatin[it] ?: personKey(it) }
+            return normalizePersonTokens(
+                tokens.joinToString(" ") { arabicNameLatin[it] ?: personKey(it) }
+            )
         }
         val sb = StringBuilder(decomposed.length)
         var lastWasSpace = true
@@ -584,10 +586,32 @@ object CatalogQuery {
                 !lastWasSpace -> { sb.append(' '); lastWasSpace = true }
             }
         }
-        return sb.toString().trim()
+        return normalizePersonTokens(sb.toString().trim())
+    }
+
+    /** Fold Arabic/Latin name-particle variants to one canonical key. */
+    private fun normalizePersonTokens(key: String): String =
+        key.replace(" abd aziz", " abdel aziz")
+            .replace(" abd allah", " abdullah")
+            .replace(" abdelaziz", " abdel aziz")
+
+    /**
+     * Canonical English display name: Arabic names render in their
+     * usual Latin spelling (كريم عبد العزيز -> Karim Abdel Aziz);
+     * Latin names keep their original casing/spelling.
+     */
+    fun canonicalPersonName(name: String): String {
+        val trimmed = name.trim()
+        if (trimmed.none { it.code in 0x600..0x6FF }) return trimmed
+        return personKey(trimmed).split(' ')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+            .ifBlank { trimmed }
     }
 
     /** Consonant skeleton: karim/krim both -> krm. */
+    fun personSkeleton(name: String): String = nameSkeleton(personKey(name))
+
     private fun nameSkeleton(key: String): String =
         key.split(' ').joinToString(" ") { token ->
             token.filter { it !in "aeiouy" }
@@ -1548,7 +1572,33 @@ object CatalogQuery {
     ): List<StreamItem> {
         val byItem = LinkedHashMap<String, StreamItem>()
         for (item in local + external) byItem["${item.type}_${item.id}"] = item
-        return sortActorTitles(byItem.values.toList())
+        return dedupeActorTitles(byItem.values.toList())
+    }
+
+    /**
+     * One entry per title: FHD/4K/HD copies collapse, keeping FHD
+     * (never 4K when an FHD/HD copy exists), then sorted for display.
+     */
+    fun dedupeActorTitles(items: List<StreamItem>): List<StreamItem> {
+        fun qualityRank(name: String): Int {
+            val tokens = personKey(name).split(' ').toSet()
+            return when {
+                "fhd" in tokens || "1080p" in tokens -> 0
+                "hd" in tokens || "720p" in tokens -> 1
+                "sd" in tokens -> 2
+                "4k" in tokens || "uhd" in tokens || "2160p" in tokens -> 4
+                else -> 3
+            }
+        }
+        val kept = LinkedHashMap<String, StreamItem>()
+        for (item in items) {
+            val key = "${item.type}|${titleKey(item.name)}|${yearOf(item) ?: 0}"
+            val existing = kept[key]
+            if (existing == null ||
+                qualityRank(item.name) < qualityRank(existing.name)
+            ) kept[key] = item
+        }
+        return sortActorTitles(kept.values.toList())
     }
 
     // ---- Recently/Continue removal (pure, unit-tested) ----

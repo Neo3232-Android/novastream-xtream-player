@@ -1,0 +1,195 @@
+package com.neo.novastream.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import kotlin.coroutines.coroutineContext
+
+/**
+ * SQLite cast index (v1.2.60): canonical person key -> title IDs.
+ *
+ * Replaces the in-memory people index (a ~48k-title map held in RAM
+ * and rebuilt every launch). Built once per catalog version, off the
+ * main thread, in small chunks with yields/pauses between them so it
+ * never competes with scrolling; actor lookup is an indexed query.
+ * Arabic/Latin aliases of one person share the canonical key
+ * (CatalogQuery.personKey folds كريم عبد العزيز and Karim Abdel Aziz
+ * together); token-order and consonant-skeleton aliases are stored
+ * too, with a bounded fuzzy scan over distinct keys as last resort.
+ * No TMDB person ID exists in the catalog model, so the canonical
+ * key is the identity. Any failure degrades to the old lookup path.
+ */
+class CastIndexDb(context: Context) :
+    SQLiteOpenHelper(context, "cast_index.db", null, 1) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE people(profile_id TEXT, person_key TEXT," +
+                " display_name TEXT, PRIMARY KEY(profile_id, person_key))"
+        )
+        db.execSQL(
+            "CREATE TABLE aliases(profile_id TEXT, alias_key TEXT," +
+                " person_key TEXT, PRIMARY KEY(profile_id, alias_key, person_key))"
+        )
+        db.execSQL(
+            "CREATE TABLE titles(profile_id TEXT, person_key TEXT," +
+                " item_type TEXT, item_id TEXT," +
+                " PRIMARY KEY(profile_id, person_key, item_type, item_id))"
+        )
+        db.execSQL(
+            "CREATE TABLE meta(profile_id TEXT PRIMARY KEY, catalog_fetched_at INTEGER)"
+        )
+        db.execSQL("CREATE INDEX idx_aliases ON aliases(profile_id, alias_key)")
+        db.execSQL("CREATE INDEX idx_titles ON titles(profile_id, person_key)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        db.execSQL("DROP TABLE IF EXISTS people")
+        db.execSQL("DROP TABLE IF EXISTS aliases")
+        db.execSQL("DROP TABLE IF EXISTS titles")
+        db.execSQL("DROP TABLE IF EXISTS meta")
+        onCreate(db)
+    }
+
+    fun isBuiltFor(profileId: String, catalogFetchedAt: Long): Boolean =
+        runCatching {
+            readableDatabase.query(
+                "meta", arrayOf("catalog_fetched_at"), "profile_id=?",
+                arrayOf(profileId), null, null, null,
+            ).use { c -> c.moveToFirst() && c.getLong(0) == catalogFetchedAt }
+        }.getOrDefault(false)
+
+    /**
+     * Chunked build: 1,500 titles per transaction, yield + short pause
+     * between chunks. Meta is written last, so a cancelled/partial
+     * build is never queried (caller falls back until it completes).
+     */
+    suspend fun build(profileId: String, catalog: Catalog) {
+        withContext(Dispatchers.IO) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (table in listOf("people", "aliases", "titles", "meta")) {
+                    db.delete(table, "profile_id=?", arrayOf(profileId))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            val items = catalog.vod + catalog.series
+            var i = 0
+            while (i < items.size) {
+                coroutineContext.ensureActive()
+                val end = minOf(i + 1_500, items.size)
+                db.beginTransaction()
+                try {
+                    while (i < end) {
+                        val item = items[i++]
+                        val names = LinkedHashSet<String>()
+                        for (m in item.castMembers) names.add(m.name)
+                        names.addAll(CatalogQuery.parseCastNames(item.cast))
+                        names.addAll(CatalogQuery.parseCastNames(item.director))
+                        for (name in names.take(8)) {
+                            val key = CatalogQuery.personKey(name)
+                            if (key.isBlank()) continue
+                            db.insertWithOnConflict(
+                                "people", null, ContentValues().apply {
+                                    put("profile_id", profileId)
+                                    put("person_key", key)
+                                    put(
+                                        "display_name",
+                                        CatalogQuery.canonicalPersonName(name),
+                                    )
+                                }, SQLiteDatabase.CONFLICT_IGNORE,
+                            )
+                            for (alias in setOf(
+                                key,
+                                CatalogQuery.personTokenKey(name),
+                                CatalogQuery.personSkeleton(name),
+                            )) {
+                                if (alias.isBlank()) continue
+                                db.insertWithOnConflict(
+                                    "aliases", null, ContentValues().apply {
+                                        put("profile_id", profileId)
+                                        put("alias_key", alias)
+                                        put("person_key", key)
+                                    }, SQLiteDatabase.CONFLICT_IGNORE,
+                                )
+                            }
+                            db.insertWithOnConflict(
+                                "titles", null, ContentValues().apply {
+                                    put("profile_id", profileId)
+                                    put("person_key", key)
+                                    put("item_type", item.type.name)
+                                    put("item_id", item.id)
+                                }, SQLiteDatabase.CONFLICT_IGNORE,
+                            )
+                        }
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+                yield()
+                delay(12)
+            }
+            db.insertWithOnConflict(
+                "meta", null, ContentValues().apply {
+                    put("profile_id", profileId)
+                    put("catalog_fetched_at", catalog.fetchedAt)
+                }, SQLiteDatabase.CONFLICT_REPLACE,
+            )
+        }
+    }
+
+    /** Title keys ("TYPE_id") for a person, exact/alias/skeleton/fuzzy. */
+    fun titleKeysFor(profileId: String, personName: String): List<String> =
+        runCatching {
+            val db = readableDatabase
+            val personKeys = LinkedHashSet<String>()
+            for (alias in listOf(
+                CatalogQuery.personKey(personName),
+                CatalogQuery.personTokenKey(personName),
+                CatalogQuery.personSkeleton(personName),
+            )) {
+                if (alias.isBlank() || personKeys.isNotEmpty()) continue
+                db.query(
+                    "aliases", arrayOf("person_key"),
+                    "profile_id=? AND alias_key=?",
+                    arrayOf(profileId, alias), null, null, null,
+                ).use { c -> while (c.moveToNext()) personKeys.add(c.getString(0)) }
+            }
+            if (personKeys.isEmpty()) {
+                // Bounded fuzzy fallback over distinct people (actor tap
+                // only, off-main), never a catalog rescan.
+                db.query(
+                    "people", arrayOf("person_key"), "profile_id=?",
+                    arrayOf(profileId), null, null, null,
+                ).use { c ->
+                    while (c.moveToNext() && personKeys.size < 20) {
+                        val candidate = c.getString(0)
+                        if (CatalogQuery.personMatches(personName, candidate)) {
+                            personKeys.add(candidate)
+                        }
+                    }
+                }
+            }
+            val out = LinkedHashSet<String>()
+            for (key in personKeys) {
+                db.query(
+                    "titles", arrayOf("item_type", "item_id"),
+                    "profile_id=? AND person_key=?",
+                    arrayOf(profileId, key), null, null, null,
+                ).use { c ->
+                    while (c.moveToNext()) out.add("${c.getString(0)}_${c.getString(1)}")
+                }
+            }
+            out.toList()
+        }.getOrDefault(emptyList())
+}

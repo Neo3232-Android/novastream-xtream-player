@@ -617,7 +617,7 @@ fun ItemDetailScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             PersonAvatar(
-                                name = member.name,
+                                name = CatalogQuery.canonicalPersonName(member.name),
                                 photoUrl = castPhotoByKey[
                                     CatalogQuery.personKey(member.name)
                                 ].orEmpty(),
@@ -625,7 +625,7 @@ fun ItemDetailScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                member.name,
+                                CatalogQuery.canonicalPersonName(member.name),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -670,13 +670,13 @@ fun ItemDetailScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             PersonAvatar(
-                                name = director,
+                                name = CatalogQuery.canonicalPersonName(director),
                                 photoUrl = knownPhoto,
                                 size = 64.dp,
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                director,
+                                CatalogQuery.canonicalPersonName(director),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
