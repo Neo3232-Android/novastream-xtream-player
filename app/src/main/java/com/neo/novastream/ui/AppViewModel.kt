@@ -120,7 +120,7 @@ data class UiState(
     val loadedLiveCount: Int = -1,
     val loadedVodCount: Int = -1,
     val loadedSeriesCount: Int = -1,
-    /** Per-section download percent 0..100 (parallel sections, v1.2.60). */
+    /** Per-section download percent 0..100 (v1.2.60). */
     val loadLivePercent: Int = 0,
     val loadVodPercent: Int = 0,
     val loadSeriesPercent: Int = 0,
@@ -1113,8 +1113,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 shownPercent[step] = 100
                 _state.update { st ->
                     when (step) {
-                        "live" -> st.copy(loadedLiveCount = count, loadLivePercent = 100)
-                        "vod" -> st.copy(loadedVodCount = count, loadVodPercent = 100)
+                        "live" -> st.copy(
+                            loadStep = "vod", loadedLiveCount = count, loadLivePercent = 100,
+                        )
+                        "vod" -> st.copy(
+                            loadStep = "series", loadedVodCount = count, loadVodPercent = 100,
+                        )
                         "series" -> st.copy(
                             loadStep = "done", loadedSeriesCount = count,
                             loadSeriesPercent = 100,

@@ -11,8 +11,6 @@ import com.neo.novastream.data.JsonUtil.str
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -50,10 +48,10 @@ class ApiException(message: String) : Exception(message)
 class XtreamApi(private val userAgent: String) {
 
     private val client = OkHttpClient.Builder()
-        // Catalog sections + categories download concurrently (v1.2.60):
-        // allow enough parallel calls to one host and keep connections
-        // warm for reuse. No manual Accept-Encoding anywhere — OkHttp
-        // negotiates and transparently gunzips on its own.
+        // Sequential catalog sections reuse one warm connection from
+        // this pool instead of reconnecting per request (v1.2.60).
+        // No manual Accept-Encoding anywhere — OkHttp negotiates and
+        // transparently gunzips on its own.
         .dispatcher(Dispatcher().apply {
             maxRequests = 16
             maxRequestsPerHost = 8
@@ -574,10 +572,9 @@ class XtreamApi(private val userAgent: String) {
     }
 
     /**
-     * Fetch the whole catalog concurrently — Live TV, Movies and Series
-     * plus all three category lists in parallel (v1.2.60; was six
-     * sequential requests, so total time was their sum) — streaming
-     * each section straight from the network (see
+     * Fetch the whole catalog sequentially — Live TV, then Movies,
+     * then Series, one by one as Mohammed wants — streaming each
+     * section straight from the network (see
      * [CatalogStreamParser]) and reporting progress via [onProgress]
      * (step, count), [onBytes] (step, received, total) and [onWarning]
      * for sections that fell back to [previous] data.
@@ -649,42 +646,24 @@ class XtreamApi(private val userAgent: String) {
             }
         }
 
-        // All six requests at once on the shared connection pool; each
-        // section still stream-parses (no whole-body String/tree), and
-        // per-section fallback above keeps a failed section from
-        // cancelling the rest when previous data exists.
-        lateinit var liveCats: List<Category>
-        lateinit var live: List<StreamItem>
-        lateinit var vodCats: List<Category>
-        lateinit var vod: List<StreamItem>
-        lateinit var seriesCats: List<Category>
-        lateinit var series: List<StreamItem>
-        coroutineScope {
-            val liveCatsD = async {
-                categories("get_live_categories", ContentType.LIVE, previous?.liveCategories)
-            }
-            val liveD = async {
-                section("live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live)
-            }
-            val vodCatsD = async {
-                categories("get_vod_categories", ContentType.VOD, previous?.vodCategories)
-            }
-            val vodD = async {
-                section("vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod)
-            }
-            val seriesCatsD = async {
-                categories("get_series_categories", ContentType.SERIES, previous?.seriesCategories)
-            }
-            val seriesD = async {
-                section("series", "Series", "get_series", ContentType.SERIES, previous?.series)
-            }
-            liveCats = liveCatsD.await()
-            live = liveD.await()
-            vodCats = vodCatsD.await()
-            vod = vodD.await()
-            seriesCats = seriesCatsD.await()
-            series = seriesD.await()
-        }
+        val liveCats = categories(
+            "get_live_categories", ContentType.LIVE, previous?.liveCategories,
+        )
+        val live = section(
+            "live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live,
+        )
+        val vodCats = categories(
+            "get_vod_categories", ContentType.VOD, previous?.vodCategories,
+        )
+        val vod = section(
+            "vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod,
+        )
+        val seriesCats = categories(
+            "get_series_categories", ContentType.SERIES, previous?.seriesCategories,
+        )
+        val series = section(
+            "series", "Series", "get_series", ContentType.SERIES, previous?.series,
+        )
         return Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,

@@ -86,8 +86,8 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
         label = "glow",
     )
 
-    // Sections download in parallel (v1.2.60): each row shows its own
-    // percent; the bar is their average.
+    // Sections download one by one; the active row shows its percent
+    // and the bar averages done + active progress.
     val steps = listOf(
         Triple("live", "Live TV", state.loadedLiveCount) to state.loadLivePercent,
         Triple("vod", "Movies", state.loadedVodCount) to state.loadVodPercent,
@@ -169,7 +169,8 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             steps.forEachIndexed { index, (step, percent) ->
                 val (key, label, count) = step
                 val done = count >= 0
-                val active = !done
+                val active = !done && (state.loadStep == key ||
+                    (key == "live" && state.loadStep == "account"))
                 LoadingStepRow(
                     label = label,
                     count = count,
