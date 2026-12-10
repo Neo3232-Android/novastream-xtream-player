@@ -267,11 +267,67 @@ object CatalogQuery {
         return yearRegex.findAll(item.name).lastOrNull()?.value?.toIntOrNull()
     }
 
+    // Genre aliases (English + Arabic) folded to canonical keys.
+    // Combined TMDB TV genres ("Sci-Fi & Fantasy") expand to both.
+    private val genreAliases: Map<String, Set<String>> = mapOf(
+        "sci-fi" to setOf("science fiction"),
+        "sci fi" to setOf("science fiction"),
+        "scifi" to setOf("science fiction"),
+        "science fiction" to setOf("science fiction"),
+        "sci-fi & fantasy" to setOf("science fiction", "fantasy"),
+        "science fiction & fantasy" to setOf("science fiction", "fantasy"),
+        "sci-fi and fantasy" to setOf("science fiction", "fantasy"),
+        "خيال علمي" to setOf("science fiction"),
+        "الخيال العلمي" to setOf("science fiction"),
+        "فانتازيا" to setOf("fantasy"),
+        "kids" to setOf("family"),
+        "children" to setOf("family"),
+        "أطفال" to setOf("family"),
+        "عائلي" to setOf("family"),
+        "دراما" to setOf("drama"),
+        "كوميديا" to setOf("comedy"),
+        "أكشن" to setOf("action"),
+        "اكشن" to setOf("action"),
+        "رعب" to setOf("horror"),
+        "إثارة" to setOf("thriller"),
+        "اثارة" to setOf("thriller"),
+        "تشويق" to setOf("thriller"),
+        "رومانسي" to setOf("romance"),
+        "جريمة" to setOf("crime"),
+        "غموض" to setOf("mystery"),
+        "مغامرة" to setOf("adventure"),
+        "مغامرات" to setOf("adventure"),
+        "وثائقي" to setOf("documentary"),
+        "حرب" to setOf("war"),
+        "تاريخي" to setOf("history"),
+        "أنيميشن" to setOf("animation"),
+        "رسوم متحركة" to setOf("animation"),
+        "موسيقى" to setOf("music"),
+        "غربي" to setOf("western"),
+    )
+
     /** Normalize a genre label for matching (synonyms folded). */
-    fun normalizeGenre(text: String): String = when (text.trim().lowercase()) {
-        "sci-fi", "scifi", "science fiction" -> "science fiction"
-        "kids", "children" -> "family"
-        else -> text.trim().lowercase()
+    fun normalizeGenre(text: String): String =
+        genreAliases[text.trim().lowercase()]?.firstOrNull()
+            ?: text.trim().lowercase()
+
+    /**
+     * Canonical genre keys found in free text (genre field or a
+     * category name like "EN | Sci-Fi"): exact labels, combined
+     * genres expanded, and alias phrases anywhere in the text.
+     */
+    fun genreKeysInText(text: String): Set<String> {
+        if (text.isBlank()) return emptySet()
+        val lower = text.lowercase()
+        val out = HashSet<String>()
+        for (label in splitGenres(text)) {
+            val key = label.trim().lowercase()
+            genreAliases[key]?.let { out.addAll(it) } ?: out.add(key)
+        }
+        for ((alias, canonical) in genreAliases) {
+            if (alias.length >= 4 && lower.contains(alias)) out.addAll(canonical)
+        }
+        return out
     }
 
     /** Split a multi-genre string ("Drama / Thriller, Crime") into labels. */
@@ -286,12 +342,22 @@ object CatalogQuery {
      * match after normalization, so "Drama" matches "Drama / Thriller"
      * but not "Melodrama"). Sorted rating-first for a useful browse.
      */
-    fun byGenre(items: List<StreamItem>, genre: String, hideAdult: Boolean): List<StreamItem> {
-        val target = normalizeGenre(genre)
-        if (target.isBlank()) return emptyList()
+    fun byGenre(
+        items: List<StreamItem>,
+        genre: String,
+        hideAdult: Boolean,
+        categoryNames: Map<String, String> = emptyMap(),
+    ): List<StreamItem> {
+        val targets = genreKeysInText(genre)
+        if (targets.isEmpty()) return emptyList()
         return items.filter { item ->
-            (!hideAdult || !AdultFilter.isAdult(item.name)) &&
-                splitGenres(item.genre).any { normalizeGenre(it) == target }
+            if (hideAdult && AdultFilter.isAdult(item.name)) return@filter false
+            // Genre field first; series catalog rows often have no
+            // genre (detail-only), so the category name is the
+            // fallback signal ("EN | Sci-Fi", "خيال علمي", ...).
+            genreKeysInText(item.genre).any { it in targets } ||
+                genreKeysInText(categoryNames[item.categoryId].orEmpty())
+                    .any { it in targets }
         }.sortedWith(
             compareByDescending<StreamItem> { normalizeRating(it.rating) }
                 .thenByDescending { yearOf(it) ?: 0 }

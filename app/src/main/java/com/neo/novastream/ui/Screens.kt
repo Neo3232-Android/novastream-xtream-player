@@ -2205,18 +2205,24 @@ fun SearchScreen(
         ) {
             delay(180)
             value = withContext(Dispatchers.Default) {
-                fun pool(items: List<StreamItem>): List<StreamItem> =
+                fun pool(
+                    items: List<StreamItem>,
+                    categories: List<com.neo.novastream.data.Category>,
+                ): List<StreamItem> =
                     if (genreFilter.isBlank()) items
-                    else CatalogQuery.byGenre(items, genreFilter, hideAdult)
+                    else CatalogQuery.byGenre(
+                        items, genreFilter, hideAdult,
+                        categories.associate { it.id to it.name },
+                    )
                 Triple(
                     if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(pool(catalog.live), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.live, catalog.liveCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(pool(catalog.vod), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.vod, catalog.vodCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(pool(catalog.series), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.series, catalog.seriesCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
                     } else emptyList(),
                 )
             }

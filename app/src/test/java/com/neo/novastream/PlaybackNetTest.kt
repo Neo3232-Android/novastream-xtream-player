@@ -63,4 +63,23 @@ class GenreFilterTest {
         org.junit.Assert.assertEquals(
             listOf("D"), q.byGenre(items, "Sci-Fi", false).map { it.name })
     }
+
+    @org.junit.Test fun sciFiAliasesAndCategoryFallback() {
+        val q = com.neo.novastream.data.CatalogQuery
+        val items = listOf(
+            item("A", "Sci-Fi & Fantasy"),
+            item("B", "خيال علمي"),
+            item("C", "").copy(categoryId = "9"),
+            item("D", "Comedy").copy(categoryId = "8"),
+        )
+        val cats = mapOf("9" to "EN | Sci-Fi Series", "8" to "EN | Comedy")
+        org.junit.Assert.assertEquals(
+            setOf("A", "B", "C"),
+            q.byGenre(items, "Science Fiction", false, cats).map { it.name }.toSet(),
+        )
+        org.junit.Assert.assertEquals(
+            setOf("A"),
+            q.byGenre(items, "Fantasy", false, cats).map { it.name }.toSet(),
+        )
+    }
 }
