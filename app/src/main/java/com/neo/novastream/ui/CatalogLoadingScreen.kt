@@ -86,19 +86,16 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
         label = "glow",
     )
 
+    // Sections download in parallel (v1.2.60): each row shows its own
+    // percent; the bar is their average.
     val steps = listOf(
-        Triple("live", "Live TV", state.loadedLiveCount),
-        Triple("vod", "Movies", state.loadedVodCount),
-        Triple("series", "Series", state.loadedSeriesCount),
+        Triple("live", "Live TV", state.loadedLiveCount) to state.loadLivePercent,
+        Triple("vod", "Movies", state.loadedVodCount) to state.loadVodPercent,
+        Triple("series", "Series", state.loadedSeriesCount) to state.loadSeriesPercent,
     )
-    val doneCount = steps.count { it.third >= 0 }
-    val activeFraction = when {
-        state.loadBytesTotal > 0 ->
-            (state.loadBytesReceived.toFloat() / state.loadBytesTotal).coerceIn(0f, 1f)
-        state.loadBytesReceived > 0 -> 0.5f // alive, size unknown
-        else -> 0f
-    }
-    val targetProgress = ((doneCount + activeFraction) / 3f).coerceIn(0f, 1f)
+    val targetProgress = (steps.sumOf { (step, percent) ->
+        if (step.third >= 0) 100 else percent
+    } / 300f).coerceIn(0f, 1f)
     val progress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = if (lively) {
@@ -169,16 +166,16 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             )
             Spacer(Modifier.height(36.dp))
 
-            steps.forEachIndexed { index, (key, label, count) ->
+            steps.forEachIndexed { index, (step, percent) ->
+                val (key, label, count) = step
                 val done = count >= 0
-                val active = !done && (state.loadStep == key ||
-                    (key == "live" && state.loadStep == "account"))
+                val active = !done
                 LoadingStepRow(
                     label = label,
                     count = count,
                     done = done,
                     active = active,
-                    bytesReceived = if (active) state.loadBytesReceived else 0L,
+                    percent = percent,
                     lively = lively,
                     entranceDelayMs = index * 90L,
                 )
@@ -224,7 +221,7 @@ private fun LoadingStepRow(
     count: Int,
     done: Boolean,
     active: Boolean,
-    bytesReceived: Long,
+    percent: Int,
     lively: Boolean,
     entranceDelayMs: Long,
 ) {
@@ -320,9 +317,7 @@ private fun LoadingStepRow(
             when {
                 done -> String.format(Locale.US, "%,d", animatedCount) +
                     if (label == "Live TV") " channels" else ""
-                active && bytesReceived > 0 ->
-                    "Loading… ${formatBytes(bytesReceived)}"
-                active -> "Loading…"
+                active -> "Loading… $percent%"
                 else -> "Waiting"
             },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,9 +327,3 @@ private fun LoadingStepRow(
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024 * 1024 ->
-        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-    bytes >= 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
-    else -> "$bytes B"
-}

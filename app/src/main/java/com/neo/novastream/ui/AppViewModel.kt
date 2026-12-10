@@ -17,6 +17,7 @@ import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastIndexEntry
+import com.neo.novastream.data.CatalogProgress
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
@@ -119,9 +120,10 @@ data class UiState(
     val loadedLiveCount: Int = -1,
     val loadedVodCount: Int = -1,
     val loadedSeriesCount: Int = -1,
-    /** Bytes received / expected for the section currently downloading. */
-    val loadBytesReceived: Long = 0L,
-    val loadBytesTotal: Long = -1L,
+    /** Per-section download percent 0..100 (parallel sections, v1.2.60). */
+    val loadLivePercent: Int = 0,
+    val loadVodPercent: Int = 0,
+    val loadSeriesPercent: Int = 0,
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
     val castIndex: List<CastIndexEntry> = emptyList(),
@@ -1069,8 +1071,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadedLiveCount = -1,
                     loadedVodCount = -1,
                     loadedSeriesCount = -1,
-                    loadBytesReceived = 0L,
-                    loadBytesTotal = -1L,
+                    loadLivePercent = 0,
+                    loadVodPercent = 0,
+                    loadSeriesPercent = 0,
                     serverNotice = null,
                     // Free heavy derived indexes (60k-entry maps) while
                     // the fresh catalog streams in; rebuilt on publish.
@@ -1084,31 +1087,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         (it.heroItems.isNotEmpty() || it.recentlyAdded.isNotEmpty()),
                 )
             }
-            var lastBytesAt = 0L
+            // Percentage per section: Content-Length when usable, else
+            // last successful section size (persisted), else estimate
+            // from previous counts. Monotonic, capped 99 until done.
+            val persistedBytes = runCatching {
+                store.catalogSectionBytes(profile.id)
+            }.getOrDefault(emptyMap())
+            val estimates = mapOf(
+                "live" to CatalogProgress.estimate(
+                    "live", persistedBytes["live"] ?: 0L, cached?.live?.size ?: 0,
+                ),
+                "vod" to CatalogProgress.estimate(
+                    "vod", persistedBytes["vod"] ?: 0L, cached?.vod?.size ?: 0,
+                ),
+                "series" to CatalogProgress.estimate(
+                    "series", persistedBytes["series"] ?: 0L, cached?.series?.size ?: 0,
+                ),
+                "all" to CatalogProgress.estimate(
+                    "vod", persistedBytes["all"] ?: 0L, 0,
+                ),
+            )
+            val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
+            val sectionBytes = java.util.concurrent.ConcurrentHashMap<String, Long>()
             val onProgress: (String, Int) -> Unit = { step, count ->
+                shownPercent[step] = 100
                 _state.update { st ->
                     when (step) {
-                        "live" -> st.copy(
-                            loadStep = "vod", loadedLiveCount = count,
-                            loadBytesReceived = 0L, loadBytesTotal = -1L,
+                        "live" -> st.copy(loadedLiveCount = count, loadLivePercent = 100)
+                        "vod" -> st.copy(loadedVodCount = count, loadVodPercent = 100)
+                        "series" -> st.copy(
+                            loadStep = "done", loadedSeriesCount = count,
+                            loadSeriesPercent = 100,
                         )
-                        "vod" -> st.copy(
-                            loadStep = "series", loadedVodCount = count,
-                            loadBytesReceived = 0L, loadBytesTotal = -1L,
-                        )
-                        "series" -> st.copy(loadStep = "done", loadedSeriesCount = count)
                         else -> st.copy(loadStep = "live")
                     }
                 }
             }
-            val onBytes: (String, Long, Long) -> Unit = { _, received, total ->
-                // Throttle state writes so the loading animation stays at
-                // display refresh rate instead of recomposing per chunk.
-                val now = System.currentTimeMillis()
-                if (received == 0L || now - lastBytesAt >= 150) {
-                    lastBytesAt = now
-                    _state.update {
-                        it.copy(loadBytesReceived = received, loadBytesTotal = total)
+            val onBytes: (String, Long, Long) -> Unit = { step, received, total ->
+                val steps = if (step == "all") {
+                    listOf("live", "vod", "series")
+                } else listOf(step)
+                val percent = CatalogProgress.percent(
+                    received, total, estimates[step] ?: 0L,
+                )
+                var changed = false
+                for (s2 in steps) {
+                    val prev = shownPercent[s2] ?: 0
+                    if (percent > prev) {
+                        shownPercent[s2] = percent
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    _state.update { st ->
+                        st.copy(
+                            loadLivePercent = shownPercent["live"] ?: st.loadLivePercent,
+                            loadVodPercent = shownPercent["vod"] ?: st.loadVodPercent,
+                            loadSeriesPercent = shownPercent["series"]
+                                ?: st.loadSeriesPercent,
+                        )
                     }
                 }
             }
@@ -1121,10 +1158,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     previous = cached,
                     onProgress = onProgress,
                     onBytes = onBytes,
+                    onSectionBytes = { step, bytes -> sectionBytes[step] = bytes },
                     onWarning = onWarning,
                 )
                 ProfileType.M3U -> api().fetchM3u(p.m3uUrl) { received, total ->
-                    onBytes("live", received, total)
+                    sectionBytes["all"] = received
+                    onBytes("all", received, total)
                 }.also { c ->
                     onProgress("live", c.live.size)
                     onProgress("vod", c.vod.size)
@@ -1149,6 +1188,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         backupCatalog
                     } else throw e
+                }
+                runCatching {
+                    store.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
                 }
                 store.saveCatalogCache(profile.id, fresh)
                 if (_state.value.activeProfileId == profile.id) {

@@ -188,7 +188,7 @@ internal object CatalogStreamParser {
 
     /** Buffered char source with one-char peek. */
     private class CharReader(input: InputStream) {
-        private val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 32 * 1024)
+        private val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
         private var peeked = EMPTY
 
         fun peek(): Int {

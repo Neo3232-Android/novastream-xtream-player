@@ -11,6 +11,8 @@ import com.neo.novastream.data.JsonUtil.str
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -19,6 +21,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedReader
@@ -46,6 +50,15 @@ class ApiException(message: String) : Exception(message)
 class XtreamApi(private val userAgent: String) {
 
     private val client = OkHttpClient.Builder()
+        // Catalog sections + categories download concurrently (v1.2.60):
+        // allow enough parallel calls to one host and keep connections
+        // warm for reuse. No manual Accept-Encoding anywhere — OkHttp
+        // negotiates and transparently gunzips on its own.
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 8
+        })
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -279,14 +292,17 @@ class XtreamApi(private val userAgent: String) {
     private suspend fun <T> getLegacyParsed(
         url: String,
         label: String,
+        onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
         parser: (JsonElement) -> T,
     ): T {
         val tmp = withContext(Dispatchers.IO) {
             File.createTempFile("streamora-legacy-", ".json")
         }
         try {
-            getParsed(url, label) { input ->
-                tmp.outputStream().buffered().use { out -> input.copyTo(out, 64 * 1024) }
+            getParsed(url, label, onBytes = onBytes) { input ->
+                tmp.outputStream().buffered(128 * 1024).use { out ->
+                    input.copyTo(out, 128 * 1024)
+                }
             }
             if (tmp.length() > MAX_LEGACY_BYTES) {
                 throw ApiException(
@@ -516,6 +532,7 @@ class XtreamApi(private val userAgent: String) {
         label: String,
         url: String,
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        onCompleteBytes: (Long) -> Unit = {},
         streamParse: (InputStream) -> T,
         legacyParse: (JsonElement) -> T,
         isEmpty: (T) -> Boolean,
@@ -528,7 +545,10 @@ class XtreamApi(private val userAgent: String) {
                     onBytes(r, t)
                 }) { input -> streamParse(input) }
             }
-            if (!isEmpty(result) || received <= 128) return result
+            if (!isEmpty(result) || received <= 128) {
+                onCompleteBytes(received)
+                return result
+            }
             ApiException("$label: streaming parser found no items in $received bytes")
         } catch (e: CancellationException) {
             throw e
@@ -536,7 +556,13 @@ class XtreamApi(private val userAgent: String) {
             e
         }
         return try {
-            getLegacyParsed(url, label, legacyParse)
+            var legacyReceived = 0L
+            val result = getLegacyParsed(url, label, onBytes = { r, t ->
+                legacyReceived = r
+                onBytes(r, t)
+            }, parser = legacyParse)
+            onCompleteBytes(legacyReceived)
+            result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -548,8 +574,10 @@ class XtreamApi(private val userAgent: String) {
     }
 
     /**
-     * Fetch the whole catalog sequentially — Live TV first, then Movies,
-     * then Series — streaming each section straight from the network (see
+     * Fetch the whole catalog concurrently — Live TV, Movies and Series
+     * plus all three category lists in parallel (v1.2.60; was six
+     * sequential requests, so total time was their sum) — streaming
+     * each section straight from the network (see
      * [CatalogStreamParser]) and reporting progress via [onProgress]
      * (step, count), [onBytes] (step, received, total) and [onWarning]
      * for sections that fell back to [previous] data.
@@ -564,6 +592,7 @@ class XtreamApi(private val userAgent: String) {
         previous: Catalog? = null,
         onProgress: (step: String, count: Int) -> Unit = { _, _ -> },
         onBytes: (step: String, received: Long, total: Long) -> Unit = { _, _, _ -> },
+        onSectionBytes: (step: String, bytes: Long) -> Unit = { _, _ -> },
         onWarning: (message: String) -> Unit = {},
     ): Catalog {
         val account = authenticate(profile, password)
@@ -598,6 +627,7 @@ class XtreamApi(private val userAgent: String) {
                 label = label,
                 url = apiUrl(profile, password, action),
                 onBytes = { received, total -> onBytes(step, received, total) },
+                onCompleteBytes = { bytes -> onSectionBytes(step, bytes) },
                 streamParse = { input -> CatalogStreamParser.parseStreams(input, type) },
                 legacyParse = { root -> parseStreams(legacyArray(root), type) },
                 isEmpty = { it.isEmpty() },
@@ -619,24 +649,42 @@ class XtreamApi(private val userAgent: String) {
             }
         }
 
-        val liveCats = categories(
-            "get_live_categories", ContentType.LIVE, previous?.liveCategories,
-        )
-        val live = section(
-            "live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live,
-        )
-        val vodCats = categories(
-            "get_vod_categories", ContentType.VOD, previous?.vodCategories,
-        )
-        val vod = section(
-            "vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod,
-        )
-        val seriesCats = categories(
-            "get_series_categories", ContentType.SERIES, previous?.seriesCategories,
-        )
-        val series = section(
-            "series", "Series", "get_series", ContentType.SERIES, previous?.series,
-        )
+        // All six requests at once on the shared connection pool; each
+        // section still stream-parses (no whole-body String/tree), and
+        // per-section fallback above keeps a failed section from
+        // cancelling the rest when previous data exists.
+        lateinit var liveCats: List<Category>
+        lateinit var live: List<StreamItem>
+        lateinit var vodCats: List<Category>
+        lateinit var vod: List<StreamItem>
+        lateinit var seriesCats: List<Category>
+        lateinit var series: List<StreamItem>
+        coroutineScope {
+            val liveCatsD = async {
+                categories("get_live_categories", ContentType.LIVE, previous?.liveCategories)
+            }
+            val liveD = async {
+                section("live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live)
+            }
+            val vodCatsD = async {
+                categories("get_vod_categories", ContentType.VOD, previous?.vodCategories)
+            }
+            val vodD = async {
+                section("vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod)
+            }
+            val seriesCatsD = async {
+                categories("get_series_categories", ContentType.SERIES, previous?.seriesCategories)
+            }
+            val seriesD = async {
+                section("series", "Series", "get_series", ContentType.SERIES, previous?.series)
+            }
+            liveCats = liveCatsD.await()
+            live = liveD.await()
+            vodCats = vodCatsD.await()
+            vod = vodD.await()
+            seriesCats = seriesCatsD.await()
+            series = seriesD.await()
+        }
         return Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,
@@ -974,7 +1022,7 @@ class XtreamApi(private val userAgent: String) {
     ): Catalog = withRetry {
         getParsed(url, label = "Playlist", onBytes = onBytes) { input ->
             parseM3uLines(
-                BufferedReader(InputStreamReader(input, Charsets.UTF_8), 32 * 1024)
+                BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
                     .lineSequence()
             )
         }

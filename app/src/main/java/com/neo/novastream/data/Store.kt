@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -75,6 +76,7 @@ class Store(private val context: Context) {
         val HOME_SNAPSHOT = stringPreferencesKey("home_snapshot_v1")
         val UPDATE_LAST_CHECK = stringPreferencesKey("update_last_check")
         val UPDATE_DISMISSED = stringPreferencesKey("update_dismissed")
+        val CATALOG_SECTION_BYTES = stringPreferencesKey("catalog_section_bytes_v1")
     }
 
     private val json = JsonUtil.json
@@ -333,6 +335,24 @@ class Store(private val context: Context) {
 
     suspend fun setUpdateDismissed(value: String) {
         context.dataStore.edit { it[Keys.UPDATE_DISMISSED] = value }
+    }
+
+    /** "profileId|step" -> decompressed bytes of last successful section download. */
+    suspend fun catalogSectionBytes(profileId: String): Map<String, Long> {
+        val all = stringMapFlow(Keys.CATALOG_SECTION_BYTES).first()
+        return all.entries.mapNotNull { (k, v) ->
+            val step = k.removePrefix("$profileId|")
+            if (step == k) null else v.toLongOrNull()?.let { step to it }
+        }.toMap()
+    }
+
+    suspend fun saveCatalogSectionBytes(profileId: String, bytes: Map<String, Long>) {
+        if (bytes.isEmpty()) return
+        val all = stringMapFlow(Keys.CATALOG_SECTION_BYTES).first().toMutableMap()
+        bytes.forEach { (step, size) ->
+            if (size > 0) all["$profileId|$step"] = size.toString()
+        }
+        saveStringMap(Keys.CATALOG_SECTION_BYTES, all, 200)
     }
 
     suspend fun setLastLiveKey(key: String) {
