@@ -47,7 +47,7 @@ object ChannelLogos {
 
     private const val UA =
         "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     fun init(context: Context, cached: Map<String, String>) {
         appContext = context.applicationContext

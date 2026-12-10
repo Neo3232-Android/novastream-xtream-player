@@ -49,12 +49,13 @@ data class ReleaseInfo(
  */
 object Updater {
 
+    // Public download-only repo (no source); code repo is private.
     private const val RELEASES_URL =
         "https://api.github.com/repos/Neo3232-Android/" +
-            "novastream-xtream-player/releases?per_page=30"
+            "streamora-downloads/releases?per_page=30"
     private const val UA =
-        "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+        "Streamora/1.2.61 (Android IPTV player; " +
+            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     // Dedicated dispatcher: OkHttp's default caps 5 concurrent
     // requests per host, which would serialise segment downloads.

@@ -41,7 +41,7 @@ object TmdbCast {
 
     private const val UA =
         "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")

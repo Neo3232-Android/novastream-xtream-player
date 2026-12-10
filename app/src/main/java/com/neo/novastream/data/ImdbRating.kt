@@ -42,7 +42,7 @@ object ImdbRatings {
 
     private const val UA =
         "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     fun cacheKey(item: StreamItem): String =
         "${item.type}|${CatalogQuery.titleKey(item.name)}|" +

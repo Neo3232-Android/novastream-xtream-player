@@ -53,7 +53,7 @@ object SkipSegments {
 
     private const val UA =
         "Streamora/1.2.19 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/novastream-xtream-player)"
+            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     fun cacheKey(imdbId: String, season: Int, episode: Int): String =
         "$imdbId|$season|$episode"
