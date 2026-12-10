@@ -771,7 +771,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(titleIndex = title) }
             Log.d(
                 "StreamoraPerf",
-                cast-db+title indexes in " +
+                "cast-db+title indexes in " +
                     "${(System.nanoTime() - startNs) / 1_000_000}ms",
             )
             // Warm smart-search tokens last, in chunks with yields.
