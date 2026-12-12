@@ -44,6 +44,7 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
+import com.neo.novastream.data.SeriesPlay
 import com.neo.novastream.data.SkipSegments
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
