@@ -87,7 +87,21 @@ object Featured {
                                 kotlin.math.abs(it - title.year) <= 1
                             } != false)
                 }
-            val best = candidates.maxByOrNull { CatalogQuery.normalizeRating(it.rating) }
+            // Prefer FHD, never 4K when a better copy exists (same
+            // rule as More Like This); rating breaks ties.
+            fun qualityRank(name: String): Int {
+                val n = name.uppercase()
+                return when {
+                    "FHD" in n || "1080" in n -> 0
+                    "4K" in n || "UHD" in n || "2160" in n -> 3
+                    "HD" in n || "720" in n -> 1
+                    else -> 2
+                }
+            }
+            val best = candidates.minWithOrNull(
+                compareBy<StreamItem> { qualityRank(it.name) }
+                    .thenByDescending { CatalogQuery.normalizeRating(it.rating) }
+            )
             if (best != null && seen.add("${best.type}_${best.id}")) matched.add(best)
         }
         if (matched.size <= limit) return matched

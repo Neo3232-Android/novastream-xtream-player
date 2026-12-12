@@ -812,7 +812,11 @@ fun HomeScreen(
                             items = items,
                             onOpen = { item -> onOpenItem(item, items) },
                             onPlay = { item ->
-                                onPlay(vm.playRequestFor(item, items))
+                                vm.playFeatured(
+                                    item, items,
+                                    onPlay = onPlay,
+                                    onFallback = { onOpenItem(it, items) },
+                                )
                             },
                             isInMyList = { item ->
                                 "${item.type}_${item.id}" in state.watchlistKeys

@@ -226,7 +226,11 @@ fun PlayerScreen(
     // One player instance reused across titles/zaps (released only when
     // the player screen leaves) + shared pooled HTTP client, so starting
     // the next title skips player/connection cold-start.
-    val player = remember {
+    // Keyed by buffer profile + user agent (v1.2.62): changing either
+    // setting rebuilds the player with the new LoadControl / UA instead
+    // of silently reusing the first-composition values. Old player is
+    // released by DisposableEffect(player) below.
+    val player = remember(settings.bufferProfile, settings.effectiveUserAgent()) {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(

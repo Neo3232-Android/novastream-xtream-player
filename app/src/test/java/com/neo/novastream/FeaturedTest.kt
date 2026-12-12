@@ -73,4 +73,16 @@ class FeaturedTest {
         // (genre mismatch) excluded entirely despite shared cast.
         assertEquals(listOf("1", "2", "5"), ids)
     }
+
+    @Test fun featuredPrefersFhdOver4k() {
+        val popular = listOf(Featured.PopularTitle("Extraction", 2020, false))
+        val catalog = Catalog(vod = listOf(
+            StreamItem(id = "4k", name = "Extraction 2020 4K",
+                type = ContentType.VOD, releaseDate = "2020", rating = 9.0),
+            StreamItem(id = "fhd", name = "Extraction 2020 FHD",
+                type = ContentType.VOD, releaseDate = "2020", rating = 7.0),
+        ))
+        val matched = Featured.match(popular, catalog, hideAdult = true, dayOfYear = 1)
+        assertEquals(listOf("fhd"), matched.map { it.id })
+    }
 }

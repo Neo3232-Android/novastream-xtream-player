@@ -1704,6 +1704,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Featured hero Play (v1.2.62 root-cause fix): a SERIES hero item
+     * has no direct stream URL — playRequestFor returns url="" for
+     * series, so Featured series always showed "Playback failed".
+     * Resolve exactly like title details: fetch episodes, pick the
+     * SeriesPlay target (resume / first unwatched / S1E1), play that
+     * episode. Movies/live play directly. onFallback opens detail
+     * if episodes cannot be resolved.
+     */
+    fun playFeatured(
+        item: StreamItem,
+        siblings: List<StreamItem>,
+        onPlay: (PlayRequest) -> Unit,
+        onFallback: (StreamItem) -> Unit,
+    ) {
+        if (item.type != ContentType.SERIES) {
+            onPlay(playRequestFor(item, siblings))
+            return
+        }
+        viewModelScope.launch {
+            val sd = fetchSeriesDetail(item).getOrNull()
+            val target = sd?.let {
+                SeriesPlay.target(
+                    seriesId = item.id,
+                    profileId = _state.value.activeProfileId,
+                    episodes = it.episodes,
+                    continueWatching = _state.value.continueWatching,
+                    history = _state.value.history,
+                )
+            }
+            if (sd != null && target != null) {
+                onPlay(playRequestForEpisode(item, target.episode, sd.episodes))
+            } else {
+                onFallback(item)
+            }
+        }
+    }
+
     fun playRequestForEpisode(
         series: StreamItem,
         episode: Episode,
