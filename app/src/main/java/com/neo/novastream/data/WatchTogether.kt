@@ -1,6 +1,6 @@
 package com.neo.novastream.data
 
-import android.util.Base64
+import java.util.Base64
 import com.neo.novastream.data.JsonUtil.arr
 import com.neo.novastream.data.JsonUtil.bool
 import com.neo.novastream.data.JsonUtil.int
@@ -105,11 +105,11 @@ object WatchTogether {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, keyFor(code), GCMParameterSpec(128, iv))
         val body = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(iv + body, Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(iv + body)
     }
 
     fun decrypt(code: String, payload: String): String? = runCatching {
-        val raw = Base64.decode(payload, Base64.NO_WRAP)
+        val raw = Base64.getDecoder().decode(payload)
         val iv = raw.copyOfRange(0, 12)
         val body = raw.copyOfRange(12, raw.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
