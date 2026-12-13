@@ -13,6 +13,7 @@ import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaSeekOptions
+import com.google.android.gms.cast.MediaTrack
 import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastOptions
@@ -43,6 +44,9 @@ class CastOptionsProvider : OptionsProvider {
  * streams needing custom headers/CORS may fail on TV even though
  * they play on the phone. The player UI states this honestly.
  */
+/** Survives episode change so "cast next episode" can auto-load. */
+var pendingCastNextEpisode: Boolean = false
+
 object CastSupport {
 
     fun contentTypeFor(url: String, ext: String): String {
@@ -85,6 +89,8 @@ object CastSupport {
         ext: String,
         isLive: Boolean,
         startMs: Long,
+        subtitleUrl: String = "",
+        subtitleLanguage: String = "",
         onResult: (Boolean, String) -> Unit,
     ) {
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
@@ -101,11 +107,40 @@ object CastSupport {
                 else MediaInfo.STREAM_TYPE_BUFFERED
             )
             .setMetadata(metadata)
+            .apply {
+                // External subtitle track where the receiver supports
+                // it (remote SRT/VTT URL only; local files can't cast).
+                if (subtitleUrl.startsWith("http")) {
+                    val mime = if (subtitleUrl.contains(".vtt", true)) {
+                        "text/vtt"
+                    } else {
+                        "application/x-subrip"
+                    }
+                    setMediaTracks(
+                        listOf(
+                            MediaTrack.Builder(1L, MediaTrack.TYPE_TEXT)
+                                .setContentId(subtitleUrl)
+                                .setContentType(mime)
+                                .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+                                .setLanguage(
+                                    subtitleLanguage.ifBlank { "und" }
+                                )
+                                .setName("Subtitles")
+                                .build()
+                        )
+                    )
+                }
+            }
             .build()
         val request = MediaLoadRequestData.Builder()
             .setMediaInfo(mediaInfo)
             .setAutoplay(true)
             .setCurrentTime(if (isLive) 0L else startMs.coerceAtLeast(0L))
+            .apply {
+                if (subtitleUrl.startsWith("http")) {
+                    setActiveTrackIds(longArrayOf(1L))
+                }
+            }
             .build()
         val client = session.remoteMediaClient
         if (client == null) {
@@ -147,6 +182,32 @@ object CastSupport {
 
     fun stop(session: CastSession) {
         runCatching { session.remoteMediaClient?.stop() }
+    }
+    fun deviceName(session: CastSession): String =
+        runCatching { session.castDevice?.friendlyName.orEmpty() }
+            .getOrDefault("")
+
+    fun positionMs(session: CastSession): Long = runCatching {
+        session.remoteMediaClient?.approximateStreamPosition ?: 0L
+    }.getOrDefault(0L)
+
+    fun isPlaying(session: CastSession): Boolean = runCatching {
+        session.remoteMediaClient?.isPlaying == true
+    }.getOrDefault(false)
+
+    fun setVolume(session: CastSession, fraction: Double) {
+        runCatching { session.setVolume(fraction.coerceIn(0.0, 1.0)) }
+    }
+
+    fun volume(session: CastSession): Double = runCatching {
+        session.volume
+    }.getOrDefault(0.5)
+
+    fun disconnect(context: Context) {
+        runCatching {
+            CastContext.getSharedInstance()?.sessionManager
+                ?.endCurrentSession(true)
+        }
     }
 }
 

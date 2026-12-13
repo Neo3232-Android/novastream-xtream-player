@@ -10,6 +10,7 @@ import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.data.WatchTogetherClient
 import com.neo.novastream.player.AudioDelayProcessor
 import com.neo.novastream.player.CastSupport
+import com.neo.novastream.player.Dlna
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,6 +156,57 @@ class SmartCollectionsSubtitleWatchTest {
         assertTrue(candidates.isNotEmpty())
         // FHD copy preferred over 4K duplicate.
         assertEquals("2", candidates[0].item.id)
+    }
+
+    @Test
+    fun dlnaDiscoveryParsingAndSoap() {
+        val response = "HTTP/1.1 200 OK\r\n" +
+            "LOCATION: http://192.168.1.50:9197/dmr\r\n\r\n"
+        assertEquals(
+            "http://192.168.1.50:9197/dmr",
+            Dlna.parseSsdpLocation(response),
+        )
+        val xml = """
+            <root><device>
+              <friendlyName>[TV] Samsung QLED</friendlyName>
+              <manufacturer>Samsung Electronics</manufacturer>
+              <serviceList>
+                <service>
+                  <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+                  <controlURL>/upnp/control/AVTransport1</controlURL>
+                </service>
+                <service>
+                  <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+                  <controlURL>/upnp/control/RenderingControl1</controlURL>
+                </service>
+              </serviceList>
+            </device></root>
+        """.trimIndent()
+        val device = Dlna.parseDeviceDescription(
+            "http://192.168.1.50:9197/dmr", xml,
+        )
+        assertEquals("[TV] Samsung QLED", device?.name)
+        assertEquals(
+            "http://192.168.1.50:9197/upnp/control/AVTransport1",
+            device?.avTransportUrl,
+        )
+        assertTrue(device?.renderingControlUrl?.contains("Rendering") == true)
+        val didl = Dlna.didlMetadata(
+            "http://server/movie.mp4", "mp4", "A & B",
+            "http://img/poster.jpg",
+        )
+        assertTrue(didl.contains("A &amp; B"))
+        assertTrue(didl.contains("albumArtURI"))
+        assertEquals("1:02:03", Dlna.formatSeekTime(3_723_000L))
+        assertEquals(
+            3_723_000L,
+            Dlna.parsePositionMs("<RelTime>1:02:03</RelTime>"),
+        )
+        assertEquals(42, Dlna.parseVolume("<CurrentVolume>42</CurrentVolume>"))
+        assertTrue(
+            Dlna.soapEnvelope("urn:x", "Play", "<InstanceID>0</InstanceID>")
+                .contains("<u:Play")
+        )
     }
 
     @Test
