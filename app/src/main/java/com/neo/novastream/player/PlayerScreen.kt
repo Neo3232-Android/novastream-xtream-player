@@ -381,7 +381,7 @@ fun PlayerScreen(
                     title = request.title,
                     posterUrl = request.icon,
                     ext = request.ext,
-                    isLive = isLive,
+                    isLive = false,
                     startMs = 0L,
                     subtitleUrl = lastSubtitleUrl,
                     subtitleLanguage = lastSubtitleLanguage,
