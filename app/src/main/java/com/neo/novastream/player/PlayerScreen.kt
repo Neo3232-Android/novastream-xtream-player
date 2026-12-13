@@ -279,10 +279,6 @@ fun PlayerScreen(
                     .setAudioProcessors(arrayOf(audioDelayProcessor))
                     .build()
             }
-                    )
-                    .setAudioProcessors(arrayOf(audioDelayProcessor))
-                    .build()
-            }
         }
         ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
