@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -87,7 +88,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -113,6 +116,9 @@ import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamFormat
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.LoginDiagnostic
+import com.neo.novastream.data.LoginDiagnostics
+import com.neo.novastream.data.LoginHtmlException
 import com.neo.novastream.data.TmdbCast
 import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.ThemeMode
@@ -1244,6 +1250,11 @@ private fun ProfileEditorDialog(
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var testOk by remember { mutableStateOf<Boolean?>(null) }
+    var testDiagnostic by remember { mutableStateOf<LoginDiagnostic?>(null) }
+    var alternatePreset by remember { mutableStateOf<String?>(null) }
+    var workedPreset by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     fun buildProfile(): Profile = Profile(
         id = existing?.id ?: vm.newProfileId(),
@@ -1268,6 +1279,7 @@ private fun ProfileEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1324,6 +1336,13 @@ private fun ProfileEditorDialog(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    LoginDiagnostics.passwordWhitespaceWarning(password)?.let { warning ->
+                        Text(
+                            warning,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 } else {
                     OutlinedTextField(
                         value = m3uUrl,
@@ -1334,30 +1353,59 @@ private fun ProfileEditorDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                OutlinedButton(
-                    onClick = {
-                        testing = true
-                        testResult = null
-                        scope.launch {
-                            vm.testProfile(buildProfile(), password)
-                                .onSuccess { account ->
-                                    testOk = true
-                                    testResult = if (account != null) {
-                                        "Connected. Status: ${account.status}" +
-                                            if (account.expDate > 0) {
-                                                ", expires ${formatEpochDate(account.expDate)}"
-                                            } else ""
+                fun runTest(alternate: String? = null) {
+                    testing = true
+                    testResult = null
+                    testDiagnostic = null
+                    workedPreset = null
+                    scope.launch {
+                        vm.testProfile(buildProfile(), password, alternate)
+                            .onSuccess { result ->
+                                testOk = true
+                                alternatePreset = null
+                                if (alternate != null) workedPreset = alternate
+                                val account = result.account
+                                testResult = buildString {
+                                    if (account != null) {
+                                        append("Connected")
+                                        if (result.viaBackup) append(" via backup server")
+                                        append(". Status: ").append(account.status)
+                                        if (account.expDate > 0) {
+                                            append(", expires ")
+                                            append(formatEpochDate(account.expDate))
+                                        }
+                                        append('.')
                                     } else {
-                                        "Playlist loaded successfully."
+                                        append("Playlist loaded successfully.")
+                                    }
+                                    if (alternate != null) {
+                                        append(" The ").append(alternate)
+                                        append(" user-agent worked on the same server.")
+                                    }
+                                    if (result.viaBackup && result.primaryErrorMessage != null) {
+                                        append(" Primary failed: ")
+                                        append(result.primaryErrorMessage)
                                     }
                                 }
-                                .onFailure {
-                                    testOk = false
-                                    testResult = it.message ?: "Connection failed"
-                                }
-                            testing = false
-                        }
-                    },
+                            }
+                            .onFailure { error ->
+                                testOk = false
+                                testResult = error.message ?: "Connection failed"
+                                val htmlError = generateSequence(error) { it.cause }
+                                    .filterIsInstance<LoginHtmlException>()
+                                    .firstOrNull()
+                                testDiagnostic = htmlError?.diagnostic
+                                alternatePreset = if (htmlError != null && type == ProfileType.XTREAM) {
+                                    LoginDiagnostics.alternatePreset(
+                                        alternate ?: vm.currentUserAgentPreset()
+                                    )
+                                } else null
+                            }
+                        testing = false
+                    }
+                }
+                OutlinedButton(
+                    onClick = { runTest() },
                     enabled = valid && !testing,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1374,6 +1422,57 @@ private fun ProfileEditorDialog(
                         else MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                }
+                alternatePreset?.let { preset ->
+                    OutlinedButton(
+                        onClick = { runTest(preset) },
+                        enabled = valid && !testing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Retry same server with $preset user agent")
+                    }
+                }
+                workedPreset?.let { preset ->
+                    OutlinedButton(
+                        onClick = {
+                            vm.applyUserAgentPreset(preset)
+                            Toast.makeText(
+                                context,
+                                "$preset user agent saved",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Use $preset user agent")
+                    }
+                }
+                testDiagnostic?.let { diagnostic ->
+                    OutlinedButton(
+                        onClick = {
+                            val version = runCatching {
+                                context.packageManager
+                                    .getPackageInfo(context.packageName, 0)
+                                    .versionName
+                            }.getOrNull().orEmpty()
+                            clipboard.setText(
+                                AnnotatedString(
+                                    diagnostic.copyableDetails(
+                                        appVersion = version,
+                                        userAgentPreset = vm.currentUserAgentPreset(),
+                                    )
+                                )
+                            )
+                            Toast.makeText(
+                                context,
+                                "Error details copied (no credentials)",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Copy error details")
+                    }
                 }
             }
         },

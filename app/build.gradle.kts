@@ -13,8 +13,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 69
-        versionName = "1.2.65"
+        versionCode = 70
+        versionName = "1.2.66"
     }
 
     // ONE stable signing key for every shipped APK. CI decodes it from
@@ -115,4 +115,5 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }

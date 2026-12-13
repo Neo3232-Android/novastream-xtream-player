@@ -37,6 +37,7 @@ import com.neo.novastream.data.FilmographyCacheEntry
 import com.neo.novastream.data.HiddenCategory
 import com.neo.novastream.data.FavGroup
 import com.neo.novastream.data.JsonUtil
+import com.neo.novastream.data.LoginDiagnostics
 import com.neo.novastream.data.MediaDownloadService
 import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.PersonPhoto
@@ -72,6 +73,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 import java.util.UUID
+
+data class TestProfileResult(
+    val account: AccountInfo?,
+    val viaBackup: Boolean = false,
+    val userAgentPreset: String = "",
+    val primaryErrorMessage: String? = null,
+)
 
 data class UiState(
     val profiles: List<Profile> = emptyList(),
@@ -492,17 +500,55 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return XtreamApi(ua).also { cachedApi = ua to it }
     }
 
+    private fun apiForPreset(preset: String): XtreamApi =
+        XtreamApi(_state.value.settings.copy(userAgentPreset = preset).effectiveUserAgent())
+
+    fun currentUserAgentPreset(): String = _state.value.settings.userAgentPreset
+
+    fun alternateUserAgentPreset(): String =
+        LoginDiagnostics.alternatePreset(currentUserAgentPreset())
+
+    fun applyUserAgentPreset(preset: String) {
+        updateSettings { it.copy(userAgentPreset = preset) }
+    }
+
     fun passwordFor(profile: Profile): String = Crypto.decrypt(profile.passwordEnc)
 
     // ---- Profiles ----
 
-    suspend fun testProfile(profile: Profile, plainPassword: String): Result<AccountInfo?> {
+    /**
+     * Test a profile. Normal test tries the primary server, then the
+     * user-entered backup server (labelled via [TestProfileResult.viaBackup]).
+     * An alternate-user-agent retry is user-initiated after an HTML failure
+     * and deliberately stays on the same primary host only.
+     */
+    suspend fun testProfile(
+        profile: Profile,
+        plainPassword: String,
+        alternateUserAgentPreset: String? = null,
+    ): Result<TestProfileResult> {
+        val preset = alternateUserAgentPreset ?: currentUserAgentPreset()
+        val client = if (alternateUserAgentPreset == null) api() else apiForPreset(preset)
         return try {
             when (profile.type) {
-                ProfileType.XTREAM -> Result.success(api().authenticate(profile, plainPassword))
+                ProfileType.XTREAM -> {
+                    val outcome = client.authenticateWithBackup(
+                        profile = profile,
+                        password = plainPassword,
+                        allowBackup = alternateUserAgentPreset == null,
+                    )
+                    Result.success(
+                        TestProfileResult(
+                            account = outcome.account,
+                            viaBackup = outcome.viaBackup,
+                            userAgentPreset = preset,
+                            primaryErrorMessage = outcome.primaryErrorMessage,
+                        )
+                    )
+                }
                 ProfileType.M3U -> {
-                    api().fetchM3u(profile.m3uUrl)
-                    Result.success(null)
+                    client.fetchM3u(profile.m3uUrl)
+                    Result.success(TestProfileResult(account = null, userAgentPreset = preset))
                 }
             }
         } catch (e: CancellationException) {

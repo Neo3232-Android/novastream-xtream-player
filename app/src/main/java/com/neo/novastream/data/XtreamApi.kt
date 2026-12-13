@@ -39,7 +39,13 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-class ApiException(message: String) : Exception(message)
+open class ApiException(message: String) : Exception(message)
+
+data class AuthTestOutcome(
+    val account: AccountInfo,
+    val viaBackup: Boolean,
+    val primaryErrorMessage: String? = null,
+)
 
 /**
  * Xtream Codes player_api.php client + M3U playlist parser.
@@ -121,7 +127,34 @@ class XtreamApi(private val userAgent: String) {
             URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     }
 
+    private data class TextResponse(
+        val text: String,
+        val httpCode: Int,
+        val contentType: String?,
+        val finalHost: String,
+        val redirectCount: Int,
+        val serverHeader: String?,
+        val cloudflareRayPresent: Boolean,
+    )
+
+    private fun redirectCount(response: okhttp3.Response): Int {
+        var count = 0
+        var prior = response.priorResponse
+        while (prior != null) {
+            count++
+            prior = prior.priorResponse
+        }
+        return count
+    }
+
     private suspend fun getText(url: String, label: String = "Server"): String =
+        getTextWithMeta(url, label).text
+
+    private suspend fun getTextWithMeta(
+        url: String,
+        label: String = "Server",
+        secrets: Collection<String> = emptyList(),
+    ): TextResponse =
         withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(url)
@@ -129,13 +162,58 @@ class XtreamApi(private val userAgent: String) {
             .header("Accept", "application/json, text/plain, */*")
             .build()
         client.newCall(request).execute().use { response ->
+            val body = response.body
             if (!response.isSuccessful) {
+                // Read only a bounded snippet so an HTML block/challenge
+                // page can be classified safely. Never retain the URL,
+                // path, query, username or password in diagnostics.
+                val snippet = if (body == null) "" else runCatching {
+                    maybeDecompress(body.byteStream(), response.header("Content-Encoding"))
+                        .use { input ->
+                            val bytes = ByteArray(65_536)
+                            var total = 0
+                            while (total < bytes.size) {
+                                val read = input.read(bytes, total, bytes.size - total)
+                                if (read < 0) break
+                                total += read
+                            }
+                            String(bytes, 0, total, Charsets.UTF_8)
+                        }
+                }.getOrDefault("")
+                if (LoginDiagnostics.isHtml(response.header("Content-Type"), snippet)) {
+                    val diagnostic = LoginDiagnostics.fromResponse(
+                        httpCode = response.code,
+                        contentType = response.header("Content-Type"),
+                        finalHost = response.request.url.host,
+                        redirectCount = redirectCount(response),
+                        serverHeader = response.header("Server"),
+                        cloudflareRayPresent = response.header("CF-Ray") != null,
+                        body = snippet,
+                        firstCharClass = firstCharClass(snippet),
+                        secrets = secrets,
+                    )
+                    throw LoginHtmlException(
+                        "$label: server returned an HTML page instead of Xtream data. " +
+                            diagnostic.summary(),
+                        diagnostic,
+                    )
+                }
                 throw ApiException(
                     "$label: server returned HTTP ${response.code} " +
                         "(content-type ${response.header("Content-Type") ?: "unknown"})"
                 )
             }
-            val body = response.body ?: return@use ""
+            if (body == null) {
+                return@use TextResponse(
+                    text = "",
+                    httpCode = response.code,
+                    contentType = response.header("Content-Type"),
+                    finalHost = response.request.url.host,
+                    redirectCount = redirectCount(response),
+                    serverHeader = response.header("Server"),
+                    cloudflareRayPresent = response.header("CF-Ray") != null,
+                )
+            }
             if (body.contentLength() > MAX_BODY_BYTES) {
                 throw ApiException("Server response is too large")
             }
@@ -153,7 +231,15 @@ class XtreamApi(private val userAgent: String) {
                     }
                 }
             }
-            out.toString(Charsets.UTF_8.name())
+            TextResponse(
+                text = out.toString(Charsets.UTF_8.name()),
+                httpCode = response.code,
+                contentType = response.header("Content-Type"),
+                finalHost = response.request.url.host,
+                redirectCount = redirectCount(response),
+                serverHeader = response.header("Server"),
+                cloudflareRayPresent = response.header("CF-Ray") != null,
+            )
         }
     }
 
@@ -380,12 +466,40 @@ class XtreamApi(private val userAgent: String) {
         extra: Map<String, String> = emptyMap(),
         label: String = "Server",
     ): kotlinx.serialization.json.JsonElement {
-        val text = getText(apiUrl(profile, password, action, extra), label)
+        val response = getTextWithMeta(
+            apiUrl(profile, password, action, extra),
+            label,
+            secrets = listOf(profile.username, password),
+        )
+        val text = response.text
         return withContext(Dispatchers.Default) { JsonUtil.parseOrNull(text) }
-            ?: throw ApiException(
-                "$label: server did not return valid data " +
-                    "(starts with ${firstCharClass(text)}). Check the server address."
-            )
+            ?: run {
+                if (LoginDiagnostics.isHtml(response.contentType, text)) {
+                    val diagnostic = LoginDiagnostics.fromResponse(
+                        httpCode = response.httpCode,
+                        contentType = response.contentType,
+                        finalHost = response.finalHost,
+                        redirectCount = response.redirectCount,
+                        serverHeader = response.serverHeader,
+                        cloudflareRayPresent = response.cloudflareRayPresent,
+                        body = text,
+                        firstCharClass = firstCharClass(text),
+                        secrets = listOf(profile.username, password),
+                    )
+                    throw LoginHtmlException(
+                        "$label: server returned an HTML page instead of Xtream data. " +
+                            diagnostic.summary(),
+                        diagnostic,
+                    )
+                }
+                throw ApiException(
+                    "$label: server did not return valid data " +
+                        "(HTTP ${response.httpCode}, content-type " +
+                        "${response.contentType ?: "unknown"}, final host " +
+                        "${response.finalHost}, redirects ${response.redirectCount}, " +
+                        "starts with ${firstCharClass(text)}). Check the server address."
+                )
+            }
     }
 
     /** Authenticate and return account info. Throws ApiException with a readable message. */
@@ -412,6 +526,46 @@ class XtreamApi(private val userAgent: String) {
             isTrial = userInfo.bool("is_trial"),
             createdAt = parseEpochLoose(userInfo.str("created_at")),
         )
+    }
+
+    /**
+     * Authenticate for Test connection. When [allowBackup] is true and the
+     * user entered a distinct backup server, a primary failure is followed
+     * by one backup attempt and labelled in the outcome. Alternate-UA
+     * retries pass allowBackup=false so they stay on the same host only.
+     */
+    suspend fun authenticateWithBackup(
+        profile: Profile,
+        password: String,
+        allowBackup: Boolean,
+    ): AuthTestOutcome {
+        try {
+            return AuthTestOutcome(authenticate(profile, password), viaBackup = false)
+        } catch (primary: CancellationException) {
+            throw primary
+        } catch (primary: Exception) {
+            val canFailover = allowBackup &&
+                profile.backupServer.isNotBlank() &&
+                !profile.backupServer.equals(profile.server, ignoreCase = true)
+            if (!canFailover) throw primary
+            try {
+                return AuthTestOutcome(
+                    account = authenticate(profile.copy(server = profile.backupServer), password),
+                    viaBackup = true,
+                    primaryErrorMessage = primary.message,
+                )
+            } catch (backup: CancellationException) {
+                throw backup
+            } catch (backup: Exception) {
+                val combined = (primary.message ?: "Primary server failed") +
+                    " Backup server also failed: " +
+                    (backup.message ?: "connection failed")
+                if (primary is LoginHtmlException) {
+                    throw LoginHtmlException(combined, primary.diagnostic)
+                }
+                throw ApiException(combined)
+            }
+        }
     }
 
     /** Epoch seconds from int/string/ms/date-string/null, never throws. */
