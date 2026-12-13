@@ -19,6 +19,8 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okhttp3.Interceptor
+import com.google.android.gms.cast.framework.CastContext
+import java.util.concurrent.Executors
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
@@ -103,6 +105,13 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
         super.onCreate(savedInstanceState)
         // Defensive: edge-to-edge must never take the app down at startup.
         runCatching { enableEdgeToEdge() }
+        // Chromecast discovery/session resume (v1.2.63). Async init;
+        // missing Play services module must never crash startup.
+        runCatching {
+            CastContext.getSharedInstance(
+                this, Executors.newSingleThreadExecutor(),
+            )
+        }
         setContent {
             val vm: AppViewModel = viewModel()
             NovaApp(vm)

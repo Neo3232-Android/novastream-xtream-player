@@ -1,0 +1,169 @@
+package com.neo.novastream
+
+import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.Category
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.SmartCollections
+import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.SubtitleSearch
+import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.WatchTogetherClient
+import com.neo.novastream.player.AudioDelayProcessor
+import com.neo.novastream.player.CastSupport
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SmartCollectionsSubtitleWatchTest {
+
+    private fun item(
+        id: String, name: String, rating: Double = 8.0,
+        genre: String = "Drama", release: String = "1995-01-01",
+        categoryId: String = "1", type: ContentType = ContentType.VOD,
+    ) = StreamItem(
+        id = id, name = name, rating = rating, genre = genre,
+        releaseDate = release, categoryId = categoryId, type = type,
+        added = id.toLongOrNull() ?: 0L,
+    )
+
+    @Test
+    fun smartCollectionsRowsAndDedupePrefersFhd() {
+        val vod = (1..12).map {
+            item("$it", "Movie $it FHD", genre = "Action")
+        } + listOf(
+            item("100", "Movie 1 4K", genre = "Action"),
+            item("101", "فيلم مصري", categoryId = "2"),
+        ) + (200..210).map {
+            item("$it", "Arabic Film $it", categoryId = "2")
+        }
+        val catalog = Catalog(
+            vodCategories = listOf(
+                Category("1", "EN Movies", ContentType.VOD),
+                Category("2", "Egyptian Arabic", ContentType.VOD),
+            ),
+            vod = vod,
+        )
+        val rows = SmartCollections.build(catalog, hideAdult = false)
+        assertTrue(rows.any { it.title == "Egyptian & Arabic" })
+        assertTrue(rows.any { it.title == "1990s Collection" })
+        val all = rows.flatMap { it.items }
+        assertFalse(all.any { it.name.contains("4K") && it.name.contains("Movie 1") })
+        assertTrue(rows.size <= 8)
+        assertTrue(rows.all { it.items.size <= 20 })
+    }
+
+    @Test
+    fun subtitleParseAndShift() {
+        val json = """
+            {"subtitles":{"items":[
+              {"id":1,"language":"ar","format":"srt","release_name":"Rel",
+               "hearing_impaired":false,"bytes":100,
+               "download_url":"https://example.com/a.srt"},
+              {"id":2,"language":"ar","format":"zip",
+               "download_url":"https://example.com/b.zip"}
+            ]}}
+        """.trimIndent()
+        val results = SubtitleSearch.parseResults(json)
+        assertEquals(1, results.size)
+        assertEquals("ar", results[0].language)
+        val shifted = SubtitleSearch.shiftTimestamps(
+            "00:00:01,000 --> 00:00:02,500", 500L,
+        )
+        assertEquals("00:00:01,500 --> 00:00:03,000", shifted)
+        val clamped = SubtitleSearch.shiftTimestamps(
+            "00:00:00,200 --> 00:00:01,000", -500L,
+        )
+        assertTrue(clamped.startsWith("00:00:00,000"))
+    }
+
+    @Test
+    fun audioDelayClampAndLabel() {
+        assertEquals(2000L, AudioDelayProcessor.clamp(5000L))
+        assertEquals(-2000L, AudioDelayProcessor.clamp(-5000L))
+        assertTrue(AudioDelayProcessor.label(250L).contains("later"))
+        assertTrue(AudioDelayProcessor.label(-250L).contains("earlier"))
+    }
+
+    @Test
+    fun castContentTypesAndWarnings() {
+        assertEquals(
+            "application/x-mpegURL",
+            CastSupport.contentTypeFor("http://x/live.m3u8", ""),
+        )
+        assertEquals(
+            "video/mp4",
+            CastSupport.contentTypeFor("http://x/movie.mp4", "mp4"),
+        )
+        assertTrue(
+            CastSupport.formatWarning("http://x/movie.mkv", "mkv") != null
+        )
+        assertTrue(
+            CastSupport.formatWarning("file:///tmp/a.mp4", "mp4") != null
+        )
+    }
+
+    @Test
+    fun watchTogetherCryptoTopicAndSync() {
+        val code = "ABCD-2345"
+        val encrypted = WatchTogether.encrypt(code, "hello room")
+        assertFalse(encrypted.contains("hello"))
+        assertEquals("hello room", WatchTogether.decrypt(code, encrypted))
+        assertEquals(null, WatchTogether.decrypt("WXYZ-9999", encrypted))
+        assertFalse(WatchTogether.topicFor(code).contains("ABCD"))
+        // No speed correction: only pause / scheduled resume / hard seek.
+        assertEquals(
+            WatchTogether.SyncAction.PAUSE,
+            WatchTogether.syncDecision(1000, true, 1000, false),
+        )
+        assertEquals(
+            WatchTogether.SyncAction.SCHEDULED_RESUME,
+            WatchTogether.syncDecision(1000, false, 1000, true),
+        )
+        assertEquals(
+            WatchTogether.SyncAction.HARD_SEEK,
+            WatchTogether.syncDecision(1000, true, 5000, true),
+        )
+        assertEquals(
+            WatchTogether.SyncAction.NONE,
+            WatchTogether.syncDecision(1000, true, 1400, true),
+        )
+        assertEquals(
+            2500L, WatchTogether.scheduledSeekTarget(1000L, 1500L),
+        )
+    }
+
+    @Test
+    fun watchTogetherMatchingAcrossServers() {
+        val catalog = Catalog(
+            vod = listOf(
+                item("1", "EN - The Matrix 1999 4K", release = "1999-01-01"),
+                item("2", "The Matrix FHD", release = "1999-01-01"),
+                item("3", "The Matrix Reloaded", release = "2003-01-01"),
+                item("4", "Some Other Film", release = "1999-01-01"),
+            ),
+        )
+        val identity = WatchTogether.Identity(
+            title = "Matrix, The (1999)",
+            canonicalTitle = "The Matrix",
+            year = 1999,
+            type = "VOD",
+        )
+        val candidates = WatchTogether.matchCandidates(
+            identity, catalog, hideAdult = false,
+        )
+        assertTrue(candidates.isNotEmpty())
+        // FHD copy preferred over 4K duplicate.
+        assertEquals("2", candidates[0].item.id)
+    }
+
+    @Test
+    fun mqttPacketShapes() {
+        val connect = WatchTogetherClient.mqttConnect("client1")
+        assertEquals(0x10, connect[0].toInt() and 0xFF)
+        val publish = WatchTogetherClient.mqttPublish("a/b", "payload")
+        assertEquals(0x30, publish[0].toInt() and 0xFF)
+        val subscribe = WatchTogetherClient.mqttSubscribe(1, "a/b")
+        assertEquals(0x82, subscribe[0].toInt() and 0xFF)
+    }
+}

@@ -1,0 +1,148 @@
+package com.neo.novastream.data
+
+/**
+ * Smart collections (v1.2.63): automatic Home rows built from catalog
+ * metadata only. Bounded single pass, computed off-main and cached by
+ * the caller per catalog version — never during scroll composition.
+ * Duplicate copies of one title collapse to a single card, preferring
+ * FHD and never 4K when a lighter copy exists (Mohammed's rule).
+ */
+object SmartCollections {
+
+    data class Collection(val title: String, val items: List<StreamItem>)
+
+    private const val MAX_ROWS = 8
+    private const val MAX_ITEMS = 20
+    private const val MIN_ITEMS = 8
+
+    /** Quality rank from title tags: FHD best, then HD/SD, 4K last. */
+    fun qualityRank(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            "fhd" in n || "1080" in n -> 0
+            "4k" in n || "uhd" in n || "2160" in n -> 3
+            "hd" in n || "720" in n -> 1
+            else -> 2
+        }
+    }
+
+    private fun dedupe(items: List<StreamItem>): List<StreamItem> {
+        val best = LinkedHashMap<String, StreamItem>()
+        for (item in items) {
+            val key = item.type.name + "|" + CatalogQuery.titleKey(item.name)
+                .ifBlank { item.id }
+            val existing = best[key]
+            if (existing == null ||
+                qualityRank(item.name) < qualityRank(existing.name) ||
+                (qualityRank(item.name) == qualityRank(existing.name) &&
+                    CatalogQuery.knownRating(item) >
+                    CatalogQuery.knownRating(existing))
+            ) {
+                best[key] = item
+            }
+        }
+        return best.values.toList()
+    }
+
+    private fun row(
+        title: String,
+        items: List<StreamItem>,
+        sortByRating: Boolean = true,
+    ): Collection? {
+        val picked = dedupe(items)
+            .sortedWith(
+                if (sortByRating) {
+                    compareByDescending<StreamItem> { CatalogQuery.knownRating(it) }
+                        .thenByDescending { it.added }
+                } else {
+                    compareByDescending<StreamItem> { it.added }
+                        .thenByDescending { CatalogQuery.knownRating(it) }
+                }
+            )
+            .take(MAX_ITEMS)
+        return if (picked.size >= MIN_ITEMS) Collection(title, picked) else null
+    }
+
+    private fun isArabicText(text: String): Boolean =
+        text.any { it in '\u0600'..'\u06FF' }
+
+    fun build(catalog: Catalog, hideAdult: Boolean): List<Collection> {
+        val categoryNames = HashMap<String, String>()
+        catalog.vodCategories.forEach { categoryNames[it.id] = it.name }
+        catalog.seriesCategories.forEach { categoryNames[it.id] = it.name }
+
+        val pool = ArrayList<StreamItem>(catalog.vod.size + catalog.series.size)
+        for (item in catalog.vod) {
+            if (!hideAdult || !AdultFilter.isAdult(item.name)) pool.add(item)
+        }
+        for (item in catalog.series) {
+            if (!hideAdult || !AdultFilter.isAdult(item.name)) pool.add(item)
+        }
+        if (pool.size < MIN_ITEMS) return emptyList()
+
+        val egyptianArabic = ArrayList<StreamItem>()
+        val highlyRated = ArrayList<StreamItem>()
+        val decades = HashMap<Int, MutableList<StreamItem>>()
+        val genres = HashMap<String, MutableList<StreamItem>>()
+        val genreLabels = linkedMapOf(
+            "action" to "Action Picks",
+            "drama" to "Drama Picks",
+            "comedy" to "Comedy Picks",
+            "science fiction" to "Sci-Fi Picks",
+            "animation" to "Animation Picks",
+            "family" to "Family Picks",
+            "thriller" to "Thriller Picks",
+            "horror" to "Horror Picks",
+            "romance" to "Romance Picks",
+            "crime" to "Crime Picks",
+        )
+
+        for (item in pool) {
+            val category = categoryNames[item.categoryId].orEmpty()
+            val categoryLower = category.lowercase()
+            if (isArabicText(item.name) || isArabicText(category) ||
+                "egypt" in categoryLower || "arabic" in categoryLower ||
+                "arab" in categoryLower
+            ) {
+                egyptianArabic.add(item)
+            }
+            if (CatalogQuery.knownRating(item) >= 7.5) highlyRated.add(item)
+            CatalogQuery.yearOf(item)?.let { year ->
+                val decade = (year / 10) * 10
+                if (decade in 1970..2020) {
+                    decades.getOrPut(decade) { ArrayList() }.add(item)
+                }
+            }
+            val keys = CatalogQuery.genreKeysInText(item.genre) +
+                CatalogQuery.genreKeysInText(category)
+            for (key in keys) {
+                if (key in genreLabels) {
+                    genres.getOrPut(key) { ArrayList() }.add(item)
+                }
+            }
+        }
+
+        val rows = ArrayList<Collection>()
+        row("Egyptian & Arabic", egyptianArabic)?.let(rows::add)
+        row("Highly Rated 7.5+", highlyRated)?.let(rows::add)
+        // Newest decades first, but cap decade rows so genres still show.
+        var decadeRows = 0
+        for (decade in listOf(2020, 2010, 2000, 1990, 1980, 1970)) {
+            if (decadeRows >= 3 || rows.size >= MAX_ROWS) break
+            val items = decades[decade] ?: continue
+            row("${decade}s Collection", items)?.let {
+                rows.add(it)
+                decadeRows++
+            }
+        }
+        // Biggest genre collections first.
+        val genreOrder = genres.entries
+            .sortedByDescending { it.value.size }
+            .map { it.key }
+        for (key in genreOrder) {
+            if (rows.size >= MAX_ROWS) break
+            row(genreLabels.getValue(key), genres.getValue(key))?.let(rows::add)
+        }
+        return rows.take(MAX_ROWS)
+    }
+}

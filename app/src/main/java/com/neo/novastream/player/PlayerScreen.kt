@@ -84,6 +84,13 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -144,6 +151,13 @@ import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.data.SkipSegments
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.SubtitleSearch
+import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.WatchTogetherSession
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import kotlinx.coroutines.launch
 import com.neo.novastream.ui.AnimationPrefs
 import com.neo.novastream.ui.GlassIconButton
 import com.neo.novastream.ui.LiveBadge
@@ -230,6 +244,8 @@ fun PlayerScreen(
     // setting rebuilds the player with the new LoadControl / UA instead
     // of silently reusing the first-composition values. Old player is
     // released by DisposableEffect(player) below.
+    // Real PCM audio-delay processor (v1.2.63), persisted per title.
+    val audioDelayProcessor = remember { AudioDelayProcessor() }
     val player = remember(settings.bufferProfile, settings.effectiveUserAgent()) {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
         val loadControl = DefaultLoadControl.Builder()
@@ -249,7 +265,30 @@ fun PlayerScreen(
             OkHttpDataSource.Factory(PlaybackNet.client)
                 .setUserAgent(settings.effectiveUserAgent()),
         )
-        ExoPlayer.Builder(context)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+                enableOffload: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(
+                        enableAudioTrackPlaybackParams
+                    )
+                    .setOffloadMode(
+                        if (enableOffload) {
+                            DefaultAudioSink.OFFLOAD_MODE_ENABLED_GAPLESS_REQUIRED
+                        } else {
+                            DefaultAudioSink.OFFLOAD_MODE_DISABLED
+                        }
+                    )
+                    .setAudioProcessors(arrayOf(audioDelayProcessor))
+                    .build()
+            }
+        }
+        ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
@@ -293,6 +332,34 @@ fun PlayerScreen(
     var bufferedMs by remember { mutableLongStateOf(0L) }
     var playbackEnded by remember { mutableStateOf(false) }
     var showAspectDialog by remember { mutableStateOf(false) }
+    // v1.2.63 batch state
+    val playerScope = rememberCoroutineScope()
+    val delayPrefs = remember {
+        context.getSharedPreferences("player_sync", android.content.Context.MODE_PRIVATE)
+    }
+    val delayKey = "audio_delay_" + request.type + "_" +
+        request.itemId.ifBlank { request.title }
+    var audioDelayMs by remember(request.url) {
+        mutableLongStateOf(delayPrefs.getLong(delayKey, 0L))
+    }
+    var showAudioDelayDialog by remember { mutableStateOf(false) }
+    var subtitleDelayMs by remember(request.url) { mutableLongStateOf(0L) }
+    var subtitleSizeSp by remember { mutableIntStateOf(settings.subtitleSizeSp) }
+    var showSubtitleSearch by remember { mutableStateOf(false) }
+    var subtitleLanguage by remember {
+        mutableStateOf(settings.preferredSubtitleLanguage.ifBlank { "ar" })
+    }
+    var subtitleResults by remember {
+        mutableStateOf<List<SubtitleSearch.Result>>(emptyList())
+    }
+    var subtitleStatus by remember { mutableStateOf("") }
+    var subtitleBusy by remember { mutableStateOf(false) }
+    var showWatchTogether by remember { mutableStateOf(false) }
+    var showCastDialog by remember { mutableStateOf(false) }
+    var castStatus by remember { mutableStateOf("") }
+    val wtSession by WatchTogetherSession.state.collectAsState()
+    var wtChatText by remember { mutableStateOf("") }
+    var wtJoinCode by remember { mutableStateOf("") }
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }
@@ -301,6 +368,9 @@ fun PlayerScreen(
         mutableStateOf<EpisodeSegments?>(null)
     }
 
+    LaunchedEffect(request.url) {
+        audioDelayProcessor.delayMs = audioDelayMs
+    }
     val saveContinueState = rememberUpdatedState(onSaveContinue)
     // Last known position/duration from the 250ms ticker, so the
     // exit save never reads a released player (position 0) and
@@ -599,6 +669,156 @@ fun PlayerScreen(
         }
     }
 
+    // ---- Watch Together sync (v1.2.63) ----
+    // Host-authoritative, scheduled resume, pause-on-buffer, hard
+    // seek only on >1.5s drift. NO playback-speed correction.
+    val wtIdentity = remember(request.url, durationMs) {
+        val episode = request.episodes.getOrNull(request.episodeIndex)
+        val baseTitle = request.seriesName.ifBlank {
+            request.title.substringBefore(" —")
+        }
+        WatchTogether.Identity(
+            title = baseTitle,
+            canonicalTitle = SubtitleSearch.cleanTitle(baseTitle),
+            year = CatalogQuery.yearOf(
+                StreamItem(
+                    id = request.itemId, name = baseTitle,
+                    type = request.type,
+                    releaseDate = request.seriesReleaseDate,
+                )
+            ),
+            type = request.type.name,
+            season = episode?.season,
+            episode = episode?.episodeNum,
+            runtimeSecs = (durationMs / 1000L).coerceAtLeast(0L),
+            aliases = listOf(request.title, baseTitle).distinct(),
+        )
+    }
+    var wtSeq by remember { mutableLongStateOf(0L) }
+    fun wtBroadcastState(scheduledResume: Boolean = false) {
+        if (!WatchTogetherSession.active || !wtSession.isHost) return
+        val now = System.currentTimeMillis()
+        wtSeq += 1
+        WatchTogetherSession.send(
+            WatchTogether.Message(
+                kind = "state",
+                memberId = WatchTogetherSession.memberId,
+                memberName = "Host",
+                isHost = true,
+                identity = wtIdentity,
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                playing = player.isPlaying || scheduledResume,
+                executeAtHostMs = if (scheduledResume) now + 1_500L else now,
+                sentAtHostMs = now,
+                seq = wtSeq,
+            )
+        )
+    }
+    // Host: periodic state + immediate state on play/pause.
+    LaunchedEffect(wtSession.code, wtSession.isHost, wtSession.connected) {
+        if (!WatchTogetherSession.active || !wtSession.isHost) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            wtBroadcastState()
+            delay(2_000)
+        }
+    }
+    LaunchedEffect(isPlaying) {
+        if (WatchTogetherSession.active && wtSession.isHost) {
+            wtBroadcastState(scheduledResume = isPlaying)
+        }
+    }
+    // Guest: apply host state.
+    var wtAppliedSeq by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(wtSession.lastHostState?.seq) {
+        val host = wtSession.lastHostState ?: return@LaunchedEffect
+        if (!WatchTogetherSession.active || wtSession.isHost) {
+            return@LaunchedEffect
+        }
+        if (host.seq == wtAppliedSeq) return@LaunchedEffect
+        wtAppliedSeq = host.seq
+        val nowLocal = System.currentTimeMillis()
+        // Shared-clock offset estimate from host send time.
+        val offsetMs = host.sentAtHostMs - nowLocal
+        val executeLocalMs = host.executeAtHostMs - offsetMs
+        val waitMs = (executeLocalMs - nowLocal).coerceIn(0L, 5_000L)
+        when (
+            WatchTogether.syncDecision(
+                guestPositionMs = player.currentPosition,
+                guestPlaying = player.isPlaying,
+                hostPositionMs = host.positionMs,
+                hostPlaying = host.playing,
+            )
+        ) {
+            WatchTogether.SyncAction.PAUSE -> player.pause()
+            WatchTogether.SyncAction.HARD_SEEK -> {
+                player.seekTo(host.positionMs)
+            }
+            WatchTogether.SyncAction.SCHEDULED_RESUME -> {
+                // Pre-buffer paused at the future host position, then
+                // start together at the scheduled moment.
+                player.pause()
+                player.seekTo(
+                    WatchTogether.scheduledSeekTarget(
+                        host.positionMs, waitMs,
+                    )
+                )
+                if (waitMs > 0) delay(waitMs)
+                player.play()
+            }
+            WatchTogether.SyncAction.NONE -> Unit
+        }
+    }
+    // Buffering: guest tells room; host pauses room, then scheduled
+    // resume for everyone when the guest is ready again.
+    var wtWasBuffering by remember { mutableStateOf(false) }
+    LaunchedEffect(isBuffering, wtSession.code) {
+        if (!WatchTogetherSession.active || wtSession.isHost) {
+            return@LaunchedEffect
+        }
+        if (isBuffering && !wtWasBuffering) {
+            wtWasBuffering = true
+            WatchTogetherSession.send(
+                WatchTogether.Message(
+                    kind = "buffering",
+                    memberId = WatchTogetherSession.memberId,
+                    memberName = "Guest",
+                    sentAtHostMs = System.currentTimeMillis(),
+                )
+            )
+        } else if (!isBuffering && wtWasBuffering) {
+            wtWasBuffering = false
+            WatchTogetherSession.send(
+                WatchTogether.Message(
+                    kind = "ready",
+                    memberId = WatchTogetherSession.memberId,
+                    memberName = "Guest",
+                    sentAtHostMs = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+    var wtHostPausedForBuffer by remember { mutableStateOf(false) }
+    LaunchedEffect(wtSession.roomPausedForBuffering) {
+        if (!WatchTogetherSession.active || !wtSession.isHost) {
+            return@LaunchedEffect
+        }
+        if (wtSession.roomPausedForBuffering && player.isPlaying) {
+            wtHostPausedForBuffer = true
+            player.pause()
+            gestureHint = "Watch Together: paused, a member is buffering"
+            wtBroadcastState()
+        } else if (!wtSession.roomPausedForBuffering &&
+            wtHostPausedForBuffer
+        ) {
+            wtHostPausedForBuffer = false
+            wtBroadcastState(scheduledResume = true)
+            delay(1_500)
+            player.play()
+        }
+    }
+
     val audioManager = remember {
         context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
     }
@@ -723,7 +943,7 @@ fun PlayerScreen(
                     )
                     view.subtitleView?.setFixedTextSize(
                         android.util.TypedValue.COMPLEX_UNIT_SP,
-                        settings.subtitleSizeSp.toFloat(),
+                        subtitleSizeSp.toFloat(),
                     )
                 }
             },
@@ -1229,6 +1449,16 @@ fun PlayerScreen(
                         LiveBadge()
                         Spacer(Modifier.width(8.dp))
                     }
+                    CastButton()
+                    Spacer(Modifier.width(8.dp))
+                    GlassIconButton(
+                        icon = Icons.Filled.Groups,
+                        contentDescription = "Watch Together",
+                        onClick = { showWatchTogether = true },
+                        size = 46.dp,
+                        iconSize = 22.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
                     GlassIconButton(
                         icon = Icons.Filled.PictureInPictureAlt,
                         contentDescription = "Picture in picture",
@@ -1759,6 +1989,47 @@ fun PlayerScreen(
                             Text("Load subtitle file (.srt/.vtt/.ass)")
                         }
                     }
+                    if (!isLive) {
+                        TextButton(onClick = {
+                            showMoreDialog = false
+                            showSubtitleSearch = true
+                        }) {
+                            Icon(Icons.Filled.Search, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Search subtitles online")
+                        }
+                    }
+                    TextButton(onClick = {
+                        showMoreDialog = false
+                        showAudioDelayDialog = true
+                    }) {
+                        Icon(Icons.Filled.Audiotrack, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Audio delay: " +
+                                AudioDelayProcessor.label(audioDelayMs)
+                        )
+                    }
+                    TextButton(onClick = {
+                        showMoreDialog = false
+                        showWatchTogether = true
+                    }) {
+                        Icon(Icons.Filled.Groups, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (WatchTogetherSession.active) {
+                                "Watch Together: room ${wtSession.code}"
+                            } else "Watch Together"
+                        )
+                    }
+                    TextButton(onClick = {
+                        showMoreDialog = false
+                        showCastDialog = true
+                    }) {
+                        Icon(Icons.Filled.Cast, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Chromecast")
+                    }
                     TextButton(onClick = {
                         statsOn = !statsOn
                         showMoreDialog = false
@@ -1771,6 +2042,485 @@ fun PlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showMoreDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showAudioDelayDialog) {
+        PlayerSheet(
+            onDismissRequest = { showAudioDelayDialog = false },
+            title = { Text("Audio delay / lip-sync") },
+            text = {
+                Column {
+                    Text(
+                        AudioDelayProcessor.label(audioDelayMs),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        "Positive = audio later, negative = audio earlier. " +
+                            "Saved for this title. Applies to decoded audio; " +
+                            "HDMI passthrough bypasses it.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Slider(
+                        value = audioDelayMs.toFloat(),
+                        onValueChange = {
+                            audioDelayMs = AudioDelayProcessor.clamp(
+                                (it / 50f).toLong() * 50L
+                            )
+                        },
+                        valueRange = -2000f..2000f,
+                        steps = 79,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            audioDelayMs = AudioDelayProcessor.clamp(
+                                audioDelayMs - 50L
+                            )
+                        }) { Text("-50 ms") }
+                        TextButton(onClick = { audioDelayMs = 0L }) {
+                            Text("Reset")
+                        }
+                        TextButton(onClick = {
+                            audioDelayMs = AudioDelayProcessor.clamp(
+                                audioDelayMs + 50L
+                            )
+                        }) { Text("+50 ms") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    audioDelayProcessor.delayMs = audioDelayMs
+                    delayPrefs.edit().putLong(delayKey, audioDelayMs).apply()
+                    // Flush so the processor re-applies silence/drop.
+                    if (!isLive) player.seekTo(player.currentPosition)
+                    gestureHint = "Audio delay " +
+                        AudioDelayProcessor.label(audioDelayMs)
+                    showAudioDelayDialog = false
+                }) { Text("Apply") }
+            },
+        )
+    }
+
+    if (showSubtitleSearch) {
+        PlayerSheet(
+            onDismissRequest = { showSubtitleSearch = false },
+            title = { Text("Search subtitles online") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .height(460.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "Free search via TheSubtitleDB, no account. " +
+                            "Tap a result to download and apply it.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SubtitleSearch.LANGUAGES.take(4).forEach { (code, name) ->
+                            TextButton(onClick = { subtitleLanguage = code }) {
+                                Text(
+                                    name + if (subtitleLanguage == code) " ✓" else "",
+                                    fontWeight = if (subtitleLanguage == code) {
+                                        FontWeight.ExtraBold
+                                    } else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SubtitleSearch.LANGUAGES.drop(4).forEach { (code, name) ->
+                            TextButton(onClick = { subtitleLanguage = code }) {
+                                Text(
+                                    name + if (subtitleLanguage == code) " ✓" else "",
+                                    fontWeight = if (subtitleLanguage == code) {
+                                        FontWeight.ExtraBold
+                                    } else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "Subtitle size: ${subtitleSizeSp}sp · " +
+                            "delay: ${subtitleDelayMs} ms",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            subtitleSizeSp = (subtitleSizeSp - 2).coerceAtLeast(12)
+                        }) { Text("Size -") }
+                        TextButton(onClick = {
+                            subtitleSizeSp = (subtitleSizeSp + 2).coerceAtMost(32)
+                        }) { Text("Size +") }
+                        TextButton(onClick = {
+                            subtitleDelayMs -= 250L
+                        }) { Text("Delay -250") }
+                        TextButton(onClick = {
+                            subtitleDelayMs += 250L
+                        }) { Text("Delay +250") }
+                    }
+                    TextButton(
+                        enabled = !subtitleBusy,
+                        onClick = {
+                            subtitleBusy = true
+                            subtitleStatus = "Searching…"
+                            subtitleResults = emptyList()
+                            playerScope.launch {
+                                runCatching {
+                                    val episode = request.episodes
+                                        .getOrNull(request.episodeIndex)
+                                    val item = StreamItem(
+                                        id = request.seriesId.ifBlank {
+                                            request.itemId
+                                        },
+                                        name = request.seriesName.ifBlank {
+                                            request.title.substringBefore(" —")
+                                        },
+                                        icon = request.icon,
+                                        type = request.type,
+                                        releaseDate = request.seriesReleaseDate,
+                                    )
+                                    val imdbId = runCatching {
+                                        ImdbRatings.ensureImdbId(item)
+                                    }.getOrNull()
+                                    SubtitleSearch.search(
+                                        title = item.name,
+                                        language = subtitleLanguage,
+                                        imdbId = imdbId,
+                                        season = episode?.season,
+                                        episode = episode?.episodeNum,
+                                    )
+                                }.onSuccess { results ->
+                                    subtitleResults = results
+                                    subtitleStatus = if (results.isEmpty()) {
+                                        "No subtitles found for this title/language."
+                                    } else {
+                                        "${results.size} subtitles found"
+                                    }
+                                }.onFailure { error ->
+                                    subtitleStatus =
+                                        "Search failed: ${error.message ?: "network"}"
+                                }
+                                subtitleBusy = false
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Filled.Search, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (subtitleBusy) "Searching…" else "Search")
+                    }
+                    if (subtitleStatus.isNotBlank()) Text(subtitleStatus)
+                    subtitleResults.forEach { result ->
+                        TextButton(
+                            enabled = !subtitleBusy,
+                            onClick = {
+                                subtitleBusy = true
+                                subtitleStatus = "Downloading…"
+                                playerScope.launch {
+                                    runCatching {
+                                        SubtitleSearch.download(
+                                            result, context.cacheDir,
+                                            subtitleDelayMs,
+                                        )
+                                    }.onSuccess { file ->
+                                        val pos = player.currentPosition
+                                        val wasPlaying = player.isPlaying
+                                        val mime = when (result.format) {
+                                            "vtt" -> MimeTypes.TEXT_VTT
+                                            "ass", "ssa" -> MimeTypes.TEXT_SSA
+                                            else -> MimeTypes.APPLICATION_SUBRIP
+                                        }
+                                        val item = MediaItem.Builder()
+                                            .setUri(request.url)
+                                            .setSubtitleConfigurations(
+                                                listOf(
+                                                    MediaItem.SubtitleConfiguration
+                                                        .Builder(Uri.fromFile(file))
+                                                        .setMimeType(mime)
+                                                        .setLanguage(result.language)
+                                                        .setSelectionFlags(
+                                                            C.SELECTION_FLAG_DEFAULT
+                                                        )
+                                                        .build()
+                                                )
+                                            )
+                                            .build()
+                                        player.trackSelectionParameters =
+                                            player.trackSelectionParameters
+                                                .buildUpon()
+                                                .setTrackTypeDisabled(
+                                                    C.TRACK_TYPE_TEXT, false,
+                                                )
+                                                .build()
+                                        player.setMediaItem(item)
+                                        player.prepare()
+                                        player.seekTo(pos)
+                                        player.playWhenReady = wasPlaying
+                                        gestureHint = "Subtitle applied"
+                                        showSubtitleSearch = false
+                                    }.onFailure { error ->
+                                        subtitleStatus = "Download failed: " +
+                                            (error.message ?: "network")
+                                    }
+                                    subtitleBusy = false
+                                }
+                            },
+                        ) { Text(result.label) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSubtitleSearch = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
+    if (showCastDialog) {
+        PlayerSheet(
+            onDismissRequest = { showCastDialog = false },
+            title = { Text("Chromecast") },
+            text = {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CastButton()
+                        Spacer(Modifier.width(10.dp))
+                        Text("Tap the Cast icon, choose your TV, then send.")
+                    }
+                    CastSupport.formatWarning(request.url, request.ext)
+                        ?.let { warning ->
+                            Spacer(Modifier.height(8.dp))
+                            Text(warning, fontWeight = FontWeight.Bold)
+                        }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "HLS and MP4 cast best. The TV fetches the stream " +
+                            "itself, so server CORS/header rules can block " +
+                            "casting even when the phone plays fine.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (castStatus.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(castStatus)
+                    }
+                    TextButton(onClick = {
+                        val session = CastSupport.currentSession(context)
+                        if (session == null) {
+                            castStatus =
+                                "No TV connected yet — tap the Cast icon first."
+                        } else {
+                            player.pause()
+                            CastSupport.load(
+                                session = session,
+                                url = request.url,
+                                title = request.title,
+                                posterUrl = request.icon,
+                                ext = request.ext,
+                                isLive = isLive,
+                                startMs = player.currentPosition,
+                            ) { _, message -> castStatus = message }
+                            castStatus = "Sending to TV…"
+                        }
+                    }) { Text("Send this title to TV") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            CastSupport.currentSession(context)?.let {
+                                CastSupport.pause(it)
+                            }
+                        }) { Text("Pause TV") }
+                        TextButton(onClick = {
+                            CastSupport.currentSession(context)?.let {
+                                CastSupport.play(it)
+                            }
+                        }) { Text("Play TV") }
+                        TextButton(onClick = {
+                            CastSupport.currentSession(context)?.let {
+                                CastSupport.seek(
+                                    it,
+                                    (player.currentPosition - 10_000L)
+                                        .coerceAtLeast(0L),
+                                )
+                            }
+                        }) { Text("-10s") }
+                        TextButton(onClick = {
+                            CastSupport.currentSession(context)?.let {
+                                CastSupport.seek(
+                                    it, player.currentPosition + 10_000L,
+                                )
+                            }
+                        }) { Text("+10s") }
+                    }
+                    TextButton(onClick = {
+                        CastSupport.currentSession(context)?.let {
+                            CastSupport.stop(it)
+                        }
+                        castStatus = "Stopped casting"
+                    }) { Text("Stop casting") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCastDialog = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
+    if (showWatchTogether) {
+        PlayerSheet(
+            onDismissRequest = { showWatchTogether = false },
+            title = { Text("Watch Together") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .height(480.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "Everyone streams from their own account — the " +
+                            "room only syncs play/pause/seek. No speed " +
+                            "correction: scheduled start, pause when a " +
+                            "member buffers, hard seek only on big drift.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (!WatchTogetherSession.active) {
+                        TextButton(onClick = {
+                            val code = WatchTogether.newRoomCode()
+                            WatchTogetherSession.start(
+                                code = code, isHost = true,
+                                memberName = "Host",
+                            )
+                            gestureHint = "Room $code created"
+                        }) { Text("Create room as host") }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = wtJoinCode,
+                            onValueChange = { wtJoinCode = it.uppercase() },
+                            label = { Text("Room code to join") },
+                            singleLine = true,
+                        )
+                        Text(
+                            "Joining here assumes you already opened the " +
+                                "same title. To auto-find it in your " +
+                                "catalog, join from Home → Watch Together.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(
+                            enabled = WatchTogether.normalizeCode(
+                                wtJoinCode
+                            ).length >= 6,
+                            onClick = {
+                                WatchTogetherSession.start(
+                                    code = wtJoinCode.trim(),
+                                    isHost = false,
+                                    memberName = "Guest",
+                                )
+                            },
+                        ) { Text("Join room") }
+                    } else {
+                        Text(
+                            "Room code: ${wtSession.code}",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            if (wtSession.isHost) {
+                                "You are host — your play/pause/seek controls everyone."
+                            } else {
+                                "You are guest — following the host."
+                            }
+                        )
+                        Text(wtSession.status)
+                        Text(
+                            "Members: " + wtSession.members.values
+                                .joinToString(", ").ifBlank { "…" },
+                        )
+                        wtSession.hostIdentity?.let { identity ->
+                            Text("Title: ${identity.title}")
+                        }
+                        if (wtSession.roomPausedForBuffering) {
+                            Text(
+                                "Paused: a member is buffering…",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("Chat / reactions", fontWeight = FontWeight.Bold)
+                        wtSession.chat.takeLast(12).forEach { line ->
+                            Text(line, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = wtChatText,
+                                onValueChange = { wtChatText = it },
+                                label = { Text("Message") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                enabled = wtChatText.isNotBlank(),
+                                onClick = {
+                                    WatchTogetherSession.send(
+                                        WatchTogether.Message(
+                                            kind = "chat",
+                                            memberId =
+                                                WatchTogetherSession.memberId,
+                                            memberName =
+                                                if (wtSession.isHost) {
+                                                    "Host"
+                                                } else "Guest",
+                                            isHost = wtSession.isHost,
+                                            text = wtChatText.trim(),
+                                            sentAtHostMs =
+                                                System.currentTimeMillis(),
+                                        )
+                                    )
+                                    WatchTogetherSession.noteLocalChat(
+                                        wtChatText.trim()
+                                    )
+                                    wtChatText = ""
+                                },
+                            ) { Text("Send") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("😂", "🔥", "😱", "❤️", "👏").forEach { emoji ->
+                                TextButton(onClick = {
+                                    WatchTogetherSession.send(
+                                        WatchTogether.Message(
+                                            kind = "reaction",
+                                            memberId =
+                                                WatchTogetherSession.memberId,
+                                            memberName =
+                                                if (wtSession.isHost) {
+                                                    "Host"
+                                                } else "Guest",
+                                            isHost = wtSession.isHost,
+                                            text = emoji,
+                                            sentAtHostMs =
+                                                System.currentTimeMillis(),
+                                        )
+                                    )
+                                    WatchTogetherSession.noteLocalChat(emoji)
+                                }) { Text(emoji) }
+                            }
+                        }
+                        TextButton(onClick = {
+                            WatchTogetherSession.stop()
+                        }) { Text("Leave room") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWatchTogether = false }) {
+                    Text("Close")
+                }
             },
         )
     }

@@ -20,3 +20,6 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Chromecast OptionsProvider is instantiated reflectively by class name (v1.2.63)
+-keep class com.neo.novastream.player.CastOptionsProvider { *; }

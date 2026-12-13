@@ -1771,6 +1771,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /**
+     * Watch Together joiner resolution (v1.2.63): play the matched
+     * title from THIS profile's own catalog/account. Series resolve
+     * to the host's exact season/episode when available.
+     */
+    suspend fun playRequestForWatchTogether(
+        item: StreamItem,
+        season: Int?,
+        episode: Int?,
+    ): PlayRequest? {
+        if (item.type != ContentType.SERIES) return playRequestFor(item)
+        val detail = fetchSeriesDetail(item).getOrNull() ?: return null
+        val target = detail.episodes.firstOrNull {
+            it.season == season && it.episodeNum == episode
+        } ?: detail.episodes.firstOrNull() ?: return null
+        return playRequestForEpisode(detail.item, target, detail.episodes)
+    }
+
     fun playRequestForContinue(item: ContinueItem): PlayRequest? {
         val profile = _state.value.activeProfile ?: return null
         val password = passwordFor(profile)

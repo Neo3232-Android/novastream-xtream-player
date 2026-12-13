@@ -151,6 +151,10 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.SmartCollections
+import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.WatchTogetherSession
+import androidx.compose.material.icons.filled.Groups
 import com.neo.novastream.player.PlayerScreen
 
 enum class Section(val label: String, val icon: ImageVector) {
@@ -645,6 +649,18 @@ fun HomeScreen(
             )
         }
     }
+    // Smart collections (v1.2.63): bounded off-main, cached per
+    // catalog version — never computed during scroll.
+    val smartCollections by produceState<List<SmartCollections.Collection>>(
+        initialValue = emptyList(), catalog?.fetchedAt, hideAdultRecs,
+        state.activeProfileId,
+    ) {
+        val cat = catalog
+        value = if (cat == null) emptyList() else withContext(Dispatchers.Default) {
+            SmartCollections.build(cat, hideAdultRecs)
+        }
+    }
+    var showWatchTogetherJoin by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
@@ -763,6 +779,11 @@ fun HomeScreen(
                 }
                 item {
                     GlassButton(text = "TV Guide", icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
+                }
+                item {
+                    GlassButton(text = "Watch Together", icon = Icons.Filled.Groups, small = true, onClick = {
+                        showWatchTogetherJoin = true
+                    })
                 }
                 item {
                     GlassButton(text = "Refresh", icon = Icons.Filled.Refresh, small = true, onClick = {
@@ -1271,6 +1292,34 @@ fun HomeScreen(
             }
         }
 
+        // Smart collections (v1.2.63): auto rows from catalog metadata
+        smartCollections.forEach { collection ->
+            item(key = "smart_header_${collection.title}") {
+                SectionHeader(collection.title)
+            }
+            item(key = "smart_row_${collection.title}") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(
+                        collection.items,
+                        key = { "smart_${collection.title}_${it.type}_${it.id}" },
+                        contentType = { "card" },
+                    ) { item ->
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                            onClick = { onOpenItem(item, collection.items) },
+                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${item.type}_${item.id}" in state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+
         // Category spotlight (rotates daily, precomputed off-main)
         if (state.spotlightItems.isNotEmpty()) {
             item { SectionHeader("Spotlight: ${state.spotlightTitle}") }
@@ -1367,6 +1416,16 @@ fun HomeScreen(
     if (showGroups) {
         FavGroupsDialog(vm, state, item = null, onDismiss = { showGroups = false })
     }
+    if (showWatchTogetherJoin) {
+        WatchTogetherJoinDialog(
+            vm = vm, state = state,
+            onDismiss = { showWatchTogetherJoin = false },
+            onPlay = { request ->
+                showWatchTogetherJoin = false
+                onPlay(request)
+            },
+        )
+    }
     confirmClear?.let { which ->
         AlertDialog(
             onDismissRequest = { confirmClear = null },
@@ -1399,6 +1458,145 @@ fun HomeScreen(
             },
         )
     }
+}
+
+/**
+ * Watch Together join (v1.2.63): enter room code, receive host title
+ * identity, match it in THIS catalog (different servers name titles
+ * differently), confirm candidate when ambiguous, then play from own
+ * account. No credentials/stream URLs ever enter the room.
+ */
+@Composable
+private fun WatchTogetherJoinDialog(
+    vm: AppViewModel,
+    state: UiState,
+    onDismiss: () -> Unit,
+    onPlay: (PlayRequest) -> Unit,
+) {
+    var code by remember { mutableStateOf("") }
+    var joined by remember { mutableStateOf(false) }
+    var resolving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val session by WatchTogetherSession.state.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val identity = session.hostIdentity
+    val candidates by produceState<List<WatchTogether.Candidate>>(
+        initialValue = emptyList(), identity, state.catalog?.fetchedAt,
+    ) {
+        val cat = state.catalog
+        value = if (identity == null || cat == null) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                WatchTogether.matchCandidates(
+                    identity, cat, adultHidden(state),
+                )
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Watch Together") },
+        text = {
+            Column {
+                Text(
+                    "Join with the host's room code. You stream from your " +
+                        "own account; the room only syncs playback.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(12.dp))
+                if (!joined) {
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it.uppercase() },
+                        label = { Text("Room code") },
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        enabled = WatchTogether.normalizeCode(code).length >= 6,
+                        onClick = {
+                            joined = true
+                            WatchTogetherSession.start(
+                                code = code.trim(),
+                                isHost = false,
+                                memberName = state.activeProfile?.name ?: "Guest",
+                            )
+                        },
+                    ) { Text("Join room") }
+                } else {
+                    Text(session.status.ifBlank { "Connecting…" })
+                    Text(
+                        "Members: " + session.members.values
+                            .joinToString(", ").ifBlank { "…" },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    when {
+                        identity == null -> Text(
+                            "Waiting for host title… Host must open the " +
+                                "movie/episode and create the room in player.",
+                        )
+                        candidates.isEmpty() -> Text(
+                            "Host is watching “${identity.title}”, but no " +
+                                "match was found in your catalog.",
+                        )
+                        else -> {
+                            Text(
+                                if (WatchTogether.isUnambiguous(candidates)) {
+                                    "Matched in your catalog:"
+                                } else {
+                                    "Which one is “${identity.title}” in your catalog?"
+                                },
+                                fontWeight = FontWeight.Bold,
+                            )
+                            candidates.forEach { candidate ->
+                                TextButton(
+                                    enabled = !resolving,
+                                    onClick = {
+                                        resolving = true
+                                        error = ""
+                                        scope.launch {
+                                            val request =
+                                                vm.playRequestForWatchTogether(
+                                                    candidate.item,
+                                                    identity.season,
+                                                    identity.episode,
+                                                )
+                                            resolving = false
+                                            if (request != null) {
+                                                onPlay(request)
+                                            } else {
+                                                error = "Couldn't open that title/episode."
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        candidate.item.name +
+                                            "  (${candidate.score.toInt()}% match)",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (resolving) Text("Opening…")
+                    if (error.isNotBlank()) Text(error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        dismissButton = {
+            if (joined) {
+                TextButton(onClick = {
+                    WatchTogetherSession.stop()
+                    joined = false
+                }) { Text("Leave room") }
+            }
+        },
+    )
 }
 
 @Composable

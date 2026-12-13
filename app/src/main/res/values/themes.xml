@@ -1,7 +1,9 @@
 <resources>
-    <style name="Theme.NovaStream" parent="android:Theme.Material.NoActionBar">
+    <!-- AppCompat descendant required by Chromecast MediaRouteButton dialogs (v1.2.63). Compose theme is separate. -->
+    <style name="Theme.NovaStream" parent="@style/Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@drawable/splash_background</item>
         <item name="android:statusBarColor">@color/splash_background</item>
         <item name="android:navigationBarColor">@color/splash_background</item>
+        <item name="mediaRouteButtonTint">#FFFFFF</item>
     </style>
 </resources>
