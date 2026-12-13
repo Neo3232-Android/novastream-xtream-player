@@ -57,6 +57,95 @@ class SmartCollectionsSubtitleWatchTest {
     }
 
     @Test
+    fun egyptianArabicStrictEvidenceExcludesForeignDubbedSubtitled() {
+        // Screenshot regression: foreign titles filed under Arabic-script
+        // "foreign, subtitled/dubbed" categories must not enter the row.
+        assertFalse(
+            SmartCollections.isEgyptianArabic(
+                item("1", "South Park", type = ContentType.SERIES),
+                "مسلسلات أجنبية مترجمة",
+            ),
+        )
+        assertFalse(
+            SmartCollections.isEgyptianArabic(
+                item("2", "BLUE EYE SAMURAI", type = ContentType.SERIES),
+                "Arabic Dubbed Series",
+            ),
+        )
+        assertFalse(
+            SmartCollections.isEgyptianArabic(
+                item("3", "Se7en 1995"),
+                "أفلام أجنبية مدبلجة",
+            ),
+        )
+        // English title alone under a generic Arabic label is not proof.
+        assertFalse(
+            SmartCollections.isEgyptianArabic(
+                item("4", "Some Foreign Film"),
+                "Arabic Movies",
+            ),
+        )
+        // Arabic-script title alone may be a translated foreign title.
+        assertFalse(
+            SmartCollections.isEgyptianArabic(
+                item("5", "فيلم أجنبي"),
+                "EN Movies",
+            ),
+        )
+        // Explicit Egyptian category accepts transliterated titles.
+        assertTrue(
+            SmartCollections.isEgyptianArabic(
+                item("6", "Assad Wa Arbaa Qotat 2007"),
+                "أفلام مصرية",
+            ),
+        )
+        // Generic Arabic category + Arabic title/metadata accepts.
+        assertTrue(
+            SmartCollections.isEgyptianArabic(
+                item("7", "أسد وأربع قطط"),
+                "Arabic Movies",
+            ),
+        )
+        assertTrue(
+            SmartCollections.isEgyptianArabic(
+                item("8", "The Yacoubian Building").copy(
+                    cast = "عادل إمام",
+                ),
+                "Arabic Drama",
+            ),
+        )
+    }
+
+    @Test
+    fun egyptianArabicCategoryIdsDoNotCollideAcrossTypes() {
+        val egyptian = (1..10).map {
+            item(
+                "$it", "Egyptian Film $it FHD", categoryId = "7",
+            )
+        } + item("100", "Egyptian Film 1 4K", categoryId = "7")
+        val foreignSeries = (200..210).map {
+            item(
+                "$it", "Foreign Series $it", categoryId = "7",
+                type = ContentType.SERIES,
+            )
+        }
+        val catalog = Catalog(
+            vodCategories = listOf(
+                Category("7", "Egyptian Movies", ContentType.VOD),
+            ),
+            seriesCategories = listOf(
+                Category("7", "مسلسلات أجنبية مترجمة", ContentType.SERIES),
+            ),
+            vod = egyptian,
+            series = foreignSeries,
+        )
+        val row = SmartCollections.build(catalog, hideAdult = false)
+            .first { it.title == "Egyptian & Arabic" }
+        assertTrue(row.items.all { it.name.startsWith("Egyptian Film") })
+        assertFalse(row.items.any { it.name.contains("4K") })
+    }
+
+    @Test
     fun subtitleParseAndShift() {
         val json = """
             {"subtitles":{"items":[

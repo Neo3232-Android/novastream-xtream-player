@@ -66,10 +66,105 @@ object SmartCollections {
     private fun isArabicText(text: String): Boolean =
         text.any { it in '\u0600'..'\u06FF' }
 
+    private fun normalized(text: String): String =
+        text.lowercase()
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+
+    private fun tokens(text: String): Set<String> =
+        normalized(text).split(' ').filter { it.isNotBlank() }.toSet()
+
+    private fun hasAny(tokens: Set<String>, vararg words: String): Boolean =
+        words.any { it in tokens }
+
+    /**
+     * Strict Egyptian/Arabic evidence for the Home row.
+     *
+     * The old rule accepted ANY Arabic-script category. Provider
+     * categories such as "مسلسلات أجنبية مترجمة" (foreign, subtitled
+     * series) therefore pulled South Park / Se7en into this row, and a
+     * single category-id map also let series categories overwrite VOD
+     * categories with the same id. Dubbed/subtitled/foreign markers now
+     * veto the row, and acceptance needs explicit origin/category
+     * evidence plus, for generic "Arabic" categories, Arabic title or
+     * metadata evidence. An explicitly Egyptian/Arab-origin category is
+     * enough for a transliterated English title.
+     */
+    internal fun isEgyptianArabic(item: StreamItem, category: String): Boolean {
+        val categoryTokens = tokens(category)
+        val titleTokens = tokens(item.name)
+        val allTokens = categoryTokens + titleTokens
+
+        val dubbedOrSubtitled = hasAny(
+            allTokens,
+            "dubbed", "dub", "subbed", "subtitled", "subtitle", "subtitles",
+            "مدبلج", "مدبلجة", "دبلجة", "مترجم", "مترجمة", "ترجمة",
+        )
+        if (dubbedOrSubtitled) return false
+
+        val foreignMarker = hasAny(
+            categoryTokens,
+            "foreign", "english", "hollywood", "american", "british",
+            "korean", "turkish", "hindi", "bollywood", "spanish",
+            "french", "german", "italian", "japanese", "chinese",
+            "anime", "أجنبي", "أجنبية", "اجنبي", "اجنبية",
+            "أمريكي", "امريكي", "كوري", "تركي", "هندي",
+        )
+
+        val egyptianCategory = hasAny(
+            categoryTokens,
+            "egypt", "egyptian", "مصر", "مصري", "مصرية", "مصريه",
+        )
+        val arabOriginCategory = hasAny(
+            categoryTokens,
+            "saudi", "lebanese", "syrian", "jordanian", "palestinian",
+            "iraqi", "moroccan", "algerian", "tunisian", "libyan",
+            "yemeni", "sudanese", "kuwaiti", "emirati", "qatari",
+            "bahraini", "omani", "khaleeji", "gulf",
+            "سعودي", "لبناني", "سوري", "أردني", "اردني", "فلسطيني",
+            "عراقي", "مغربي", "جزائري", "تونسي", "ليبي", "يمني",
+            "سوداني", "كويتي", "إماراتي", "اماراتي", "قطري",
+            "بحريني", "عماني", "خليجي",
+        )
+        if ((egyptianCategory || arabOriginCategory) && !foreignMarker) {
+            return true
+        }
+        if (foreignMarker) return false
+
+        val arabicCategory = hasAny(
+            categoryTokens,
+            "arabic", "arab", "عربي", "عربية", "عربيه", "العربية",
+        )
+        val arabicTitle = isArabicText(item.name)
+        val arabicMetadata = isArabicText(item.cast) ||
+            isArabicText(item.director) || isArabicText(item.genre)
+        val contentCategory = hasAny(
+            categoryTokens,
+            "movie", "movies", "film", "films", "series", "drama",
+            "cinema", "tv", "أفلام", "افلام", "فيلم", "مسلسلات",
+            "مسلسل", "دراما", "سينما",
+        )
+
+        // Generic Arabic category: require Arabic title/metadata too, so
+        // foreign titles merely filed under an Arabic label stay out.
+        if (arabicCategory && contentCategory &&
+            (arabicTitle || arabicMetadata)
+        ) {
+            return true
+        }
+        // Arabic title plus Arabic cast/director/genre is strong origin
+        // evidence even when the provider category is unhelpful. Title
+        // script alone is not enough (translated foreign titles).
+        return arabicTitle && arabicMetadata
+    }
+
     fun build(catalog: Catalog, hideAdult: Boolean): List<Collection> {
-        val categoryNames = HashMap<String, String>()
-        catalog.vodCategories.forEach { categoryNames[it.id] = it.name }
-        catalog.seriesCategories.forEach { categoryNames[it.id] = it.name }
+        // Category ids are only unique within their content type on
+        // Xtream panels; keep VOD and series maps separate so a series
+        // category can never relabel a movie (or vice versa).
+        val vodCategoryNames = catalog.vodCategories.associate { it.id to it.name }
+        val seriesCategoryNames =
+            catalog.seriesCategories.associate { it.id to it.name }
 
         val pool = ArrayList<StreamItem>(catalog.vod.size + catalog.series.size)
         for (item in catalog.vod) {
@@ -98,12 +193,11 @@ object SmartCollections {
         )
 
         for (item in pool) {
-            val category = categoryNames[item.categoryId].orEmpty()
-            val categoryLower = category.lowercase()
-            if (isArabicText(item.name) || isArabicText(category) ||
-                "egypt" in categoryLower || "arabic" in categoryLower ||
-                "arab" in categoryLower
-            ) {
+            val category = when (item.type) {
+                ContentType.SERIES -> seriesCategoryNames[item.categoryId]
+                else -> vodCategoryNames[item.categoryId]
+            }.orEmpty()
+            if (isEgyptianArabic(item, category)) {
                 egyptianArabic.add(item)
             }
             if (CatalogQuery.knownRating(item) >= 7.5) highlyRated.add(item)
