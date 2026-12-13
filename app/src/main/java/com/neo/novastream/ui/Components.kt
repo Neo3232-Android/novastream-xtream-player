@@ -1612,6 +1612,36 @@ object DetailPrefetcher {
 
 private val CardShape20 = RoundedCornerShape(20.dp)
 
+/**
+ * Shared card dismiss (X) button (v1.2.64): one consistent look for
+ * Recently Watched and Continue Watching — 36dp dark circle, white
+ * border, X centered, placed inside the poster's top-start corner
+ * by the caller (opposite the heart), never clipped by the card.
+ */
+@Composable
+fun DismissXButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.55f))
+            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Close,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ItemGridCard(
@@ -1678,7 +1708,11 @@ fun ItemGridCard(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp),
+                        .padding(
+                            start = 8.dp,
+                            // Clear the dismiss X in the corner.
+                            top = if (onRemove != null) 50.dp else 8.dp,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isLive) LiveBadge()
@@ -1698,27 +1732,15 @@ fun ItemGridCard(
                     FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
                 }
                 if (onRemove != null) {
-                    // Bottom-START, opposite the heart (TopEnd): on short
-                    // live cards (130dp wide, 16:10 art = ~81dp tall) a
-                    // BottomEnd X overlapped the 42dp heart circle.
-                    Box(
+                    // Top-start corner, opposite the heart (top-end),
+                    // fully inside the card; badges shift below it.
+                    DismissXButton(
+                        contentDescription = removeLabel,
+                        onClick = onRemove,
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                            .clickable { onRemove() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = removeLabel,
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                    )
                     DropdownMenu(
                         expanded = showRemoveMenu,
                         onDismissRequest = { showRemoveMenu = false },

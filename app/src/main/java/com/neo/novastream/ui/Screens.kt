@@ -1061,40 +1061,41 @@ fun HomeScreen(
                                 )
                             }
                             Column {
-                                PosterImage(
-                                    url = item.icon,
-                                    type = item.type,
-                                    title = item.title,
-                                    fitLogo = item.type == ContentType.LIVE,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(100.dp),
-                                )
+                                Box {
+                                    PosterImage(
+                                        url = item.icon,
+                                        type = item.type,
+                                        title = item.title,
+                                        fitLogo = item.type == ContentType.LIVE,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(100.dp),
+                                    )
+                                    // Same corner X as Recently Watched
+                                    // (v1.2.64); was a bare icon squeezing
+                                    // the title row.
+                                    DismissXButton(
+                                        contentDescription =
+                                            "Remove from Continue Watching",
+                                        onClick = {
+                                            vm.removeContinue(item)
+                                            undoSnackbar(
+                                                "Removed from Continue Watching"
+                                            ) { vm.restoreContinue(item) }
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(6.dp),
+                                    )
+                                }
                                 Column(modifier = Modifier.padding(8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            item.title,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                vm.removeContinue(item)
-                                                undoSnackbar(
-                                                    "Removed from Continue Watching"
-                                                ) { vm.restoreContinue(item) }
-                                            },
-                                            modifier = Modifier.size(40.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Close,
-                                                contentDescription = "Remove",
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        item.title,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                     if (item.durationMs > 0) {
                                         LinearProgressIndicator(
                                             progress = {
