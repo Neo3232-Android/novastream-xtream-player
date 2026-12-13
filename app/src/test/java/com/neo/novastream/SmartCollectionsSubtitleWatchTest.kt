@@ -7,6 +7,8 @@ import com.neo.novastream.data.SmartCollections
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.SubtitleSearch
 import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.MqttPacketFramer
+import com.neo.novastream.data.MqttPublishQueue
 import com.neo.novastream.data.WatchTogetherClient
 import com.neo.novastream.player.AudioDelayProcessor
 import com.neo.novastream.player.CastSupport
@@ -175,6 +177,60 @@ class SmartCollectionsSubtitleWatchTest {
         assertEquals(
             2500L, WatchTogether.scheduledSeekTarget(1000L, 1500L),
         )
+    }
+
+    @Test
+    fun mqttFramerCoalescedAndFragmented() {
+        val connack = byteArrayOf(0x20, 2, 0, 0)
+        val pingresp = byteArrayOf(0xD0.toByte(), 0)
+        val publish = WatchTogetherClient.mqttPublish("t/topic", "hello")
+        // Coalesced: three packets in one WebSocket frame.
+        val framer = MqttPacketFramer()
+        val coalesced = framer.feed(connack + publish + pingresp)
+        assertEquals(3, coalesced.size)
+        assertTrue(coalesced[0].contentEquals(connack))
+        assertTrue(coalesced[1].contentEquals(publish))
+        assertTrue(coalesced[2].contentEquals(pingresp))
+        // Fragmented: one packet split byte by byte.
+        val framer2 = MqttPacketFramer()
+        var out: List<ByteArray> = emptyList()
+        for (byte in publish) {
+            out = framer2.feed(byteArrayOf(byte))
+        }
+        assertEquals(1, out.size)
+        assertTrue(out[0].contentEquals(publish))
+        // Split inside the remaining-length varint (payload > 127 bytes).
+        val big = WatchTogetherClient.mqttPublish(
+            "t/topic", "x".repeat(300),
+        )
+        val framer3 = MqttPacketFramer()
+        assertTrue(framer3.feed(big.copyOfRange(0, 2)).isEmpty())
+        val rest = framer3.feed(big.copyOfRange(2, big.size))
+        assertEquals(1, rest.size)
+        assertTrue(rest[0].contentEquals(big))
+        // Ping/disconnect packet bytes.
+        assertTrue(
+            WatchTogetherClient.mqttPingReq()
+                .contentEquals(byteArrayOf(0xC0.toByte(), 0)),
+        )
+    }
+
+    @Test
+    fun mqttPublishQueueGatesAndCoalescesState() {
+        val queue = MqttPublishQueue()
+        queue.enqueue("hello", byteArrayOf(1))
+        queue.enqueue("state", byteArrayOf(2))
+        queue.enqueue("chat", byteArrayOf(3))
+        // Newer state replaces the queued older state, order kept.
+        queue.enqueue("state", byteArrayOf(4))
+        assertEquals(3, queue.size())
+        val drained = queue.drain()
+        assertEquals(3, drained.size)
+        assertEquals(1, drained[0][0].toInt())
+        assertEquals(3, drained[1][0].toInt())
+        assertEquals(4, drained[2][0].toInt())
+        assertEquals(0, queue.size())
+        assertTrue(queue.drain().isEmpty())
     }
 
     @Test

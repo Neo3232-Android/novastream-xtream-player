@@ -12,8 +12,16 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
@@ -228,54 +236,237 @@ object WatchTogether {
         hostPositionMs + delayMs.coerceAtLeast(0L)
 }
 
-/** Minimal MQTT 3.1.1 QoS0 client over secure WebSocket (OkHttp). */
+/**
+ * Coalesce/fragment-safe MQTT packet framer (v1.2.65): WebSocket
+ * frames do NOT align with MQTT packets — one frame may carry several
+ * packets or half of one. Feed raw bytes, get complete packets out.
+ * Pure + unit-tested.
+ */
+class MqttPacketFramer {
+    private var buffer = ByteArray(0)
+
+    @Synchronized
+    fun feed(data: ByteArray): List<ByteArray> {
+        if (data.isNotEmpty()) buffer += data
+        val packets = ArrayList<ByteArray>()
+        while (true) {
+            val packet = nextPacket() ?: break
+            packets.add(packet)
+        }
+        return packets
+    }
+
+    private fun nextPacket(): ByteArray? {
+        if (buffer.size < 2) return null
+        var index = 1
+        var multiplier = 1
+        var remaining = 0
+        while (true) {
+            if (index >= buffer.size) return null // length incomplete
+            if (index > 4) { // malformed remaining-length: drop a byte
+                buffer = buffer.copyOfRange(1, buffer.size)
+                return nextPacket()
+            }
+            val digit = buffer[index++].toInt() and 0xFF
+            remaining += (digit and 0x7F) * multiplier
+            multiplier *= 128
+            if (digit and 0x80 == 0) break
+        }
+        val total = index + remaining
+        if (buffer.size < total) return null // body incomplete
+        val packet = buffer.copyOfRange(0, total)
+        buffer = buffer.copyOfRange(total, buffer.size)
+        return packet
+    }
+
+    @Synchronized fun reset() { buffer = ByteArray(0) }
+}
+
+/**
+ * Outbound publish queue gated on CONNACK (v1.2.65): messages created
+ * before the broker acknowledges CONNECT (hello/state fired from
+ * composition effects) are queued and flushed in order after
+ * subscribe, instead of hitting the broker early and getting the
+ * connection dropped ("Broken pipe"). A newer queued state replaces
+ * an older queued state so reconnects don't replay stale positions.
+ * Pure + unit-tested.
+ */
+class MqttPublishQueue(private val maxSize: Int = 64) {
+    private val queue = ArrayDeque<Pair<String, ByteArray>>()
+
+    @Synchronized
+    fun enqueue(kind: String, packet: ByteArray) {
+        if (kind == "state" || kind == "hello") {
+            queue.removeAll { it.first == kind }
+        }
+        if (queue.size >= maxSize) queue.removeFirst()
+        queue.addLast(kind to packet)
+    }
+
+    @Synchronized
+    fun drain(): List<ByteArray> {
+        val out = queue.map { it.second }
+        queue.clear()
+        return out
+    }
+
+    @Synchronized fun size(): Int = queue.size
+    @Synchronized fun clear() = queue.clear()
+}
+
+/**
+ * Minimal MQTT 3.1.1 QoS0 client over secure WebSocket (OkHttp).
+ * v1.2.65 robustness: publishes gated on CONNACK (queued), MQTT
+ * PINGREQ every 30s (OkHttp WS pings don't satisfy MQTT keepalive),
+ * auto-reconnect with backoff + resubscribe + re-hello (session sends
+ * hello on every Connected status), coalesce/fragment-safe framing,
+ * unique clientId per connection, checked send() results, friendly
+ * status text — never a raw exception like "Broken pipe".
+ */
 class WatchTogetherClient(
     private val code: String,
     val memberId: String,
     private val onMessage: (WatchTogether.Message) -> Unit,
     private val onStatus: (String) -> Unit,
 ) {
+    private val lock = Any()
     private var webSocket: WebSocket? = null
     @Volatile private var connected = false
+    @Volatile private var stopped = false
     private var packetId = 1
+    private var generation = 0
+    private var reconnectAttempt = 0
+    private val framer = MqttPacketFramer()
+    private val publishQueue = MqttPublishQueue()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pingJob: Job? = null
+    private var reconnectJob: Job? = null
+    private val httpClient = OkHttpClient.Builder()
+        .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 
     fun connect() {
-        val client = OkHttpClient.Builder()
-            .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        stopped = false
+        onStatus("Connecting…")
+        openSocket()
+    }
+
+    private fun openSocket() {
+        val gen: Int
+        synchronized(lock) {
+            if (stopped) return
+            gen = ++generation
+            connected = false
+            framer.reset()
+        }
+        val clientId = memberId + "-" +
+            java.util.UUID.randomUUID().toString().take(8)
         val request = Request.Builder()
             .url("wss://broker.hivemq.com:8884/mqtt")
             .header("Sec-WebSocket-Protocol", "mqtt")
             .build()
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                ws.send(mqttConnect(memberId).toByteString())
+                if (!isCurrent(gen)) return
+                if (!ws.send(mqttConnect(clientId).toByteString())) {
+                    scheduleReconnect(gen)
+                }
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                handlePacket(bytes.toByteArray())
+                if (!isCurrent(gen)) return
+                framer.feed(bytes.toByteArray()).forEach { packet ->
+                    handlePacket(gen, ws, packet)
+                }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                connected = false
-                onStatus("Watch Together connection failed: ${t.message ?: "network"}")
+                scheduleReconnect(gen)
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                connected = false
+                scheduleReconnect(gen)
             }
         })
+        synchronized(lock) {
+            if (stopped || gen != generation) {
+                ws.cancel()
+            } else {
+                webSocket = ws
+            }
+        }
     }
 
-    private fun handlePacket(data: ByteArray) {
-        if (data.isEmpty()) return
+    private fun isCurrent(gen: Int): Boolean =
+        !stopped && gen == generation
+
+    private fun scheduleReconnect(gen: Int) {
+        synchronized(lock) {
+            if (stopped || gen != generation) return
+            connected = false
+            generation++ // invalidate callbacks from the dead socket
+            pingJob?.cancel()
+            pingJob = null
+            webSocket = null
+        }
+        onStatus("Reconnecting…")
+        val attempt = reconnectAttempt++
+        val backoffMs = minOf(30_000L, 1_000L shl minOf(attempt, 5))
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(backoffMs)
+            if (isActive && !stopped) openSocket()
+        }
+    }
+
+    private fun startPing(gen: Int, ws: WebSocket) {
+        pingJob?.cancel()
+        pingJob = scope.launch {
+            while (isActive && isCurrent(gen) && connected) {
+                delay(30_000L)
+                if (!isCurrent(gen) || !connected) break
+                if (!ws.send(mqttPingReq().toByteString())) {
+                    runCatching { ws.cancel() }
+                    scheduleReconnect(gen)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun handlePacket(gen: Int, ws: WebSocket, data: ByteArray) {
+        if (data.isEmpty() || !isCurrent(gen)) return
         when (data[0].toInt() and 0xF0) {
             0x20 -> { // CONNACK
-                connected = true
-                webSocket?.send(
+                val returnCode = if (data.size >= 4) data[3].toInt() else -1
+                if (returnCode != 0) {
+                    runCatching { ws.cancel() }
+                    scheduleReconnect(gen)
+                    return
+                }
+                synchronized(lock) {
+                    connected = true
+                    reconnectAttempt = 0
+                }
+                val subscribed = ws.send(
                     mqttSubscribe(packetId++, WatchTogether.topicFor(code))
                         .toByteString()
                 )
+                if (!subscribed) {
+                    runCatching { ws.cancel() }
+                    scheduleReconnect(gen)
+                    return
+                }
+                // Flush anything queued before CONNACK, in order.
+                for (packet in publishQueue.drain()) {
+                    if (!ws.send(packet.toByteString())) {
+                        publishQueue.enqueue("state", packet)
+                        runCatching { ws.cancel() }
+                        scheduleReconnect(gen)
+                        return
+                    }
+                }
+                startPing(gen, ws)
                 onStatus("Connected to room")
             }
             0x30 -> { // PUBLISH QoS0
@@ -301,25 +492,53 @@ class WatchTogetherClient(
                 val message = WatchTogether.decodeMessage(plain) ?: return
                 if (message.memberId != memberId) onMessage(message)
             }
-            else -> Unit
+            else -> Unit // SUBACK / PINGRESP / anything else: no-op
         }
     }
 
     fun publish(message: WatchTogether.Message) {
-        val ws = webSocket ?: return
+        if (stopped) return
         val payload = WatchTogether.encrypt(
             code, WatchTogether.encodeMessage(message),
         )
-        ws.send(
-            mqttPublish(WatchTogether.topicFor(code), payload).toByteString()
-        )
+        val packet = mqttPublish(WatchTogether.topicFor(code), payload)
+        val ws: WebSocket?
+        val ready: Boolean
+        synchronized(lock) {
+            ws = webSocket
+            ready = connected && ws != null
+        }
+        if (!ready || ws == null) {
+            // Gate on CONNACK: queue hello/state/chat until connected.
+            publishQueue.enqueue(message.kind, packet)
+            return
+        }
+        if (!ws.send(packet.toByteString())) {
+            publishQueue.enqueue(message.kind, packet)
+            val gen = generation
+            runCatching { ws.cancel() }
+            scheduleReconnect(gen)
+        }
     }
 
     fun disconnect() {
-        runCatching { webSocket?.send(byteArrayOf(0xE0.toByte(), 0).toByteString()) }
-        runCatching { webSocket?.close(1000, "bye") }
-        webSocket = null
-        connected = false
+        stopped = true
+        val ws: WebSocket?
+        synchronized(lock) {
+            generation++
+            connected = false
+            ws = webSocket
+            webSocket = null
+        }
+        pingJob?.cancel()
+        reconnectJob?.cancel()
+        publishQueue.clear()
+        framer.reset()
+        if (ws != null) {
+            runCatching { ws.send(mqttDisconnect().toByteString()) }
+            runCatching { ws.close(1000, "bye") }
+        }
+        scope.cancel()
     }
 
     val isConnected: Boolean get() = connected
@@ -363,6 +582,9 @@ class WatchTogetherClient(
             val body = utf8Field(topic) + payload.toByteArray(Charsets.UTF_8)
             return byteArrayOf(0x30) + encodeLength(body.size) + body
         }
+
+        fun mqttPingReq(): ByteArray = byteArrayOf(0xC0.toByte(), 0)
+        fun mqttDisconnect(): ByteArray = byteArrayOf(0xE0.toByte(), 0)
     }
 }
 

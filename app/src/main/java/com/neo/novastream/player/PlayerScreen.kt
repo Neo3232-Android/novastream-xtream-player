@@ -390,8 +390,6 @@ fun PlayerScreen(
     var lastSubtitleUrl by remember { mutableStateOf("") }
     var lastSubtitleLanguage by remember { mutableStateOf("") }
     val wtSession by WatchTogetherSession.state.collectAsState()
-    var wtChatText by remember { mutableStateOf("") }
-    var wtJoinCode by remember { mutableStateOf("") }
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }
@@ -2673,155 +2671,9 @@ fun PlayerScreen(
     }
 
     if (showWatchTogether) {
-        PlayerSheet(
-            onDismissRequest = { showWatchTogether = false },
-            title = { Text("Watch Together") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .height(480.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        "Everyone streams from their own account — the " +
-                            "room only syncs play/pause/seek. No speed " +
-                            "correction: scheduled start, pause when a " +
-                            "member buffers, hard seek only on big drift.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    if (!WatchTogetherSession.active) {
-                        TextButton(onClick = {
-                            val code = WatchTogether.newRoomCode()
-                            WatchTogetherSession.start(
-                                code = code, isHost = true,
-                                memberName = "Host",
-                            )
-                            gestureHint = "Room $code created"
-                        }) { Text("Create room as host") }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = wtJoinCode,
-                            onValueChange = { wtJoinCode = it.uppercase() },
-                            label = { Text("Room code to join") },
-                            singleLine = true,
-                        )
-                        Text(
-                            "Joining here assumes you already opened the " +
-                                "same title. To auto-find it in your " +
-                                "catalog, join from Home → Watch Together.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        TextButton(
-                            enabled = WatchTogether.normalizeCode(
-                                wtJoinCode
-                            ).length >= 6,
-                            onClick = {
-                                WatchTogetherSession.start(
-                                    code = wtJoinCode.trim(),
-                                    isHost = false,
-                                    memberName = "Guest",
-                                )
-                            },
-                        ) { Text("Join room") }
-                    } else {
-                        Text(
-                            "Room code: ${wtSession.code}",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Text(
-                            if (wtSession.isHost) {
-                                "You are host — your play/pause/seek controls everyone."
-                            } else {
-                                "You are guest — following the host."
-                            }
-                        )
-                        Text(wtSession.status)
-                        Text(
-                            "Members: " + wtSession.members.values
-                                .joinToString(", ").ifBlank { "…" },
-                        )
-                        wtSession.hostIdentity?.let { identity ->
-                            Text("Title: ${identity.title}")
-                        }
-                        if (wtSession.roomPausedForBuffering) {
-                            Text(
-                                "Paused: a member is buffering…",
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text("Chat / reactions", fontWeight = FontWeight.Bold)
-                        wtSession.chat.takeLast(12).forEach { line ->
-                            Text(line, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = wtChatText,
-                                onValueChange = { wtChatText = it },
-                                label = { Text("Message") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                enabled = wtChatText.isNotBlank(),
-                                onClick = {
-                                    WatchTogetherSession.send(
-                                        WatchTogether.Message(
-                                            kind = "chat",
-                                            memberId =
-                                                WatchTogetherSession.memberId,
-                                            memberName =
-                                                if (wtSession.isHost) {
-                                                    "Host"
-                                                } else "Guest",
-                                            isHost = wtSession.isHost,
-                                            text = wtChatText.trim(),
-                                            sentAtHostMs =
-                                                System.currentTimeMillis(),
-                                        )
-                                    )
-                                    WatchTogetherSession.noteLocalChat(
-                                        wtChatText.trim()
-                                    )
-                                    wtChatText = ""
-                                },
-                            ) { Text("Send") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("😂", "🔥", "😱", "❤️", "👏").forEach { emoji ->
-                                TextButton(onClick = {
-                                    WatchTogetherSession.send(
-                                        WatchTogether.Message(
-                                            kind = "reaction",
-                                            memberId =
-                                                WatchTogetherSession.memberId,
-                                            memberName =
-                                                if (wtSession.isHost) {
-                                                    "Host"
-                                                } else "Guest",
-                                            isHost = wtSession.isHost,
-                                            text = emoji,
-                                            sentAtHostMs =
-                                                System.currentTimeMillis(),
-                                        )
-                                    )
-                                    WatchTogetherSession.noteLocalChat(emoji)
-                                }) { Text(emoji) }
-                            }
-                        }
-                        TextButton(onClick = {
-                            WatchTogetherSession.stop()
-                        }) { Text("Leave room") }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWatchTogether = false }) {
-                    Text("Close")
-                }
-            },
+        WatchTogetherSheet(
+            onDismiss = { showWatchTogether = false },
+            onRoomCreated = { code -> gestureHint = "Room $code created" },
         )
     }
 
