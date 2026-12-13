@@ -86,6 +86,49 @@ class SmartCollectionsSubtitleWatchTest {
         assertTrue(AudioDelayProcessor.label(-250L).contains("earlier"))
     }
 
+    @androidx.media3.common.util.UnstableApi
+    @Test
+    fun audioDelayProcessorPassThroughAndSilence() {
+        val format = androidx.media3.common.audio.AudioProcessor
+            .AudioFormat(
+                48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT,
+            )
+        // 0 ms: bytes pass through unchanged.
+        val pass = AudioDelayProcessor()
+        pass.configure(format)
+        pass.flush()
+        val input = java.nio.ByteBuffer.allocateDirect(8)
+            .order(java.nio.ByteOrder.nativeOrder())
+        input.put(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)).flip()
+        pass.queueInput(input)
+        val out = pass.output
+        assertEquals(8, out.remaining())
+        assertEquals(1, out.get(0).toInt())
+        assertEquals(8, out.get(7).toInt())
+        // +100 ms at 48 kHz stereo 16-bit = 4800 frames * 4 B silence.
+        val delayed = AudioDelayProcessor()
+        delayed.delayMs = 100L
+        delayed.configure(format)
+        delayed.flush()
+        val input2 = java.nio.ByteBuffer.allocateDirect(4)
+            .order(java.nio.ByteOrder.nativeOrder())
+        input2.put(byteArrayOf(9, 9, 9, 9)).flip()
+        delayed.queueInput(input2)
+        assertEquals(19_200 + 4, delayed.output.remaining())
+        // Non-PCM formats are declined (processor inactive).
+        val encoded = AudioDelayProcessor()
+        val outFormat = encoded.configure(
+            androidx.media3.common.audio.AudioProcessor.AudioFormat(
+                48_000, 2, androidx.media3.common.C.ENCODING_AC3,
+            ),
+        )
+        assertEquals(
+            androidx.media3.common.audio.AudioProcessor
+                .AudioFormat.NOT_SET,
+            outFormat,
+        )
+    }
+
     @Test
     fun castContentTypesAndWarnings() {
         assertEquals(

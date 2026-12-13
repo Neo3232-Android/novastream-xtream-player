@@ -1406,11 +1406,22 @@ fun HomeScreen(
 
         item { Spacer(Modifier.height(24.dp)) }
     }
+    // Scaffold padding already ends this area above the bottom
+    // navigation, so only a small gap is needed here. The old
+    // 90.dp bottom padding double-counted the nav height and
+    // floated the snackbar over the cards (v1.2.64 fix).
     SnackbarHost(
         hostState = snackbarHostState,
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = 90.dp, start = 16.dp, end = 16.dp),
+            .fillMaxWidth()
+            .padding(bottom = 12.dp, start = 16.dp, end = 16.dp),
+        snackbar = { data ->
+            androidx.compose.material3.Snackbar(
+                snackbarData = data,
+                shape = RoundedCornerShape(16.dp),
+            )
+        },
     )
     }
     if (showGroups) {

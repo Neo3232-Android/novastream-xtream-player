@@ -244,9 +244,32 @@ fun PlayerScreen(
     // setting rebuilds the player with the new LoadControl / UA instead
     // of silently reusing the first-composition values. Old player is
     // released by DisposableEffect(player) below.
-    // Real PCM audio-delay processor (v1.2.63), persisted per title.
-    val audioDelayProcessor = remember { AudioDelayProcessor() }
-    val player = remember(settings.bufferProfile, settings.effectiveUserAgent()) {
+    // Audio delay (v1.2.63) persisted per title. v1.2.64 regression
+    // fix: the delay processor is ONLY in the audio chain when the
+    // user actually set a non-zero delay for this title. At the
+    // default 0 ms the player is built exactly as v1.2.62 (stock
+    // renderers factory, no custom audio sink), so normal playback
+    // can never be broken by the new feature when it is unused.
+    val delayPrefsEarly = remember {
+        context.getSharedPreferences(
+            "player_sync", android.content.Context.MODE_PRIVATE,
+        )
+    }
+    val delayKeyEarly = "audio_delay_" + request.type + "_" +
+        request.itemId.ifBlank { request.title }
+    var useDelayProcessor by remember(request.url) {
+        mutableStateOf(delayPrefsEarly.getLong(delayKeyEarly, 0L) != 0L)
+    }
+    // Position to restore when the player rebuilds (delay toggled
+    // on/off, or automatic fallback after an audio-chain error).
+    var rebuildResumeMs by remember(request.url) { mutableLongStateOf(-1L) }
+    val audioDelayProcessor = remember(useDelayProcessor) {
+        AudioDelayProcessor()
+    }
+    val player = remember(
+        settings.bufferProfile, settings.effectiveUserAgent(),
+        useDelayProcessor,
+    ) {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -265,22 +288,31 @@ fun PlayerScreen(
             OkHttpDataSource.Factory(PlaybackNet.client)
                 .setUserAgent(settings.effectiveUserAgent()),
         )
-        val renderersFactory = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(
-                context: android.content.Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(
-                        enableAudioTrackPlaybackParams
-                    )
-                    .setAudioProcessors(arrayOf(audioDelayProcessor))
-                    .build()
-            }
+        val builder = if (useDelayProcessor) {
+            val renderersFactory =
+                object : DefaultRenderersFactory(context) {
+                    override fun buildAudioSink(
+                        context: android.content.Context,
+                        enableFloatOutput: Boolean,
+                        enableAudioTrackPlaybackParams: Boolean,
+                    ): AudioSink {
+                        return DefaultAudioSink.Builder(context)
+                            .setEnableFloatOutput(enableFloatOutput)
+                            .setEnableAudioTrackPlaybackParams(
+                                enableAudioTrackPlaybackParams
+                            )
+                            .setAudioProcessors(
+                                arrayOf(audioDelayProcessor)
+                            )
+                            .build()
+                    }
+                }
+            ExoPlayer.Builder(context, renderersFactory)
+        } else {
+            // Exactly the v1.2.62 construction.
+            ExoPlayer.Builder(context)
         }
-        ExoPlayer.Builder(context, renderersFactory)
+        builder
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
@@ -441,6 +473,19 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Automatic fallback (v1.2.64): if playback fails
+                // while the audio-delay processor is in the chain,
+                // rebuild once with the stock v1.2.62 audio path at
+                // the same position instead of showing an error.
+                if (useDelayProcessor) {
+                    rebuildResumeMs =
+                        runCatching { player.currentPosition }
+                            .getOrDefault(0L).coerceAtLeast(0L)
+                    useDelayProcessor = false
+                    errorText = null
+                    isBuffering = true
+                    return
+                }
                 isBuffering = false
                 isPlaying = false
                 PlayerHolder.isPlaying = false
@@ -451,7 +496,8 @@ fun PlayerScreen(
                         "It may be incomplete — delete it and download again."
                 } else {
                     "Playback failed. The stream may be offline, " +
-                        "or your account may have reached its connection limit."
+                        "or your account may have reached its connection " +
+                        "limit (close other streams/devices, then Retry)."
                 }
             }
 
@@ -482,7 +528,12 @@ fun PlayerScreen(
         }
         player.setMediaItem(mediaItem)
         player.prepare()
-        if (request.resumePositionMs > 0) player.seekTo(request.resumePositionMs)
+        val startMs = if (rebuildResumeMs >= 0L) {
+            rebuildResumeMs
+        } else {
+            request.resumePositionMs
+        }
+        if (startMs > 0) player.seekTo(startMs)
         player.playWhenReady = true
         onRecordHistory()
         onDispose {
@@ -2112,8 +2163,17 @@ fun PlayerScreen(
                 TextButton(onClick = {
                     audioDelayProcessor.delayMs = audioDelayMs
                     delayPrefs.edit().putLong(delayKey, audioDelayMs).apply()
-                    // Flush so the processor re-applies silence/drop.
-                    if (!isLive) player.seekTo(player.currentPosition)
+                    if ((audioDelayMs != 0L) != useDelayProcessor) {
+                        // Crossing zero rebuilds the player with/without
+                        // the processor, resuming at this position.
+                        rebuildResumeMs = runCatching {
+                            player.currentPosition
+                        }.getOrDefault(0L).coerceAtLeast(0L)
+                        useDelayProcessor = audioDelayMs != 0L
+                    } else if (!isLive) {
+                        // Flush so processor re-applies silence/drop.
+                        player.seekTo(player.currentPosition)
+                    }
                     gestureHint = "Audio delay " +
                         AudioDelayProcessor.label(audioDelayMs)
                     showAudioDelayDialog = false
