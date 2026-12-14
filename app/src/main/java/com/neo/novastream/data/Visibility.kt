@@ -136,6 +136,29 @@ object Visibility {
         )
     }
 
+    /**
+     * Cast-index entry check (audit v1.2.83). The entry may outlive
+     * its catalog item, so it carries a categoryId/isAdult snapshot.
+     * A legacy entry with no snapshot (isAdult == null) cannot be
+     * proven non-adult — its title may sit in an adult category
+     * under an innocuous name — so it fails closed while parental
+     * control is locked. It reappears once the title's detail is
+     * opened again (snapshot recorded) or parental is unlocked.
+     */
+    fun isCastEntryVisible(
+        entry: CastIndexEntry,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): Boolean {
+        if (entry.categoryId.isNotBlank() &&
+            hiddenKey(entry.itemType, entry.categoryId) in hiddenKeys
+        ) return false
+        if (hideAdult &&
+            (entry.isAdult != false || AdultFilter.isAdult(entry.itemName))
+        ) return false
+        return true
+    }
+
     fun <T> visibleItems(
         items: List<T>,
         hideAdult: Boolean,

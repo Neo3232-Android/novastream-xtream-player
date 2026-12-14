@@ -137,6 +137,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -220,6 +221,9 @@ class SearchUiState {
         Triple(emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>())
     )
     var people by mutableStateOf<List<CatalogQuery.PersonHit>>(emptyList())
+    // Query+lock state [people] was computed for; stale people are
+    // cleared the moment either changes (audit v1.2.83).
+    var peopleKey: String = ""
     // Show-more windows per section (reset when the search changes).
     var visibleLive by mutableIntStateOf(50)
     var visibleVod by mutableIntStateOf(50)
@@ -244,7 +248,31 @@ fun NovaApp(vm: AppViewModel) {
     var appUnlocked by remember { mutableStateOf(false) }
     var kidsUnlocked by remember { mutableStateOf(false) }
     LaunchedEffect(state.settings.kidsMode) {
-        if (state.settings.kidsMode) kidsUnlocked = false
+        if (state.settings.kidsMode) {
+            kidsUnlocked = false
+            vm.lockAdult()
+        }
+    }
+    // Re-lock on background (audit v1.2.83): app lock, kids exit
+    // and the adult unlock used to survive indefinitely while the
+    // process lived — handing the phone over after unlocking once
+    // exposed everything. ON_STOP (not ON_PAUSE, so PiP, split
+    // screen and permission dialogs don't re-lock) resets all
+    // three; playback itself is untouched and the gates reappear
+    // when the player exits.
+    val lifecycleContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(lifecycleContext) {
+        val lifecycle = (lifecycleContext as? androidx.activity.ComponentActivity)
+            ?.lifecycle
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                appUnlocked = false
+                kidsUnlocked = false
+                vm.lockAdult()
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
     }
     var lastChannel by remember { mutableStateOf<StreamItem?>(null) }
     var resumedLastLive by remember { mutableStateOf(false) }
@@ -2006,10 +2034,12 @@ fun BrowseScreen(
         LaunchedEffect(allItems, selectedCategory, query, sort, hideAdult) {
             querying = true
             if (query.isNotBlank()) delay(160)
+            val browseJob = currentCoroutineContext()[kotlinx.coroutines.Job]
             sorted = withContext(Dispatchers.Default) {
                 CatalogQuery.filterAndSort(
                     allItems, selectedCategory, query, sort, hideAdult,
                     hiddenKeys = hiddenKeys(state),
+                    shouldContinue = { browseJob?.isActive != false },
                 )
             }
             querying = false
@@ -2052,10 +2082,13 @@ fun BrowseScreen(
                 if (latest == lastSize) return@collect
                 lastSize = latest
                 val (inputs, hide) = ratingSortInputs.value
+                val resortJob =
+                    currentCoroutineContext()[kotlinx.coroutines.Job]
                 sorted = withContext(Dispatchers.Default) {
                     CatalogQuery.filterAndSort(
                         inputs.first, inputs.second, inputs.third,
                         SortMode.RATING, hide,
+                        shouldContinue = { resortJob?.isActive != false },
                     )
                 }
             }
@@ -2552,7 +2585,21 @@ fun SearchScreen(
             catalog, query, genreFilter, hideAdult, typeFilter, minRating, year,
             state.hiddenCategories, state.activeProfileId, state.titleIndex,
         ) {
+            // Stale people from a previous query / lock state must
+            // not paint under the new one (results are re-filtered
+            // in composition, people were not). Same query+lock on
+            // return from a title keeps its instant paint.
+            val peopleKey = "$query|$hideAdult|${state.activeProfileId}"
+            if (uiState.peopleKey != peopleKey) {
+                uiState.people = emptyList()
+                uiState.peopleKey = peopleKey
+            }
             delay(180)
+            // Cancellation checkpoints inside the CPU scans: a
+            // superseded keystroke search stops instead of running
+            // the full catalog scan on the Default pool.
+            val searchJob = currentCoroutineContext()[kotlinx.coroutines.Job]
+            val shouldContinue = { searchJob?.isActive != false }
             uiState.people = if (
                 query.isBlank() || genreFilter.isNotBlank() ||
                 typeFilter == ContentType.LIVE
@@ -2571,16 +2618,17 @@ fun SearchScreen(
                         items, genreFilter, hideAdult,
                         categories.associate { it.id to it.name },
                         hiddenKeys = hiddenKeys(state),
+                        shouldContinue = shouldContinue,
                     )
                 Triple(
                     if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(pool(catalog.live, catalog.liveCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state))
+                        CatalogQuery.searchFiltered(pool(catalog.live, catalog.liveCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state), shouldContinue = shouldContinue)
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(pool(catalog.vod, catalog.vodCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state))
+                        CatalogQuery.searchFiltered(pool(catalog.vod, catalog.vodCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state), shouldContinue = shouldContinue)
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(pool(catalog.series, catalog.seriesCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state))
+                        CatalogQuery.searchFiltered(pool(catalog.series, catalog.seriesCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state), shouldContinue = shouldContinue)
                     } else emptyList(),
                 )
             }
@@ -2768,7 +2816,9 @@ fun SearchScreen(
 fun PinDialog(
     title: String,
     onDismiss: () -> Unit,
-    onSubmit: (String) -> Boolean,
+    // Suspend: PIN hashing/verification is PBKDF2 and runs off the
+    // UI thread in the ViewModel (audit v1.2.83).
+    onSubmit: suspend (String) -> Boolean,
     confirmNewPin: Boolean = false,
     lockMessage: () -> String = { "" },
 ) {
@@ -2777,10 +2827,12 @@ fun PinDialog(
     var error by remember { mutableStateOf(false) }
     var mismatch by remember { mutableStateOf(false) }
     var attempts by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    val pinScope = androidx.compose.runtime.rememberCoroutineScope()
     val currentLockMessage = lockMessage()
     val locked = currentLockMessage.isNotBlank()
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         modifier = Modifier.popEntrance(),
         title = { Text(title) },
         text = {
@@ -2794,7 +2846,7 @@ fun PinDialog(
                     },
                     label = { Text("4-digit PIN") },
                     singleLine = true,
-                    enabled = !locked,
+                    enabled = !locked && !busy,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
@@ -2840,18 +2892,39 @@ fun PinDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    if (busy) return@TextButton
                     attempts++
-                    when {
-                        confirmNewPin && pin != confirm -> mismatch = true
-                        !onSubmit(pin) -> error = true
+                    if (confirmNewPin && pin != confirm) {
+                        mismatch = true
+                    } else {
+                        // Busy guard: a double tap must not submit
+                        // twice (double failure-count / double set).
+                        busy = true
+                        pinScope.launch {
+                            try {
+                                if (!onSubmit(pin)) error = true
+                            } finally {
+                                busy = false
+                            }
+                        }
                     }
                 },
-                enabled = !locked && pin.length == 4 &&
+                enabled = !locked && !busy && pin.length == 4 &&
                     (!confirmNewPin || confirm.length == 4),
-            ) { Text(if (confirmNewPin) "Set PIN" else "Unlock") }
+            ) {
+                Text(
+                    when {
+                        busy -> "Checking…"
+                        confirmNewPin -> "Set PIN"
+                        else -> "Unlock"
+                    }
+                )
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, enabled = !busy) {
+                Text("Cancel")
+            }
         },
     )
 }

@@ -26,7 +26,11 @@ import kotlin.coroutines.coroutineContext
  * key is the identity. Any failure degrades to the old lookup path.
  */
 class CastIndexDb(context: Context) :
-    SQLiteOpenHelper(context, "cast_index.db", null, 1) {
+    // v2 (audit v1.2.83): titles carry is_adult so person search can
+    // exclude adult-only people while parental control is locked.
+    // onUpgrade drops everything; meta goes too, so the index simply
+    // rebuilds for the current catalog and lookups fall back until then.
+    SQLiteOpenHelper(context, "cast_index.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -39,7 +43,7 @@ class CastIndexDb(context: Context) :
         )
         db.execSQL(
             "CREATE TABLE titles(profile_id TEXT, person_key TEXT," +
-                " item_type TEXT, item_id TEXT," +
+                " item_type TEXT, item_id TEXT, is_adult INTEGER DEFAULT 0," +
                 " PRIMARY KEY(profile_id, person_key, item_type, item_id))"
         )
         db.execSQL(
@@ -144,6 +148,9 @@ class CastIndexDb(context: Context) :
                                     put("person_key", key)
                                     put("item_type", item.type.name)
                                     put("item_id", item.id)
+                                    // Catalog items are adult-marked at
+                                    // publish (adult category / flag).
+                                    put("is_adult", if (AdultFilter.isAdult(item)) 1 else 0)
                                 }, SQLiteDatabase.CONFLICT_IGNORE,
                             )
                         }
@@ -177,18 +184,24 @@ class CastIndexDb(context: Context) :
         catalogFetchedAt: Long,
         query: String,
         limit: Int = 300,
+        hideAdult: Boolean = false,
     ): List<CatalogQuery.PersonHit> {
         if (!isBuiltFor(profileId, catalogFetchedAt)) return emptyList()
         val token = CatalogQuery.personKey(query)
             .split(' ').firstOrNull { it.length >= 2 } ?: return emptyList()
         val pattern = "%" + token.replace("%", "").replace("_", "") + "%"
+        // Parental locked: count only non-adult titles and drop
+        // people whose every title is adult (their name/count alone
+        // would leak adult catalog presence into search).
+        val adultClause = if (hideAdult) "AND t.is_adult = 0 " else ""
+        val havingClause = if (hideAdult) "HAVING COUNT(t.item_id) > 0 " else ""
         return runCatching {
             readableDatabase.rawQuery(
                 "SELECT p.display_name, COUNT(t.item_id) FROM people p " +
                     "LEFT JOIN titles t ON t.profile_id = p.profile_id " +
-                    "AND t.person_key = p.person_key " +
+                    "AND t.person_key = p.person_key " + adultClause +
                     "WHERE p.profile_id = ? AND p.person_key LIKE ? " +
-                    "GROUP BY p.person_key " +
+                    "GROUP BY p.person_key " + havingClause +
                     "ORDER BY COUNT(t.item_id) DESC LIMIT ?",
                 arrayOf(profileId, pattern, limit.toString()),
             ).use { c ->
@@ -207,7 +220,11 @@ class CastIndexDb(context: Context) :
     }
 
     /** Title keys ("TYPE_id") for a person, exact/alias/skeleton/fuzzy. */
-    fun titleKeysFor(profileId: String, personName: String): List<String> =
+    fun titleKeysFor(
+        profileId: String,
+        personName: String,
+        hideAdult: Boolean = false,
+    ): List<String> =
         runCatching {
             val db = readableDatabase
             val personKeys = LinkedHashSet<String>()
@@ -242,7 +259,11 @@ class CastIndexDb(context: Context) :
             for (key in personKeys) {
                 db.query(
                     "titles", arrayOf("item_type", "item_id"),
-                    "profile_id=? AND person_key=?",
+                    if (hideAdult) {
+                        "profile_id=? AND person_key=? AND is_adult=0"
+                    } else {
+                        "profile_id=? AND person_key=?"
+                    },
                     arrayOf(profileId, key), null, null, null,
                 ).use { c ->
                     while (c.moveToNext()) out.add("${c.getString(0)}_${c.getString(1)}")

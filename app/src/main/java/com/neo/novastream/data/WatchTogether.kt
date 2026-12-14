@@ -7,8 +7,14 @@ import com.neo.novastream.data.JsonUtil.int
 import com.neo.novastream.data.JsonUtil.long
 import com.neo.novastream.data.JsonUtil.obj
 import com.neo.novastream.data.JsonUtil.str
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -49,6 +55,22 @@ import okio.ByteString.Companion.toByteString
  * future start/resume after pre-buffer, pause-the-room when a member
  * buffers, hard seek only on drift over 0.5s. Target ~0.5s on
  * movies/series; live is best-effort.
+ *
+ * Room security: the code is the shared secret (topic + AES key), so
+ * anyone holding it can join — but not impersonate. Every message
+ * from a current client is signed with an ephemeral EC key; a guest
+ * pins the first host claim (memberId + key) and afterwards accepts
+ * host-authoritative messages only from that pinned member, so a
+ * guest copying the host's memberId cannot take over the room.
+ * MemberIds are likewise pinned to their first-seen key, bounding
+ * chat/buffering/leave spoofing. Legacy (pre-signing) clients are
+ * still accepted: a legacy host pins by memberId only and can
+ * upgrade to a signed pin, but same-ID spoofing stays possible in a
+ * legacy room until then. Payload, string, member and rate caps
+ * bound what a hostile code-holder can make a client allocate or
+ * process. The first-host-claim race (a code-holder claiming host
+ * before the real host's first hello/state reaches a guest) is
+ * inherent to a shared-code room with no out-of-band host identity.
  */
 object WatchTogether {
 
@@ -78,21 +100,64 @@ object WatchTogether {
         val sentAtHostMs: Long = 0L,
         val seq: Long = 0L,
         val text: String = "",
+        // Ephemeral EC P-256 public key (Base64 X.509) + signature
+        // over the room-bound canonical message. Empty on legacy
+        // clients; old clients ignore both fields (unknown keys).
+        val senderKey: String = "",
+        val signature: String = "",
     )
 
     data class Candidate(val item: StreamItem, val score: Double)
 
+    // ---- Caps (bound hostile code-holders; legit traffic is far
+    // below every one of these) ----
+    const val MAX_MEMBERS = 32
+    const val MAX_PLAINTEXT_BYTES = 8_192
+    const val MAX_ENCRYPTED_PAYLOAD_CHARS = 12_288
+    const val MAX_MQTT_PACKET_BYTES = 16_384
+    const val MAX_MEMBER_NAME_CHARS = 64
+    const val MAX_CHAT_CHARS = 500
+    const val MAX_REACTION_CHARS = 32
+    const val MAX_TITLE_CHARS = 256
+    const val MAX_ALIASES = 8
+
     private val codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
+    /** Normalized length of codes minted now (12 chars, ~59 bits). */
+    const val ROOM_CODE_LENGTH = 12
+
+    /** Normalized length of pre-hardening codes, still joinable. */
+    const val LEGACY_ROOM_CODE_LENGTH = 8
+
+    /**
+     * New room code: 12 chars from a 31-symbol unambiguous alphabet
+     * (~59 bits, SecureRandom), grouped 4-4-4 for reading aloud.
+     * Topic/key derivation is unchanged, so an old app can join a
+     * new long code and a new app can join an old 8-char code.
+     */
     fun newRoomCode(random: SecureRandom = SecureRandom()): String {
         fun part(): String = (1..4).map {
             codeAlphabet[random.nextInt(codeAlphabet.length)]
         }.joinToString("")
-        return part() + "-" + part()
+        return part() + "-" + part() + "-" + part()
     }
 
     fun normalizeCode(code: String): String =
         code.uppercase().filter { it.isLetterOrDigit() }
+
+    /**
+     * True for a code this app will join: a current 12-char code or
+     * a legacy 8-char code, alphabet characters only. Anything else
+     * (truncated paste, wrong length, confusable characters the
+     * alphabet never mints) is rejected instead of silently joining
+     * an empty room.
+     */
+    fun isJoinableRoomCode(code: String): Boolean {
+        val normalized = normalizeCode(code)
+        return (normalized.length == ROOM_CODE_LENGTH ||
+            normalized.length == LEGACY_ROOM_CODE_LENGTH) &&
+            normalized.all { it in codeAlphabet }
+    }
 
     fun topicFor(code: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -109,6 +174,10 @@ object WatchTogether {
     }
 
     fun encrypt(code: String, plaintext: String): String {
+        require(
+            plaintext.toByteArray(Charsets.UTF_8).size <=
+                MAX_PLAINTEXT_BYTES
+        ) { "Watch Together payload too large" }
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, keyFor(code), GCMParameterSpec(128, iv))
@@ -117,7 +186,12 @@ object WatchTogether {
     }
 
     fun decrypt(code: String, payload: String): String? = runCatching {
+        if (payload.length > MAX_ENCRYPTED_PAYLOAD_CHARS) return null
         val raw = Base64.getDecoder().decode(payload)
+        // iv (12) + GCM tag (16) + bounded plaintext.
+        if (raw.size < 28 || raw.size > MAX_PLAINTEXT_BYTES + 28) {
+            return null
+        }
         val iv = raw.copyOfRange(0, 12)
         val body = raw.copyOfRange(12, raw.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -128,8 +202,242 @@ object WatchTogether {
     fun encodeMessage(message: Message): String =
         JsonUtil.json.encodeToString(message)
 
-    fun decodeMessage(text: String): Message? =
-        runCatching { JsonUtil.json.decodeFromString<Message>(text) }.getOrNull()
+    fun decodeMessage(text: String): Message? {
+        if (text.length > MAX_PLAINTEXT_BYTES) return null
+        val message = runCatching {
+            JsonUtil.json.decodeFromString<Message>(text)
+        }.getOrNull() ?: return null
+        return message.takeIf { validateMessage(it) }
+    }
+
+    private val messageKinds = setOf(
+        "hello", "state", "buffering", "ready", "chat", "reaction",
+        "leave",
+    )
+    private val identityTypes = setOf("VOD", "SERIES", "LIVE")
+    private const val MAX_POSITION_MS = 7L * 24 * 60 * 60 * 1000
+    private const val MAX_RUNTIME_SECS = 7L * 24 * 60 * 60
+    private const val MAX_TIMESTAMP_MS = 9_999_999_999_999L
+
+    /**
+     * Structural caps for an inbound message: known kind, bounded
+     * strings/aliases, sane numbers. Rejects rather than truncates,
+     * so a signed message is verified exactly as sent. Authority
+     * (who may claim host, key pinning, replay, rate) is the room
+     * guard's job, not this function's.
+     */
+    fun validateMessage(message: Message): Boolean {
+        if (message.kind !in messageKinds) return false
+        if (message.memberId.length !in 1..64 ||
+            !message.memberId.all {
+                it.isLetterOrDigit() || it == '-' || it == '_'
+            }
+        ) {
+            return false
+        }
+        if (message.memberName.length > MAX_MEMBER_NAME_CHARS) {
+            return false
+        }
+        val textCap = if (message.kind == "reaction") {
+            MAX_REACTION_CHARS
+        } else {
+            MAX_CHAT_CHARS
+        }
+        if (message.text.length > textCap) return false
+        if ((message.kind == "chat" || message.kind == "reaction") &&
+            message.text.isBlank()
+        ) {
+            return false
+        }
+        // Signed (both fields) or legacy (neither); never half-signed.
+        if (message.senderKey.isEmpty() != message.signature.isEmpty()) {
+            return false
+        }
+        if (message.senderKey.length > 160 ||
+            message.signature.length > 160
+        ) {
+            return false
+        }
+        if (message.positionMs !in 0..MAX_POSITION_MS) return false
+        if (message.seq !in 0..MAX_TIMESTAMP_MS) return false
+        if (message.sentAtHostMs !in 0..MAX_TIMESTAMP_MS ||
+            message.executeAtHostMs !in 0..MAX_TIMESTAMP_MS
+        ) {
+            return false
+        }
+        if (message.sentAtHostMs > 0 && message.executeAtHostMs > 0) {
+            // Scheduled resume is +1.5s; allow generous skew in the
+            // delta only (absolute clock skew stays tolerated).
+            val delta = message.executeAtHostMs - message.sentAtHostMs
+            if (delta !in -5_000L..10_000L) return false
+        }
+        val identity = message.identity
+        if (message.kind == "state" &&
+            (identity == null ||
+                (identity.title.isBlank() &&
+                    identity.canonicalTitle.isBlank()))
+        ) {
+            return false
+        }
+        if (identity != null) {
+            if (identity.title.length > MAX_TITLE_CHARS ||
+                identity.canonicalTitle.length > MAX_TITLE_CHARS ||
+                identity.imdbId.length > 32 ||
+                identity.type !in identityTypes ||
+                identity.aliases.size > MAX_ALIASES ||
+                identity.aliases.any { it.length > MAX_TITLE_CHARS }
+            ) {
+                return false
+            }
+            if (identity.year != null && identity.year !in 1900..2100) {
+                return false
+            }
+            if (identity.season != null &&
+                identity.season !in 0..10_000
+            ) {
+                return false
+            }
+            if (identity.episode != null &&
+                identity.episode !in 0..10_000
+            ) {
+                return false
+            }
+            if (identity.runtimeSecs !in 0..MAX_RUNTIME_SECS) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Strip control characters (chat-line/name spoofing), trim, cap. */
+    fun cleanText(value: String, maxChars: Int): String {
+        val cleaned = value.filter { !it.isISOControl() }.trim()
+        if (cleaned.length <= maxChars) return cleaned
+        var cut = cleaned.take(maxChars)
+        if (cut.isNotEmpty() && cut.last().isHighSurrogate()) {
+            cut = cut.dropLast(1)
+        }
+        return cut
+    }
+
+    /**
+     * Bound an outbound message before signing/encrypting, so this
+     * client never emits anything its own inbound caps would reject
+     * (long chat, long profile name, oversized title metadata).
+     */
+    fun sanitizeOutbound(message: Message): Message = message.copy(
+        memberName = cleanText(message.memberName, MAX_MEMBER_NAME_CHARS),
+        text = cleanText(
+            message.text,
+            if (message.kind == "reaction") {
+                MAX_REACTION_CHARS
+            } else {
+                MAX_CHAT_CHARS
+            },
+        ),
+        identity = message.identity?.let { identity ->
+            identity.copy(
+                title = cleanText(identity.title, MAX_TITLE_CHARS),
+                canonicalTitle = cleanText(
+                    identity.canonicalTitle, MAX_TITLE_CHARS,
+                ),
+                year = identity.year?.takeIf { it in 1900..2100 },
+                type = identity.type.takeIf { it in identityTypes }
+                    ?: "VOD",
+                season = identity.season?.takeIf { it in 0..10_000 },
+                episode = identity.episode?.takeIf { it in 0..10_000 },
+                runtimeSecs = identity.runtimeSecs
+                    .coerceIn(0L, MAX_RUNTIME_SECS),
+                imdbId = cleanText(identity.imdbId, 32),
+                aliases = identity.aliases
+                    .map { cleanText(it, MAX_TITLE_CHARS) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(MAX_ALIASES),
+            )
+        },
+        positionMs = message.positionMs.coerceIn(0L, MAX_POSITION_MS),
+        senderKey = "",
+        signature = "",
+    )
+
+    // ---- Message signing (host/member pinning) ----
+
+    /** Ephemeral per-process EC P-256 keypair for signing messages. */
+    fun newSigningKeyPair(): KeyPair {
+        val generator = KeyPairGenerator.getInstance("EC")
+        generator.initialize(
+            ECGenParameterSpec("secp256r1"), SecureRandom(),
+        )
+        return generator.generateKeyPair()
+    }
+
+    fun senderKeyOf(keyPair: KeyPair): String =
+        Base64.getEncoder().encodeToString(keyPair.public.encoded)
+
+    /**
+     * Sign [message] bound to this room's code, so a signed message
+     * captured in one room cannot be replayed into another room
+     * where the same member/key is pinned.
+     */
+    fun signMessage(
+        code: String,
+        message: Message,
+        keyPair: KeyPair,
+    ): Message {
+        val unsigned = message.copy(
+            senderKey = senderKeyOf(keyPair), signature = "",
+        )
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private, SecureRandom())
+        signer.update(signingBytes(code, unsigned))
+        return unsigned.copy(
+            signature = Base64.getEncoder()
+                .encodeToString(signer.sign()),
+        )
+    }
+
+    /** True only for a validly signed message for this room. */
+    fun verifyMessage(code: String, message: Message): Boolean =
+        runCatching {
+            if (message.senderKey.isEmpty() ||
+                message.signature.isEmpty()
+            ) {
+                return false
+            }
+            val keyBytes = Base64.getDecoder().decode(message.senderKey)
+            if (keyBytes.size !in 80..128) return false
+            val publicKey = KeyFactory.getInstance("EC")
+                .generatePublic(X509EncodedKeySpec(keyBytes))
+            // Only the curve this app mints (secp256r1), whatever
+            // X.509 encoding the platform produced for it.
+            val ecKey = publicKey as? java.security.interfaces
+                .ECPublicKey ?: return false
+            val expected = java.security.AlgorithmParameters
+                .getInstance("EC").apply {
+                    init(ECGenParameterSpec("secp256r1"))
+                }.getParameterSpec(
+                    java.security.spec.ECParameterSpec::class.java,
+                )
+            if (ecKey.params.curve != expected.curve ||
+                ecKey.params.order != expected.order ||
+                ecKey.params.generator != expected.generator
+            ) {
+                return false
+            }
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey)
+            verifier.update(
+                signingBytes(code, message.copy(signature = "")),
+            )
+            verifier.verify(
+                Base64.getDecoder().decode(message.signature),
+            )
+        }.getOrDefault(false)
+
+    private fun signingBytes(code: String, message: Message): ByteArray =
+        ("streamora-wt-msg-v1:" + normalizeCode(code) + "\n" +
+            encodeMessage(message)).toByteArray(Charsets.UTF_8)
 
     // ---- Cross-server title matching ----
 
@@ -313,50 +621,332 @@ object WatchTogether {
         hostPositionMs + delayMs.coerceAtLeast(0L)
 }
 
+
+/**
+ * Token-bucket rate limiter (pure + unit-tested). Used globally on
+ * inbound MQTT publishes (before decrypt/verify, bounding CPU), per
+ * member in the room guard, and on outbound chat/reactions. Legit
+ * traffic — host state every 2s, human chat/reactions, buffering
+ * transitions — sits far below these rates.
+ */
+class WatchTogetherRateLimiter(
+    private val burst: Int,
+    private val refillPerSecond: Double,
+) {
+    private var tokens = burst.toDouble()
+    private var lastMs: Long? = null
+
+    @Synchronized
+    fun tryAcquire(nowMs: Long): Boolean {
+        val last = lastMs
+        if (last == null) {
+            lastMs = nowMs
+        } else if (nowMs > last) {
+            tokens = minOf(
+                burst.toDouble(),
+                tokens + (nowMs - last) / 1000.0 * refillPerSecond,
+            )
+            lastMs = nowMs
+        }
+        if (tokens < 1.0) return false
+        tokens -= 1.0
+        return true
+    }
+}
+
+/**
+ * Room authority guard: decides which remote messages a session may
+ * act on. This is where host pinning lives.
+ *
+ * Guest side: the first host claim (hello/state with isHost) pins
+ * that memberId — and, for signed clients, its EC key. Afterwards
+ * host-authoritative messages (state, host hello, host chat) are
+ * accepted only from the pinned member with a valid signature;
+ * another member claiming host, the pinned ID with a different key,
+ * and unsigned downgrades of a signed pin are all dropped. A member
+ * who joined as a guest can never upgrade themselves to host. A
+ * legacy unsigned host pins by ID only (same-ID spoofing remains
+ * possible until that host sends a signed message and the pin
+ * upgrades; after upgrade unsigned is rejected).
+ *
+ * Host side: remote state / host claims are always dropped — the
+ * local host is the only authority in its own room.
+ *
+ * Every memberId is also pinned to its first-seen key, so
+ * buffering/ready/chat/leave cannot be spoofed for a member who has
+ * already been seen signed. Per-member sequence numbers reject
+ * replays of captured signed messages, a per-member token bucket
+ * caps message rate, and the member table is capped. Accepted
+ * messages are normalized (isHost/identity/text/position only where
+ * they are authoritative, display name pinned to first sight) so
+ * downstream UI cannot be fooled by fields on the wrong kind.
+ */
+class WatchTogetherRoomGuard(
+    private val selfIsHost: Boolean,
+    private val selfMemberId: String,
+    private val roomCode: String,
+    private val maxMembers: Int = WatchTogether.MAX_MEMBERS,
+) {
+    data class Accepted(
+        val message: WatchTogether.Message,
+        val isNewMember: Boolean,
+        val establishedHost: Boolean,
+    )
+
+    private enum class Role { UNKNOWN, GUEST, HOST }
+
+    // memberId -> senderKey; "" means a legacy unsigned member.
+    private val pins = HashMap<String, String>()
+    private val roles = HashMap<String, Role>()
+    private val names = HashMap<String, String>()
+    private val lastSeq = HashMap<String, Long>()
+    private val limiters = HashMap<String, WatchTogetherRateLimiter>()
+
+    var pinnedHostMemberId: String? = null
+        private set
+
+    /** Known members including self (host establishment may exceed
+     * the cap by one so a Sybil-filled room cannot lock the host out). */
+    val memberCount: Int
+        @Synchronized get() = pins.size + 1
+
+    @Synchronized
+    fun accept(
+        raw: WatchTogether.Message,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Accepted? {
+        if (!WatchTogether.validateMessage(raw)) return null
+        if (raw.memberId == selfMemberId) return null
+
+        val signed = raw.senderKey.isNotEmpty()
+        val existingPin = pins[raw.memberId]
+        val isNewMember = existingPin == null
+        if (existingPin != null && existingPin.isNotEmpty()) {
+            // Signed pin: only that key, only signed. Checked before
+            // signature verification so spoofs cost no crypto.
+            if (!signed || raw.senderKey != existingPin) return null
+        }
+        if (signed && !WatchTogether.verifyMessage(roomCode, raw)) {
+            return null
+        }
+
+        val hostClaim = raw.isHost &&
+            (raw.kind == "hello" || raw.kind == "state")
+        var establishingHost = false
+        if (selfIsHost) {
+            // Nobody else is host in our room; state is ours alone.
+            if (raw.kind == "state" || hostClaim) return null
+        } else if (raw.kind == "state" || hostClaim) {
+            // State is host-authoritative and must claim host.
+            if (!raw.isHost) return null
+            val pinned = pinnedHostMemberId
+            if (pinned == null) {
+                // A member already seen as a guest cannot promote
+                // themselves; the host's first message claims host.
+                if (roles[raw.memberId] == Role.GUEST) return null
+                establishingHost = true
+            } else if (raw.memberId != pinned) {
+                return null
+            }
+        } else if (raw.isHost && raw.memberId != pinnedHostMemberId) {
+            // Host-flagged chat/reaction/etc. only from the pinned
+            // host (before pinning, host chat is dropped rather
+            // than letting a guest chat as "Host"; the next host
+            // state/hello establishes the pin).
+            return null
+        }
+        if (!selfIsHost && raw.kind == "hello" && !raw.isHost &&
+            raw.memberId == pinnedHostMemberId
+        ) {
+            return null // pinned host re-joining as guest: downgrade
+        }
+
+        if (isNewMember && !establishingHost &&
+            pins.size + 1 >= maxMembers
+        ) {
+            return null
+        }
+
+        // Replay: sequence numbers are monotonic per member
+        // (session-stamped). Legacy seq=0 messages are exempt.
+        if (raw.seq > 0 && raw.seq <= (lastSeq[raw.memberId] ?: 0L)) {
+            return null
+        }
+
+        val limiter = limiters.getOrPut(raw.memberId) {
+            WatchTogetherRateLimiter(burst = 24, refillPerSecond = 8.0)
+        }
+        if (!limiter.tryAcquire(nowMs)) return null
+
+        // All checks passed: mutate pins/role/name/seq.
+        if (isNewMember) {
+            pins[raw.memberId] = raw.senderKey
+        } else if (existingPin.isNullOrEmpty() && signed) {
+            pins[raw.memberId] = raw.senderKey // legacy -> signed upgrade
+        }
+        if (establishingHost) {
+            pinnedHostMemberId = raw.memberId
+            roles[raw.memberId] = Role.HOST
+        } else if (raw.kind == "hello" && !raw.isHost &&
+            roles[raw.memberId] != Role.HOST
+        ) {
+            roles[raw.memberId] = Role.GUEST
+        }
+        if (raw.seq > 0) lastSeq[raw.memberId] = raw.seq
+        val cleanName = WatchTogether.cleanText(
+            raw.memberName, WatchTogether.MAX_MEMBER_NAME_CHARS,
+        )
+        if (cleanName.isNotBlank() && raw.memberId !in names) {
+            names[raw.memberId] = cleanName
+        }
+        val hostSender = !selfIsHost &&
+            pinnedHostMemberId == raw.memberId
+        val displayName = names[raw.memberId]
+            ?: if (hostSender) "Host" else "Guest"
+        val normalized = raw.copy(
+            memberName = displayName,
+            isHost = hostSender,
+            identity = if (hostSender &&
+                (raw.kind == "hello" || raw.kind == "state")
+            ) {
+                raw.identity?.let { identity ->
+                    identity.copy(
+                        title = WatchTogether.cleanText(
+                            identity.title,
+                            WatchTogether.MAX_TITLE_CHARS,
+                        ),
+                        canonicalTitle = WatchTogether.cleanText(
+                            identity.canonicalTitle,
+                            WatchTogether.MAX_TITLE_CHARS,
+                        ),
+                        aliases = identity.aliases.map {
+                            WatchTogether.cleanText(
+                                it, WatchTogether.MAX_TITLE_CHARS,
+                            )
+                        },
+                    )
+                }
+            } else {
+                null
+            },
+            positionMs = if (raw.kind == "state") raw.positionMs else 0L,
+            playing = raw.kind == "state" && raw.playing,
+            executeAtHostMs = if (raw.kind == "state") {
+                raw.executeAtHostMs
+            } else {
+                0L
+            },
+            text = if (raw.kind == "chat" || raw.kind == "reaction") {
+                WatchTogether.cleanText(
+                    raw.text,
+                    if (raw.kind == "reaction") {
+                        WatchTogether.MAX_REACTION_CHARS
+                    } else {
+                        WatchTogether.MAX_CHAT_CHARS
+                    },
+                )
+            } else {
+                ""
+            },
+        )
+        return Accepted(normalized, isNewMember, establishingHost)
+    }
+}
+
 /**
  * Coalesce/fragment-safe MQTT packet framer (v1.2.65): WebSocket
  * frames do NOT align with MQTT packets — one frame may carry several
  * packets or half of one. Feed raw bytes, get complete packets out.
  * Pure + unit-tested.
  */
-class MqttPacketFramer {
+class MqttPacketFramer(
+    private val maxPacketBytes: Int =
+        WatchTogether.MAX_MQTT_PACKET_BYTES,
+) {
     private var buffer = ByteArray(0)
+
+    /**
+     * True once the stream declared an oversized/malformed packet.
+     * The byte stream can no longer be trusted to resynchronize, so
+     * the client must reconnect; further feeds are ignored until
+     * [reset]. This bounds memory: a hostile publisher on the topic
+     * cannot make the client buffer an unbounded "packet".
+     */
+    var isBroken: Boolean = false
+        private set
 
     @Synchronized
     fun feed(data: ByteArray): List<ByteArray> {
-        if (data.isNotEmpty()) buffer += data
+        if (isBroken) return emptyList()
         val packets = ArrayList<ByteArray>()
-        while (true) {
-            val packet = nextPacket() ?: break
-            packets.add(packet)
+        var offset = 0
+        // Append in slices and extract as we go, so one huge
+        // WebSocket frame never becomes one huge buffer.
+        while (offset < data.size) {
+            val slice = minOf(4096, data.size - offset)
+            buffer += data.copyOfRange(offset, offset + slice)
+            offset += slice
+            while (true) {
+                val packet = nextPacket() ?: break
+                packets.add(packet)
+                if (packets.size > MAX_PACKETS_PER_FEED) {
+                    breakStream()
+                    return packets
+                }
+            }
+            if (isBroken) return packets
+            if (buffer.size > maxPacketBytes + 4096) {
+                breakStream()
+                return packets
+            }
         }
         return packets
+    }
+
+    private fun breakStream() {
+        isBroken = true
+        buffer = ByteArray(0)
     }
 
     private fun nextPacket(): ByteArray? {
         if (buffer.size < 2) return null
         var index = 1
-        var multiplier = 1
-        var remaining = 0
+        var multiplier = 1L
+        var remaining = 0L
+        var lengthBytes = 0
         while (true) {
             if (index >= buffer.size) return null // length incomplete
-            if (index > 4) { // malformed remaining-length: drop a byte
-                buffer = buffer.copyOfRange(1, buffer.size)
-                return nextPacket()
-            }
             val digit = buffer[index++].toInt() and 0xFF
+            lengthBytes++
             remaining += (digit and 0x7F) * multiplier
             multiplier *= 128
             if (digit and 0x80 == 0) break
+            if (lengthBytes == 4) {
+                // Remaining-length is at most 4 bytes in MQTT.
+                breakStream()
+                return null
+            }
         }
         val total = index + remaining
+        if (total > maxPacketBytes) {
+            breakStream()
+            return null
+        }
         if (buffer.size < total) return null // body incomplete
-        val packet = buffer.copyOfRange(0, total)
-        buffer = buffer.copyOfRange(total, buffer.size)
+        val packet = buffer.copyOfRange(0, total.toInt())
+        buffer = buffer.copyOfRange(total.toInt(), buffer.size)
         return packet
     }
 
-    @Synchronized fun reset() { buffer = ByteArray(0) }
+    @Synchronized
+    fun reset() {
+        buffer = ByteArray(0)
+        isBroken = false
+    }
+
+    private companion object {
+        const val MAX_PACKETS_PER_FEED = 256
+    }
 }
 
 /**
@@ -368,27 +958,56 @@ class MqttPacketFramer {
  * an older queued state so reconnects don't replay stale positions.
  * Pure + unit-tested.
  */
-class MqttPublishQueue(private val maxSize: Int = 64) {
+class MqttPublishQueue(
+    private val maxSize: Int = 64,
+    private val maxBytes: Int = 256 * 1024,
+) {
     private val queue = ArrayDeque<Pair<String, ByteArray>>()
+    private var totalBytes = 0
 
     @Synchronized
     fun enqueue(kind: String, packet: ByteArray) {
-        if (kind == "state" || kind == "hello") {
-            queue.removeAll { it.first == kind }
+        if (packet.size > WatchTogether.MAX_MQTT_PACKET_BYTES ||
+            packet.size > maxBytes
+        ) {
+            return
         }
-        if (queue.size >= maxSize) queue.removeFirst()
+        if (kind == "state" || kind == "hello") {
+            val iterator = queue.iterator()
+            while (iterator.hasNext()) {
+                val queued = iterator.next()
+                if (queued.first == kind) {
+                    totalBytes -= queued.second.size
+                    iterator.remove()
+                }
+            }
+        }
+        while (queue.isNotEmpty() &&
+            (queue.size >= maxSize ||
+                totalBytes + packet.size > maxBytes)
+        ) {
+            totalBytes -= queue.removeFirst().second.size
+        }
         queue.addLast(kind to packet)
+        totalBytes += packet.size
     }
 
     @Synchronized
     fun drain(): List<ByteArray> {
         val out = queue.map { it.second }
         queue.clear()
+        totalBytes = 0
         return out
     }
 
     @Synchronized fun size(): Int = queue.size
-    @Synchronized fun clear() = queue.clear()
+    @Synchronized fun byteSize(): Int = totalBytes
+
+    @Synchronized
+    fun clear() {
+        queue.clear()
+        totalBytes = 0
+    }
 }
 
 /**
@@ -405,10 +1024,22 @@ class WatchTogetherClient(
     val memberId: String,
     private val onMessage: (WatchTogether.Message) -> Unit,
     private val onStatus: (String) -> Unit,
+    private val signingKeyPair: KeyPair =
+        WatchTogether.newSigningKeyPair(),
 ) {
+    private val expectedTopic = WatchTogether.topicFor(code)
+    // Bounds decrypt/verify CPU under a publish flood on the topic;
+    // excess packets are dropped (host state re-sends every 2s).
+    private val inboundLimiter =
+        WatchTogetherRateLimiter(burst = 90, refillPerSecond = 40.0)
+    // Outbound chat/reaction spam cap; hello/state/buffering/ready/
+    // leave are never rate-dropped (sync correctness first).
+    private val outboundChatLimiter =
+        WatchTogetherRateLimiter(burst = 10, refillPerSecond = 5.0)
     private val lock = Any()
     private var webSocket: WebSocket? = null
     @Volatile private var connected = false
+    @Volatile private var flushing = false
     @Volatile private var stopped = false
     private var packetId = 1
     private var generation = 0
@@ -455,6 +1086,12 @@ class WatchTogetherClient(
                 framer.feed(bytes.toByteArray()).forEach { packet ->
                     handlePacket(gen, ws, packet)
                 }
+                if (framer.isBroken && isCurrent(gen)) {
+                    // Oversized/malformed packet declared: the stream
+                    // cannot be resynchronized, reconnect clean.
+                    runCatching { ws.cancel() }
+                    scheduleReconnect(gen)
+                }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
@@ -481,6 +1118,7 @@ class WatchTogetherClient(
         synchronized(lock) {
             if (stopped || gen != generation) return
             connected = false
+            flushing = false
             generation++ // invalidate callbacks from the dead socket
             pingJob?.cancel()
             pingJob = null
@@ -515,7 +1153,7 @@ class WatchTogetherClient(
         if (data.isEmpty() || !isCurrent(gen)) return
         when (data[0].toInt() and 0xF0) {
             0x20 -> { // CONNACK
-                val returnCode = if (data.size >= 4) data[3].toInt() else -1
+                val returnCode = if (data.size == 4) data[3].toInt() else -1
                 if (returnCode != 0) {
                     runCatching { ws.cancel() }
                     scheduleReconnect(gen)
@@ -523,11 +1161,12 @@ class WatchTogetherClient(
                 }
                 synchronized(lock) {
                     connected = true
+                    flushing = true
                     reconnectAttempt = 0
+                    packetId = packetId % 65_535 + 1
                 }
                 val subscribed = ws.send(
-                    mqttSubscribe(packetId++, WatchTogether.topicFor(code))
-                        .toByteString()
+                    mqttSubscribe(packetId, expectedTopic).toByteString()
                 )
                 if (!subscribed) {
                     runCatching { ws.cancel() }
@@ -535,18 +1174,35 @@ class WatchTogetherClient(
                     return
                 }
                 // Flush anything queued before CONNACK, in order.
-                for (packet in publishQueue.drain()) {
-                    if (!ws.send(packet.toByteString())) {
-                        publishQueue.enqueue("state", packet)
-                        runCatching { ws.cancel() }
-                        scheduleReconnect(gen)
-                        return
+                // Publishes arriving mid-flush keep queueing (the
+                // flushing flag) so sequence order is preserved.
+                while (true) {
+                    val packets = synchronized(lock) {
+                        val drained = publishQueue.drain()
+                        if (drained.isEmpty()) flushing = false
+                        drained
+                    }
+                    if (packets.isEmpty()) break
+                    for (packet in packets) {
+                        if (!ws.send(packet.toByteString())) {
+                            publishQueue.enqueue("state", packet)
+                            runCatching { ws.cancel() }
+                            scheduleReconnect(gen)
+                            return
+                        }
                     }
                 }
                 startPing(gen, ws)
                 onStatus("Connected to room")
             }
             0x30 -> { // PUBLISH QoS0
+                if (data[0].toInt() and 0x06 != 0) return // QoS must be 0
+                if (!inboundLimiter.tryAcquire(
+                        System.currentTimeMillis(),
+                    )
+                ) {
+                    return
+                }
                 var index = 1
                 var multiplier = 1
                 var remaining = 0
@@ -560,8 +1216,20 @@ class WatchTogetherClient(
                 val topicLength =
                     ((data[index].toInt() and 0xFF) shl 8) or
                         (data[index + 1].toInt() and 0xFF)
+                if (index + 2 + topicLength > data.size) return
+                val topic = String(
+                    data.copyOfRange(
+                        index + 2, index + 2 + topicLength,
+                    ),
+                    Charsets.UTF_8,
+                )
+                if (topic != expectedTopic) return
                 index += 2 + topicLength
-                if (index > data.size) return
+                if (data.size - index >
+                    WatchTogether.MAX_ENCRYPTED_PAYLOAD_CHARS
+                ) {
+                    return
+                }
                 val payload = String(
                     data.copyOfRange(index, data.size), Charsets.UTF_8,
                 )
@@ -575,25 +1243,41 @@ class WatchTogetherClient(
 
     fun publish(message: WatchTogether.Message) {
         if (stopped) return
-        val payload = WatchTogether.encrypt(
-            code, WatchTogether.encodeMessage(message),
-        )
-        val packet = mqttPublish(WatchTogether.topicFor(code), payload)
-        val ws: WebSocket?
-        val ready: Boolean
-        synchronized(lock) {
-            ws = webSocket
-            ready = connected && ws != null
-        }
-        if (!ready || ws == null) {
-            // Gate on CONNACK: queue hello/state/chat until connected.
-            publishQueue.enqueue(message.kind, packet)
+        // This client only ever speaks as its own member.
+        if (message.memberId != memberId) return
+        val clean = WatchTogether.sanitizeOutbound(message)
+        if (!WatchTogether.validateMessage(clean)) return
+        if ((clean.kind == "chat" || clean.kind == "reaction") &&
+            !outboundChatLimiter.tryAcquire(System.currentTimeMillis())
+        ) {
             return
         }
-        if (!ws.send(packet.toByteString())) {
-            publishQueue.enqueue(message.kind, packet)
+        // Sign, then encrypt. Fail closed: if signing/encryption
+        // fails, drop the message rather than sending it unsigned.
+        val packet = runCatching {
+            val signed = WatchTogether.signMessage(
+                code, clean, signingKeyPair,
+            )
+            val payload = WatchTogether.encrypt(
+                code, WatchTogether.encodeMessage(signed),
+            )
+            mqttPublish(expectedTopic, payload)
+        }.getOrNull() ?: return
+        val ws: WebSocket?
+        synchronized(lock) {
+            ws = webSocket
+            if (!connected || flushing || ws == null) {
+                // Gate on CONNACK (and on the post-CONNACK flush):
+                // queue hello/state/chat until the wire is ordered.
+                publishQueue.enqueue(clean.kind, packet)
+                return
+            }
+        }
+        val socket = ws ?: return
+        if (!socket.send(packet.toByteString())) {
+            publishQueue.enqueue(clean.kind, packet)
             val gen = generation
-            runCatching { ws.cancel() }
+            runCatching { socket.cancel() }
             scheduleReconnect(gen)
         }
     }
@@ -604,6 +1288,7 @@ class WatchTogetherClient(
         synchronized(lock) {
             generation++
             connected = false
+            flushing = false
             ws = webSocket
             webSocket = null
         }
@@ -635,6 +1320,7 @@ class WatchTogetherClient(
 
         private fun utf8Field(value: String): ByteArray {
             val bytes = value.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= 65_535) { "MQTT field too large" }
             return byteArrayOf(
                 (bytes.size shr 8).toByte(), bytes.size.toByte(),
             ) + bytes
@@ -656,6 +1342,11 @@ class WatchTogetherClient(
         }
 
         fun mqttPublish(topic: String, payload: String): ByteArray {
+            require(topic.length <= 256) { "MQTT topic too large" }
+            require(
+                payload.length <=
+                    WatchTogether.MAX_ENCRYPTED_PAYLOAD_CHARS
+            ) { "MQTT payload too large" }
             val body = utf8Field(topic) + payload.toByteArray(Charsets.UTF_8)
             return byteArrayOf(0x30) + encodeLength(body.size) + body
         }
@@ -688,90 +1379,231 @@ object WatchTogetherSession {
     val memberId: String =
         "m" + java.util.UUID.randomUUID().toString().take(12)
 
-    fun start(code: String, isHost: Boolean, memberName: String) {
-        stop()
-        _state.value = State(
-            code = code, isHost = isHost, status = "Connecting…",
-            members = mapOf(memberId to memberName),
-        )
-        val created = WatchTogetherClient(
-            code = code,
-            memberId = memberId,
-            onMessage = { message -> onRemoteMessage(message) },
-            onStatus = { status ->
-                _state.value = _state.value.copy(
-                    status = status,
-                    connected = status.startsWith("Connected"),
-                )
-                if (status.startsWith("Connected")) {
-                    send(
-                        WatchTogether.Message(
-                            kind = "hello", memberId = memberId,
-                            memberName = memberName, isHost = isHost,
-                            sentAtHostMs = System.currentTimeMillis(),
-                        )
-                    )
-                }
-            },
-        )
-        client = created
-        created.connect()
+    // One signing keypair per process, matching memberId's lifetime:
+    // leaving and rejoining a room keeps the same pinned identity,
+    // while an app restart is a new member (and, for a host, a new
+    // room — guests must rejoin to pin the new host).
+    private val signingKeyPair by lazy {
+        WatchTogether.newSigningKeyPair()
     }
 
-    private fun onRemoteMessage(message: WatchTogether.Message) {
-        val current = _state.value
-        _state.value = when (message.kind) {
-            "hello" -> current.copy(
-                members = current.members +
-                    (message.memberId to message.memberName.ifBlank { "Guest" }),
-                hostIdentity = message.identity ?: current.hostIdentity,
-            )
-            "state" -> current.copy(
-                hostIdentity = message.identity ?: current.hostIdentity,
-                lastHostState = message,
-                members = current.members +
-                    (message.memberId to message.memberName.ifBlank { "Host" }),
-            )
-            "buffering" -> (current.bufferingMembers + message.memberId).let {
-                current.copy(bufferingMembers = it, roomPausedForBuffering = it.isNotEmpty())
-            }
-            "ready" -> (current.bufferingMembers - message.memberId).let {
-                current.copy(bufferingMembers = it, roomPausedForBuffering = it.isNotEmpty())
-            }
-            "chat", "reaction" -> current.copy(
-                chat = (current.chat +
-                    "${message.memberName.ifBlank { "Guest" }}: ${message.text}")
-                    .takeLast(50),
-            )
-            "leave" -> (current.bufferingMembers - message.memberId).let {
-                current.copy(
-                    members = current.members - message.memberId,
-                    bufferingMembers = it,
-                    roomPausedForBuffering = it.isNotEmpty(),
+    private val lock = Any()
+    private var guard: WatchTogetherRoomGuard? = null
+    private var ownIsHost = false
+    private var ownMemberName = ""
+    private var lastOutboundSeq = 0L
+
+    fun start(code: String, isHost: Boolean, memberName: String) {
+        synchronized(lock) {
+            stopLocked()
+            if (!WatchTogether.isJoinableRoomCode(code)) {
+                _state.value = State(
+                    code = code.trim(),
+                    isHost = isHost,
+                    status = "Invalid room code — check it and try again",
                 )
+                return
             }
-            else -> current
+            ownIsHost = isHost
+            ownMemberName = WatchTogether.cleanText(
+                memberName, WatchTogether.MAX_MEMBER_NAME_CHARS,
+            )
+            guard = WatchTogetherRoomGuard(
+                selfIsHost = isHost,
+                selfMemberId = memberId,
+                roomCode = code,
+            )
+            _state.value = State(
+                code = code.trim(), isHost = isHost,
+                status = "Connecting…",
+                members = mapOf(
+                    memberId to ownMemberName.ifBlank {
+                        if (isHost) "Host" else "Guest"
+                    },
+                ),
+            )
+            val created = WatchTogetherClient(
+                code = code.trim(),
+                memberId = memberId,
+                onMessage = { message -> onRemoteMessage(message) },
+                onStatus = { status -> onClientStatus(status) },
+                signingKeyPair = signingKeyPair,
+            )
+            client = created
+            created.connect()
         }
+    }
+
+    private fun onClientStatus(status: String) {
+        val connected = status.startsWith("Connected")
+        synchronized(lock) {
+            if (client == null) return
+            _state.value = _state.value.copy(
+                status = status,
+                connected = connected,
+            )
+        }
+        // Hello on every (re)connect: establishes/refreshes our pin
+        // (memberId + signing key + host claim) with the room.
+        if (connected) sendHello()
+    }
+
+    private fun sendHello() {
+        val name: String
+        val host: Boolean
+        synchronized(lock) {
+            if (client == null) return
+            name = ownMemberName
+            host = ownIsHost
+        }
+        send(
+            WatchTogether.Message(
+                kind = "hello", memberId = memberId,
+                memberName = name, isHost = host,
+                sentAtHostMs = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    private fun onRemoteMessage(raw: WatchTogether.Message) {
+        var replyHello = false
+        synchronized(lock) {
+            val roomGuard = guard ?: return
+            // Host pinning, member pinning, replay, rate and member
+            // caps all live in the guard; only accepted, normalized
+            // messages may touch session state.
+            val accepted = roomGuard.accept(raw) ?: return
+            val message = accepted.message
+            val current = _state.value
+            fun withMember(
+                members: Map<String, String>,
+            ): Map<String, String> =
+                if (message.memberId in members ||
+                    members.size < WatchTogether.MAX_MEMBERS ||
+                    message.isHost
+                ) {
+                    members + (message.memberId to message.memberName)
+                } else {
+                    members
+                }
+            _state.value = when (message.kind) {
+                "hello" -> current.copy(
+                    members = withMember(current.members),
+                    hostIdentity = message.identity
+                        ?: current.hostIdentity,
+                )
+                "state" -> current.copy(
+                    hostIdentity = message.identity
+                        ?: current.hostIdentity,
+                    lastHostState = message,
+                    members = withMember(current.members),
+                )
+                "buffering" -> {
+                    val buffering =
+                        if (message.memberId in
+                            current.bufferingMembers ||
+                            current.bufferingMembers.size <
+                            WatchTogether.MAX_MEMBERS
+                        ) {
+                            current.bufferingMembers + message.memberId
+                        } else {
+                            current.bufferingMembers
+                        }
+                    current.copy(
+                        bufferingMembers = buffering,
+                        roomPausedForBuffering = buffering.isNotEmpty(),
+                    )
+                }
+                "ready" -> {
+                    val buffering =
+                        current.bufferingMembers - message.memberId
+                    current.copy(
+                        bufferingMembers = buffering,
+                        roomPausedForBuffering = buffering.isNotEmpty(),
+                    )
+                }
+                "chat", "reaction" -> current.copy(
+                    chat = (current.chat +
+                        "${message.memberName}: ${message.text}")
+                        .takeLast(50),
+                )
+                "leave" -> {
+                    val buffering =
+                        current.bufferingMembers - message.memberId
+                    current.copy(
+                        members = current.members - message.memberId,
+                        bufferingMembers = buffering,
+                        roomPausedForBuffering = buffering.isNotEmpty(),
+                    )
+                }
+                else -> current
+            }
+            // Host answers a new guest's hello with its own hello so
+            // the guest can pin the host immediately (the host's
+            // original hello predates the guest joining). A guest
+            // that just pinned the host re-hellos once so the host
+            // learns/pins the guest even if their first hello was
+            // sent while the host was disconnected. Both terminate:
+            // replies are not from new members / do not re-establish.
+            replyHello =
+                (ownIsHost && message.kind == "hello" &&
+                    accepted.isNewMember) ||
+                    (!ownIsHost && accepted.establishedHost)
+        }
+        if (replyHello) sendHello()
     }
 
     fun send(message: WatchTogether.Message) {
-        client?.publish(message)
+        val stamped = synchronized(lock) {
+            // One monotonic sequence for everything this member
+            // sends (replay protection at receivers), regardless of
+            // which UI surface produced the message.
+            val now = System.currentTimeMillis()
+            val seq = maxOf(now, lastOutboundSeq + 1, message.seq)
+            lastOutboundSeq = seq
+            message.copy(
+                seq = seq,
+                sentAtHostMs = if (message.sentAtHostMs > 0) {
+                    message.sentAtHostMs
+                } else {
+                    now
+                },
+            )
+        }
+        client?.publish(stamped)
     }
 
     fun noteLocalChat(text: String) {
-        _state.value = _state.value.copy(
-            chat = (_state.value.chat + "You: $text").takeLast(50),
+        val clean = WatchTogether.cleanText(
+            text, WatchTogether.MAX_CHAT_CHARS,
         )
+        if (clean.isBlank()) return
+        synchronized(lock) {
+            _state.value = _state.value.copy(
+                chat = (_state.value.chat + "You: $clean").takeLast(50),
+            )
+        }
     }
 
     fun stop() {
-        runCatching {
-            send(
-                WatchTogether.Message(kind = "leave", memberId = memberId)
-            )
+        synchronized(lock) { stopLocked() }
+    }
+
+    private fun stopLocked() {
+        if (client != null) {
+            runCatching {
+                send(
+                    WatchTogether.Message(
+                        kind = "leave", memberId = memberId,
+                    )
+                )
+            }
         }
         client?.disconnect()
         client = null
+        guard = null
+        ownIsHost = false
+        ownMemberName = ""
         _state.value = State()
     }
 

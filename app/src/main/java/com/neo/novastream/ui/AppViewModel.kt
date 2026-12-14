@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import com.neo.novastream.data.AccountInfo
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.BackupMerge
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
@@ -75,8 +76,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 import java.util.UUID
@@ -786,6 +793,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun switchProfile(id: String) {
+        // Parental re-lock (audit v1.2.83): an adult unlock must
+        // not carry into another profile's catalog.
+        if (id != _state.value.activeProfileId) lockAdult()
         viewModelScope.launch { store.setActiveProfile(id) }
     }
 
@@ -1664,27 +1674,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val hideAdult = st.settings.parentalEnabled && !st.adultUnlocked
         val hiddenKeys = hiddenKeysNow()
         return withContext(Dispatchers.Default) {
+            // Superseded actor/search work stops instead of running
+            // its CPU scan to completion (audit v1.2.83).
+            val job = currentCoroutineContext()[Job]
+            val shouldContinue = { job?.isActive != false }
+            ensureActive()
             if (runCatching {
                     castDb.isBuiltFor(st.activeProfileId, catalog.fetchedAt)
                 }.getOrDefault(false)
             ) {
-                val fromDb = castDb.titleKeysFor(st.activeProfileId, personName)
+                val fromDb = castDb.titleKeysFor(
+                    st.activeProfileId, personName, hideAdult,
+                )
                     .mapNotNull { st.itemIndex[it] }
                     .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
+                ensureActive()
                 val fromCastIndex = st.castIndex
                     .filter {
                         it.profileId == st.activeProfileId &&
-                            CatalogQuery.personMatches(personName, it.personName) &&
-                            (!hideAdult || !AdultFilter.isAdult(it.itemName))
+                            CatalogQuery.personMatches(personName, it.personName)
                     }
-                    .mapNotNull {
+                    .mapNotNull { entry ->
                         val catalogItem =
-                            st.itemIndex["${it.itemType}_${it.itemId}"]
+                            st.itemIndex["${entry.itemType}_${entry.itemId}"]
                         when {
+                            // Catalog item gone: only the entry's
+                            // parental snapshot can prove it safe;
+                            // name-only checking leaked adult-
+                            // category titles while locked.
                             catalogItem == null -> StreamItem(
-                                id = it.itemId, name = it.itemName,
-                                icon = it.itemIcon, type = it.itemType,
-                            )
+                                id = entry.itemId, name = entry.itemName,
+                                icon = entry.itemIcon, type = entry.itemType,
+                                categoryId = entry.categoryId,
+                                isAdult = entry.isAdult == true,
+                            ).takeIf {
+                                Visibility.isCastEntryVisible(
+                                    entry, hideAdult, hiddenKeys,
+                                )
+                            }
                             Visibility.isVisible(
                                 catalogItem, hideAdult, hiddenKeys,
                             ) -> catalogItem
@@ -1702,6 +1729,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         hideAdult = hideAdult,
                         peopleIndex = st.peopleIndex,
                         hiddenKeys = hiddenKeys,
+                        shouldContinue = shouldContinue,
                     )
                 )
             }
@@ -1721,10 +1749,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (query.isBlank()) return emptyList()
         val st = _state.value
         val catalog = st.catalog ?: return emptyList()
+        val hideAdult = st.settings.parentalEnabled && !st.adultUnlocked
+        val hiddenKeys = hiddenKeysNow()
         return withContext(Dispatchers.Default) {
+            val job = currentCoroutineContext()[Job]
+            val shouldContinue = { job?.isActive != false }
+            ensureActive()
             val fromDb = runCatching {
-                castDb.searchPeople(st.activeProfileId, catalog.fetchedAt, query)
+                castDb.searchPeople(
+                    st.activeProfileId, catalog.fetchedAt, query,
+                    hideAdult = hideAdult,
+                )
             }.getOrDefault(emptyList())
+            ensureActive()
             val candidates = if (fromDb.isNotEmpty()) {
                 val photoByKey = st.castIndex
                     .filter { it.photoUrl.isNotBlank() }
@@ -1741,8 +1778,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } else {
+                // Fallback candidates obey parental/hidden rules too:
+                // a person known only from adult (or legacy
+                // unproven) cast entries must not surface in search
+                // while locked, and counts exclude hidden titles.
                 st.castIndex
-                    .filter { it.profileId == st.activeProfileId }
+                    .filter {
+                        it.profileId == st.activeProfileId &&
+                            Visibility.isCastEntryVisible(
+                                it, hideAdult, hiddenKeys,
+                            )
+                    }
                     .groupBy { it.personKey }
                     .map { (_, entries) ->
                         CatalogQuery.PersonHit(
@@ -1756,7 +1802,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
             }
-            CatalogQuery.rankPeople(candidates, query)
+            CatalogQuery.rankPeople(
+                candidates, query, shouldContinue = shouldContinue,
+            )
         }
     }
 
@@ -1791,8 +1839,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     result.networkError -> "~${System.currentTimeMillis()}"
                     else -> "!$today"
                 }
-                val updated = _state.value.personPhotos + (key to stored)
-                _state.update { it.copy(personPhotos = updated) }
+                var updated: Map<String, String> = emptyMap()
+                _state.update {
+                    updated = it.personPhotos + (key to stored)
+                    it.copy(personPhotos = updated)
+                }
                 store.savePersonPhotos(updated)
             } finally {
                 photoFetchInFlight.remove(key)
@@ -1996,42 +2047,97 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // In-flight detail fetches shared by press-prefetch and the
+    // detail screen (audit v1.2.83): opening a title whose plot
+    // was already loading used to start a SECOND request and wait
+    // for that one, so the description popped in late even though
+    // the preload was nearly done. The shared fetch runs in
+    // viewModelScope: leaving the screen doesn't cancel it, it
+    // lands in the cache for the next open.
+    private val vodDetailInFlight = mutableMapOf<String, Deferred<StreamItem>>()
+    private val seriesDetailInFlight =
+        mutableMapOf<String, Deferred<Result<SeriesDetail>>>()
+
     suspend fun fetchVodDetail(item: StreamItem): StreamItem {
         cachedDetail(item)?.let { return it }
         val profile = _state.value.activeProfile ?: return item
         if (profile.type != ProfileType.XTREAM) return item
-        val detail = runCatching {
-            api().vodInfo(effectiveProfile(profile), passwordFor(profile), item)
-        }.recoverCatching {
-            if (it is CancellationException) throw it
-            val fallback = fallbackProfile(profile) ?: throw it
-            api().vodInfo(fallback, passwordFor(profile), item)
-        }.getOrDefault(item)
-        if (detail !== item) {
-            synchronized(detailCache) { detailCache[detailKey(item)] = detail }
+        val key = detailKey(item)
+        val deferred = synchronized(vodDetailInFlight) {
+            vodDetailInFlight.getOrPut(key) {
+                viewModelScope.async {
+                    try {
+                        val detail = runCatching {
+                            api().vodInfo(
+                                effectiveProfile(profile),
+                                passwordFor(profile), item,
+                            )
+                        }.recoverCatching {
+                            if (it is CancellationException) throw it
+                            val fallback = fallbackProfile(profile) ?: throw it
+                            api().vodInfo(
+                                fallback, passwordFor(profile), item,
+                            )
+                        }.getOrDefault(item)
+                        if (detail !== item) {
+                            synchronized(detailCache) {
+                                detailCache[key] = detail
+                            }
+                        }
+                        recordCastIndex(detail)
+                        detail
+                    } finally {
+                        synchronized(vodDetailInFlight) {
+                            vodDetailInFlight.remove(key)
+                        }
+                    }
+                }
+            }
         }
-        recordCastIndex(detail)
-        return detail
+        return deferred.await()
     }
 
     suspend fun fetchSeriesDetail(item: StreamItem): Result<SeriesDetail> {
         cachedSeriesDetail(item)?.let { return Result.success(it) }
         val profile = _state.value.activeProfile
             ?: return Result.failure(Exception("No active profile"))
-        val result = runCatching {
-            api().seriesInfo(effectiveProfile(profile), passwordFor(profile), item)
-        }.recoverCatching {
-            if (it is CancellationException) throw it
-            // Same account, other host: ids may exist on both.
-            val fallback = fallbackProfile(profile) ?: throw it
-            api().seriesInfo(fallback, passwordFor(profile), item)
+        val key = detailKey(item)
+        val deferred = synchronized(seriesDetailInFlight) {
+            seriesDetailInFlight.getOrPut(key) {
+                viewModelScope.async {
+                    try {
+                        val result = runCatching {
+                            api().seriesInfo(
+                                effectiveProfile(profile),
+                                passwordFor(profile), item,
+                            )
+                        }.recoverCatching {
+                            if (it is CancellationException) throw it
+                            // Same account, other host: ids may exist on both.
+                            val fallback = fallbackProfile(profile) ?: throw it
+                            api().seriesInfo(
+                                fallback, passwordFor(profile), item,
+                            )
+                        }
+                        result.onSuccess {
+                            synchronized(seriesCache) {
+                                seriesCache[key] = it
+                            }
+                            synchronized(detailCache) {
+                                detailCache[key] = it.item
+                            }
+                            recordCastIndex(it.item)
+                        }
+                        result
+                    } finally {
+                        synchronized(seriesDetailInFlight) {
+                            seriesDetailInFlight.remove(key)
+                        }
+                    }
+                }
+            }
         }
-        result.onSuccess {
-            synchronized(seriesCache) { seriesCache[detailKey(item)] = it }
-            synchronized(detailCache) { detailCache[detailKey(item)] = it.item }
-            recordCastIndex(it.item)
-        }
-        return result
+        return deferred.await()
     }
 
     // ---- More Like This (v1.2.52): v1.2.50/51 prefetch + index
@@ -2112,11 +2218,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 itemName = item.name,
                 itemIcon = item.icon,
                 updatedAt = now,
+                // Parental snapshot: catalog items are adult-marked
+                // at publish, detail copies preserve the flag.
+                categoryId = item.categoryId,
+                isAdult = AdultFilter.isAdult(item),
             )
         }
         viewModelScope.launch {
-            val merged = CatalogQuery.mergeCastIndex(_state.value.castIndex, entries)
-            _state.update { it.copy(castIndex = merged) }
+            // Atomic merge: two detail fetches landing together
+            // must not each merge over the same stale index.
+            var merged: List<CastIndexEntry> = emptyList()
+            _state.update {
+                merged = CatalogQuery.mergeCastIndex(it.castIndex, entries)
+                it.copy(castIndex = merged)
+            }
             store.saveCastIndex(merged)
         }
     }
@@ -2602,10 +2717,103 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun isFavorite(item: StreamItem): Boolean =
         "${item.type}_${item.id}" in _state.value.favoriteKeys
 
+
+    /**
+     * List mutations apply to state SYNCHRONOUSLY, then persist
+     * (audit v1.2.83, same fix updateFavGroups already had). The
+     * old launch-then-read-state shape let two rapid mutations
+     * (double-tap heart, toggle + remove, ticker save + exit save)
+     * read the same stale list while DataStore caught up; the
+     * second save silently undid the first. All callers are on the
+     * main thread, so synchronous compute+apply serializes them,
+     * and persist launches enqueue DataStore edits in call order.
+     */
+    private fun favKeys(list: List<FavItem>, profileId: String): Set<String> =
+        list.asSequence()
+            .filter { it.profileId == profileId }
+            .map { "${it.type}_${it.itemId}" }
+            .toSet()
+
+    private fun updateFavorites(transform: (List<FavItem>) -> List<FavItem>) {
+        val next = transform(_state.value.favorites)
+        if (next == _state.value.favorites) return
+        _state.update {
+            it.copy(
+                favorites = next, watchlist = next,
+                favoriteKeys = favKeys(next, it.activeProfileId),
+                watchlistKeys = favKeys(next, it.activeProfileId),
+            )
+        }
+        viewModelScope.launch { store.saveFavorites(next) }
+    }
+
+    private fun updateWatched(transform: (List<FavItem>) -> List<FavItem>) {
+        val next = transform(_state.value.watched)
+        if (next == _state.value.watched) return
+        _state.update {
+            it.copy(
+                watched = next,
+                watchedKeys = favKeys(next, it.activeProfileId),
+            )
+        }
+        viewModelScope.launch { store.saveWatched(next) }
+    }
+
+    private fun updateHistory(transform: (List<HistoryItem>) -> List<HistoryItem>) {
+        val next = transform(_state.value.history)
+        if (next == _state.value.history) return
+        _state.update { it.copy(history = next) }
+        viewModelScope.launch { store.saveHistory(next) }
+    }
+
+    private fun updateContinue(
+        transform: (List<ContinueItem>) -> List<ContinueItem>,
+    ) {
+        val next = transform(_state.value.continueWatching)
+        if (next == _state.value.continueWatching) return
+        _state.update { it.copy(continueWatching = next) }
+        viewModelScope.launch { store.saveContinue(next) }
+    }
+
+    private fun updateHiddenCategories(
+        transform: (List<HiddenCategory>) -> List<HiddenCategory>,
+    ) {
+        val next = transform(_state.value.hiddenCategories)
+        if (next == _state.value.hiddenCategories) return
+        _state.update { it.copy(hiddenCategories = next) }
+        viewModelScope.launch { store.saveHiddenCategories(next) }
+        if (_state.value.catalog != null) refreshDerived()
+    }
+
+    private fun updateSearchHistory(transform: (List<String>) -> List<String>) {
+        val next = transform(_state.value.searchHistory)
+        if (next == _state.value.searchHistory) return
+        _state.update { it.copy(searchHistory = next) }
+        viewModelScope.launch { store.saveSearchHistory(next) }
+    }
+
+    private fun updateReminders(
+        transform: (List<EpgReminder>) -> List<EpgReminder>,
+    ) {
+        val next = transform(_state.value.reminders)
+        if (next == _state.value.reminders) return
+        _state.update { it.copy(reminders = next) }
+        viewModelScope.launch { store.saveReminders(next) }
+    }
+
+    private fun updateDownloads(
+        transform: (List<DownloadEntry>) -> List<DownloadEntry>,
+    ) {
+        val next = transform(_state.value.downloads)
+        if (next == _state.value.downloads) return
+        _state.update { it.copy(downloads = next) }
+        viewModelScope.launch { store.saveDownloads(next) }
+    }
+
     fun toggleFavorite(item: StreamItem) {
-        viewModelScope.launch {
-            val pid = _state.value.activeProfileId
-            val current = _state.value.favorites.toMutableList()
+        val pid = _state.value.activeProfileId
+        updateFavorites { favorites ->
+            val current = favorites.toMutableList()
             val existing = current.indexOfFirst {
                 it.profileId == pid && it.type == item.type && it.itemId == item.id
             }
@@ -2618,12 +2826,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isAdult = AdultFilter.isAdult(item),
                 )
             )
-            store.saveFavorites(current)
+            current
         }
     }
 
     fun recordHistory(request: PlayRequest) {
-        viewModelScope.launch {
+        // Synchronous (see updateFavorites): a saveContinue landing
+        // in the same frame must see this entry, and vice versa.
+        run {
             val pid = _state.value.activeProfileId
             // Preserve progress a saveContinue may have already
             // written for this title (the two race at playback
@@ -2647,14 +2857,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.itemId == entry.itemId && it.name == entry.name
             }).take(100)
             _state.update { it.copy(history = updated) }
-            store.saveHistory(updated)
+            viewModelScope.launch { store.saveHistory(updated) }
         }
     }
 
     fun saveContinue(request: PlayRequest, episodeId: String, positionMs: Long, durationMs: Long) {
         if (request.type == ContentType.LIVE && !request.isCatchup) return
         if (positionMs < 0L) return
-        viewModelScope.launch {
+        // Synchronous compute+apply (see updateFavorites): the 5s
+        // ticker, exit save and dispose save can all fire together;
+        // launch-then-read let the last writer persist a stale list
+        // over a remove/restore that happened in between.
+        run {
             val pid = _state.value.activeProfileId
             val key = "${request.type}_${request.itemId}_$episodeId"
             val current = _state.value.continueWatching.toMutableList()
@@ -2708,94 +2922,81 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update {
                 it.copy(continueWatching = continueList, history = historyList)
             }
-            store.saveContinue(continueList)
-            store.saveHistory(historyList)
+            viewModelScope.launch {
+                store.saveContinue(continueList)
+                store.saveHistory(historyList)
+            }
             if (request.url.startsWith("file://")) {
-                val updated = _state.value.downloads.map { entry ->
-                    if (entry.title == request.title &&
-                        (entry.itemId == request.itemId || entry.itemId.isBlank())
-                    ) entry.copy(resumePositionMs = positionMs) else entry
+                updateDownloads { downloads ->
+                    downloads.map { entry ->
+                        if (entry.title == request.title &&
+                            (entry.itemId == request.itemId || entry.itemId.isBlank())
+                        ) entry.copy(resumePositionMs = positionMs) else entry
+                    }
                 }
-                if (updated != _state.value.downloads) store.saveDownloads(updated)
             }
         }
     }
 
     fun removeContinue(item: ContinueItem) {
-        viewModelScope.launch {
-            store.saveContinue(
-                CatalogQuery.removeContinueEntry(_state.value.continueWatching, item)
-            )
-        }
+        updateContinue { CatalogQuery.removeContinueEntry(it, item) }
     }
 
     fun restoreContinue(item: ContinueItem) {
-        viewModelScope.launch {
-            val current = _state.value.continueWatching
-            if (current.none { it.profileId == item.profileId && it.key == item.key }) {
-                store.saveContinue(listOf(item) + current)
+        updateContinue { current ->
+            if (current.none {
+                    it.profileId == item.profileId && it.key == item.key
+                }
+            ) {
+                listOf(item) + current
+            } else {
+                current
             }
         }
     }
 
     /** Remove one Recently Watched entry (persists; rewatch re-adds). */
     fun removeHistory(item: HistoryItem) {
-        viewModelScope.launch {
-            store.saveHistory(
-                CatalogQuery.removeHistoryEntry(_state.value.history, item)
-            )
-        }
+        updateHistory { CatalogQuery.removeHistoryEntry(it, item) }
     }
 
     fun restoreHistory(item: HistoryItem) {
-        viewModelScope.launch {
-            val current = _state.value.history
+        updateHistory { current ->
             if (current.none {
                     it.profileId == item.profileId && it.type == item.type &&
                         it.itemId == item.itemId && it.watchedAt == item.watchedAt
                 }
             ) {
-                store.saveHistory(
-                    (listOf(item) + current).sortedByDescending { it.watchedAt }
-                )
+                (listOf(item) + current).sortedByDescending { it.watchedAt }
+            } else {
+                current
             }
         }
     }
 
     /** Clear Recently Watched for the active profile only. */
     fun clearRecentWatched() {
-        viewModelScope.launch {
-            val pid = _state.value.activeProfileId
-            store.saveHistory(CatalogQuery.clearHistoryForProfile(_state.value.history, pid))
-        }
+        val pid = _state.value.activeProfileId
+        updateHistory { CatalogQuery.clearHistoryForProfile(it, pid) }
     }
 
     fun restoreRecentWatched(items: List<HistoryItem>) {
-        viewModelScope.launch {
-            store.saveHistory(
-                (items + _state.value.history)
-                    .distinctBy { "${it.profileId}|${it.type}|${it.itemId}|${it.watchedAt}" }
-                    .sortedByDescending { it.watchedAt }
-            )
+        updateHistory { current ->
+            (items + current)
+                .distinctBy { "${it.profileId}|${it.type}|${it.itemId}|${it.watchedAt}" }
+                .sortedByDescending { it.watchedAt }
         }
     }
 
     /** Clear Continue Watching for the active profile only. */
     fun clearContinueWatching() {
-        viewModelScope.launch {
-            val pid = _state.value.activeProfileId
-            store.saveContinue(
-                CatalogQuery.clearContinueForProfile(_state.value.continueWatching, pid)
-            )
-        }
+        val pid = _state.value.activeProfileId
+        updateContinue { CatalogQuery.clearContinueForProfile(it, pid) }
     }
 
     fun restoreContinueWatching(items: List<ContinueItem>) {
-        viewModelScope.launch {
-            store.saveContinue(
-                (items + _state.value.continueWatching)
-                    .distinctBy { "${it.profileId}|${it.key}" }
-            )
+        updateContinue { current ->
+            (items + current).distinctBy { "${it.profileId}|${it.key}" }
         }
     }
 
@@ -3119,8 +3320,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeDownload(entry: DownloadEntry) {
         deleteDownloadFiles(entry)
-        viewModelScope.launch {
-            store.saveDownloads(_state.value.downloads.filterNot { it.downloadId == entry.downloadId })
+        updateDownloads { downloads ->
+            downloads.filterNot { it.downloadId == entry.downloadId }
         }
     }
 
@@ -3130,19 +3331,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Optimistic synchronous apply: rapid taps (accent then pack)
         // must transform the latest settings, not stale pre-save state.
         val before = _state.value.settings.parentalEnabled
+        val kidsBefore = _state.value.settings.kidsMode
         val next = transform(_state.value.settings)
-        _state.update { it.copy(settings = next) }
+        _state.update {
+            it.copy(
+                settings = next,
+                // Entering kids mode re-locks adult content: exiting
+                // kids with the PIN unlocks adult globally, so the
+                // next kids session must not inherit that unlock.
+                adultUnlocked = if (next.kidsMode && !kidsBefore) {
+                    false
+                } else {
+                    it.adultUnlocked
+                },
+            )
+        }
         viewModelScope.launch {
             store.saveSettings(next)
             if (next.parentalEnabled != before) refreshDerived()
         }
     }
 
-    fun setParentalPin(pin: String) {
+    /**
+     * Serializes PIN verify/set: PBKDF2 (120k iterations) runs on
+     * Dispatchers.Default, never the UI thread (audit v1.2.83 — it
+     * used to freeze the dialog for the whole derivation), and
+     * attempt counters are read-modify-written under the mutex so
+     * a double submit cannot lose a failure count.
+     */
+    private val pinMutex = Mutex()
+
+    suspend fun setParentalPin(pin: String) {
+        val hash = withContext(Dispatchers.Default) {
+            PinSecurity.hashPin(pin)
+        }
         updateSettings {
             it.copy(
                 parentalEnabled = true,
-                parentalPinHash = PinSecurity.hashPin(pin),
+                parentalPinHash = hash,
                 parentalPinFailCount = 0,
                 parentalPinLockUntilMs = 0L,
             )
@@ -3184,25 +3410,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun tryUnlockAdult(pin: String): Boolean {
+    suspend fun tryUnlockAdult(pin: String): Boolean = pinMutex.withLock {
         val settings = _state.value.settings
         val now = System.currentTimeMillis()
         val attempts = PinSecurity.AttemptState(
             settings.parentalPinFailCount, settings.parentalPinLockUntilMs,
         )
-        if (attempts.isLocked(now)) return false
-        val ok = PinSecurity.verify(pin, settings.parentalPinHash, "novastream")
+        if (attempts.isLocked(now)) return@withLock false
+        val (ok, upgradedHash) = withContext(Dispatchers.Default) {
+            val verified = PinSecurity.verify(
+                pin, settings.parentalPinHash, "novastream",
+            )
+            val upgraded = if (
+                verified && PinSecurity.needsUpgrade(settings.parentalPinHash)
+            ) {
+                PinSecurity.hashPin(pin)
+            } else {
+                null
+            }
+            verified to upgraded
+        }
         if (ok) {
             // Reset attempts; upgrade a legacy hash to PBKDF2.
             updateSettings {
                 it.copy(
-                    parentalPinHash = if (
-                        PinSecurity.needsUpgrade(it.parentalPinHash)
-                    ) {
-                        PinSecurity.hashPin(pin)
-                    } else {
-                        it.parentalPinHash
-                    },
+                    parentalPinHash = upgradedHash ?: it.parentalPinHash,
                     parentalPinFailCount = 0,
                     parentalPinLockUntilMs = 0L,
                 )
@@ -3218,7 +3450,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        return ok
+        ok
     }
 
     fun lockAdult() {
@@ -3245,15 +3477,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun cacheSizeBytes(): Long = store.cacheSizeBytes()
 
     fun clearHistory() {
-        viewModelScope.launch(Dispatchers.IO) { store.saveHistory(emptyList()) }
+        updateHistory { emptyList() }
     }
 
     fun clearFavorites() {
-        viewModelScope.launch(Dispatchers.IO) { store.saveFavorites(emptyList()) }
+        updateFavorites { emptyList() }
     }
 
     fun clearContinue() {
-        viewModelScope.launch(Dispatchers.IO) { store.saveContinue(emptyList()) }
+        updateContinue { emptyList() }
     }
 
 
@@ -3275,14 +3507,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         "${item.type}_${item.id}" in _state.value.watchedKeys
 
     fun toggleWatched(item: StreamItem) {
-        viewModelScope.launch {
-            val pid = _state.value.activeProfileId
-            val current = _state.value.watched.toMutableList()
+        val pid = _state.value.activeProfileId
+        updateWatched { watched ->
+            val current = watched.toMutableList()
             val idx = current.indexOfFirst {
                 it.profileId == pid && it.type == item.type && it.itemId == item.id
             }
             if (idx >= 0) current.removeAt(idx) else current.add(favItemOf(item))
-            store.saveWatched(current)
+            current
         }
     }
 
@@ -3347,28 +3579,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     fun toggleCategoryHidden(type: ContentType, categoryId: String) {
-        viewModelScope.launch {
-            val pid = _state.value.activeProfileId
-            val current = _state.value.hiddenCategories.toMutableList()
+        val pid = _state.value.activeProfileId
+        updateHiddenCategories { hidden ->
+            val current = hidden.toMutableList()
             val idx = current.indexOfFirst {
                 it.profileId == pid && it.type == type && it.categoryId == categoryId
             }
             if (idx >= 0) current.removeAt(idx)
             else current.add(HiddenCategory(pid, type, categoryId))
-            store.saveHiddenCategories(current)
+            current
         }
     }
 
     fun recordSearch(query: String) {
-        viewModelScope.launch {
-            store.saveSearchHistory(
-                CatalogQuery.updatedSearchHistory(_state.value.searchHistory, query)
-            )
-        }
+        updateSearchHistory { CatalogQuery.updatedSearchHistory(it, query) }
     }
 
     fun clearSearchHistory() {
-        viewModelScope.launch(Dispatchers.IO) { store.saveSearchHistory(emptyList()) }
+        updateSearchHistory { emptyList() }
     }
 
     /** Schedule an EPG reminder 5 minutes before the programme. False if too late. */
@@ -3397,19 +3625,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
         }
-        viewModelScope.launch {
-            store.saveReminders(
-                (_state.value.reminders + reminder)
-                    .filter { it.startEpochSec * 1000 > System.currentTimeMillis() }
-            )
+        updateReminders { reminders ->
+            (reminders + reminder)
+                .filter { it.startEpochSec * 1000 > System.currentTimeMillis() }
         }
         return true
     }
 
     fun removeReminder(reminder: EpgReminder) {
         removeReminderAlarm(reminder)
-        viewModelScope.launch {
-            store.saveReminders(_state.value.reminders.filterNot { it.id == reminder.id })
+        updateReminders { reminders ->
+            reminders.filterNot { it.id == reminder.id }
         }
     }
 
@@ -3451,11 +3677,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun setAppLockPin(pin: String) {
+    suspend fun setAppLockPin(pin: String) {
+        val hash = withContext(Dispatchers.Default) {
+            PinSecurity.hashPin(pin)
+        }
         updateSettings {
             it.copy(
                 appLockEnabled = true,
-                appLockPinHash = PinSecurity.hashPin(pin),
+                appLockPinHash = hash,
                 appLockPinFailCount = 0,
                 appLockPinLockUntilMs = 0L,
             )
@@ -3471,24 +3700,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun tryAppLock(pin: String): Boolean {
+    suspend fun tryAppLock(pin: String): Boolean = pinMutex.withLock {
         val settings = _state.value.settings
         val now = System.currentTimeMillis()
         val attempts = PinSecurity.AttemptState(
             settings.appLockPinFailCount, settings.appLockPinLockUntilMs,
         )
-        if (attempts.isLocked(now)) return false
-        val ok = PinSecurity.verify(pin, settings.appLockPinHash, "novastream-lock")
+        if (attempts.isLocked(now)) return@withLock false
+        val (ok, upgradedHash) = withContext(Dispatchers.Default) {
+            val verified = PinSecurity.verify(
+                pin, settings.appLockPinHash, "novastream-lock",
+            )
+            val upgraded = if (
+                verified && PinSecurity.needsUpgrade(settings.appLockPinHash)
+            ) {
+                PinSecurity.hashPin(pin)
+            } else {
+                null
+            }
+            verified to upgraded
+        }
         if (ok) {
             updateSettings {
                 it.copy(
-                    appLockPinHash = if (
-                        PinSecurity.needsUpgrade(it.appLockPinHash)
-                    ) {
-                        PinSecurity.hashPin(pin)
-                    } else {
-                        it.appLockPinHash
-                    },
+                    appLockPinHash = upgradedHash ?: it.appLockPinHash,
                     appLockPinFailCount = 0,
                     appLockPinLockUntilMs = 0L,
                 )
@@ -3502,7 +3737,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        return ok
+        ok
     }
 
     fun lastLiveItem(): StreamItem? {
@@ -3551,71 +3786,109 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return JsonUtil.json.encodeToString(BackupData.serializer(), backup)
     }
 
-    fun importBackup(text: String): Result<Int> {
-        return try {
-            require("\"profiles\"" in text || "\"settings\"" in text) {
-                "not a backup"
-            }
-            val backup = JsonUtil.json.decodeFromString(BackupData.serializer(), text)
-            viewModelScope.launch {
-                val existing = _state.value.profiles.toMutableList()
-                var added = 0
-                for (p in backup.profiles) {
-                    // Never trust imported IDs (cache paths, collisions).
-                    val safeId = runCatching { UUID.fromString(p.id).toString() }
-                        .getOrElse { UUID.randomUUID().toString() }
-                    if (existing.none { it.id == safeId }) {
-                        existing.add(p.copy(id = safeId, passwordEnc = ""))
-                        added++
-                    }
+    private val importMutex = Mutex()
+
+    /**
+     * Import a backup and AWAIT every save before reporting the
+     * result (audit v1.2.83). The old shape launched the work and
+     * immediately returned success with the backup's total profile
+     * count: the UI toasted "Backup imported" even when the async
+     * saves later failed, and favorites/history kept pointing at
+     * pre-remap profile IDs (orphaned whenever an imported ID had
+     * to be replaced). Returns how many profiles were ADDED.
+     * Parsing/merging runs off-main; state is applied optimistically
+     * on the caller's (main) context before the saves are awaited,
+     * so a list mutation during the import builds on merged state
+     * and its DataStore edit queues after the import's.
+     */
+    suspend fun importBackup(text: String): Result<Int> =
+        importMutex.withLock {
+            try {
+                require("\"profiles\"" in text || "\"settings\"" in text) {
+                    "not a backup"
                 }
-                store.saveProfiles(existing)
-                store.saveSettings(
-                    backup.settings.copy(
-                        gridColumns = backup.settings.gridColumns.coerceIn(2, 6),
-                        fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.3f),
-                        skipIntroSeconds = backup.settings.skipIntroSeconds.coerceIn(10, 180),
-                        subtitleSizeSp = backup.settings.subtitleSizeSp.coerceIn(12, 32),
-                        themePack = backup.settings.themePack
-                            .takeIf { it in AppSettings.THEME_PACKS } ?: "Nova",
-                        accent = backup.settings.accent
-                            .takeIf { it in AppSettings.ACCENTS } ?: "indigo",
-                        designTheme = backup.settings.designTheme
-                            .takeIf { it in AppSettings.DESIGN_THEMES } ?: "Nebula Silk",
-                        autoRefresh = backup.settings.autoRefresh
-                            .takeIf { it in AppSettings.AUTO_REFRESH_OPTIONS } ?: "Daily",
-                        parentalPinHash = _state.value.settings.parentalPinHash,
-                        parentalEnabled = _state.value.settings.parentalEnabled,
-                        parentalPinFailCount =
-                            _state.value.settings.parentalPinFailCount,
-                        parentalPinLockUntilMs =
-                            _state.value.settings.parentalPinLockUntilMs,
-                        appLockPinHash = _state.value.settings.appLockPinHash,
-                        appLockEnabled = _state.value.settings.appLockEnabled,
-                        appLockPinFailCount =
-                            _state.value.settings.appLockPinFailCount,
-                        appLockPinLockUntilMs =
-                            _state.value.settings.appLockPinLockUntilMs,
-                        kidsMode = _state.value.settings.kidsMode,
-                    )
+                val backup = withContext(Dispatchers.Default) {
+                    JsonUtil.json.decodeFromString(BackupData.serializer(), text)
+                }
+                val current = _state.value
+                val merge = BackupMerge.mergeProfiles(
+                    current.profiles, backup.profiles,
                 )
-                if (backup.favorites.isNotEmpty()) {
-                    store.saveFavorites(
-                        (_state.value.favorites + backup.favorites)
-                            .distinctBy { Triple(it.profileId, it.type, it.itemId) }
+                val existingIds = current.profiles.mapTo(HashSet()) { it.id }
+                val importedFavorites = BackupMerge.remapFavorites(
+                    backup.favorites, merge.idMap, existingIds,
+                )
+                val importedHistory = BackupMerge.remapHistory(
+                    backup.history, merge.idMap, existingIds,
+                )
+                val mergedFavorites =
+                    (current.favorites + importedFavorites)
+                        .distinctBy { Triple(it.profileId, it.type, it.itemId) }
+                val mergedHistory =
+                    (current.history + importedHistory)
+                        .distinctBy { Triple(it.profileId, it.type, it.itemId) }
+                        .take(100)
+                val mergedSettings = backup.settings.copy(
+                    gridColumns = backup.settings.gridColumns.coerceIn(2, 6),
+                    fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.3f),
+                    skipIntroSeconds =
+                        backup.settings.skipIntroSeconds.coerceIn(10, 180),
+                    subtitleSizeSp =
+                        backup.settings.subtitleSizeSp.coerceIn(12, 32),
+                    themePack = backup.settings.themePack
+                        .takeIf { it in AppSettings.THEME_PACKS } ?: "Nova",
+                    accent = backup.settings.accent
+                        .takeIf { it in AppSettings.ACCENTS } ?: "indigo",
+                    designTheme = backup.settings.designTheme
+                        .takeIf { it in AppSettings.DESIGN_THEMES }
+                        ?: "Nebula Silk",
+                    autoRefresh = backup.settings.autoRefresh
+                        .takeIf { it in AppSettings.AUTO_REFRESH_OPTIONS }
+                        ?: "Daily",
+                    // PINs/kids mode are device-local security state:
+                    // a backup never changes them.
+                    parentalPinHash = current.settings.parentalPinHash,
+                    parentalEnabled = current.settings.parentalEnabled,
+                    parentalPinFailCount =
+                        current.settings.parentalPinFailCount,
+                    parentalPinLockUntilMs =
+                        current.settings.parentalPinLockUntilMs,
+                    appLockPinHash = current.settings.appLockPinHash,
+                    appLockEnabled = current.settings.appLockEnabled,
+                    appLockPinFailCount =
+                        current.settings.appLockPinFailCount,
+                    appLockPinLockUntilMs =
+                        current.settings.appLockPinLockUntilMs,
+                    kidsMode = current.settings.kidsMode,
+                )
+                _state.update {
+                    it.copy(
+                        profiles = merge.profiles,
+                        settings = mergedSettings,
+                        favorites = mergedFavorites,
+                        watchlist = mergedFavorites,
+                        favoriteKeys = favKeys(
+                            mergedFavorites, it.activeProfileId,
+                        ),
+                        watchlistKeys = favKeys(
+                            mergedFavorites, it.activeProfileId,
+                        ),
+                        history = mergedHistory,
                     )
                 }
-                if (backup.history.isNotEmpty()) {
-                    store.saveHistory(
-                        (_state.value.history + backup.history)
-                            .distinctBy { Triple(it.profileId, it.type, it.itemId) }
-                            .take(100)
-                    )
+                store.saveProfiles(merge.profiles)
+                store.saveSettings(mergedSettings)
+                if (importedFavorites.isNotEmpty()) {
+                    store.saveFavorites(mergedFavorites)
                 }
+                if (importedHistory.isNotEmpty()) {
+                    store.saveHistory(mergedHistory)
+                }
+                Result.success(merge.added)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(Exception("That file is not a Streamora backup"))
             }
-            Result.success(backup.profiles.size)
-        } catch (e: Exception) {
-            Result.failure(Exception("That file is not a Streamora backup"))
         }
-    }
 }

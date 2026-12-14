@@ -423,6 +423,29 @@ fun ItemDetailScreen(
         directors.forEach { vm.resolvePersonPhoto(it) }
     }
 
+    // Plot text inputs memoized (audit v1.2.83): rtlSafe/isRtlText
+    // rescanned the whole plot and rebuilt the style on every
+    // recomposition, including the frame the enriched plot landed.
+    val plotRtl = remember(detail.plot) { detail.plot.isRtlText() }
+    val plotBaseStyle = MaterialTheme.typography.bodyMedium
+    // Reserved plot height: five lines at the (font-scaled) plot
+    // line height, so the slot is stable at any font scale.
+    val plotReserve = remember(plotBaseStyle) {
+        (plotBaseStyle.fontSize.value * 1.45f * 5f).dp
+    }
+    val plotStyle = remember(plotBaseStyle, plotRtl) {
+        // Same result as bodyMedium.copy(lineHeight=1.45x).rtlSafe(plot)
+        // without rescanning the plot text.
+        plotBaseStyle.copy(
+            lineHeight = plotBaseStyle.fontSize * 1.45f,
+            letterSpacing = if (plotRtl) {
+                0.sp
+            } else {
+                plotBaseStyle.letterSpacing
+            },
+        )
+    }
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "hero", contentType = "hero") {
             DetailHero(detail = detail, onBack = onBack)
@@ -603,49 +626,81 @@ fun ItemDetailScreen(
             }
         }
 
-        if (loadingDetail && detail.plot.isBlank()) {
-            item(key = "loading", contentType = "loading") {
-                Row(
-                    modifier = Modifier
-                        .height(52.dp)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("Loading details…")
-                }
-            }
-        }
-
-        if (detail.plot.isNotBlank()) {
+        // Description slot (audit v1.2.83): ONE stable item whose
+        // height is reserved from the first frame. Before, a 52dp
+        // "Loading details…" row was swapped for a variable-height
+        // plot card when enrichment landed, shoving genres/cast/
+        // episodes down in a visible pop (worst on the first,
+        // uncached title; titles with no description never grew,
+        // so they felt smooth). Now the slot reserves five plot
+        // lines with a static skeleton while loading, the plot
+        // fills the same space (short plots keep the reserved
+        // height, long ones grow only by the excess), and a title
+        // with no description keeps the slot with a muted note
+        // instead of collapsing. No animation added or changed.
+        if (detail.type != ContentType.LIVE) {
             item(key = "plot", contentType = "plot") {
+                val plotContent: @Composable () -> Unit = {
+                    when {
+                        detail.plot.isNotBlank() -> Text(
+                            detail.plot,
+                            style = plotStyle,
+                            textAlign = if (plotRtl) {
+                                androidx.compose.ui.text.style.TextAlign.Right
+                            } else {
+                                androidx.compose.ui.text.style.TextAlign.Start
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = plotReserve),
+                        )
+                        loadingDetail -> Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = plotReserve),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            // Static skeleton bars (no shimmer):
+                            // five lines at plot line-height.
+                            listOf(0.96f, 0.92f, 0.97f, 0.88f, 0.55f)
+                                .forEach { fraction ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(fraction)
+                                            .height(13.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                MaterialTheme.colorScheme
+                                                    .onSurface
+                                                    .copy(alpha = 0.08f)
+                                            )
+                                    )
+                                }
+                        }
+                        else -> Text(
+                            "No description available for this title.",
+                            style = plotStyle,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = plotReserve),
+                        )
+                    }
+                }
                 if (DesignPrefs.aurora) {
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 14.dp),
                         cornerRadius = 20.dp,
-                    ) {
-                        Text(
-                            detail.plot,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
-                            ).rtlSafe(detail.plot),
-                            textAlign = if (detail.plot.isRtlText()) androidx.compose.ui.text.style.TextAlign.Right else androidx.compose.ui.text.style.TextAlign.Start,
-                        )
-                    }
+                    ) { plotContent() }
                 } else {
-                    Text(
-                        detail.plot,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
-                        ).rtlSafe(detail.plot),
-                        textAlign = if (detail.plot.isRtlText()) androidx.compose.ui.text.style.TextAlign.Right else androidx.compose.ui.text.style.TextAlign.Start,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 14.dp),
-                    )
+                    Box(
+                        Modifier.padding(
+                            start = 16.dp, end = 16.dp, top = 14.dp,
+                        )
+                    ) { plotContent() }
                 }
             }
         }
@@ -1968,22 +2023,42 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.readText().orEmpty()
+            // Read + import off the UI thread and toast only after
+            // the import's saves have actually completed (audit
+            // v1.2.83: success used to be reported before the async
+            // import even ran, and the file was read on main).
+            settingsScope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader()?.readText().orEmpty()
+                    }.getOrDefault("")
+                }
+                if (text.isBlank()) {
+                    Toast.makeText(
+                        context, "Import failed", Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                }
                 vm.importBackup(text)
-                    .onSuccess {
+                    .onSuccess { added ->
                         Toast.makeText(
                             context,
-                            "Backup imported. Re-enter profile passwords to use them.",
+                            if (added > 0) {
+                                "Backup imported ($added profile(s) added). " +
+                                    "Re-enter profile passwords to use them."
+                            } else {
+                                "Backup imported. Re-enter profile " +
+                                    "passwords to use them."
+                            },
                             Toast.LENGTH_LONG,
                         ).show()
                     }
                     .onFailure {
-                        Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            context, it.message, Toast.LENGTH_LONG,
+                        ).show()
                     }
-            }.onFailure {
-                Toast.makeText(context, "Import failed", Toast.LENGTH_SHORT).show()
             }
         }
     }

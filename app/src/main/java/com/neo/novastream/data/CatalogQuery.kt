@@ -118,10 +118,13 @@ object CatalogQuery {
         candidates: List<PersonHit>,
         query: String,
         limit: Int = 30,
+        shouldContinue: () -> Boolean = { true },
     ): List<PersonHit> {
         if (query.isBlank()) return emptyList()
         val byKey = LinkedHashMap<String, PersonHit>()
+        var scanned = 0
         for (hit in candidates) {
+            if (++scanned % 256 == 0 && !shouldContinue()) return emptyList()
             val key = personKey(hit.name)
             if (key.isBlank()) continue
             val existing = byKey[key]
@@ -252,20 +255,35 @@ object CatalogQuery {
         return score
     }
 
-    /** Ranked smart search over items (off-main; debounced by caller). */
+    /**
+     * Ranked smart search over items (off-main; debounced by caller).
+     *
+     * [shouldContinue] is the caller's cancellation check (audit
+     * v1.2.83): coroutine cancellation cannot interrupt this CPU
+     * loop on its own, so a superseded keystroke search used to run
+     * the full ~48k scan to completion on the Default pool,
+     * competing with the search that replaced it. Checked every
+     * 512 items; a cancelled search returns empty, never partial
+     * results that could paint as if complete.
+     */
     fun smartSearch(
         items: List<StreamItem>,
         query: String,
         hideAdult: Boolean,
         limit: Int = 500,
         hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
     ): List<StreamItem> {
         if (query.isBlank()) return emptyList()
-        return items.asSequence()
-            .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
-            .mapNotNull { item ->
-                smartMatchScore(query, item.name)?.let { item to it }
-            }
+        val scored = ArrayList<Pair<StreamItem, Double>>()
+        var scanned = 0
+        for (item in items) {
+            if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
+            smartMatchScore(query, item.name)?.let { scored.add(item to it) }
+        }
+        if (!shouldContinue()) return emptyList()
+        return scored
             .sortedWith(
                 compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
@@ -274,7 +292,6 @@ object CatalogQuery {
             )
             .take(limit)
             .map { it.first }
-            .toList()
     }
 
     /**
@@ -305,6 +322,7 @@ object CatalogQuery {
         sort: SortMode,
         hideAdult: Boolean,
         hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
     ): List<StreamItem> {
         val q = query.trim()
         val pool = items.filter { item ->
@@ -313,10 +331,17 @@ object CatalogQuery {
         }
         if (q.isNotEmpty()) {
             // Smart fuzzy search ranks by match quality, then the
-            // section's chosen sort as tiebreak.
-            val scored = pool.mapNotNull { item ->
-                smartMatchScore(q, item.name)?.let { item to it }
+            // section's chosen sort as tiebreak. Cancellation is
+            // checked in the scan (see smartSearch).
+            val scored = ArrayList<Pair<StreamItem, Double>>()
+            var scanned = 0
+            for (item in pool) {
+                if (++scanned % 512 == 0 && !shouldContinue()) {
+                    return emptyList()
+                }
+                smartMatchScore(q, item.name)?.let { scored.add(item to it) }
             }
+            if (!shouldContinue()) return emptyList()
             val tiebreak: Comparator<Pair<StreamItem, Double>> = when (sort) {
                 SortMode.NAME -> compareBy { it.first.name.lowercase() }
                 SortMode.RECENT -> compareByDescending<Pair<StreamItem, Double>> {
@@ -503,18 +528,26 @@ object CatalogQuery {
         hideAdult: Boolean,
         categoryNames: Map<String, String> = emptyMap(),
         hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
     ): List<StreamItem> {
         val targets = genreKeysInText(genre)
         if (targets.isEmpty()) return emptyList()
-        return items.filter { item ->
-            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) return@filter false
+        val matched = ArrayList<StreamItem>()
+        var scanned = 0
+        for (item in items) {
+            if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             // Genre field first; series catalog rows often have no
             // genre (detail-only), so the category name is the
             // fallback signal ("EN | Sci-Fi", "خيال علمي", ...).
-            genreKeysInText(item.genre).any { it in targets } ||
+            if (genreKeysInText(item.genre).any { it in targets } ||
                 genreKeysInText(categoryNames[item.categoryId].orEmpty())
                     .any { it in targets }
-        }.sortedWith(
+            ) {
+                matched.add(item)
+            }
+        }
+        return matched.sortedWith(
             compareByDescending<StreamItem> { normalizeRating(it.rating) }
                 .thenByDescending { yearOf(it) ?: 0 }
                 .thenBy { it.name.lowercase() }
@@ -530,16 +563,26 @@ object CatalogQuery {
         imdbCache: Map<String, String> = emptyMap(),
         tmdbCache: Map<String, String> = emptyMap(),
         hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
     ): List<StreamItem> {
         val q = query.trim()
-        val pool = items.filter { item ->
-            ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) >= minRating &&
+        val pool = ArrayList<StreamItem>()
+        var scanned = 0
+        for (item in items) {
+            if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
+            if (ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) >= minRating &&
                 (year == null || yearOf(item) == year)
+            ) {
+                pool.add(item)
+            }
         }
         return if (q.isEmpty()) {
             pool.filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
         } else {
-            smartSearch(pool, q, hideAdult, hiddenKeys = hiddenKeys)
+            smartSearch(
+                pool, q, hideAdult, hiddenKeys = hiddenKeys,
+                shouldContinue = shouldContinue,
+            )
         }
     }
 
@@ -1030,6 +1073,11 @@ object CatalogQuery {
             if (existing == null || entry.updatedAt >= existing.updatedAt) {
                 byKey[key] = entry.copy(
                     photoUrl = entry.photoUrl.ifBlank { existing?.photoUrl.orEmpty() },
+                    // Never lose a recorded parental snapshot to a
+                    // legacy entry that predates it.
+                    categoryId = entry.categoryId
+                        .ifBlank { existing?.categoryId.orEmpty() },
+                    isAdult = entry.isAdult ?: existing?.isAdult,
                 )
             }
         }
@@ -1049,6 +1097,7 @@ object CatalogQuery {
         hideAdult: Boolean,
         peopleIndex: PeopleIndex? = null,
         hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
     ): List<StreamItem> {
         val key = personKey(personName)
         if (key.isBlank()) return emptyList()
@@ -1062,21 +1111,31 @@ object CatalogQuery {
             ).titlesFor(personName, hideAdult, hiddenKeys)
         for (item in fromIndex) byItemKey["${item.type}_${item.id}"] = item
         val catalogByKey = catalogItems.associateBy { "${it.type}_${it.id}" }
+        var scanned = 0
         for (entry in index) {
+            if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
             if (entry.profileId != profileId) continue
             if (!personMatches(personName, entry.personName)) continue
-            if (hideAdult && AdultFilter.isAdult(entry.itemName)) continue
             val itemKey = "${entry.itemType}_${entry.itemId}"
             val catalogItem = catalogByKey[itemKey]
-            if (catalogItem != null &&
-                !Visibility.isVisible(catalogItem, hideAdult, hiddenKeys)
-            ) continue
+            // Catalog item gone: the entry's parental snapshot is
+            // the only proof the title is safe to show (name-only
+            // checking leaked adult-category titles). Catalog item
+            // present: its live flags decide, as before.
+            val visible = if (catalogItem != null) {
+                Visibility.isVisible(catalogItem, hideAdult, hiddenKeys)
+            } else {
+                Visibility.isCastEntryVisible(entry, hideAdult, hiddenKeys)
+            }
+            if (!visible) continue
             if (itemKey !in byItemKey) {
                 byItemKey[itemKey] = catalogItem ?: StreamItem(
                     id = entry.itemId,
                     name = entry.itemName,
                     icon = entry.itemIcon,
                     type = entry.itemType,
+                    categoryId = entry.categoryId,
+                    isAdult = entry.isAdult == true,
                 )
             }
         }

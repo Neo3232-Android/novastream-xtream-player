@@ -7,6 +7,10 @@ import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -161,12 +165,29 @@ object Dlna {
         )
     }
 
-    fun parsePositionMs(xml: String): Long {
-        val rel = xmlTag(xml, "RelTime")
-        val parts = rel.split(':').mapNotNull { it.toLongOrNull() }
+    /**
+     * UPnP time "H:MM:SS[.fraction]" to ms. Audit v1.2.83: many TVs
+     * answer RelTime as "0:12:34.000" — the old whole-second parse
+     * dropped the fractional field, got 2 parts and returned 0, so
+     * DLNA progress/seek-back silently read position zero.
+     * "NOT_IMPLEMENTED" and other non-times also read as 0.
+     */
+    fun parseUpnpTimeMs(value: String): Long {
+        val parts = value.trim().split(':')
         if (parts.size != 3) return 0L
-        return ((parts[0] * 3600) + (parts[1] * 60) + parts[2]) * 1000L
+        val hours = parts[0].toLongOrNull() ?: return 0L
+        val minutes = parts[1].toLongOrNull() ?: return 0L
+        val seconds = parts[2].toDoubleOrNull() ?: return 0L
+        if (hours < 0 || minutes < 0 || seconds < 0.0) return 0L
+        return ((hours * 3600 + minutes * 60) * 1000.0 +
+            seconds * 1000.0).toLong()
     }
+
+    fun parsePositionMs(xml: String): Long =
+        parseUpnpTimeMs(xmlTag(xml, "RelTime"))
+
+    fun parseDurationMs(xml: String): Long =
+        parseUpnpTimeMs(xmlTag(xml, "TrackDuration"))
 
     fun parseVolume(xml: String): Int =
         xmlTag(xml, "CurrentVolume").toIntOrNull()?.coerceIn(0, 100) ?: -1
@@ -203,6 +224,9 @@ object Dlna {
                     val deadline = System.currentTimeMillis() + timeoutMs
                     val buffer = ByteArray(8192)
                     while (System.currentTimeMillis() < deadline) {
+                        // Leaving the player cancels discovery instead
+                        // of holding the multicast lock to timeout.
+                        currentCoroutineContext().ensureActive()
                         val packet = DatagramPacket(buffer, buffer.size)
                         runCatching { socket.receive(packet) }
                             .onSuccess {
@@ -243,17 +267,29 @@ object Dlna {
             .post(body)
             .header("SOAPACTION", "\"$serviceType#$action\"")
             .build()
-        PlaybackNetClient.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful || text.contains("Fault", ignoreCase = true) &&
-                text.contains("faultstring", ignoreCase = true)
-            ) {
-                throw IllegalStateException(
-                    "TV rejected $action (HTTP ${response.code}). " +
-                        "Format may be unsupported by this TV."
-                )
+        val call = PlaybackNetClient.newCall(request)
+        // Cancelling the caller (leaving the player) aborts the
+        // in-flight SOAP call instead of blocking on the TV.
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCancellation { runCatching { call.cancel() } }
+        try {
+            call.execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful || text.contains("Fault", ignoreCase = true) &&
+                    text.contains("faultstring", ignoreCase = true)
+                ) {
+                    throw IllegalStateException(
+                        "TV rejected $action (HTTP ${response.code}). " +
+                            "Format may be unsupported by this TV."
+                    )
+                }
+                text
             }
-            text
+        } catch (e: java.io.IOException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -262,6 +298,14 @@ object Dlna {
     private const val RENDERING =
         "urn:schemas-upnp-org:service:RenderingControl:1"
 
+    /**
+     * Start playback on the TV. Returns true when no resume seek
+     * was needed or the TV accepted it; false when the TV ignored
+     * the resume position (playback still started, from 0) so the
+     * UI can say so instead of claiming a clean resume. TVs often
+     * reject a Seek sent before they finish buffering the new URI,
+     * so a failed first seek is retried once after a short wait.
+     */
     suspend fun playOn(
         device: Device,
         url: String,
@@ -270,7 +314,7 @@ object Dlna {
         posterUrl: String,
         startMs: Long,
         isLive: Boolean,
-    ) {
+    ): Boolean {
         soap(
             device.avTransportUrl, AV_TRANSPORT, "SetAVTransportURI",
             "<InstanceID>0</InstanceID>" +
@@ -283,9 +327,10 @@ object Dlna {
             device.avTransportUrl, AV_TRANSPORT, "Play",
             "<InstanceID>0</InstanceID><Speed>1</Speed>",
         )
-        if (!isLive && startMs > 5_000L) {
-            runCatching { seek(device, startMs) }
-        }
+        if (isLive || startMs <= 5_000L) return true
+        if (runCatching { seek(device, startMs) }.isSuccess) return true
+        delay(1_500L)
+        return runCatching { seek(device, startMs) }.isSuccess
     }
 
     suspend fun pause(device: Device) {
@@ -317,12 +362,16 @@ object Dlna {
         )
     }
 
-    suspend fun positionMs(device: Device): Long {
+    suspend fun positionMs(device: Device): Long =
+        positionInfo(device).first
+
+    /** (positionMs, durationMs); either may be 0 when the TV omits it. */
+    suspend fun positionInfo(device: Device): Pair<Long, Long> {
         val xml = soap(
             device.avTransportUrl, AV_TRANSPORT, "GetPositionInfo",
             "<InstanceID>0</InstanceID>",
         )
-        return parsePositionMs(xml)
+        return parsePositionMs(xml) to parseDurationMs(xml)
     }
 
     suspend fun setVolume(device: Device, volumePercent: Int) {

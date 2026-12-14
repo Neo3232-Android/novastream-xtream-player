@@ -439,6 +439,17 @@ fun PlayerScreen(
     var castVolume by remember { mutableFloatStateOf(0.5f) }
     var dlnaDevices by remember { mutableStateOf<List<Dlna.Device>>(emptyList()) }
     var dlnaDevice by remember { mutableStateOf<Dlna.Device?>(null) }
+    // Last polled TV position/duration while DLNA casting: the
+    // local player is paused at the pre-cast spot, so Continue
+    // Watching must persist the TV's progress (audit v1.2.83 —
+    // the 5s ticker kept re-saving the paused local position and
+    // no DLNA progress was ever recorded).
+    var dlnaPositionMs by remember { mutableLongStateOf(0L) }
+    var dlnaDurationMs by remember { mutableLongStateOf(0L) }
+    // Play/pause intent of the outgoing player, for rebuilds.
+    var lastPlayWhenReady by remember(request.url) {
+        mutableStateOf<Boolean?>(null)
+    }
     var dlnaStatus by remember { mutableStateOf("") }
     var dlnaBusy by remember { mutableStateOf(false) }
     var dlnaVolume by remember { mutableFloatStateOf(30f) }
@@ -487,6 +498,9 @@ fun PlayerScreen(
     val lastPositionState = rememberUpdatedState(positionMs)
     val lastDurationState = rememberUpdatedState(durationMs)
     val castActiveState = rememberUpdatedState(castActive)
+    val dlnaActiveState = rememberUpdatedState(dlnaDevice != null)
+    val dlnaPositionState = rememberUpdatedState(dlnaPositionMs)
+    val dlnaDurationState = rememberUpdatedState(dlnaDurationMs)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
 
     /**
@@ -498,6 +512,10 @@ fun PlayerScreen(
         val localPos = runCatching { player.currentPosition }
             .getOrDefault(0L)
         val localDur = runCatching { player.duration }.getOrDefault(0L)
+        if (dlnaActiveState.value && dlnaPositionState.value > 0L) {
+            return dlnaPositionState.value to
+                dlnaDurationState.value.coerceAtLeast(lastDurationState.value)
+        }
         if (!castActiveState.value) {
             return localPos.coerceAtLeast(lastPositionState.value) to
                 localDur.coerceAtLeast(lastDurationState.value)
@@ -576,9 +594,12 @@ fun PlayerScreen(
                 // rebuild once with the stock v1.2.62 audio path at
                 // the same position instead of showing an error.
                 if (useDelayProcessor) {
+                    // 0 = error before playback started: leave -1 so
+                    // the rebuild falls back to the resume point
+                    // instead of restarting the title.
                     rebuildResumeMs =
                         runCatching { player.currentPosition }
-                            .getOrDefault(0L).coerceAtLeast(0L)
+                            .getOrDefault(0L).takeIf { it > 0L } ?: -1L
                     useDelayProcessor = false
                     errorText = null
                     isBuffering = true
@@ -725,13 +746,19 @@ fun PlayerScreen(
         // Preserve chosen speed across episodes (1f default is a
         // no-op, so default playback is untouched).
         if (speed != 1f) player.setPlaybackSpeed(speed)
-        val startMs = if (rebuildResumeMs >= 0L) {
-            rebuildResumeMs
-        } else {
-            request.resumePositionMs
-        }
+        // Rebuild position (audit v1.2.83): explicit capture wins
+        // once and is consumed; a buffer/UA/headers rebuild resumes
+        // at the ticker's current position, not the title's
+        // original resume point; a paused player stays paused.
+        val startMs = RebuildPosition.startMs(
+            explicitResumeMs = rebuildResumeMs,
+            lastKnownPositionMs = positionMs,
+            requestResumeMs = request.resumePositionMs,
+            isLive = isLive,
+        )
+        rebuildResumeMs = -1L
         if (startMs > 0) player.seekTo(startMs)
-        player.playWhenReady = true
+        player.playWhenReady = lastPlayWhenReady ?: true
         onRecordHistory()
         onDispose {
             val (pos, dur) = currentPersistProgress()
@@ -845,7 +872,12 @@ fun PlayerScreen(
         while (true) {
             delay(250)
             tick++
-            if (castActiveState.value) {
+            lastPlayWhenReady = player.playWhenReady
+            if (dlnaActiveState.value) {
+                // TV is playing: its polled progress (below) is
+                // persisted; never overwrite it with the paused
+                // local player's stale position.
+            } else if (castActiveState.value) {
                 // TV is the playing device: track + persist ITS
                 // progress, never the paused local player's.
                 val session = CastSupport.currentSession(context)
@@ -880,6 +912,31 @@ fun PlayerScreen(
             }
             bufferedMs = player.bufferedPosition.coerceAtLeast(0)
             inPip = activity?.isInPictureInPictureMode == true
+        }
+    }
+
+    // DLNA progress poll: track + persist the TV's position every
+    // 5s (same cadence as Chromecast), so exiting, backgrounding
+    // or the app dying mid-cast keeps the real resume spot.
+    LaunchedEffect(dlnaDevice) {
+        val device = dlnaDevice ?: return@LaunchedEffect
+        while (true) {
+            delay(5_000L)
+            val (pos, dur) = runCatching { Dlna.positionInfo(device) }
+                .getOrNull() ?: continue
+            if (pos > 0L) {
+                dlnaPositionMs = pos
+                if (!scrubbing) positionMs = pos
+            }
+            if (dur > 0L) {
+                dlnaDurationMs = dur
+                durationMs = dur
+            }
+            if (!isLive && pos > 0L) {
+                saveContinueState.value(
+                    pos, dur.coerceAtLeast(lastDurationState.value),
+                )
+            }
         }
     }
 
@@ -2896,11 +2953,19 @@ fun PlayerScreen(
                                             startMs = player.currentPosition,
                                             isLive = isLive,
                                         )
-                                    }.onSuccess {
+                                    }.onSuccess { resumeApplied ->
                                         dlnaDevice = device
+                                        dlnaPositionMs =
+                                            player.currentPosition
+                                                .coerceAtLeast(0L)
                                         player.pause()
-                                        dlnaStatus =
+                                        dlnaStatus = if (resumeApplied) {
                                             "Playing on ${device.name}"
+                                        } else {
+                                            "Playing on ${device.name} " +
+                                                "(TV ignored the resume " +
+                                                "position — started over)"
+                                        }
                                     }.onFailure { error ->
                                         dlnaStatus = error.message
                                             ?: "TV rejected the stream"
@@ -2922,6 +2987,19 @@ fun PlayerScreen(
                             "Controlling ${device.name}",
                             fontWeight = FontWeight.Bold,
                         )
+                        if (dlnaPositionMs > 0L) {
+                            Text(
+                                "TV position " +
+                                    Dlna.formatSeekTime(dlnaPositionMs) +
+                                    if (dlnaDurationMs > 0L) {
+                                        " / " +
+                                            Dlna.formatSeekTime(dlnaDurationMs)
+                                    } else {
+                                        ""
+                                    },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = {
                                 playerScope.launch {
@@ -2955,8 +3033,17 @@ fun PlayerScreen(
                             TextButton(onClick = {
                                 playerScope.launch {
                                     runCatching {
-                                        val pos = Dlna.positionMs(device)
-                                        Dlna.seek(device, pos + 10_000L)
+                                        val (pos, dur) =
+                                            Dlna.positionInfo(device)
+                                        val target = pos + 10_000L
+                                        Dlna.seek(
+                                            device,
+                                            if (dur > 0L) {
+                                                target.coerceAtMost(dur)
+                                            } else {
+                                                target
+                                            },
+                                        )
                                     }.onFailure {
                                         dlnaStatus = it.message ?: "Seek failed"
                                     }
@@ -2983,15 +3070,21 @@ fun PlayerScreen(
                         )
                         TextButton(onClick = {
                             playerScope.launch {
-                                val pos = runCatching {
-                                    Dlna.positionMs(device)
-                                }.getOrDefault(0L)
+                                val (pos, dur) = runCatching {
+                                    Dlna.positionInfo(device)
+                                }.getOrDefault(0L to 0L)
                                 runCatching { Dlna.stop(device) }
                                 if (!isLive && pos > 0) {
+                                    saveContinueState.value(
+                                        pos,
+                                        dur.coerceAtLeast(durationMs),
+                                    )
                                     player.seekTo(pos)
                                     player.play()
                                 }
                                 dlnaDevice = null
+                                dlnaPositionMs = 0L
+                                dlnaDurationMs = 0L
                                 dlnaStatus =
                                     "Stopped DLNA — resumed on phone"
                             }

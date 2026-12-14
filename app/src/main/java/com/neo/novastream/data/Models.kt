@@ -53,6 +53,16 @@ data class CastIndexEntry(
     val itemName: String,
     val itemIcon: String = "",
     val updatedAt: Long = 0L,
+    /**
+     * Parental snapshot (audit v1.2.83): without it, a cast-index
+     * title that left the catalog could only be name-checked, so an
+     * adult-CATEGORY title with an innocuous name leaked through
+     * the actor-page fallback while parental control was locked.
+     * [isAdult] null = legacy entry recorded before the snapshot
+     * existed (unknown — fail closed while locked, see Visibility).
+     */
+    val categoryId: String = "",
+    val isAdult: Boolean? = null,
 )
 
 /** One external (Wikidata) filmography credit: title + release year. */

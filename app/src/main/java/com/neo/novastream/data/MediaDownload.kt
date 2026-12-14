@@ -12,6 +12,7 @@ import android.os.Environment
 import android.os.IBinder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -33,9 +35,10 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.URI
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Live progress of an in-app (segmented) download. */
@@ -65,21 +68,68 @@ object MediaDownloads {
     /** One active download at a time; season downloads queue here. */
     internal val gate = Semaphore(1)
 
-    internal fun register(id: Long, job: Job) {
-        jobs[id] = job
+    /**
+     * Atomically claim [id] for [job]; false when a live (queued,
+     * running or still-cancelling) job already owns it, so a
+     * duplicate start can never run two writers on one .part.
+     * A completed leftover is replaced. Register the LAZY job
+     * before starting it: registering after launch races with a
+     * fast finish, whose unregister would run first and leak a
+     * dead job in the map (and make later cancels no-ops).
+     */
+    internal fun tryRegister(id: Long, job: Job): Boolean {
+        var registered = false
+        jobs.compute(id) { _, existing ->
+            if (existing == null || existing.isCompleted) {
+                registered = true
+                job
+            } else {
+                existing
+            }
+        }
+        return registered
     }
 
-    internal fun unregister(id: Long) {
-        jobs.remove(id)
+    /** Remove only if [job] is still the owner (a retry may have
+     *  replaced a completed leftover in the meantime). */
+    internal fun unregister(id: Long, job: Job) {
+        jobs.remove(id, job)
     }
 
     internal fun update(id: Long, progress: MediaDownloadProgress) {
-        _progress.value = _progress.value + (id to progress)
+        // Atomic read-modify-write: parallel progress callbacks
+        // must not clobber each other's entries.
+        _progress.update { it + (id to progress) }
+    }
+
+    internal fun clearProgress(id: Long) {
+        _progress.update { it - id }
+    }
+
+    /**
+     * Mark failed only when an entry still exists. User cancel
+     * removes the entry first, so a cancelled job must not
+     * resurrect it as "failed"; a system stop/timeout leaves the
+     * entry behind, and it must not stay stuck on "running".
+     */
+    internal fun failIfPresent(id: Long) {
+        _progress.update { current ->
+            if (id in current) {
+                current + (id to MediaDownloadProgress(
+                    state = "failed",
+                    message = "Tap Retry to resume this download.",
+                ))
+            } else {
+                current
+            }
+        }
     }
 
     fun cancel(id: Long) {
+        // Remove progress BEFORE cancelling, so the job's
+        // cancellation handler (failIfPresent) leaves it absent.
+        clearProgress(id)
         jobs[id]?.cancel()
-        _progress.value = _progress.value - id
     }
 }
 
@@ -102,7 +152,9 @@ object MediaDownloads {
  *   the same stall-retry behaviour.
  *
  * The stream URL (which embeds the user's server credentials) is only
- * held in memory / the service intent — never persisted or logged.
+ * held in memory / the service intent — never persisted or
+ * logged (only a credential-redacted identity hash of it is,
+ * in the .part sidecar; see [SegmentedDownloader.partIdentity]).
  */
 object SegmentedDownloader {
 
@@ -170,33 +222,145 @@ object SegmentedDownloader {
     /**
      * Sidecar state for a .part file, so a failed/killed download
      * can resume honestly: which total/segment layout the part
-     * belongs to and which parallel segments are fully written.
-     * A preallocated parallel part has length == total long before
-     * it is complete, so length alone must never imply done.
+     * belongs to, which parallel segments are fully written, and
+     * [identity] — a hash binding the part to the exact
+     * server/URL it came from. Total+layout alone are NOT proof:
+     * the same title on a backup/other server (or a different
+     * encode behind the same file name) can share both, and
+     * resuming across them splices bytes from two files into one
+     * corrupt download. A preallocated parallel part has
+     * length == total long before it is complete, so length alone
+     * must never imply done either.
      */
     internal data class PartMeta(
         val total: Long,
         val segments: Int,
         val completedSegments: Set<Int> = emptySet(),
+        /** [partIdentity] of the source URL; "" = legacy v1 meta,
+         *  which proves nothing and is never resumed. */
+        val identity: String = "",
     )
 
+    /**
+     * SHA-256 identity of a stream URL: scheme, host, non-default
+     * port, path and query. Only the hash is persisted, never the
+     * URL. Xtream URLs embed credentials as path segments
+     * (/movie|series|live/<user>/<pass>/<id>.ext, or the bare
+     * /<user>/<pass>/<id>.ts form); those two segments are
+     * redacted before hashing so the sidecar is not an offline
+     * password verifier and a password change on the same server
+     * still resumes. Everything else — a different host, port,
+     * stream id or query — changes the identity and discards the
+     * part. Pure + unit-tested.
+     */
+    internal fun partIdentity(url: String): String {
+        val normalized = runCatching {
+            val uri = URI(url.trim())
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if (scheme == null || host == null) return@runCatching null
+            val port = when {
+                uri.port == -1 -> -1
+                scheme == "http" && uri.port == 80 -> -1
+                scheme == "https" && uri.port == 443 -> -1
+                else -> uri.port
+            }
+            val segments = (uri.rawPath ?: "")
+                .split('/').filter { it.isNotEmpty() }
+            val redacted = when {
+                segments.size == 4 &&
+                    segments[0].lowercase() in
+                    setOf("movie", "series", "live") ->
+                    listOf(segments[0].lowercase(), "*", "*", segments[3])
+                segments.size == 3 &&
+                    segments[2].substringBefore('.')
+                        .let { it.isNotEmpty() && it.all(Char::isDigit) } ->
+                    listOf("*", "*", segments[2])
+                else -> segments
+            }
+            buildString {
+                append(scheme).append("://").append(host)
+                if (port != -1) append(':').append(port)
+                append('/').append(redacted.joinToString("/"))
+                uri.rawQuery?.takeIf { it.isNotEmpty() }
+                    ?.let { append('?').append(it) }
+            }
+        }.getOrNull() ?: url.trim().substringBefore('#')
+        return MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
     internal fun encodePartMeta(meta: PartMeta): String =
-        "v1 ${meta.total} ${meta.segments} " +
+        "v2 ${meta.total} ${meta.segments} ${meta.identity} " +
             meta.completedSegments.sorted().joinToString(",")
 
     internal fun decodePartMeta(text: String?): PartMeta? {
         val parts = text?.trim()?.split(" ") ?: return null
-        if (parts.size < 3 || parts[0] != "v1") return null
+        if (parts.size < 3) return null
         val total = parts[1].toLongOrNull() ?: return null
-        val segments = parts[2].toIntOrNull()?.takeIf { it >= 1 }
+        val segments = parts[2].toIntOrNull()?.takeIf { it in 1..64 }
             ?: return null
-        val completed = if (parts.size >= 4) {
-            parts[3].split(",").mapNotNull { it.toIntOrNull() }
-                .filter { it in 0 until segments }.toSet()
-        } else {
-            emptySet()
+        return when (parts[0]) {
+            // Legacy meta has no identity: decode it so the caller
+            // can see (and discard) the unprovable part.
+            "v1" -> PartMeta(
+                total, segments,
+                parseCompleted(parts.getOrNull(3), segments),
+            )
+            "v2" -> {
+                val identity = parts.getOrNull(3)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                    ?: return null
+                PartMeta(
+                    total, segments,
+                    parseCompleted(parts.getOrNull(4), segments),
+                    identity,
+                )
+            }
+            else -> null
         }
-        return PartMeta(total, segments, completed)
+    }
+
+    private fun parseCompleted(
+        csv: String?,
+        segments: Int,
+    ): Set<Int> = csv?.split(",")
+        ?.mapNotNull { it.toIntOrNull() }
+        ?.filter { it in 0 until segments }
+        ?.toSet() ?: emptySet()
+
+    /**
+     * True only when a .part provably belongs to [identity] (the
+     * URL now being downloaded) with a compatible layout. Any
+     * mismatch — other server, other stream, legacy/no meta —
+     * discards the part instead of mixing bytes. Pure + tested.
+     */
+    internal fun isPartReusable(
+        meta: PartMeta?,
+        partLength: Long,
+        total: Long,
+        segments: Int,
+        identity: String,
+    ): Boolean {
+        if (meta == null || identity.isBlank() ||
+            meta.identity != identity
+        ) {
+            return false
+        }
+        if (meta.segments != segments || partLength < 0) return false
+        return if (total > 0) {
+            partLength <= total &&
+                (meta.total == total ||
+                    // Unknown-total single stream: sequential prefix
+                    // from the same URL is safe to continue.
+                    (meta.total <= 0 && segments == 1))
+        } else {
+            // Size unknown now: only a single-stream part can be
+            // continued/overwritten safely; parallel segment ranges
+            // were computed from a total we can no longer verify.
+            segments == 1
+        }
     }
 
     private fun metaFile(part: File): File =
@@ -270,11 +434,15 @@ object SegmentedDownloader {
     }
 
     /**
-     * Download [url] to [dest], resuming a previous .part when it
-     * provably belongs to the same file/layout. [maxConnections]
-     * caps parallel segments (default 1 = serialized, safe for
-     * max-1 accounts). On failure, [fallbackUrl] (the same title
-     * on the backup server) is tried once with the same .part.
+     * Download [url] to [dest], resuming a previous .part only
+     * when its sidecar identity hash matches this URL (see
+     * [partIdentity]). [maxConnections] caps parallel segments
+     * (default 1 = serialized, safe for max-1 accounts). On
+     * failure, [fallbackUrl] (the same title on the backup
+     * server) is tried once — starting fresh, never resuming the
+     * primary's .part: a different server may serve a different
+     * encode of the same title, and splicing the two corrupts
+     * the file even when total/layout happen to match.
      */
     suspend fun download(
         url: String,
@@ -322,32 +490,33 @@ object SegmentedDownloader {
             } else {
                 1
             }
-            // Resume only a part that provably matches this file
-            // and layout; anything else restarts clean instead of
-            // appending bytes from a different encode/server.
+            // Resume only a part bound by identity hash to this
+            // exact URL/server with a compatible layout; anything
+            // else (other server, other stream, legacy v1/no meta)
+            // restarts clean instead of appending bytes from a
+            // different encode/server.
+            val identity = partIdentity(url)
             val meta = readMeta(part)
-            if (part.exists()) {
-                val reusable = when {
-                    meta != null && total > 0 ->
-                        meta.total == total && meta.segments == segments &&
-                            part.length() <= total
-                    meta != null -> meta.segments == 1 && segments == 1
-                    // Legacy part without meta: only a single-stream
-                    // prefix is trustworthy (a parallel part is
-                    // preallocated to full length while incomplete).
-                    else -> segments == 1 &&
-                        (total <= 0 || part.length() < total)
-                }
-                if (!reusable) deletePart(part)
+            if (part.exists() && !isPartReusable(
+                    meta, part.length(), total, segments, identity,
+                )
+            ) {
+                deletePart(part)
             }
-            val completed = if (meta != null && meta.total == total &&
-                meta.segments == segments
+            // Completed segments are trusted only when the part
+            // file itself survived at its preallocated length: an
+            // orphan meta (part deleted) or a truncated part must
+            // not skip segments that are really zeros/missing.
+            val completed = if (meta != null &&
+                meta.identity == identity && meta.total == total &&
+                meta.segments == segments && part.exists() &&
+                (segments == 1 || part.length() == total)
             ) {
                 meta.completedSegments
             } else {
                 emptySet()
             }
-            writeMeta(part, PartMeta(total, segments, completed))
+            writeMeta(part, PartMeta(total, segments, completed, identity))
             // Already-complete part from an attempt that died
             // before the rename: finalize without re-downloading.
             if (segments == 1 && total > 0 && part.exists() &&
@@ -362,7 +531,7 @@ object SegmentedDownloader {
             val done = AtomicLong(0)
             val ok = if (segments > 1) {
                 downloadParallel(
-                    url, part, total, segments, completed,
+                    url, part, total, segments, completed, identity,
                     userAgent, headers, done,
                 ) { onProgress(done.get(), total) }
             } else {
@@ -452,6 +621,7 @@ object SegmentedDownloader {
         total: Long,
         segments: Int,
         completedSegments: Set<Int>,
+        identity: String,
         userAgent: String,
         headers: Map<String, String>,
         done: AtomicLong,
@@ -481,7 +651,7 @@ object SegmentedDownloader {
                                     part,
                                     PartMeta(
                                         total, segments,
-                                        completed.toSet(),
+                                        completed.toSet(), identity,
                                     ),
                                 )
                             }
@@ -707,8 +877,26 @@ object SegmentedDownloader {
  */
 class MediaDownloadService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val active = AtomicInteger(0)
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
+
+    /**
+     * Guards [activeCount], [latestStartId] and [destroyed].
+     * Every onStartCommand reserves a slot (activeCount++) before
+     * doing anything else and releases it exactly once — invalid
+     * intent, duplicate id, foreground-start failure, or the
+     * download job's finally. That reservation is what closes
+     * the stop race: a finishing job can never stopForeground /
+     * stopSelf over a newer start that has arrived but not yet
+     * launched, and the last release always stops the service
+     * (with the LATEST startId, since stopSelf(oldId) is a no-op
+     * once a newer start exists — e.g. the last job to finish
+     * started before an already-finished one).
+     */
+    private val lifecycleLock = Any()
+    private var activeCount = 0
+    private var latestStartId = 0
+    private var destroyed = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -717,6 +905,10 @@ class MediaDownloadService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        synchronized(lifecycleLock) {
+            latestStartId = startId
+            activeCount++
+        }
         val id = intent?.getLongExtra(EXTRA_ID, 0L) ?: 0L
         val url = intent?.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
@@ -728,27 +920,167 @@ class MediaDownloadService : Service() {
         val maxConnections = intent?.getIntExtra(EXTRA_MAX_CONNECTIONS, 1)
             ?.coerceAtLeast(1) ?: 1
         if (id == 0L || url.isBlank() || fileName.isBlank()) {
-            if (active.get() == 0) stopSelf()
+            // Null/invalid restart intent. START_NOT_STICKY means
+            // the system should not redeliver after a kill, and
+            // the credential-bearing URL is never persisted, so
+            // there is nothing to auto-resume: stop cleanly. The
+            // release still calls startForeground first when
+            // nothing else is running — a startForegroundService
+            // that stops without it crashes the app
+            // (ForegroundServiceDidNotStartInTimeException).
+            releaseStart(
+                keepNotification = false,
+                foregroundSatisfied = false,
+                title = title,
+                notifId = notificationId(id),
+            )
             return START_NOT_STICKY
         }
-        ensureChannel()
-        val notification = buildNotification(title, 0, ongoing = true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                notificationId(id), notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(notificationId(id), notification)
+        // LAZY + register before start: no window where the job
+        // finishes/cancels before it is in the registry, and a
+        // duplicate start for the same id (double-tap retry) is
+        // rejected instead of running two writers on one .part.
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            runDownload(
+                id, title, fileName, url, userAgent, headers,
+                fallbackUrl, maxConnections,
+            ) { keepNotification ->
+                MediaDownloads.unregister(id, job)
+                releaseStart(keepNotification = keepNotification)
+            }
         }
-        active.incrementAndGet()
+        if (!MediaDownloads.tryRegister(id, job)) {
+            // Existing queued/running/cancelling job owns this
+            // download, its progress and the foreground state.
+            job.cancel()
+            releaseStart(
+                keepNotification = true,
+                foregroundSatisfied = false,
+                title = title,
+                notifId = notificationId(id),
+            )
+            return START_NOT_STICKY
+        }
+        try {
+            ensureChannel()
+            // Inside the lock so a concurrent last release cannot
+            // detach/remove the foreground state this start just
+            // established (its reservation already prevents the
+            // stop, this prevents the notification race).
+            synchronized(lifecycleLock) {
+                startForegroundCompat(
+                    notificationId(id),
+                    buildNotification(title, 0, ongoing = true),
+                )
+            }
+        } catch (e: Exception) {
+            // Foreground start refused (e.g. Android 12+ background
+            // restriction): fail visibly instead of leaking a
+            // foreground service with no job behind it.
+            MediaDownloads.unregister(id, job)
+            job.cancel()
+            MediaDownloads.update(
+                id,
+                MediaDownloadProgress(
+                    state = "failed",
+                    message = "Tap Retry to resume this download.",
+                ),
+            )
+            releaseStart(
+                keepNotification = false,
+                foregroundSatisfied = false,
+                title = title,
+                notifId = notificationId(id),
+            )
+            return START_NOT_STICKY
+        }
         // Queued until the serialize gate admits it: season
         // downloads must not all claim "running" (or connect) at once.
         MediaDownloads.update(
             id, MediaDownloadProgress(state = "queued"),
         )
-        val job = scope.launch {
-          try {
+        if (!job.start()) {
+            // Cancelled between register and start: a LAZY job
+            // cancelled before start never runs its body/finally,
+            // so release the slot here or the service leaks.
+            MediaDownloads.unregister(id, job)
+            MediaDownloads.clearProgress(id)
+            releaseStart(keepNotification = false)
+        }
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Release one reserved start slot; when the queue empties,
+     * leave foreground and stop. [keepNotification] detaches so
+     * a done/failed notification stays in the shade; cancel and
+     * invalid starts remove it instead of leaving a stuck
+     * ongoing "Downloading…" notification. When this start never
+     * called startForeground ([foregroundSatisfied] false) and
+     * it is the last one, satisfy the startForegroundService
+     * contract with a throwaway notification, then remove it.
+     */
+    private fun releaseStart(
+        keepNotification: Boolean,
+        foregroundSatisfied: Boolean = true,
+        title: String = "",
+        notifId: Int = notificationId(0L),
+    ) {
+        synchronized(lifecycleLock) {
+            activeCount = (activeCount - 1).coerceAtLeast(0)
+            if (activeCount > 0 || destroyed) return
+            if (!foregroundSatisfied) {
+                runCatching {
+                    ensureChannel()
+                    startForegroundCompat(
+                        notifId,
+                        buildNotification(title, 0, ongoing = true),
+                    )
+                }
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            } else {
+                runCatching {
+                    stopForeground(
+                        if (keepNotification) {
+                            STOP_FOREGROUND_DETACH
+                        } else {
+                            STOP_FOREGROUND_REMOVE
+                        }
+                    )
+                }
+            }
+            stopSelf(latestStartId)
+        }
+    }
+
+    private fun startForegroundCompat(
+        notifId: Int,
+        notification: Notification,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                notifId, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            startForeground(notifId, notification)
+        }
+    }
+
+    private suspend fun runDownload(
+        id: Long,
+        title: String,
+        fileName: String,
+        url: String,
+        userAgent: String,
+        headers: Map<String, String>,
+        fallbackUrl: String,
+        maxConnections: Int,
+        onFinished: (keepNotification: Boolean) -> Unit,
+    ) {
+        var keepNotification = false
+        try {
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             val dest = dir?.let { File(it, File(fileName).name) }
             var lastNotify = 0L
@@ -767,19 +1099,25 @@ class MediaDownloadService : Service() {
                         maxConnections = maxConnections,
                         fallbackUrl = fallbackUrl,
                     ) { doneBytes, totalBytes ->
-                MediaDownloads.update(
-                    id, MediaDownloadProgress(doneBytes, totalBytes, "running"),
-                )
-                val now = System.currentTimeMillis()
-                if (now - lastNotify > 750L) {
-                    lastNotify = now
-                    val percent = if (totalBytes > 0) {
-                        ((doneBytes * 100) / totalBytes).toInt()
-                    } else {
-                        0
-                    }
-                    notify(id, buildNotification(title, percent, true))
-                    }
+                        MediaDownloads.update(
+                            id,
+                            MediaDownloadProgress(
+                                doneBytes, totalBytes, "running",
+                            ),
+                        )
+                        val now = System.currentTimeMillis()
+                        if (now - lastNotify > 750L) {
+                            lastNotify = now
+                            val percent = if (totalBytes > 0) {
+                                ((doneBytes * 100) / totalBytes).toInt()
+                            } else {
+                                0
+                            }
+                            notify(
+                                id,
+                                buildNotification(title, percent, true),
+                            )
+                        }
                     }
                 }
             }
@@ -808,35 +1146,75 @@ class MediaDownloadService : Service() {
                     title, if (ok) 100 else 0, ongoing = false, done = ok,
                 ),
             )
-          } catch (e: kotlinx.coroutines.CancellationException) {
-            MediaDownloads.update(
-                id, MediaDownloadProgress(state = "failed"),
-            )
-            throw e
-          } finally {
-            MediaDownloads.unregister(id)
-            if (active.decrementAndGet() <= 0) {
-                stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+            keepNotification = true
+        } catch (e: CancellationException) {
+            // User cancel: progress already removed, leave it
+            // absent. System stop/timeout: entry still present,
+            // mark failed so the UI offers Retry, not a stuck
+            // "running". Either way the ongoing notification
+            // must not outlive the download.
+            MediaDownloads.failIfPresent(id)
+            runCatching {
+                notificationManager().cancel(notificationId(id))
             }
-          }
+            throw e
+        } catch (e: Exception) {
+            // Never let an unexpected failure escape the launch
+            // (uncaught -> crash) or skip the lifecycle release.
+            MediaDownloads.update(
+                id,
+                MediaDownloadProgress(
+                    state = "failed",
+                    message = "Tap Retry to resume this download.",
+                ),
+            )
+            notify(
+                id,
+                buildNotification(
+                    title, 0, ongoing = false, done = false,
+                ),
+            )
+            keepNotification = true
+        } finally {
+            onFinished(keepNotification)
         }
-        MediaDownloads.register(id, job)
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        scope.launch { } // no-op; jobs are cancelled with the process
+        synchronized(lifecycleLock) { destroyed = true }
+        // Actually cancel the work: previously the scope was
+        // never cancelled, so downloads kept running (and
+        // writing) after the service was destroyed, with no
+        // foreground protection. Job finallys unregister and
+        // release; destroyed=true stops them calling
+        // stopForeground/stopSelf on a dead service.
+        scopeJob.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Android 15+ dataSync foreground-service time limit
+     * (targetSdk 37): the system gives a few seconds to stop or
+     * crashes the app. Cancel downloads (entries marked failed,
+     * .part kept for identity-checked resume on Retry), leave
+     * foreground and stop now. Never called before API 35.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        synchronized(lifecycleLock) { destroyed = true }
+        scopeJob.cancel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     private fun notificationId(id: Long): Int =
         7000 + ((id and 0xFFFF).toInt())
 
+    private fun notificationManager(): NotificationManager =
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val manager = notificationManager()
             if (manager.getNotificationChannel(CHANNEL) == null) {
                 manager.createNotificationChannel(
                     NotificationChannel(
@@ -885,9 +1263,9 @@ class MediaDownloadService : Service() {
     }
 
     private fun notify(id: Long, notification: Notification) {
-        val manager =
-            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { manager.notify(notificationId(id), notification) }
+        runCatching {
+            notificationManager().notify(notificationId(id), notification)
+        }
     }
 
     companion object {
