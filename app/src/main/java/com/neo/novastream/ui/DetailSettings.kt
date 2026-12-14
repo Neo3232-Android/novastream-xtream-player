@@ -1105,6 +1105,16 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
 
 // ---------------------------------------------------------------- Profiles
 
+/** System back / swipe-back on Manage profiles returns to the
+ *  underlying section (Settings or Home) instead of quitting the
+ *  app. Disabled while a dialog is open — dialogs handle their
+ *  own back — and on first run (no profiles yet, nowhere to go). */
+internal fun profilesBackEnabled(
+    canGoBack: Boolean,
+    showEditor: Boolean,
+    confirmDelete: Boolean,
+): Boolean = canGoBack && !showEditor && !confirmDelete
+
 @Composable
 fun ProfilesScreen(
     vm: AppViewModel,
@@ -1116,6 +1126,10 @@ fun ProfilesScreen(
     var editing by remember { mutableStateOf<Profile?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Profile?>(null) }
+
+    BackHandler(
+        enabled = profilesBackEnabled(canGoBack, showEditor, confirmDelete != null),
+    ) { onBack() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientBackdrop(modifier = Modifier.fillMaxSize())
