@@ -8,13 +8,18 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.SwitchDefaults
@@ -103,6 +108,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -2785,10 +2791,14 @@ private fun SettingsGroupCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val interaction = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = AnimationPrefs.springSpec(),
+        label = "settingsChevron",
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = AnimationPrefs.springSpec())
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -2799,7 +2809,7 @@ private fun SettingsGroupCard(
                 )
             )
             .border(1.dp, NovaColors.accentGradient, shape)
-            .padding(horizontal = 18.dp, vertical = 15.dp),
+            .padding(horizontal = 16.dp, vertical = 15.dp),
     ) {
         Row(
             modifier = Modifier
@@ -2807,23 +2817,26 @@ private fun SettingsGroupCard(
                 .pressBounce(interaction, 0.98f)
                 .clickable(interactionSource = interaction, indication = null, onClick = onToggle),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SettingsGroupIcon(icon)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 23.sp),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
+                    softWrap = true,
                 )
             }
             Box(
@@ -2835,23 +2848,41 @@ private fun SettingsGroupCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    if (expanded) Icons.Filled.KeyboardArrowDown
-                    else Icons.Filled.KeyboardArrowRight,
+                    Icons.Filled.KeyboardArrowRight,
                     contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(chevronRotation),
                 )
             }
         }
-        if (expanded) {
-            Spacer(Modifier.height(14.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(NovaColors.accentGradient)
-            )
-            Spacer(Modifier.height(14.dp))
-            content()
+        // AnimatedVisibility clips the expanding content to the card's
+        // animated height. The previous animateContentSize drew the full
+        // content immediately, so it overlapped the cards below/above.
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = AnimationPrefs.springSpec(),
+                expandFrom = Alignment.Top,
+                clip = true,
+            ) + fadeIn(animationSpec = AnimationPrefs.springSpec()),
+            exit = shrinkVertically(
+                animationSpec = AnimationPrefs.springSpec(),
+                shrinkTowards = Alignment.Top,
+                clip = true,
+            ) + fadeOut(animationSpec = AnimationPrefs.springSpec()),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(NovaColors.accentGradient)
+                )
+                Spacer(Modifier.height(14.dp))
+                content()
+            }
         }
     }
 }
@@ -2926,18 +2957,6 @@ private fun SettingsGroupIcon(kind: String) {
                         close()
                     }
                     drawPath(tri, NovaColors.Magenta)
-                    val badge = Offset(w * 0.72f, h * 0.74f)
-                    drawCircle(Color(0xFF12121F), w * 0.24f, badge)
-                    drawCircle(NovaColors.Violet, w * 0.24f, badge, style = stroke)
-                    // Proper refresh arc: arrowhead tangent at top-right.
-                    drawArc(
-                        NovaColors.Cyan, 40f, 300f, false,
-                        topLeft = Offset(badge.x - w * 0.14f, badge.y - h * 0.14f),
-                        size = Size(w * 0.28f, h * 0.28f), style = stroke,
-                    )
-                    val tip = Offset(badge.x + w * 0.121f, badge.y - h * 0.07f)
-                    drawLine(NovaColors.Cyan, tip, Offset(tip.x - w * 0.13f, tip.y - h * 0.015f), w * 0.075f, StrokeCap.Round)
-                    drawLine(NovaColors.Cyan, tip, Offset(tip.x - w * 0.035f, tip.y + h * 0.125f), w * 0.075f, StrokeCap.Round)
                 }
                 "extras" -> {
                     listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->
@@ -2973,6 +2992,27 @@ private fun SettingsGroupIcon(kind: String) {
                     drawCircle(NovaColors.Cyan, w * 0.055f, Offset(w * 0.5f, h * 0.32f))
                     drawLine(fg, Offset(w * 0.5f, h * 0.46f), Offset(w * 0.5f, h * 0.70f), w * 0.085f, StrokeCap.Round)
                 }
+            }
+        }
+        if (kind == "catalog") {
+            // Material Refresh glyph: correct arrow geometry at small size,
+            // larger and clearer than the hand-drawn arc it replaces.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 4.dp, bottom = 4.dp)
+                    .size(19.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF12121F))
+                    .border(1.dp, NovaColors.Violet, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = null,
+                    tint = NovaColors.Cyan,
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
     }
