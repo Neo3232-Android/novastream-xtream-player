@@ -158,7 +158,11 @@ object SmartCollections {
         return arabicTitle && arabicMetadata
     }
 
-    fun build(catalog: Catalog, hideAdult: Boolean): List<Collection> {
+    fun build(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
+    ): List<Collection> {
         // Category ids are only unique within their content type on
         // Xtream panels; keep VOD and series maps separate so a series
         // category can never relabel a movie (or vice versa).
@@ -168,10 +172,10 @@ object SmartCollections {
 
         val pool = ArrayList<StreamItem>(catalog.vod.size + catalog.series.size)
         for (item in catalog.vod) {
-            if (!hideAdult || !AdultFilter.isAdult(item)) pool.add(item)
+            if (Visibility.isVisible(item, hideAdult, hiddenKeys)) pool.add(item)
         }
         for (item in catalog.series) {
-            if (!hideAdult || !AdultFilter.isAdult(item)) pool.add(item)
+            if (Visibility.isVisible(item, hideAdult, hiddenKeys)) pool.add(item)
         }
         if (pool.size < MIN_ITEMS) return emptyList()
 

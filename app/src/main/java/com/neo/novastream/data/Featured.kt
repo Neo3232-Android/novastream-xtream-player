@@ -36,11 +36,19 @@ object Featured {
         snapshot: HomeSnapshot?,
         profileId: String,
         hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> =
         if (snapshot != null && snapshot.heroIsFeatured &&
             snapshot.profileId == profileId &&
-            snapshot.hideAdult == hideAdult
-        ) snapshot.hero else emptyList()
+            snapshot.hideAdult == hideAdult &&
+            snapshot.hiddenKey == Visibility.hiddenKey(hiddenKeys)
+        ) {
+            snapshot.hero.filter {
+                Visibility.isVisible(it, hideAdult, hiddenKeys)
+            }
+        } else {
+            emptyList()
+        }
 
     fun parseCatalog(json: String, isSeries: Boolean): List<PopularTitle> =
         runCatching {
@@ -65,12 +73,13 @@ object Featured {
         hideAdult: Boolean,
         dayOfYear: Int,
         limit: Int = 5,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         if (popular.isEmpty()) return emptyList()
         val byKey = HashMap<String, MutableList<StreamItem>>()
         fun index(items: List<StreamItem>) {
             for (item in items) {
-                if (hideAdult && AdultFilter.isAdult(item)) continue
+                if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
                 byKey.getOrPut(CatalogQuery.titleKey(item.name)) { mutableListOf() }
                     .add(item)
             }
