@@ -73,7 +73,7 @@ class UpdaterTest {
         assertEquals("1.2.7", parsed[0].versionName)
         assertEquals(28658425L, parsed[0].apkSize)
         assertEquals("sha256:bf9b42", parsed[0].apkDigest)
-        assertTrue(parsed[0].apkUrl.endsWith("s.apk"))
+        assertTrue(parsed[0].apkUrl.endsWith("Streamora.apk"))
     }
 
     @Test
