@@ -518,12 +518,15 @@ fun PlayerScreen(
 
     // Save resume position while the player is still alive, then leave.
     val exitPlayer: () -> Unit = {
+        pendingCastNextEpisode = false
         val (pos, dur) = currentPersistProgress()
         saveContinueState.value(pos, dur)
         onBack()
     }
 
-    BackHandler(enabled = !locked) { exitPlayer() }
+    // Locked: consume Back (stay locked) instead of letting
+    // Android finish the activity.
+    BackHandler { if (!locked) exitPlayer() }
 
     DisposableEffect(player) {
         onDispose { player.release() }

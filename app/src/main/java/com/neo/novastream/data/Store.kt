@@ -12,7 +12,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -39,8 +40,14 @@ private val Context.dataStore by preferencesDataStore(
 
 /** DataStore reads that degrade to empty instead of crashing on IO corruption. */
 private val Context.safeData
-    get() = dataStore.data.catch { e ->
-        if (e is IOException) emit(DataStoreBackup.read()) else throw e
+    // retryWhen, not catch+emit: catch completes the flow, so one
+    // transient IO error killed every collector for the process
+    // lifetime while saves kept succeeding (audit v1.2.83).
+    get() = dataStore.data.retryWhen { e, attempt ->
+        if (e is IOException) {
+            delay(minOf(30_000L, 1_000L shl minOf(attempt, 5L).toInt()))
+            true
+        } else false
     }
 
 /**

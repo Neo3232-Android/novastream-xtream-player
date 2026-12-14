@@ -341,6 +341,9 @@ fun ItemDetailScreen(
 
     LaunchedEffect(item.id, detail.genre, detail.cast) {
         // More Like This recomputes once detail enrichment lands.
+        // Instant on entry: warmed on card press + idle
+        // precompute for Home-visible titles; cache miss computes
+        // off-main immediately (never visibly deferred).
         similar = vm.similarFor(detail)
     }
     LaunchedEffect(item.id) {
@@ -479,8 +482,12 @@ fun ItemDetailScreen(
                         text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
                         onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
                         icon = Icons.Filled.PlayArrow,
+                        // fitText like series Play (v1.2.83): without
+                        // it the 20dp padding + 40dp icon squeezed
+                        // "Play" to "Pl…" in the weighted pill.
+                        fitText = true,
                         glowingIcon = true,
-                        modifier = Modifier.weight(1.2f),
+                        modifier = Modifier.weight(1.35f),
                     )
                 }
                 Box(

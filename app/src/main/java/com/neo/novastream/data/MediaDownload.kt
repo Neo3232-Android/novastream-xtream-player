@@ -750,7 +750,7 @@ class MediaDownloadService : Service() {
         val job = scope.launch {
           try {
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            val dest = dir?.let { File(it, fileName) }
+            val dest = dir?.let { File(it, File(fileName).name) }
             var lastNotify = 0L
             val outcome = if (dest == null) {
                 DownloadOutcome.FAILED

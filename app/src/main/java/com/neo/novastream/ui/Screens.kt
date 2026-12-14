@@ -412,8 +412,15 @@ fun NovaApp(vm: AppViewModel) {
                     onBack = { detailItem = null },
                     onPlay = { playRequest = it },
                     onSearch = { },
+                    // Kids boundary: More Like This must not let a
+                    // child open non-favorite catalog titles.
                     onOpenItem = { item, siblings ->
-                        detailItem = item; detailSiblings = siblings
+                        if (state.favorites.any {
+                                it.id == item.id && it.type == item.type
+                            }
+                        ) {
+                            detailItem = item; detailSiblings = siblings
+                        }
                     },
                 )
             }

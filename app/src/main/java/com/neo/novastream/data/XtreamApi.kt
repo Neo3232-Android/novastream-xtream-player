@@ -703,6 +703,7 @@ class XtreamApi(private val userAgent: String) {
                 tvArchive = o.bool("tv_archive"),
                 archiveDurationDays = o.int("tv_archive_duration"),
                 epgChannelId = o.str("epg_channel_id"),
+                isAdult = o.bool("is_adult"),
             )
         }.distinctBy { it.id }
 
@@ -779,6 +780,7 @@ class XtreamApi(private val userAgent: String) {
         val account = authenticate(profile, password)
         onProgress("account", 0)
 
+        var usedFallback = false
         suspend fun categories(
             action: String,
             type: ContentType,
@@ -794,7 +796,7 @@ class XtreamApi(private val userAgent: String) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (fallback != null) fallback else throw e
+            if (fallback != null) { usedFallback = true; fallback } else throw e
         }
 
         suspend fun section(
@@ -822,6 +824,7 @@ class XtreamApi(private val userAgent: String) {
             throw e
         } catch (e: Throwable) {
             if (fallback != null) {
+                usedFallback = true
                 onWarning(
                     "$label could not refresh (${e.message ?: "network error"}) — " +
                         "kept your previous $label."
@@ -859,7 +862,12 @@ class XtreamApi(private val userAgent: String) {
             vod = vod,
             series = series,
             account = account,
-            fetchedAt = System.currentTimeMillis(),
+            // A catalog with any fallen-back section is NOT fresh:
+            // keep the previous timestamp so auto-refresh retries
+            // soon instead of waiting a full interval.
+            fetchedAt = if (usedFallback) {
+                previous?.fetchedAt ?: System.currentTimeMillis()
+            } else System.currentTimeMillis(),
         )
     }
 
@@ -879,7 +887,7 @@ class XtreamApi(private val userAgent: String) {
             genre = info.str("genre").ifBlank { item.genre },
             releaseDate = info.firstStr("releasedate", "release_date").ifBlank { item.releaseDate },
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
-            durationSecs = info.long("duration_secs"),
+            durationSecs = info.long("duration_secs").takeIf { it > 0 } ?: item.durationSecs,
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
             icon = info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
             backdrop = CatalogQuery.chooseBackdrop(

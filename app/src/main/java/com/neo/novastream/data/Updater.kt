@@ -215,7 +215,8 @@ object Updater {
         if (expected.isBlank() ||
             !release.apkDigest.startsWith("sha256:")
         ) {
-            return true
+            // No digest = unverified APK; never install it.
+            return false
         }
         return sha256Hex(file) == expected
     }

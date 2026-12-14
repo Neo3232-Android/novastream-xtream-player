@@ -35,7 +35,7 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.ThemeMode
 
 /** Data-saver preference mirrored from settings (poster sizing, hero autoplay). */
-object DataSaverPrefs { var enabled: Boolean = false }
+object DataSaverPrefs { var enabled: Boolean by mutableStateOf(false) }
 
 /** Design theme: Nebula Silk (v1.2.49) = Aurora glass design with
  *  still glowy premium aurora borealis artwork background; Aurora (v1.2.35) = stylish
@@ -57,7 +57,7 @@ object DesignPrefs {
 
 /** Global animation preference, mirrored from settings (read by components). */
 object AnimationPrefs {
-    var bouncy: Boolean = true
+    var bouncy: Boolean by mutableStateOf(true)
 
     fun <T> springSpec() = if (bouncy) {
         spring<T>(

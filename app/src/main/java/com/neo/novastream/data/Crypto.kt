@@ -18,6 +18,7 @@ object Crypto {
     @Volatile
     private var cachedKey: SecretKey? = null
 
+    @Synchronized
     private fun key(): SecretKey {
         cachedKey?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

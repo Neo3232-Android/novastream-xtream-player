@@ -1386,9 +1386,15 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
  */
 /** Reserved poster aspects by URL so masonry cards don't jump on load. */
 object PosterAspects {
-    // Plain map on purpose: a snapshot-state map write on every poster
-    // load invalidated composing cards while scrolling.
-    val byUrl = java.util.concurrent.ConcurrentHashMap<String, Float>()
+    // Plain bounded LRU: snapshot-state writes invalidated cards,
+    // but an unbounded map retained an entry per poster seen.
+    val byUrl: MutableMap<String, Float> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Float>(256, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, Float>,
+            ) = size > 500
+        }
+    )
 }
 
 @Composable
@@ -1563,7 +1569,7 @@ fun WideArtImage(
             val request = remember(current.first, wide) {
                 ImageRequest.Builder(context)
                     .data(current.first)
-                    .size(if (wide) 1152 else 640, if (wide) 648 else 960)
+                    .size(if (wide) 1152 else 512, if (wide) 648 else 768)
                     .crossfade(false)
                     .allowHardware(true)
                     .build()

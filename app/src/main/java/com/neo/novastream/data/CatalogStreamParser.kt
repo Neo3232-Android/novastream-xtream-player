@@ -1,6 +1,5 @@
 package com.neo.novastream.data
 
-import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -30,6 +29,8 @@ internal object CatalogStreamParser {
     private const val MAX_CAST = 320
     private const val MAX_CAST_NAMES = 10
     private const val MAX_LEADING_JUNK = 16_384
+    private const val MAX_STRING = 8_192
+    private const val MAX_DEPTH = 64
 
     fun parseCategories(input: InputStream, type: ContentType): List<Category> {
         val out = ArrayList<Category>()
@@ -188,13 +189,33 @@ internal object CatalogStreamParser {
         "list", "channels", "movies", "series", "live", "vod", "content",
     )
 
-    /** Buffered char source with one-char peek. */
+    /**
+     * Bulk-buffered char source with one-char peek (v1.2.83).
+     * The old version called BufferedReader.read() per character —
+     * a synchronized call for every char of a multi-MB payload.
+     * Series payloads are the largest (plot/cast/backdrop arrays
+     * per item, most of it skipped), so Series paid that cost on
+     * far more characters than Live/Movies. Refilling a 64K char
+     * buffer in bulk removes the per-char lock/bounds overhead.
+     */
     private class CharReader(input: InputStream) {
-        private val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
+        private val reader = InputStreamReader(input, Charsets.UTF_8)
+        private val buffer = CharArray(64 * 1024)
+        private var pos = 0
+        private var limit = 0
         private var peeked = EMPTY
 
+        private fun readChar(): Int {
+            if (pos >= limit) {
+                limit = reader.read(buffer)
+                pos = 0
+                if (limit < 0) return -1
+            }
+            return buffer[pos++].code
+        }
+
         fun peek(): Int {
-            if (peeked == EMPTY) peeked = reader.read()
+            if (peeked == EMPTY) peeked = readChar()
             return peeked
         }
 
@@ -320,7 +341,7 @@ internal object CatalogStreamParser {
                         if (first.isNotBlank()) fields["category_ids"] = first
                     }
                     lowerKey in WANTED_FIELDS -> {
-                        val value = readScalarCoerced()
+                        val value = readScalarCoerced(depth + 1)
                         if (value != null && fields[lowerKey].isNullOrBlank()) {
                             fields[lowerKey] = value
                         }
@@ -382,24 +403,30 @@ internal object CatalogStreamParser {
         fun readString(): String {
             val quote = next() // opening quote
             val sb = StringBuilder()
+            // Cap accumulation: a hostile/huge field must not OOM
+            // before the take(MAX_*) caps downstream (audit v1.2.83).
+            // Remainder of the string is still consumed/skipped.
+            fun appendCapped(ch: Char) {
+                if (sb.length < MAX_STRING) sb.append(ch)
+            }
             while (true) {
                 when (val c = next()) {
                     -1 -> return sb.toString()
                     quote -> return sb.toString()
                     '\\'.code -> when (val e = next()) {
                         -1 -> return sb.toString()
-                        'n'.code -> sb.append('\n')
-                        't'.code -> sb.append('\t')
-                        'r'.code -> sb.append('\r')
-                        'b'.code -> sb.append('\b')
-                        'f'.code -> sb.append('\u000C')
+                        'n'.code -> appendCapped('\n')
+                        't'.code -> appendCapped('\t')
+                        'r'.code -> appendCapped('\r')
+                        'b'.code -> appendCapped('\b')
+                        'f'.code -> appendCapped('\u000C')
                         'u'.code -> {
                             val hex = CharArray(4) { next().toChar() }
-                            String(hex).toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                            String(hex).toIntOrNull(16)?.let { appendCapped(it.toChar()) }
                         }
-                        else -> sb.append(e.toChar())
+                        else -> appendCapped(e.toChar())
                     }
-                    else -> sb.append(c.toChar())
+                    else -> appendCapped(c.toChar())
                 }
             }
         }
@@ -419,7 +446,8 @@ internal object CatalogStreamParser {
          * their first scalar, objects give a preferred inner field
          * (rating {"average":7.5}, category {"id":5}, …), null gives null.
          */
-        fun readScalarCoerced(): String? {
+        fun readScalarCoerced(depth: Int = 0): String? {
+            if (depth > MAX_DEPTH) { skipValue(depth); return null }
             skipWhitespace()
             return when (peek()) {
                 '"'.code, '\''.code -> readString().trim()
@@ -435,7 +463,7 @@ internal object CatalogStreamParser {
                             -1 -> done = true
                             ','.code, ';'.code -> next()
                             else -> {
-                                val v = readScalarCoerced()
+                                val v = readScalarCoerced(depth + 1)
                                 if (result.isNullOrBlank() && !v.isNullOrBlank()) result = v
                             }
                         }
@@ -459,7 +487,7 @@ internal object CatalogStreamParser {
                         if (peek() == ':'.code || peek() == '='.code) next() else {
                             resync(); continue
                         }
-                        val value = readScalarCoerced()
+                        val value = readScalarCoerced(depth + 1)
                         if (!value.isNullOrBlank()) {
                             if (key in SCALAR_OBJECT_KEYS && result.isNullOrBlank()) {
                                 result = value
@@ -498,7 +526,8 @@ internal object CatalogStreamParser {
          * string, array of strings/objects/nested arrays, object with a
          * name or nested cast list.
          */
-        fun readCastNames(): List<String> {
+        fun readCastNames(depth: Int = 0): List<String> {
+            if (depth > MAX_DEPTH) { skipValue(depth); return emptyList() }
             skipWhitespace()
             return when (peek()) {
                 '"'.code, '\''.code -> {
@@ -512,7 +541,7 @@ internal object CatalogStreamParser {
                                     ByteArrayInputStream(text.toByteArray(Charsets.UTF_8))
                                 )
                                 inner.skipWhitespace()
-                                inner.readCastNames()
+                                inner.readCastNames(depth + 1)
                             }.getOrDefault(emptyList())
                         }
                         else -> CatalogQuery.parseCastNames(text)
@@ -573,7 +602,7 @@ internal object CatalogStreamParser {
                     key in NAME_KEYS && name.isBlank() ->
                         name = readScalarCoerced().orEmpty()
                     key in CAST_KEYS || key in DIRECTOR_KEYS -> {
-                        val found = readCastNames()
+                        val found = readCastNames(depth + 1)
                         if (nested.isEmpty()) nested = found
                     }
                     else -> skipValue()
@@ -586,7 +615,8 @@ internal object CatalogStreamParser {
         }
 
         /** Skip any JSON value without allocating it. Never throws. */
-        fun skipValue() {
+        fun skipValue(depth: Int = 0) {
+            if (depth > MAX_DEPTH) { next(); return }
             skipWhitespace()
             when (peek()) {
                 '"'.code, '\''.code -> skipString()
@@ -602,7 +632,7 @@ internal object CatalogStreamParser {
                                 readKey()
                                 skipWhitespace()
                                 if (peek() == ':'.code || peek() == '='.code) next()
-                                skipValue()
+                                skipValue(depth + 1)
                             }
                         }
                     }
@@ -615,7 +645,7 @@ internal object CatalogStreamParser {
                             ']'.code -> { next(); return }
                             -1 -> return
                             ','.code, ';'.code -> next()
-                            else -> skipValue()
+                            else -> skipValue(depth + 1)
                         }
                     }
                 }

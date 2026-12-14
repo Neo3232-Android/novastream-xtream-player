@@ -770,12 +770,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (entry.downloadId < 0) {
             MediaDownloads.cancel(entry.downloadId)
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            runCatching { java.io.File(dir, entry.fileName).delete() }
+            runCatching { java.io.File(dir, java.io.File(entry.fileName).name).delete() }
             runCatching {
-                java.io.File(dir, entry.fileName + ".part").delete()
+                java.io.File(dir, java.io.File(entry.fileName).name + ".part").delete()
             }
             runCatching {
-                java.io.File(dir, entry.fileName + ".part.meta").delete()
+                java.io.File(dir, java.io.File(entry.fileName).name + ".part.meta").delete()
             }
         } else {
             val dm = context.getSystemService(
@@ -1069,6 +1069,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             buildIndexesAsync(catalog)
+            // Idle warm (v1.2.83): precompute More Like This for
+            // Home-visible titles so first entry is instant, not
+            // deferred. Bounded, sequential, off-main, yields
+            // between titles; cancelled with derivedJob.
+            launch {
+                delay(1_500)
+                val warm = (home.heroItems + home.recentlyAdded +
+                    smartCollections.flatMap { it.items.take(4) })
+                    .distinctBy { "${it.type}_${it.id}" }
+                    .take(30)
+                for (warmItem in warm) {
+                    if (_state.value.catalog !== catalog) break
+                    if (cachedSimilar(warmItem) == null) {
+                        runCatching { similarFor(warmItem) }
+                        delay(30)
+                    }
+                }
+            }
         }
     }
 
@@ -1967,6 +1985,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     if (item.type == ContentType.SERIES) fetchSeriesDetail(item)
                     else fetchVodDetail(item)
+                    // Warm More Like This + cast on press intent
+                    // (off-main, bounded) so first entry is instant.
+                    runCatching { similarFor(item) }
+                    runCatching { loadTmdbCast(item) }
+                    CatalogQuery.parseCastNames(item.cast).take(8)
+                        .forEach { resolvePersonPhoto(it) }
                 } finally { detailSemaphore.release() }
             } finally { synchronized(detailInFlight) { detailInFlight -= key } }
         }
@@ -2975,7 +2999,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadFile(entry: DownloadEntry): java.io.File? {
         val context = getApplication<Application>()
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-        val file = dir?.let { java.io.File(it, entry.fileName) }
+        val file = dir?.let { java.io.File(it, java.io.File(entry.fileName).name) }
             ?.takeIf { it.exists() && it.length() > 0 } ?: return null
         if (entry.downloadId < 0) {
             // In-app download: the destination only appears once the
