@@ -11,7 +11,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -272,7 +271,7 @@ object Dlna {
         // Cancelling the caller (leaving the player) aborts the
         // in-flight SOAP call instead of blocking on the TV.
         val cancelHandle = currentCoroutineContext()[Job]
-            ?.invokeOnCancellation { runCatching { call.cancel() } }
+            ?.invokeOnCompletion { cause -> if (cause != null) runCatching { call.cancel() } }
         try {
             call.execute().use { response ->
                 val text = response.body?.string().orEmpty()
