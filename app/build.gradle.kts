@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 android {
@@ -15,6 +16,7 @@ android {
         targetSdk = 37
         versionCode = 80
         versionName = "1.2.76"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // ONE stable signing key for every shipped APK. CI decodes it from
@@ -77,6 +79,20 @@ android {
     }
 }
 
+// Track E: Baseline Profile. Generation is deliberately NOT automatic
+// during assembleRelease: it needs a device/emulator, would double the
+// release build, and must never put the signed updater APK at risk.
+// Generate explicitly (./gradlew :app:generateBaselineProfile, or the
+// manual baseline-profile workflow), review the diff, and commit
+// src/main/generated/baselineProfiles/. Until the first generated
+// profile is committed, release builds still ship the library profiles
+// (Compose etc.) merged by AGP and installed by ProfileInstaller.
+baselineProfile {
+    mergeIntoMain = true
+    saveInSrc = true
+    automaticGenerationDuringBuild = false
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -114,6 +130,15 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
+    // Installs the bundled Baseline Profile on first launch for
+    // sideloaded/updater installs (no Play cloud profile delivery).
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
+
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
 }

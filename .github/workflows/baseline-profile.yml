@@ -1,0 +1,66 @@
+name: Baseline Profile (manual)
+
+# Track E: generate a fresh Baseline/Startup Profile on demand.
+# Manual only: generation needs an emulator, takes a while, and the
+# result must be reviewed and committed by a human
+# (app/src/main/generated/baselineProfiles/). It never runs as part
+# of the signed release build, so it cannot break signing/updater.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: Generate Baseline Profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android platform 37
+        run: |
+          SDKMANAGER="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort | tail -1)"
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;37.0.0" || "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle (wrapper)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Gradle Managed Device pixel6Api35 (see baselineprofile module).
+      - name: Generate Baseline Profile
+        run: ./gradlew :app:generateBaselineProfile --stacktrace
+
+      - name: Show generated profile
+        if: always()
+        run: |
+          find app/src/main/generated -type f -print -exec wc -l {} \; || true
+          git status --porcelain || true
+
+      - name: Upload generated profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-profile
+          path: |
+            app/src/main/generated/baselineProfiles/**
+            baselineprofile/build/outputs/**
+          if-no-files-found: warn
