@@ -2590,6 +2590,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 maxConnections = downloadMaxConnections(),
             )
         ) {
+            if (reuseEntry != null &&
+                reuseEntry.downloadId != ownId
+            ) {
+                // Legacy DownloadManager entry retried in-app:
+                // point the entry at the new in-app download id so
+                // progress/status track the retry.
+                val updated = _state.value.downloads.map {
+                    if (it.downloadId == reuseEntry.downloadId) {
+                        it.copy(downloadId = ownId)
+                    } else {
+                        it
+                    }
+                }
+                _state.update { it.copy(downloads = updated) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    store.saveDownloads(updated)
+                }
+            }
             if (reuseEntry == null) {
                 val updated = (listOf(
                     DownloadEntry(
