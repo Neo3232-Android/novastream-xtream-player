@@ -140,6 +140,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.neo.novastream.R
+import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ContentType
@@ -324,6 +326,19 @@ fun PlayerScreen(
             .build()
     }
 
+    // Episode-transition session (backlog D): PlayerScreen is
+    // keyed by url+title in Screens, so next/previous/auto-next
+    // recomposes from scratch. Speed, aspect, subtitle size/
+    // delay/language and chosen audio/subtitle tracks restore
+    // from PlayerSession for the same series/title instead of
+    // resetting. Different title = settings defaults again.
+    val sessionScope = PlayerSession.scopeKey(
+        request.seriesId, request.itemId, request.title,
+    )
+    val session = remember(request.url) { PlayerSession.forScope(sessionScope) }
+    fun saveSession(transform: (PlayerSessionState) -> PlayerSessionState) {
+        PlayerSession.update(sessionScope, transform)
+    }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -332,8 +347,8 @@ fun PlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
-    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
-    var speed by remember { mutableFloatStateOf(1f) }
+    var resizeMode by remember { mutableIntStateOf(session.resizeMode) }
+    var speed by remember { mutableFloatStateOf(session.speed) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
@@ -371,11 +386,20 @@ fun PlayerScreen(
         mutableLongStateOf(delayPrefs.getLong(delayKey, 0L))
     }
     var showAudioDelayDialog by remember { mutableStateOf(false) }
-    var subtitleDelayMs by remember(request.url) { mutableLongStateOf(0L) }
-    var subtitleSizeSp by remember { mutableIntStateOf(settings.subtitleSizeSp) }
+    var subtitleDelayMs by remember(request.url) { mutableLongStateOf(session.subtitleDelayMs) }
+    var subtitleSizeSp by remember {
+        mutableIntStateOf(
+            if (session.subtitleSizeSp > 0) session.subtitleSizeSp
+            else settings.subtitleSizeSp
+        )
+    }
     var showSubtitleSearch by remember { mutableStateOf(false) }
     var subtitleLanguage by remember {
-        mutableStateOf(settings.preferredSubtitleLanguage.ifBlank { "ar" })
+        mutableStateOf(
+            session.subtitleLanguage.ifBlank {
+                settings.preferredSubtitleLanguage.ifBlank { "ar" }
+            }
+        )
     }
     var subtitleResults by remember {
         mutableStateOf<List<SubtitleSearch.Result>>(emptyList())
@@ -392,7 +416,10 @@ fun PlayerScreen(
     var dlnaBusy by remember { mutableStateOf(false) }
     var dlnaVolume by remember { mutableFloatStateOf(30f) }
     var lastSubtitleUrl by remember { mutableStateOf("") }
-    var lastSubtitleLanguage by remember { mutableStateOf("") }
+    var lastSubtitleLanguage by remember {
+        mutableStateOf(session.subtitleLanguage)
+    }
+    var sessionTracksApplied by remember(request.url) { mutableStateOf(false) }
     val wtSession by WatchTogetherSession.state.collectAsState()
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
@@ -516,6 +543,52 @@ fun PlayerScreen(
 
             override fun onTracksChanged(newTracks: Tracks) {
                 tracks = newTracks
+                // Re-apply the episode-session track choices once
+                // the new episode's tracks are known: match by
+                // language, never by index (track order differs
+                // per episode). Guard flag prevents a loop when
+                // applying overrides re-fires this callback.
+                if (!sessionTracksApplied &&
+                    (session.audioTrackLanguage.isNotBlank() ||
+                        session.subtitleTrackLanguage.isNotBlank())
+                ) {
+                    sessionTracksApplied = true
+                    runCatching {
+                        val builder = player.trackSelectionParameters.buildUpon()
+                        fun applyChoice(type: Int, wanted: String) {
+                            if (wanted.isBlank()) return
+                            val entries = newTracks.groups
+                                .filter { it.type == type }
+                                .flatMap { group ->
+                                    (0 until group.length).map { i ->
+                                        Triple(
+                                            group, i,
+                                            group.getTrackFormat(i).language,
+                                        )
+                                    }
+                                }
+                            val match = PlayerSession.matchTrackLanguage(
+                                entries.map { it.third }, wanted,
+                            )
+                            if (match >= 0) {
+                                val (group, index, _) = entries[match]
+                                builder.setTrackTypeDisabled(type, false)
+                                builder.setOverrideForType(
+                                    TrackSelectionOverride(
+                                        group.mediaTrackGroup, index,
+                                    )
+                                )
+                            }
+                        }
+                        applyChoice(C.TRACK_TYPE_AUDIO, session.audioTrackLanguage)
+                        if (!session.subtitlesOff) {
+                            applyChoice(
+                                C.TRACK_TYPE_TEXT, session.subtitleTrackLanguage,
+                            )
+                        }
+                        player.trackSelectionParameters = builder.build()
+                    }
+                }
             }
         }
         player.addListener(listener)
@@ -531,16 +604,29 @@ fun PlayerScreen(
             .build()
         runCatching {
             val builder = player.trackSelectionParameters.buildUpon()
-            if (settings.preferredAudioLanguage.isNotBlank()) {
-                builder.setPreferredAudioLanguage(settings.preferredAudioLanguage)
+            // Session track choices outrank settings preferences
+            // for this series/title; settings remain the default
+            // for everything else.
+            val audioLang = session.audioTrackLanguage
+                .ifBlank { settings.preferredAudioLanguage }
+            if (audioLang.isNotBlank()) {
+                builder.setPreferredAudioLanguage(audioLang)
             }
-            if (settings.preferredSubtitleLanguage.isNotBlank()) {
-                builder.setPreferredTextLanguage(settings.preferredSubtitleLanguage)
+            val textLang = session.subtitleTrackLanguage
+                .ifBlank { settings.preferredSubtitleLanguage }
+            if (textLang.isNotBlank()) {
+                builder.setPreferredTextLanguage(textLang)
+            }
+            if (session.subtitlesOff) {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             }
             player.trackSelectionParameters = builder.build()
         }
         player.setMediaItem(mediaItem)
         player.prepare()
+        // Preserve chosen speed across episodes (1f default is a
+        // no-op, so default playback is untouched).
+        if (speed != 1f) player.setPlaybackSpeed(speed)
         val startMs = if (rebuildResumeMs >= 0L) {
             rebuildResumeMs
         } else {
@@ -1396,7 +1482,7 @@ fun PlayerScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "Next episode in $autoNextCountdown…",
+                        stringResource(R.string.player_next_episode_in, autoNextCountdown),
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                     )
@@ -1828,7 +1914,7 @@ fun PlayerScreen(
                             }
                             IconButton(onClick = { showMoreDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
                                 Icon(
-                                    Icons.Filled.MoreVert, "More options",
+                                    Icons.Filled.MoreVert, stringResource(R.string.player_more_options),
                                     tint = Color.White,
                                 )
                             }
@@ -1843,7 +1929,7 @@ fun PlayerScreen(
     if (showAspectDialog) {
         PlayerSheet(
             onDismissRequest = { showAspectDialog = false },
-            title = { Text("Aspect ratio") },
+            title = { Text(stringResource(R.string.player_aspect_ratio)) },
             text = {
                 Column {
                     listOf(
@@ -1853,6 +1939,7 @@ fun PlayerScreen(
                     ).forEach { (mode, label) ->
                         TextButton(onClick = {
                             resizeMode = mode
+                            saveSession { it.copy(resizeMode = mode) }
                             gestureHint = label
                             showAspectDialog = false
                         }) {
@@ -1867,7 +1954,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAspectDialog = false }) { Text("Close") }
+                TextButton(onClick = { showAspectDialog = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -1875,12 +1962,13 @@ fun PlayerScreen(
     if (showSpeedDialog) {
         PlayerSheet(
             onDismissRequest = { showSpeedDialog = false },
-            title = { Text("Playback speed") },
+            title = { Text(stringResource(R.string.player_playback_speed)) },
             text = {
                 Column {
                     listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { s ->
                         TextButton(onClick = {
                             speed = s
+                            saveSession { it.copy(speed = s) }
                             player.setPlaybackSpeed(s)
                             showSpeedDialog = false
                         }) {
@@ -1893,7 +1981,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSpeedDialog = false }) { Text("Close") }
+                TextButton(onClick = { showSpeedDialog = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -1903,7 +1991,7 @@ fun PlayerScreen(
         val groups = tracks?.groups?.filter { it.type == trackType } ?: emptyList()
         PlayerSheet(
             onDismissRequest = { showAudioDialog = false; showSubtitleDialog = false },
-            title = { Text(if (showAudioDialog) "Audio track" else "Subtitles") },
+            title = { Text(stringResource(if (showAudioDialog) R.string.player_audio_track else R.string.player_subtitles)) },
             text = {
                 Column {
                     if (!showAudioDialog) {
@@ -1912,8 +2000,9 @@ fun PlayerScreen(
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
+                            saveSession { it.copy(subtitlesOff = true) }
                             showSubtitleDialog = false
-                        }) { Text("Off") }
+                        }) { Text(stringResource(R.string.player_subtitles_off)) }
                     }
                     if (groups.isEmpty()) {
                         Text(
@@ -1937,6 +2026,23 @@ fun PlayerScreen(
                                         TrackSelectionOverride(group.mediaTrackGroup, i)
                                     )
                                     .build()
+                                // Remember by language for the next
+                                // episode (index order may differ).
+                                val chosenLanguage = format.language.orEmpty()
+                                if (chosenLanguage.isNotBlank()) {
+                                    saveSession {
+                                        if (showAudioDialog) {
+                                            it.copy(
+                                                audioTrackLanguage = chosenLanguage,
+                                            )
+                                        } else {
+                                            it.copy(
+                                                subtitleTrackLanguage = chosenLanguage,
+                                                subtitlesOff = false,
+                                            )
+                                        }
+                                    }
+                                }
                                 showAudioDialog = false
                                 showSubtitleDialog = false
                             }) {
@@ -1949,7 +2055,7 @@ fun PlayerScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showAudioDialog = false; showSubtitleDialog = false
-                }) { Text("Close") }
+                }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -1981,7 +2087,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInfoDialog = false }) { Text("Close") }
+                TextButton(onClick = { showInfoDialog = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -1989,7 +2095,7 @@ fun PlayerScreen(
     if (showMoreDialog) {
         PlayerSheet(
             onDismissRequest = { showMoreDialog = false },
-            title = { Text("More options") },
+            title = { Text(stringResource(R.string.player_more_options)) },
             text = {
                 Column {
                     TextButton(onClick = {
@@ -2135,7 +2241,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMoreDialog = false }) { Text("Close") }
+                TextButton(onClick = { showMoreDialog = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -2225,7 +2331,10 @@ fun PlayerScreen(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SubtitleSearch.LANGUAGES.take(4).forEach { (code, name) ->
-                            TextButton(onClick = { subtitleLanguage = code }) {
+                            TextButton(onClick = {
+                                subtitleLanguage = code
+                                saveSession { it.copy(subtitleLanguage = code) }
+                            }) {
                                 Text(
                                     name + if (subtitleLanguage == code) " ✓" else "",
                                     fontWeight = if (subtitleLanguage == code) {
@@ -2237,7 +2346,10 @@ fun PlayerScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SubtitleSearch.LANGUAGES.drop(4).forEach { (code, name) ->
-                            TextButton(onClick = { subtitleLanguage = code }) {
+                            TextButton(onClick = {
+                                subtitleLanguage = code
+                                saveSession { it.copy(subtitleLanguage = code) }
+                            }) {
                                 Text(
                                     name + if (subtitleLanguage == code) " ✓" else "",
                                     fontWeight = if (subtitleLanguage == code) {
@@ -2256,15 +2368,19 @@ fun PlayerScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             subtitleSizeSp = (subtitleSizeSp - 2).coerceAtLeast(12)
+                            saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
                         }) { Text("Size -") }
                         TextButton(onClick = {
                             subtitleSizeSp = (subtitleSizeSp + 2).coerceAtMost(32)
+                            saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
                         }) { Text("Size +") }
                         TextButton(onClick = {
                             subtitleDelayMs -= 250L
+                            saveSession { it.copy(subtitleDelayMs = subtitleDelayMs) }
                         }) { Text("Delay -250") }
                         TextButton(onClick = {
                             subtitleDelayMs += 250L
+                            saveSession { it.copy(subtitleDelayMs = subtitleDelayMs) }
                         }) { Text("Delay +250") }
                     }
                     TextButton(
@@ -2366,6 +2482,12 @@ fun PlayerScreen(
                                         player.playWhenReady = wasPlaying
                                         lastSubtitleUrl = result.downloadUrl
                                         lastSubtitleLanguage = result.language
+                                        saveSession {
+                                            it.copy(
+                                                subtitleLanguage = result.language,
+                                                subtitlesOff = false,
+                                            )
+                                        }
                                         gestureHint = "Subtitle applied"
                                         showSubtitleSearch = false
                                     }.onFailure { error ->
@@ -2381,7 +2503,7 @@ fun PlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showSubtitleSearch = false }) {
-                    Text("Close")
+                    Text(stringResource(R.string.action_close))
                 }
             },
         )
@@ -2691,7 +2813,7 @@ fun PlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showCastDialog = false }) {
-                    Text("Close")
+                    Text(stringResource(R.string.action_close))
                 }
             },
         )
@@ -2781,7 +2903,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSleepDialog = false }) { Text("Close") }
+                TextButton(onClick = { showSleepDialog = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -2832,7 +2954,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showEqDialog = false }) { Text("Close") }
+                TextButton(onClick = { showEqDialog = false }) { Text(stringResource(R.string.action_close)) }
             },
         )
     }

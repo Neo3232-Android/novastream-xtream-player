@@ -1,3 +1,69 @@
 <resources>
-    <string name="app_name">Streamora</string>
+    <string name="app_name" translatable="false">Streamora</string>
+
+    <!-- Localization readiness (backlog D): core navigation,
+         settings appearance, player and common actions live here
+         so translations are resource-only. Long-tail strings in
+         detail/catalog screens are still literals — see the
+         track-D report for the honest remainder. -->
+    <string name="nav_home">Home</string>
+    <string name="nav_live">Live</string>
+    <string name="nav_movies">Movies</string>
+    <string name="nav_series">Series</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_my_list">My List</string>
+
+    <string name="action_retry">Retry</string>
+    <string name="action_close">Close</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_search_clear">Clear settings search</string>
+    <string name="settings_manage_profiles">Manage profiles</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_subtitle">Theme • accent • animations</string>
+    <string name="settings_design_theme">Design theme</string>
+    <string name="settings_bouncy_animations">Bouncy animations</string>
+    <string name="settings_bouncy_paused_data_saver">Paused while Data saver is on</string>
+    <string name="settings_more_appearance">More appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_accent_color">Accent color</string>
+    <string name="settings_accent_subtitle">Highlights only: buttons, chips and selected states</string>
+    <string name="settings_dynamic_color">Dynamic color (Material You)</string>
+    <string name="settings_dynamic_color_subtitle">Wallpaper colors for highlights only</string>
+    <string name="settings_dynamic_color_needs_android12">Needs Android 12 or newer</string>
+    <string name="settings_refresh_rate">Display refresh rate</string>
+    <string name="settings_theme_pack">Theme pack</string>
+    <string name="settings_theme_pack_subtitle">Subtle card, surface and border colors only — artwork and background stay true</string>
+    <string name="settings_amoled">AMOLED pure black</string>
+    <string name="settings_amoled_subtitle">True-black background for OLED screens (dark theme)</string>
+    <string name="settings_data_saver">Data saver</string>
+    <string name="settings_data_saver_subtitle">Smaller posters and calmer motion (no bouncy or ambient animation)</string>
+    <string name="settings_font_size">Font size: %1$d%%</string>
+    <string name="settings_grid_columns">Grid columns: %1$d</string>
+    <string name="settings_start_section">Start section</string>
+    <string name="settings_expand">Expand %1$s</string>
+    <string name="settings_collapse">Collapse %1$s</string>
+
+    <string name="player_aspect_ratio">Aspect ratio</string>
+    <string name="player_playback_speed">Playback speed</string>
+    <string name="player_audio_track">Audio track</string>
+    <string name="player_subtitles">Subtitles</string>
+    <string name="player_subtitles_off">Off</string>
+    <string name="player_more_options">More options</string>
+    <string name="player_next_episode_in">Next episode in %1$d…</string>
+
+    <string name="a11y_add_favorite">Add %1$s to favorites</string>
+    <string name="a11y_remove_favorite">Remove %1$s from favorites</string>
+    <string name="a11y_accent">%1$s accent</string>
 </resources>

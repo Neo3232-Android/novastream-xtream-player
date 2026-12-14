@@ -49,6 +49,10 @@ object DesignPrefs {
     // Nebula Silk default (v1.2.71) so the very first frame before
     // settings load already shows the default theme, no Aurora flash.
     var nebulaSilk: Boolean by mutableStateOf(true)
+    // AMOLED pure black (backlog D): AmbientBackdrop renders a
+    // true-black box and skips the nebula bitmap entirely, so the
+    // backdrop is #000000 (pixels off), not artwork over black.
+    var amoledBlack: Boolean by mutableStateOf(false)
 }
 
 /** Global animation preference, mirrored from settings (read by components). */
@@ -121,6 +125,23 @@ object NovaColors {
         listOf(Color(0xFF8B5CF6), Color(0xFF22D3EE), Color(0xFFEC4899))
     )
 
+    // Light-mode theme-pack tokens (backlog D): the light scheme
+    // and every light branch in Components/Screens used to be
+    // hardcoded lavender-white whatever pack was picked, so the
+    // pack only existed in dark mode. These are derived from the
+    // pack mood in applyPack (mood blended toward white); the
+    // on-dark Ink/Text tokens above are NOT flipped, because
+    // always-dark surfaces (player, Watch Together sheet, update
+    // dialog) read them in both modes.
+    var lightBackground by mutableStateOf(Color(0xFFF6F5FC))
+    var lightSurface by mutableStateOf(Color(0xFFFCFBFF))
+    var lightSurfaceVariant by mutableStateOf(Color(0xFFECEAF8))
+    var lightOutline by mutableStateOf(Color(0xFFB9B3E0))
+    var lightOutlineVariant by mutableStateOf(Color(0xFFDDD9F2))
+    var lightBackdropGradient: Brush by mutableStateOf(
+        Brush.verticalGradient(listOf(Color(0xFFE7E2FA), Color(0xFFF6F5FC)))
+    )
+
     // Accent trio: HIGHLIGHTS only (buttons, chips, selected
     // states, glows, primary). Driven by the accent-color choice
     // or Material You dynamic color — never by the theme pack.
@@ -130,7 +151,7 @@ object NovaColors {
     var Magenta by mutableStateOf(Color(0xFFEC4899))
     var Cyan by mutableStateOf(Color(0xFF22D3EE))
     val Gold = Color(0xFFFBBF24)
-    val LiveRed = Color(0xFFEF4444)
+    val LiveRed = Color(0xFFDC2626) // white LIVE text 4.83:1 (was EF4444, 3.76:1)
     val HeartPink = Color(0xFFF43F5E)
 
     val TextPrimary = Color(0xFFF5F5FA)
@@ -272,45 +293,98 @@ object NovaColors {
     /** Theme pack surfaces/mood only — accent highlights untouched,
      *  so e.g. Emerald surfaces combine with an amber accent. */
     private var appliedPack: String? = null
-    fun applyPack(pack: String) {
-        if (appliedPack == pack) return
-        appliedPack = pack
+
+    /**
+     * @param amoled AMOLED pure black (dark mode only): surfaces
+     * collapse to true black / near-black and the backdrop
+     * gradient is solid #000000. Default false keeps every pack's
+     * exact previous palette (Nova default look unchanged).
+     */
+    fun applyPack(pack: String, amoled: Boolean = false) {
+        val key = pack + "|" + amoled
+        if (appliedPack == key) return
+        appliedPack = key
         val p = packPalette(pack)
-        Ink = p.ink
-        InkRaised = p.raised
-        InkCard = p.card
-        InkCardSoft = p.cardSoft
-        InkHighest = p.highest
-        packOutline = p.outline
-        packOutlineVariant = p.outlineVariant
+        // Pack scope (Mohammed, backlog D): SUBTLE card/surface/
+        // border colors only. No global tint/wash over artwork,
+        // background, posters, text or icons — Nebula artwork
+        // stays true, background/text/glass stay neutral signature
+        // whatever pack is picked. Only card-level surfaces below
+        // (card/cardSoft/highest, outlines, rim) carry the pack.
+        Ink = if (amoled) Color.Black else Color(0xFF05050A)
+        InkRaised = if (amoled) Color.Black else Color(0xFF0B0B16)
+        InkCard = if (amoled) Color(0xFF050505) else p.card
+        InkCardSoft = if (amoled) Color(0xFF0A0A0A) else p.cardSoft
+        InkHighest = if (amoled) Color(0xFF141414) else p.highest
+        packOutline = if (amoled) Color(0xFF2E2E2E) else p.outline
+        packOutlineVariant = if (amoled) Color(0xFF1C1C1C) else p.outlineVariant
         packMood = p.mood
-        TextSecondary = Color(0xFFC9C9DC).blend(p.mood[0], 0.18f)
-        TextTertiary = Color(0xFFA7A7BE).blend(p.mood[0], 0.18f)
-        backdropGradient = Brush.verticalGradient(
-            listOf(p.backdropTop, p.backdropMid, p.ink)
+        // Text stays neutral in every pack (no mood blend).
+        TextSecondary = Color(0xFFC9C9DC)
+        TextTertiary = Color(0xFFA7A7BE)
+        // Light mode: background/backdrop neutral; only surface
+        // and border tokens carry a subtle pack tint.
+        lightBackground = Color(0xFFF6F6FB)
+        lightSurface = p.mood[0].blend(Color.White, 0.98f)
+        lightSurfaceVariant = p.mood[0].blend(Color.White, 0.90f)
+        lightOutline = p.mood[0].blend(Color.White, 0.50f)
+        lightOutlineVariant = p.mood[0].blend(Color.White, 0.78f)
+        lightBackdropGradient = Brush.verticalGradient(
+            listOf(Color(0xFFF0EFF7), lightBackground)
         )
-        glassFill = Brush.verticalGradient(
-            listOf(
-                p.mood[0].copy(alpha = 0.14f),
-                p.mood[1].copy(alpha = 0.07f),
+        backdropGradient = if (amoled) {
+            Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        } else {
+            // Neutral signature backdrop in every pack.
+            Brush.verticalGradient(
+                listOf(Color(0xFF17102E), Color(0xFF0A0A18), Color(0xFF05050A))
             )
+        }
+        glassFill = Brush.verticalGradient(
+            if (amoled) {
+                listOf(Color(0xFF0A0A0A), Color(0xFF050505))
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.09f),
+                    Color.White.copy(alpha = 0.04f),
+                )
+            }
         )
-        glassBorder = p.mood[0].copy(alpha = 0.28f)
-        glassBorderSoft = p.mood[0].copy(alpha = 0.16f)
+        glassBorder = Color.White.copy(alpha = 0.13f)
+        glassBorderSoft = Color.White.copy(alpha = 0.08f)
         // Aurora/Nebula card rims + fills are pack mood (borders),
         // while buttons/glows stay accent highlights.
+        // Border is in pack scope, but subtle: mood muted toward
+        // neutral ink instead of a vivid full-strength gradient.
         auroraRim = Brush.linearGradient(
             listOf(p.mood[1], p.mood[0], p.mood[2], p.mood[1])
+                .map { it.blend(Color(0xFF12121F), 0.45f) }
         )
         auroraGlassFill = Brush.verticalGradient(
-            listOf(
-                p.cardSoft.copy(alpha = 0.78f),
-                p.card.copy(alpha = 0.80f),
-                p.ink.copy(alpha = 0.84f),
-            )
+            if (amoled) {
+                listOf(
+                    Color(0xFF0A0A0A).copy(alpha = 0.92f),
+                    Color(0xFF050505).copy(alpha = 0.94f),
+                    Color.Black.copy(alpha = 0.96f),
+                )
+            } else {
+                listOf(
+                    p.cardSoft.blend(Color(0xFF1A1A2B), 0.45f).copy(alpha = 0.78f),
+                    p.card.blend(Color(0xFF12121F), 0.45f).copy(alpha = 0.80f),
+                    Color(0xFF05050A).copy(alpha = 0.84f),
+                )
+            }
         )
         auroraCardFill = Brush.verticalGradient(
-            listOf(p.cardSoft, p.card, p.ink)
+            if (amoled) {
+                listOf(Color(0xFF0A0A0A), Color(0xFF050505), Color.Black)
+            } else {
+                listOf(
+                    p.cardSoft.blend(Color(0xFF1A1A2B), 0.45f),
+                    p.card.blend(Color(0xFF12121F), 0.45f),
+                    Color(0xFF05050A),
+                )
+            }
         )
     }
 
@@ -436,6 +510,36 @@ object NovaColors {
 
 /** True when the current scheme is dark (glass tokens assume dark). */
 val LocalNovaDark = staticCompositionLocalOf { true }
+
+/** WCAG relative luminance of an sRGB color (0 black .. 1 white). */
+internal fun relativeLuminance(color: Color): Float {
+    fun channel(c: Float): Float =
+        if (c <= 0.03928f) c / 12.92f
+        else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+    return 0.2126f * channel(color.red) +
+        0.7152f * channel(color.green) +
+        0.0722f * channel(color.blue)
+}
+
+/** WCAG contrast ratio between two colors (1:1 .. 21:1). */
+internal fun contrastRatio(a: Color, b: Color): Float {
+    val la = relativeLuminance(a)
+    val lb = relativeLuminance(b)
+    val hi = maxOf(la, lb)
+    val lo = minOf(la, lb)
+    return (hi + 0.05f) / (lo + 0.05f)
+}
+
+/**
+ * Black or white — whichever reads better on [background].
+ * White on the amber/teal/indigo accents was 1.9–3.0:1; the
+ * scheme's onPrimary/onSecondary/onTertiary now pick per accent
+ * instead of assuming white.
+ */
+internal fun readableOn(background: Color): Color =
+    if (contrastRatio(Color.Black, background) >=
+        contrastRatio(Color.White, background)
+    ) Color.Black else Color.White
 
 /** Single accent color for Material primary (switches, sliders).
  *  Fixed values — reading NovaColors here was circular, since the
@@ -569,6 +673,9 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
+    // AMOLED only exists in dark mode; in light mode the toggle
+    // is inert (and the backdrop stays the light pack gradient).
+    DesignPrefs.amoledBlack = dark && settings.amoledBlack
     val context = LocalContext.current
     val dynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     // Two independent axes (v1.2.75), applied BEFORE the scheme so
@@ -579,7 +686,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // instead of last-tapped-wins resetting each other. Nebula
     // Silk design default and Nova+indigo look are unchanged.
     val palette = NovaColors.packPalette(settings.themePack)
-    NovaColors.applyPack(settings.themePack)
+    NovaColors.applyPack(settings.themePack, amoled = dark && settings.amoledBlack)
     val trio = NovaColors.accentTrio(settings.accent)
     val accent = accentColor(settings.accent)
     val dynamicScheme = remember(dynamic, dark, context) {
@@ -589,23 +696,23 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     }
     val colorScheme = remember(settings, dark, dynamicScheme) { when {
         dynamicScheme != null && dark -> dynamicScheme.copy(
-            background = if (settings.amoledBlack) Color.Black else palette.ink,
+            background = if (settings.amoledBlack) Color.Black else Color(0xFF05050A),
             surface = if (settings.amoledBlack) Color.Black else palette.raised,
-            surfaceVariant = palette.card,
-            surfaceContainerLowest = if (settings.amoledBlack) Color.Black else palette.ink,
-            surfaceContainerLow = palette.raised,
-            surfaceContainer = palette.card,
-            surfaceContainerHigh = palette.cardSoft,
-            surfaceContainerHighest = palette.highest,
-            outline = palette.outline,
-            outlineVariant = palette.outlineVariant,
+            surfaceVariant = if (settings.amoledBlack) Color(0xFF050505) else palette.card,
+            surfaceContainerLowest = if (settings.amoledBlack) Color.Black else Color(0xFF05050A),
+            surfaceContainerLow = if (settings.amoledBlack) Color.Black else palette.raised,
+            surfaceContainer = if (settings.amoledBlack) Color(0xFF050505) else palette.card,
+            surfaceContainerHigh = if (settings.amoledBlack) Color(0xFF0A0A0A) else palette.cardSoft,
+            surfaceContainerHighest = if (settings.amoledBlack) Color(0xFF141414) else palette.highest,
+            outline = if (settings.amoledBlack) Color(0xFF2E2E2E) else palette.outline,
+            outlineVariant = if (settings.amoledBlack) Color(0xFF1C1C1C) else palette.outlineVariant,
         )
         dynamicScheme != null -> dynamicScheme.copy(
-            background = NovaColors.packLight(settings.themePack, 0.94f),
+            background = Color(0xFFF6F6FB),
             surface = NovaColors.packLight(settings.themePack, 0.98f),
             surfaceVariant = NovaColors.packLight(settings.themePack, 0.88f),
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = NovaColors.packLight(settings.themePack, 0.94f),
+            surfaceContainerLow = Color(0xFFF6F6FB),
             surfaceContainer = NovaColors.packLight(settings.themePack, 0.90f),
             surfaceContainerHigh = NovaColors.packLight(settings.themePack, 0.86f),
             surfaceContainerHighest = NovaColors.packLight(settings.themePack, 0.82f),
@@ -614,36 +721,38 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
         )
         dark -> darkColorScheme(
             primary = accent,
-            onPrimary = Color.White,
-            primaryContainer = palette.cardSoft,
+            onPrimary = readableOn(accent),
+            primaryContainer = if (settings.amoledBlack) Color(0xFF0A0A0A) else palette.cardSoft,
             onPrimaryContainer = Color(0xFFE6E0FF),
             secondary = trio[2],
-            onSecondary = Color(0xFF04222B),
+            onSecondary = readableOn(trio[2]),
             tertiary = trio[1],
-            onTertiary = Color.White,
-            background = if (settings.amoledBlack) Color.Black else palette.ink,
+            onTertiary = readableOn(trio[1]),
+            background = if (settings.amoledBlack) Color.Black else Color(0xFF05050A),
             onBackground = NovaColors.TextPrimary,
             surface = if (settings.amoledBlack) Color.Black else palette.raised,
             onSurface = NovaColors.TextPrimary,
-            surfaceVariant = palette.card,
+            surfaceVariant = if (settings.amoledBlack) Color(0xFF050505) else palette.card,
             onSurfaceVariant = NovaColors.TextSecondary,
-            surfaceContainerLowest = if (settings.amoledBlack) Color.Black else palette.ink,
-            surfaceContainerLow = palette.raised,
-            surfaceContainer = palette.card,
-            surfaceContainerHigh = palette.cardSoft,
-            surfaceContainerHighest = palette.highest,
-            outline = palette.outline,
-            outlineVariant = palette.outlineVariant,
+            surfaceContainerLowest = if (settings.amoledBlack) Color.Black else Color(0xFF05050A),
+            surfaceContainerLow = if (settings.amoledBlack) Color.Black else palette.raised,
+            surfaceContainer = if (settings.amoledBlack) Color(0xFF050505) else palette.card,
+            surfaceContainerHigh = if (settings.amoledBlack) Color(0xFF0A0A0A) else palette.cardSoft,
+            surfaceContainerHighest = if (settings.amoledBlack) Color(0xFF141414) else palette.highest,
+            outline = if (settings.amoledBlack) Color(0xFF2E2E2E) else palette.outline,
+            outlineVariant = if (settings.amoledBlack) Color(0xFF1C1C1C) else palette.outlineVariant,
             error = Color(0xFFF87171),
             errorContainer = Color(0xFF450A0A),
             onErrorContainer = Color(0xFFFECACA),
         )
         else -> lightColorScheme(
             primary = accent,
-            onPrimary = Color.White,
+            onPrimary = readableOn(accent),
             secondary = trio[2],
+            onSecondary = readableOn(trio[2]),
             tertiary = trio[1],
-            background = NovaColors.packLight(settings.themePack, 0.94f),
+            onTertiary = readableOn(trio[1]),
+            background = Color(0xFFF6F6FB),
             onBackground = Color(0xFF12121F),
             surface = NovaColors.packLight(settings.themePack, 0.98f),
             onSurface = Color(0xFF12121F),
@@ -652,7 +761,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             primaryContainer = NovaColors.packLight(settings.themePack, 0.82f),
             onPrimaryContainer = Color(0xFF2A2150),
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = NovaColors.packLight(settings.themePack, 0.94f),
+            surfaceContainerLow = Color(0xFFF6F6FB),
             surfaceContainer = NovaColors.packLight(settings.themePack, 0.90f),
             surfaceContainerHigh = NovaColors.packLight(settings.themePack, 0.86f),
             surfaceContainerHighest = NovaColors.packLight(settings.themePack, 0.82f),
