@@ -107,7 +107,7 @@ object Visibility {
         val item = index["${row.type}_${row.itemId}"]
         if (item != null) isVisible(item, hideAdult, hiddenKeys)
         else isRowVisible(
-            row.type, row.categoryId, row.isAdult, row.name,
+            row.type, row.categoryId, row.isAdult, row.title,
             hideAdult, hiddenKeys,
         )
     }

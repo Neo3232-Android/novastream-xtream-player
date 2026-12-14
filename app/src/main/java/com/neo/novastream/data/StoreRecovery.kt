@@ -186,6 +186,26 @@ object StoreRecovery {
         }
     }
 
+    fun <T> salvageList(
+        json: Json,
+        raw: String?,
+        serializer: kotlinx.serialization.KSerializer<T>,
+    ): List<T> {
+        if (raw.isNullOrBlank()) return emptyList()
+        runCatching {
+            return json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(serializer), raw,
+            )
+        }
+        val array = runCatching {
+            Json.parseToJsonElement(raw) as? JsonArray
+        }.getOrNull() ?: return emptyList()
+        return array.mapNotNull { element ->
+            runCatching { json.decodeFromJsonElement(serializer, element) }
+                .getOrNull()
+        }
+    }
+
     fun salvageSettings(json: Json, raw: String?): AppSettings {
         if (raw.isNullOrBlank()) return AppSettings()
         runCatching {
