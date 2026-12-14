@@ -1762,7 +1762,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.getOrDefault(emptyList())
             ensureActive()
-            val candidates = if (fromDb.isNotEmpty()) {
+            val dbCandidates = if (fromDb.isNotEmpty()) {
                 val photoByKey = st.castIndex
                     .filter { it.photoUrl.isNotBlank() }
                     .associate { it.personKey to it.photoUrl }
@@ -1777,8 +1777,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }.orEmpty(),
                     )
                 }
-            } else {
-                // Fallback candidates obey parental/hidden rules too:
+            } else emptyList()
+            // Local cast entries always merge in: a person learned
+            // from an opened title must be searchable even when the
+            // catalog index pool missed them.
+            val localCandidates = run {
+                // Local candidates obey parental/hidden rules too:
                 // a person known only from adult (or legacy
                 // unproven) cast entries must not surface in search
                 // while locked, and counts exclude hidden titles.
@@ -1802,6 +1806,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
             }
+            val candidates = dbCandidates + localCandidates
             CatalogQuery.rankPeople(
                 candidates, query, shouldContinue = shouldContinue,
             )

@@ -91,6 +91,42 @@ class BacklogTrackCTest {
         assertTrue(CatalogQuery.rankPeople(people, "").isEmpty())
     }
 
+    @Test fun actorSearchArabicLatinAndDirectorSlots() {
+        // Arabic spelling of a Latin p/v name matches by skeleton.
+        assertTrue(CatalogQuery.personMatches("براد بيت", "Brad Pitt"))
+        assertEquals(
+            CatalogQuery.personSkeleton("Brad Pitt"),
+            CatalogQuery.personSkeleton("براد بيت"),
+        )
+        val people = listOf(
+            CatalogQuery.PersonHit("Brad Pitt", titleCount = 2),
+            CatalogQuery.PersonHit("Bradley Cooper", titleCount = 50),
+        )
+        assertEquals(
+            "Brad Pitt",
+            CatalogQuery.rankPeople(people, "براد بيت").first().name,
+        )
+        // Director survives a cast list longer than the old cap.
+        val cast = (1..14).joinToString(", ") { "Actor Number$it" }
+        val item = StreamItem(
+            id = "1", name = "Film", icon = "", categoryId = "1",
+            type = ContentType.VOD, cast = cast,
+            director = "Famous Director",
+        )
+        val catalog = Catalog(
+            vod = listOf(item), fetchedAt = 1L,
+        )
+        val index = CatalogQuery.buildPeopleIndex(catalog)
+        assertEquals(
+            listOf("1"),
+            index.titlesFor("Famous Director", false).map { it.id },
+        )
+        assertEquals(
+            listOf("1"),
+            index.titlesFor("Actor Number12", false).map { it.id },
+        )
+    }
+
     // ---- Browse category trap ----
 
     @Test fun staleCategorySelectionFallsBackToAll() {

@@ -30,7 +30,8 @@ class CastIndexDb(context: Context) :
     // exclude adult-only people while parental control is locked.
     // onUpgrade drops everything; meta goes too, so the index simply
     // rebuilds for the current catalog and lookups fall back until then.
-    SQLiteOpenHelper(context, "cast_index.db", null, 2) {
+    // v3: wider cast/director indexing + Arabic p/v skeleton aliases.
+    SQLiteOpenHelper(context, "cast_index.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -111,11 +112,14 @@ class CastIndexDb(context: Context) :
                 try {
                     while (i < end) {
                         val item = items[i++]
-                        val names = LinkedHashSet<String>()
-                        for (m in item.castMembers) names.add(m.name)
-                        names.addAll(CatalogQuery.parseCastNames(item.cast))
-                        names.addAll(CatalogQuery.parseCastNames(item.director))
-                        for (name in names.take(8)) {
+                        val castNames = LinkedHashSet<String>()
+                        for (m in item.castMembers) castNames.add(m.name)
+                        castNames.addAll(CatalogQuery.parseCastNames(item.cast))
+                        val directorNames =
+                            CatalogQuery.parseCastNames(item.director)
+                        val names = castNames.take(12) +
+                            directorNames.filter { it !in castNames }.take(4)
+                        for (name in names) {
                             val key = CatalogQuery.personKey(name)
                             if (key.isBlank()) continue
                             db.insertWithOnConflict(
@@ -183,27 +187,58 @@ class CastIndexDb(context: Context) :
         profileId: String,
         catalogFetchedAt: Long,
         query: String,
-        limit: Int = 300,
+        limit: Int = 1000,
         hideAdult: Boolean = false,
     ): List<CatalogQuery.PersonHit> {
         if (!isBuiltFor(profileId, catalogFetchedAt)) return emptyList()
-        val token = CatalogQuery.personKey(query)
-            .split(' ').firstOrNull { it.length >= 2 } ?: return emptyList()
-        val pattern = "%" + token.replace("%", "").replace("_", "") + "%"
-        // Parental locked: count only non-adult titles and drop
-        // people whose every title is adult (their name/count alone
-        // would leak adult catalog presence into search).
+        val key = CatalogQuery.personKey(query)
+        val tokens = key.split(' ').filter { it.length >= 2 }
+        if (tokens.isEmpty()) return emptyList()
+        fun pattern(value: String) =
+            "%" + value.replace("%", "").replace("_", "") + "%"
+        // Every token + skeleton alias is a candidate route. The old
+        // first-token-only pool, capped by title count, could crowd
+        // out the exact actor/director before ranking ever saw them.
+        val routes = LinkedHashSet<String>()
+        routes.add(key)
+        routes.add(CatalogQuery.personTokenKey(query))
+        routes.add(CatalogQuery.personSkeleton(query))
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        args.add(profileId)
+        for (route in routes.filter { it.isNotBlank() }) {
+            clauses.add(
+                "p.person_key IN (SELECT person_key FROM aliases " +
+                    "WHERE profile_id = ? AND alias_key = ?)"
+            )
+            args.add(profileId); args.add(route)
+        }
+        for (token in tokens) {
+            clauses.add("p.person_key LIKE ?")
+            args.add(pattern(token))
+        }
+        for (token in CatalogQuery.personSkeleton(query)
+            .split(' ').filter { it.length >= 2 }) {
+            clauses.add(
+                "p.person_key IN (SELECT person_key FROM aliases " +
+                    "WHERE profile_id = ? AND alias_key LIKE ?)"
+            )
+            args.add(profileId); args.add(pattern(token))
+        }
         val adultClause = if (hideAdult) "AND t.is_adult = 0 " else ""
         val havingClause = if (hideAdult) "HAVING COUNT(t.item_id) > 0 " else ""
+        args.add(key); args.add(limit.toString())
         return runCatching {
             readableDatabase.rawQuery(
                 "SELECT p.display_name, COUNT(t.item_id) FROM people p " +
                     "LEFT JOIN titles t ON t.profile_id = p.profile_id " +
                     "AND t.person_key = p.person_key " + adultClause +
-                    "WHERE p.profile_id = ? AND p.person_key LIKE ? " +
+                    "WHERE p.profile_id = ? AND (" +
+                    clauses.joinToString(" OR ") + ") " +
                     "GROUP BY p.person_key " + havingClause +
-                    "ORDER BY COUNT(t.item_id) DESC LIMIT ?",
-                arrayOf(profileId, pattern, limit.toString()),
+                    "ORDER BY CASE WHEN p.person_key = ? THEN 0 ELSE 1 END, " +
+                    "COUNT(t.item_id) DESC LIMIT ?",
+                args.toTypedArray(),
             ).use { c ->
                 val out = ArrayList<CatalogQuery.PersonHit>()
                 while (c.moveToNext()) {

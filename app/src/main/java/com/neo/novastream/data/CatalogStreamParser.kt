@@ -26,7 +26,7 @@ internal object CatalogStreamParser {
 
     private const val MAX_NAME = 300
     private const val MAX_URL = 1_000
-    private const val MAX_CAST = 320
+    private const val MAX_CAST = 640
     private const val MAX_CAST_NAMES = 10
     private const val MAX_LEADING_JUNK = 16_384
     private const val MAX_STRING = 8_192
@@ -65,7 +65,7 @@ internal object CatalogStreamParser {
             // so the people index can answer actor taps instantly.
             val cast = CatalogQuery.parseCastNames(
                 f["cast"].orEmpty().ifBlank { castNames.joinToString(", ") }
-            ).take(8).joinToString(", ") { intern(it) }
+            ).take(12).joinToString(", ") { intern(it) }
             out.add(
                 StreamItem(
                     id = id,

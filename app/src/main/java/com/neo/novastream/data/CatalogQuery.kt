@@ -1028,7 +1028,16 @@ object CatalogQuery {
 
     private fun nameSkeleton(key: String): String =
         key.split(' ').joinToString(" ") { token ->
-            token.filter { it !in "aeiouy" }
+            // Arabic has no p/v: ب/ف spell Pitt/Victor, so fold
+            // p->b and v->f for every actor, not one special case.
+            token.map { ch ->
+                when (ch) {
+                    'p' -> 'b'
+                    'v' -> 'f'
+                    else -> ch
+                }
+            }.filter { it !in "aeiouy" }
+                .joinToString("")
                 .replace(Regex("(.)\\1+"), "$1")
         }
 
@@ -1139,11 +1148,15 @@ object CatalogQuery {
     fun buildPeopleIndex(catalog: Catalog): PeopleIndex {
         val byKey = HashMap<String, MutableList<StreamItem>>()
         fun add(item: StreamItem) {
-            val people = LinkedHashSet<String>()
-            for (member in item.castMembers) people.add(personKey(member.name))
-            for (name in parseCastNames(item.cast)) people.add(personKey(name))
-            for (name in parseCastNames(item.director)) people.add(personKey(name))
-            for (key in people.filter { it.isNotBlank() }.take(8)) {
+            val cast = LinkedHashSet<String>()
+            for (member in item.castMembers) cast.add(personKey(member.name))
+            for (name in parseCastNames(item.cast)) cast.add(personKey(name))
+            val directors = parseCastNames(item.director).map(::personKey)
+            // Directors get their own slots: a long cast list must
+            // never push the director out of the index.
+            val people = cast.filter { it.isNotBlank() }.take(12) +
+                directors.filter { it.isNotBlank() && it !in cast }.take(4)
+            for (key in people) {
                 byKey.getOrPut(key) { ArrayList() }.add(item)
             }
         }
