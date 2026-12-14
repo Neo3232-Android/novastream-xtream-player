@@ -1136,60 +1136,81 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PosterImage(
-                url = episode.icon,
-                type = ContentType.SERIES,
-                thumb = true,
-                modifier = Modifier
-                    .size(width = 96.dp, height = 56.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "${episode.episodeNum}. ${episode.title}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+        // v1.2.89 fitting: thumbnail + download + play in one row
+        // squeezed the text column to ~130dp, so episode names
+        // wrapped/truncated ("A Knight of the Seven Kin…") and
+        // meta/plot broke into narrow lines. Actions now stack in
+        // one 44dp column and the plot runs full-width below, so
+        // the title gets ~220dp and fits on two clean lines.
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PosterImage(
+                    url = episode.icon,
+                    type = ContentType.SERIES,
+                    thumb = true,
+                    modifier = Modifier
+                        .size(width = 88.dp, height = 52.dp)
+                        .clip(RoundedCornerShape(8.dp)),
                 )
-                val meta = listOf(
-                    formatDuration(episode.durationSecs),
-                    episode.releaseDate.take(10),
-                ).filter { it.isNotBlank() }.joinToString(" · ")
-                if (meta.isNotBlank()) {
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (episode.plot.isNotBlank()) {
-                    Text(
-                        episode.plot,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "${episode.episodeNum}. ${episode.title}",
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val meta = listOf(
+                        formatDuration(episode.durationSecs),
+                        episode.releaseDate.take(10),
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(NovaColors.accentGradientDiagonal),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Play episode",
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
+                        onClick = onDownload,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Download,
+                            contentDescription = "Download episode",
+                        )
+                    }
                 }
             }
-            IconButton(onClick = onDownload) {
-                Icon(Icons.Filled.Download, contentDescription = "Download episode")
-            }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(NovaColors.accentGradientDiagonal),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = "Play episode",
-                    tint = Color.White,
+            if (episode.plot.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    episode.plot,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
