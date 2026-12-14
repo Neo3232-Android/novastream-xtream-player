@@ -106,6 +106,13 @@ data class StreamItem(
     val epgChannelId: String = "",
     /** Server is_adult flag (parental filter must not rely on name only). */
     val isAdult: Boolean = false,
+    /**
+     * Per-stream HTTP headers from M3U #EXTVLCOPT/#KODIPROP
+     * (User-Agent / Referer / Origin / Cookie). Applied by the
+     * player and downloader; encrypted at rest with the catalog
+     * cache and never logged (Cookie can carry credentials).
+     */
+    val httpHeaders: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -147,6 +154,8 @@ data class Catalog(
     val series: List<StreamItem> = emptyList(),
     val account: AccountInfo? = null,
     val fetchedAt: Long = 0L,
+    /** XMLTV EPG URL from an M3U #EXTM3U x-tvg-url header ("" = none). */
+    val epgUrl: String = "",
 )
 
 /**
@@ -165,6 +174,8 @@ data class HomeSnapshot(
     val profileId: String = "",
     val catalogFetchedAt: Long = 0L,
     val hideAdult: Boolean = false,
+    /** Hash of the hidden-category set the rows were computed with. */
+    val hiddenKey: String = "",
     val hero: List<StreamItem> = emptyList(),
     val recentlyAdded: List<StreamItem> = emptyList(),
     val topRated: List<StreamItem> = emptyList(),
@@ -200,6 +211,10 @@ data class FavItem(
     val ext: String = "",
     val directUrl: String = "",
     val addedAt: Long = 0L,
+    /** Category/adult snapshot so saved rows stay filterable when
+     *  the title is no longer (or not yet) in the catalog index. */
+    val categoryId: String = "",
+    val isAdult: Boolean = false,
 )
 
 @Serializable
@@ -223,6 +238,8 @@ data class HistoryItem(
     val finished: Boolean? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val categoryId: String = "",
+    val isAdult: Boolean = false,
 )
 
 @Serializable
@@ -239,6 +256,8 @@ data class ContinueItem(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAt: Long = 0L,
+    val categoryId: String = "",
+    val isAdult: Boolean = false,
 )
 
 @Serializable
@@ -252,6 +271,10 @@ data class DownloadEntry(
     val itemId: String = "",
     val type: ContentType = ContentType.VOD,
     val resumePositionMs: Long = 0L,
+    /** Owning profile ("" = legacy download from before tracking). */
+    val profileId: String = "",
+    val categoryId: String = "",
+    val isAdult: Boolean = false,
 )
 
 @Serializable
@@ -269,8 +292,12 @@ data class AppSettings(
     val keepScreenOn: Boolean = true,
     val bouncyAnimations: Boolean = true,
     val parentalEnabled: Boolean = false,
-    /** SHA-256 hash of the parental PIN (never the PIN itself). */
+    /** Salted PBKDF2 hash of the parental PIN (never the PIN itself).
+     *  Legacy unsalted SHA-256 values are upgraded on first success. */
     val parentalPinHash: String = "",
+    /** Persisted PIN attempt limiting (survives process death). */
+    val parentalPinFailCount: Int = 0,
+    val parentalPinLockUntilMs: Long = 0L,
     // ---- v1.2.0 ----
     val themePack: String = "Nova",
     /** Design theme: "Nebula Silk" (v1.2.44) = Aurora glass design
@@ -289,6 +316,10 @@ data class AppSettings(
     val kidsMode: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockPinHash: String = "",
+    val appLockPinFailCount: Int = 0,
+    val appLockPinLockUntilMs: Long = 0L,
+    /** Settings schema version, for recovery/migration of stored JSON. */
+    val schemaVersion: Int = 2,
     val resumeLastLive: Boolean = false,
     val autoNextEpisode: Boolean = true,
     val skipIntroSeconds: Int = 85,
@@ -346,6 +377,10 @@ data class PlayRequest(
     val isCatchup: Boolean = false,
     /** 1-based position inside liveSiblings, for channel-number display. */
     val channelNumber: Int = 0,
+    val categoryId: String = "",
+    val isAdult: Boolean = false,
+    /** M3U per-stream HTTP headers (see StreamItem.httpHeaders). */
+    val httpHeaders: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -374,15 +409,54 @@ data class EpgReminder(
 )
 
 object AdultFilter {
-    private val keywords = listOf(
-        "adult", "xxx", "18+", "+18", "porn", "erotic", "erotica", "playboy",
-        "hustler", "brazzers", "sex ", "sexy", "nude", "uncensored",
+    // Strong markers: a whole-token match is enough on its own.
+    private val strongTokens = setOf(
+        "adult", "xxx", "porn", "porno", "pornhub", "xvideos", "xnxx",
+        "redtube", "youporn", "erotic", "erotica", "playboy",
+        "hustler", "brazzers", "nude", "nudity", "hardcore", "nsfw",
+        "للكبار", "اباحي", "إباحي", "اباحية", "إباحية",
     )
-
+    // Weak markers: only adult with a suggestive companion token, so
+    // mainstream titles ("Sex Education", "Sex and the City") and
+    // place names ("Essex", "Sussex", "Middlesex" — different tokens)
+    // are never hidden by parental control.
+    private val weakTokens = setOf("sex", "sexy")
+    private val weakCompanions = setOf(
+        "channel", "channels", "tv", "live", "hot", "girls", "girl",
+        "women", "woman", "babes", "babe", "club", "cam", "cams",
+        "video", "videos", "movies", "movie", "films", "film", "zone",
+        "only", "night", "nights", "show", "shows", "chat", "dating",
+        "escort", "escorts", "massage", "lingerie", "fetish", "bdsm",
+        "lesbian", "lesbians", "gay", "milf", "teen", "teens", "anal",
+        "oral", "blowjob", "handjob", "creampie", "gangbang", "hentai",
+        "strip", "stripper", "strippers", "topless", "boobs", "tits",
+        "pussy", "cock", "dick", "cum", "fuck", "fucking", "slut",
+        "whore", "hooker", "prostitute", "swinger", "swingers",
+    )
+    private val allowlistedPhrases = listOf(
+        "sex education", "sex and the city", "sex, lies",
+    )
+    private fun tokens(name: String): List<String> =
+        name.lowercase().split(Regex("[^\\p{L}\\p{N}+]+"))
+            .filter { it.isNotBlank() }
     fun isAdult(name: String): Boolean {
-        val n = name.lowercase()
-        return keywords.any { n.contains(it) }
+        val lower = name.lowercase()
+        if ("18+" in lower || "+18" in lower) return true
+        val toks = tokens(name)
+        if (toks.any { it in strongTokens }) return true
+        if (allowlistedPhrases.any { it in lower }) {
+            val stripped = allowlistedPhrases.fold(lower) { acc, p ->
+                acc.replace(p, " ")
+            }
+            val rest = tokens(stripped)
+            return rest.any { it in strongTokens } ||
+                (rest.any { it in weakTokens } &&
+                    rest.any { it in weakCompanions })
+        }
+        if (toks.size == 1 && toks[0] in weakTokens) return true
+        return toks.any { it in weakTokens } &&
+            toks.any { it in weakCompanions }
     }
-
     fun isAdult(item: StreamItem): Boolean = item.isAdult || isAdult(item.name)
+    fun isAdultCategory(name: String): Boolean = isAdult(name)
 }

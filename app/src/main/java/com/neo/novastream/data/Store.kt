@@ -3,10 +3,14 @@ package com.neo.novastream.data
 import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
@@ -28,13 +32,15 @@ import kotlinx.serialization.json.encodeToStream
 
 private val Context.dataStore by preferencesDataStore(
     name = "novastream",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    // Corruption: restore the rolling backup instead of wiping
+    // profiles/settings (see DataStoreBackup).
+    corruptionHandler = ReplaceFileCorruptionHandler { DataStoreBackup.read() },
 )
 
 /** DataStore reads that degrade to empty instead of crashing on IO corruption. */
 private val Context.safeData
     get() = dataStore.data.catch { e ->
-        if (e is IOException) emit(emptyPreferences()) else throw e
+        if (e is IOException) emit(DataStoreBackup.read()) else throw e
     }
 
 /**
@@ -81,6 +87,7 @@ class Store(private val context: Context) {
     }
 
     private val json = JsonUtil.json
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     // Perf (v1.2.76): decode only when THIS key changes, off-main.
     // Before, any DataStore edit re-decoded every JSON blob on Main.
@@ -92,23 +99,215 @@ class Store(private val context: Context) {
         .map(decode)
         .flowOn(Dispatchers.Default)
 
+
+    init {
+        DataStoreBackup.dir = context.filesDir
+        // Rolling corruption backup of the raw stored preferences,
+        // debounced so rapid edits don't churn disk.
+        scope.launch {
+            var pending: kotlinx.coroutines.Job? = null
+            context.safeData.collect { prefs ->
+                pending?.cancel()
+                pending = scope.launch {
+                    kotlinx.coroutines.delay(2_000)
+                    DataStoreBackup.write(prefs)
+                }
+            }
+        }
+        scope.launch { migrateCredentialUrls() }
+    }
+
+    /**
+     * One-time (idempotent) migration: rewrite any legacy plaintext
+     * credential-bearing URL through the encrypting save paths.
+     */
+    private suspend fun migrateCredentialUrls() {
+        runCatching {
+            val prefs = context.safeData.first()
+            if (CredentialUrls.needsMigration(prefs[Keys.PROFILES], "m3uUrl")) {
+                saveProfiles(
+                    StoreRecovery.salvageList<Profile>(json, prefs[Keys.PROFILES])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[Keys.FAVORITES], "directUrl")) {
+                saveFavorites(
+                    StoreRecovery.salvageList<FavItem>(json, prefs[Keys.FAVORITES])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[Keys.WATCHLIST], "directUrl")) {
+                saveWatchlist(
+                    StoreRecovery.salvageList<FavItem>(json, prefs[Keys.WATCHLIST])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[Keys.WATCHED], "directUrl")) {
+                saveWatched(
+                    StoreRecovery.salvageList<FavItem>(json, prefs[Keys.WATCHED])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[Keys.HISTORY], "directUrl")) {
+                saveHistory(
+                    StoreRecovery.salvageList<HistoryItem>(json, prefs[Keys.HISTORY])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[Keys.CONTINUE], "directUrl")) {
+                saveContinue(
+                    StoreRecovery.salvageList<ContinueItem>(json, prefs[Keys.CONTINUE])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[Keys.HOME_SNAPSHOT], "directUrl")) {
+                prefs[Keys.HOME_SNAPSHOT]?.let { raw ->
+                    runCatching {
+                        json.decodeFromString(HomeSnapshot.serializer(), raw)
+                    }.getOrNull()?.let { saveHomeSnapshot(it.plainForm()) }
+                }
+            }
+            // Catalog caches: chunk-scan for a plain directUrl/epgUrl
+            // before paying a full decode+rewrite of a big catalog.
+            val profileIds = StoreRecovery
+                .salvageList<Profile>(json, prefs[Keys.PROFILES])
+                .map { it.id }
+            for (profileId in profileIds) {
+                val file = cacheFile(profileId)
+                if (!file.exists()) continue
+                val needs = runCatching {
+                    file.bufferedReader().use { reader ->
+                        val buf = CharArray(64 * 1024)
+                        var tail = ""
+                        var found = false
+                        while (true) {
+                            val read = reader.read(buf)
+                            if (read < 0) break
+                            val chunk = tail + String(buf, 0, read)
+                            if (CredentialUrls.needsMigration(chunk, "directUrl") ||
+                                CredentialUrls.needsMigration(chunk, "epgUrl")
+                            ) {
+                                found = true
+                                break
+                            }
+                            tail = chunk.takeLast(64)
+                        }
+                        found
+                    }
+                }.getOrDefault(false)
+                if (needs) {
+                    loadCatalogCache(profileId)?.let { catalog ->
+                        saveCatalogCache(profileId, catalog)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Credential-bearing URLs encrypted at rest -----------------
+    // Callers always see plain values; encryption happens only at
+    // the storage boundary. Legacy plain values read back unchanged
+    // and are rewritten encrypted by migrateCredentialUrls()/saves.
+
+    private fun encUrl(value: String): String =
+        CredentialUrls.encrypt(value, Crypto::encryptValue)
+
+    private fun decUrl(value: String): String =
+        CredentialUrls.decrypt(value, Crypto::decryptValue)
+
+    private fun Profile.storedForm(): Profile =
+        if (m3uUrl.isBlank()) this else copy(m3uUrl = encUrl(m3uUrl))
+
+    private fun Profile.plainForm(): Profile =
+        if (m3uUrl.isBlank()) this else copy(m3uUrl = decUrl(m3uUrl))
+
+    private fun FavItem.storedForm(): FavItem =
+        if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
+
+    private fun FavItem.plainForm(): FavItem =
+        if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
+
+    private fun HistoryItem.storedForm(): HistoryItem =
+        if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
+
+    private fun HistoryItem.plainForm(): HistoryItem =
+        if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
+
+    private fun ContinueItem.storedForm(): ContinueItem =
+        if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
+
+    private fun ContinueItem.plainForm(): ContinueItem =
+        if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
+
+    private fun StreamItem.storedForm(): StreamItem {
+        if (directUrl.isBlank() && httpHeaders.isEmpty()) return this
+        return copy(
+            directUrl = encUrl(directUrl),
+            httpHeaders = CredentialUrls.encryptHeaders(
+                httpHeaders, Crypto::encryptValue,
+            ),
+        )
+    }
+
+    private fun StreamItem.plainForm(): StreamItem {
+        if (directUrl.isBlank() && httpHeaders.isEmpty()) return this
+        return copy(
+            directUrl = decUrl(directUrl),
+            httpHeaders = CredentialUrls.decryptHeaders(
+                httpHeaders, Crypto::decryptValue,
+            ),
+        )
+    }
+
+    private fun Catalog.storedForm(): Catalog = copy(
+        live = live.map { it.storedForm() },
+        vod = vod.map { it.storedForm() },
+        series = series.map { it.storedForm() },
+        epgUrl = encUrl(epgUrl),
+    )
+
+    private fun Catalog.plainForm(): Catalog = copy(
+        live = live.map { it.plainForm() },
+        vod = vod.map { it.plainForm() },
+        series = series.map { it.plainForm() },
+        epgUrl = decUrl(epgUrl),
+    )
+
+    private fun HomeSnapshot.storedForm(): HomeSnapshot = copy(
+        hero = hero.map { it.storedForm() },
+        recentlyAdded = recentlyAdded.map { it.storedForm() },
+        topRated = topRated.map { it.storedForm() },
+        spotlight = spotlight.map { it.storedForm() },
+        smartCollections = smartCollections.map { row ->
+            row.copy(items = row.items.map { it.storedForm() })
+        },
+    )
+
+    private fun HomeSnapshot.plainForm(): HomeSnapshot = copy(
+        hero = hero.map { it.plainForm() },
+        recentlyAdded = recentlyAdded.map { it.plainForm() },
+        topRated = topRated.map { it.plainForm() },
+        spotlight = spotlight.map { it.plainForm() },
+        smartCollections = smartCollections.map { row ->
+            row.copy(items = row.items.map { it.plainForm() })
+        },
+    )
+
     val profiles: Flow<List<Profile>> =
-        keyFlow(Keys.PROFILES) { decodeList(it, Profile.serializer()) }
+        keyFlow(Keys.PROFILES) { raw -> decodeList(raw, Profile.serializer()).map { it.plainForm() } }
     val activeProfileId: Flow<String> = keyFlow(Keys.ACTIVE_PROFILE) { it ?: "" }
     val settings: Flow<AppSettings> = keyFlow(Keys.SETTINGS) { raw ->
-        raw?.let {
-            runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull()
-        } ?: AppSettings()
+        StoreRecovery.salvageSettings(json, raw)
     }
-    val favorites: Flow<List<FavItem>> = keyFlow(Keys.FAVORITES) { decodeList(it, FavItem.serializer()) }
-    val history: Flow<List<HistoryItem>> = keyFlow(Keys.HISTORY) { decodeList(it, HistoryItem.serializer()) }
-    val continueWatching: Flow<List<ContinueItem>> = keyFlow(Keys.CONTINUE) { decodeList(it, ContinueItem.serializer()) }
+    val favorites: Flow<List<FavItem>> = keyFlow(Keys.FAVORITES) { raw -> decodeList(raw, FavItem.serializer()).map { it.plainForm() } }
+    val history: Flow<List<HistoryItem>> = keyFlow(Keys.HISTORY) { raw -> decodeList(raw, HistoryItem.serializer()).map { it.plainForm() } }
+    val continueWatching: Flow<List<ContinueItem>> = keyFlow(Keys.CONTINUE) { raw -> decodeList(raw, ContinueItem.serializer()).map { it.plainForm() } }
     val downloads: Flow<List<DownloadEntry>> = keyFlow(Keys.DOWNLOADS) { decodeList(it, DownloadEntry.serializer()) }
-    val watchlist: Flow<List<FavItem>> = keyFlow(Keys.WATCHLIST) { decodeList(it, FavItem.serializer()) }
+    val watchlist: Flow<List<FavItem>> = keyFlow(Keys.WATCHLIST) { raw -> decodeList(raw, FavItem.serializer()).map { it.plainForm() } }
     val favGroups: Flow<List<FavGroup>> = keyFlow(Keys.FAV_GROUPS) { decodeList(it, FavGroup.serializer()) }
     val hiddenCategories: Flow<List<HiddenCategory>> = keyFlow(Keys.HIDDEN_CATEGORIES) { decodeList(it, HiddenCategory.serializer()) }
     val searchHistory: Flow<List<String>> = keyFlow(Keys.SEARCH_HISTORY) { decodeList(it, kotlinx.serialization.serializer<String>()) }
-    val watched: Flow<List<FavItem>> = keyFlow(Keys.WATCHED) { decodeList(it, FavItem.serializer()) }
+    val watched: Flow<List<FavItem>> = keyFlow(Keys.WATCHED) { raw -> decodeList(raw, FavItem.serializer()).map { it.plainForm() } }
     val reminders: Flow<List<EpgReminder>> = keyFlow(Keys.REMINDERS) { decodeList(it, EpgReminder.serializer()) }
     val lastLiveKey: Flow<String> = keyFlow(Keys.LAST_LIVE) { it ?: "" }
     /** Epoch ms of the last in-app update check (throttled to 6h). */
@@ -118,17 +317,8 @@ class Store(private val context: Context) {
     val updateDismissed: Flow<String> = keyFlow(Keys.UPDATE_DISMISSED) { it ?: "" }
     val castIndex: Flow<List<CastIndexEntry>> = keyFlow(Keys.CAST_INDEX) { decodeList(it, CastIndexEntry.serializer()) }
     /** personKey -> photo URL; "!epochDay" = genuine miss, "~epochMs" = network error (retry soon). */
-    val personPhotos: Flow<Map<String, String>> = keyFlow(Keys.PERSON_PHOTOS) { raw0 ->
-        raw0?.let { raw ->
-            runCatching {
-                json.decodeFromString(
-                    kotlinx.serialization.builtins.MapSerializer(
-                        kotlinx.serialization.serializer<String>(),
-                        kotlinx.serialization.serializer<String>(),
-                    ), raw,
-                )
-            }.getOrDefault(emptyMap())
-        } ?: emptyMap()
+    val personPhotos: Flow<Map<String, String>> = keyFlow(Keys.PERSON_PHOTOS) { raw ->
+        StoreRecovery.salvageStringMap(json, raw)
     }
 
     /** personKey -> cached external filmography (Wikidata credits). */
@@ -142,7 +332,19 @@ class Store(private val context: Context) {
                             FilmographyCacheEntry.serializer(),
                         ), raw,
                     )
-                }.getOrDefault(emptyMap())
+                }.getOrElse {
+                    val obj = runCatching {
+                        kotlinx.serialization.json.Json.parseToJsonElement(raw)
+                            as? kotlinx.serialization.json.JsonObject
+                    }.getOrNull()
+                    obj?.entries?.mapNotNull { (name, value) ->
+                        runCatching {
+                            name to json.decodeFromJsonElement(
+                                FilmographyCacheEntry.serializer(), value,
+                            )
+                        }.getOrNull()
+                    }?.toMap() ?: emptyMap()
+                }
             } ?: emptyMap()
         }
 
@@ -160,17 +362,8 @@ class Store(private val context: Context) {
     }
 
     /** "titleKey|year" -> "videoId|title|channel" chosen trailer. */
-    val trailerCache: Flow<Map<String, String>> = keyFlow(Keys.TRAILER_CACHE) { raw0 ->
-        raw0?.let { raw ->
-            runCatching {
-                json.decodeFromString(
-                    kotlinx.serialization.builtins.MapSerializer(
-                        kotlinx.serialization.serializer<String>(),
-                        kotlinx.serialization.serializer<String>(),
-                    ), raw,
-                )
-            }.getOrDefault(emptyMap())
-        } ?: emptyMap()
+    val trailerCache: Flow<Map<String, String>> = keyFlow(Keys.TRAILER_CACHE) { raw ->
+        StoreRecovery.salvageStringMap(json, raw)
     }
 
     suspend fun saveTrailerCache(map: Map<String, String>) {
@@ -188,17 +381,8 @@ class Store(private val context: Context) {
 
     private fun stringMapFlow(
         key: androidx.datastore.preferences.core.Preferences.Key<String>,
-    ): Flow<Map<String, String>> = keyFlow(key) { raw0 ->
-        raw0?.let { raw ->
-            runCatching {
-                json.decodeFromString(
-                    kotlinx.serialization.builtins.MapSerializer(
-                        kotlinx.serialization.serializer<String>(),
-                        kotlinx.serialization.serializer<String>(),
-                    ), raw,
-                )
-            }.getOrDefault(emptyMap())
-        } ?: emptyMap()
+    ): Flow<Map<String, String>> = keyFlow(key) { raw ->
+        StoreRecovery.salvageStringMap(json, raw)
     }
 
     private suspend fun saveStringMap(
@@ -254,7 +438,7 @@ class Store(private val context: Context) {
     val homeSnapshot: Flow<HomeSnapshot?> = keyFlow(Keys.HOME_SNAPSHOT) { raw0 ->
         raw0?.let { raw ->
             runCatching {
-                json.decodeFromString(HomeSnapshot.serializer(), raw)
+                json.decodeFromString(HomeSnapshot.serializer(), raw).plainForm()
             }.getOrNull()
         }
     }
@@ -268,14 +452,14 @@ class Store(private val context: Context) {
         )
         context.dataStore.edit {
             it[Keys.HOME_SNAPSHOT] =
-                json.encodeToString(HomeSnapshot.serializer(), capped)
+                json.encodeToString(HomeSnapshot.serializer(), capped.storedForm())
         }
     }
 
     private fun <T> decodeList(raw: String?, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
         if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString(ListSerializer(serializer), raw) }
-            .getOrDefault(emptyList())
+        // Salvage: one bad entry must not wipe the whole list.
+        return StoreRecovery.salvageList(json, raw, serializer)
     }
 
     private suspend fun <T> saveList(
@@ -286,18 +470,18 @@ class Store(private val context: Context) {
         context.dataStore.edit { it[key] = json.encodeToString(ListSerializer(serializer), list) }
     }
 
-    suspend fun saveProfiles(list: List<Profile>) = saveList(Keys.PROFILES, list, Profile.serializer())
-    suspend fun saveFavorites(list: List<FavItem>) = saveList(Keys.FAVORITES, list, FavItem.serializer())
-    suspend fun saveHistory(list: List<HistoryItem>) = saveList(Keys.HISTORY, list, HistoryItem.serializer())
-    suspend fun saveContinue(list: List<ContinueItem>) = saveList(Keys.CONTINUE, list, ContinueItem.serializer())
+    suspend fun saveProfiles(list: List<Profile>) = saveList(Keys.PROFILES, list.map { it.storedForm() }, Profile.serializer())
+    suspend fun saveFavorites(list: List<FavItem>) = saveList(Keys.FAVORITES, list.map { it.storedForm() }, FavItem.serializer())
+    suspend fun saveHistory(list: List<HistoryItem>) = saveList(Keys.HISTORY, list.map { it.storedForm() }, HistoryItem.serializer())
+    suspend fun saveContinue(list: List<ContinueItem>) = saveList(Keys.CONTINUE, list.map { it.storedForm() }, ContinueItem.serializer())
     suspend fun saveDownloads(list: List<DownloadEntry>) = saveList(Keys.DOWNLOADS, list, DownloadEntry.serializer())
-    suspend fun saveWatchlist(list: List<FavItem>) = saveList(Keys.WATCHLIST, list, FavItem.serializer())
+    suspend fun saveWatchlist(list: List<FavItem>) = saveList(Keys.WATCHLIST, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveFavGroups(list: List<FavGroup>) = saveList(Keys.FAV_GROUPS, list, FavGroup.serializer())
     suspend fun saveHiddenCategories(list: List<HiddenCategory>) =
         saveList(Keys.HIDDEN_CATEGORIES, list, HiddenCategory.serializer())
     suspend fun saveSearchHistory(list: List<String>) =
         saveList(Keys.SEARCH_HISTORY, list, kotlinx.serialization.serializer<String>())
-    suspend fun saveWatched(list: List<FavItem>) = saveList(Keys.WATCHED, list, FavItem.serializer())
+    suspend fun saveWatched(list: List<FavItem>) = saveList(Keys.WATCHED, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveReminders(list: List<EpgReminder>) = saveList(Keys.REMINDERS, list, EpgReminder.serializer())
     suspend fun saveCastIndex(list: List<CastIndexEntry>) =
         saveList(Keys.CAST_INDEX, list, CastIndexEntry.serializer())
@@ -350,7 +534,7 @@ class Store(private val context: Context) {
 
     suspend fun saveSettings(settings: AppSettings) {
         context.dataStore.edit {
-            it[Keys.SETTINGS] = json.encodeToString(AppSettings.serializer(), settings)
+            it[Keys.SETTINGS] = json.encodeToString(AppSettings.serializer(), settings.copy(schemaVersion = 2))
         }
     }
 
@@ -374,7 +558,7 @@ class Store(private val context: Context) {
         // catalog as a String plus the object graph at the same time.
         try {
             BufferedInputStream(file.inputStream(), 64 * 1024).use { input ->
-                CatalogCacheCodec.decode(input)
+                CatalogCacheCodec.decode(input).plainForm()
             }
         } catch (e: Throwable) {
             // Corrupt cache (or OOM while decoding) must never crash launch;
@@ -391,7 +575,7 @@ class Store(private val context: Context) {
                 // Stream-encode straight to disk; encodeToString built a
                 // second copy of the entire catalog in memory.
                 BufferedOutputStream(tmp.outputStream(), 64 * 1024).use { output ->
-                    CatalogCacheCodec.encode(catalog, output)
+                    CatalogCacheCodec.encode(catalog.storedForm(), output)
                 }
                 if (!tmp.renameTo(target)) {
                     tmp.inputStream().use { input ->

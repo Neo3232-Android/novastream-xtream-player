@@ -131,10 +131,11 @@ object CatalogQuery {
         query: String,
         hideAdult: Boolean,
         limit: Int = 500,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         if (query.isBlank()) return emptyList()
         return items.asSequence()
-            .filter { !hideAdult || !AdultFilter.isAdult(it) }
+            .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
             .mapNotNull { item ->
                 smartMatchScore(query, item.name)?.let { item to it }
             }
@@ -176,11 +177,12 @@ object CatalogQuery {
         query: String,
         sort: SortMode,
         hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val q = query.trim()
         val pool = items.filter { item ->
             (categoryId == null || item.categoryId == categoryId) &&
-                (!hideAdult || !AdultFilter.isAdult(item))
+                Visibility.isVisible(item, hideAdult, hiddenKeys)
         }
         if (q.isNotEmpty()) {
             // Smart fuzzy search ranks by match quality, then the
@@ -218,14 +220,22 @@ object CatalogQuery {
         }
     }
 
-    fun search(items: List<StreamItem>, query: String, hideAdult: Boolean): List<StreamItem> =
-        smartSearch(items, query, hideAdult)
+    fun search(
+        items: List<StreamItem>,
+        query: String,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
+    ): List<StreamItem> = smartSearch(items, query, hideAdult, hiddenKeys = hiddenKeys)
 
     /** Top-rated hero picks without sorting the whole catalog: single pass top-5. */
-    fun heroItems(catalog: Catalog, hideAdult: Boolean): List<StreamItem> {
+    fun heroItems(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
+    ): List<StreamItem> {
         val top = ArrayList<StreamItem>(6)
         fun consider(item: StreamItem) {
-            if (hideAdult && AdultFilter.isAdult(item)) return
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) return
             val r = knownRating(item)
             if (r <= 0.0) return
             var i = top.indexOfFirst { knownRating(it) < r }
@@ -239,13 +249,20 @@ object CatalogQuery {
         catalog.series.forEach(::consider)
         if (top.isNotEmpty()) return top
         return catalog.live
-            .filter { !hideAdult || !AdultFilter.isAdult(it) }
+            .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
             .take(5)
     }
 
-    fun visibleCounts(catalog: Catalog, hideAdult: Boolean): Triple<Int, Int, Int> {
-        if (!hideAdult) return Triple(catalog.live.size, catalog.vod.size, catalog.series.size)
-        fun count(items: List<StreamItem>) = items.count { !AdultFilter.isAdult(it) }
+    fun visibleCounts(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
+    ): Triple<Int, Int, Int> {
+        if (!hideAdult && hiddenKeys.isEmpty()) {
+            return Triple(catalog.live.size, catalog.vod.size, catalog.series.size)
+        }
+        fun count(items: List<StreamItem>) =
+            items.count { Visibility.isVisible(it, hideAdult, hiddenKeys) }
         return Triple(count(catalog.live), count(catalog.vod), count(catalog.series))
     }
 
@@ -347,11 +364,12 @@ object CatalogQuery {
         genre: String,
         hideAdult: Boolean,
         categoryNames: Map<String, String> = emptyMap(),
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val targets = genreKeysInText(genre)
         if (targets.isEmpty()) return emptyList()
         return items.filter { item ->
-            if (hideAdult && AdultFilter.isAdult(item)) return@filter false
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) return@filter false
             // Genre field first; series catalog rows often have no
             // genre (detail-only), so the category name is the
             // fallback signal ("EN | Sci-Fi", "خيال علمي", ...).
@@ -373,6 +391,7 @@ object CatalogQuery {
         year: Int? = null,
         imdbCache: Map<String, String> = emptyMap(),
         tmdbCache: Map<String, String> = emptyMap(),
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val q = query.trim()
         val pool = items.filter { item ->
@@ -380,9 +399,9 @@ object CatalogQuery {
                 (year == null || yearOf(item) == year)
         }
         return if (q.isEmpty()) {
-            pool.filter { !hideAdult || !AdultFilter.isAdult(it) }
+            pool.filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
         } else {
-            smartSearch(pool, q, hideAdult)
+            smartSearch(pool, q, hideAdult, hiddenKeys = hiddenKeys)
         }
     }
 
@@ -412,15 +431,20 @@ object CatalogQuery {
     }
 
     /** Recently added across movies+series (bounded top-N, single pass). */
-    fun recentlyAdded(catalog: Catalog, hideAdult: Boolean, limit: Int = 20): List<StreamItem> {
+    fun recentlyAdded(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        limit: Int = 20,
+        hiddenKeys: Set<String> = emptySet(),
+    ): List<StreamItem> {
         val top = TopN(limit)
         for (item in catalog.vod) {
-            if (item.added > 0 && (!hideAdult || !AdultFilter.isAdult(item))) {
+            if (item.added > 0 && Visibility.isVisible(item, hideAdult, hiddenKeys)) {
                 top.offer(item, item.added.toDouble())
             }
         }
         for (item in catalog.series) {
-            if (item.added > 0 && (!hideAdult || !AdultFilter.isAdult(item))) {
+            if (item.added > 0 && Visibility.isVisible(item, hideAdult, hiddenKeys)) {
                 top.offer(item, item.added.toDouble())
             }
         }
@@ -433,15 +457,16 @@ object CatalogQuery {
         limit: Int = 20,
         imdbCache: Map<String, String> = emptyMap(),
         tmdbCache: Map<String, String> = emptyMap(),
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val top = TopN(limit)
         for (item in catalog.vod) {
-            if (hideAdult && AdultFilter.isAdult(item)) continue
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) top.offer(item, rating)
         }
         for (item in catalog.series) {
-            if (hideAdult && AdultFilter.isAdult(item)) continue
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) top.offer(item, rating)
         }
@@ -474,6 +499,7 @@ object CatalogQuery {
         dayOfYear: Int,
         imdbCache: Map<String, String> = emptyMap(),
         tmdbCache: Map<String, String> = emptyMap(),
+        hiddenKeys: Set<String> = emptySet(),
     ): HomeDerived {
         val hero = TopN(5)
         val recent = TopN(20)
@@ -482,7 +508,7 @@ object CatalogQuery {
         var seriesCount = 0
         val categoryCounts = HashMap<String, Int>()
         fun consider(item: StreamItem, isVod: Boolean) {
-            if (hideAdult && AdultFilter.isAdult(item)) return
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) return
             if (isVod) {
                 vodCount++
                 categoryCounts[item.categoryId] =
@@ -499,16 +525,16 @@ object CatalogQuery {
         }
         for (item in catalog.vod) consider(item, isVod = true)
         for (item in catalog.series) consider(item, isVod = false)
-        val liveCount = if (!hideAdult) {
+        val liveCount = if (!hideAdult && hiddenKeys.isEmpty()) {
             catalog.live.size
         } else {
-            catalog.live.count { !AdultFilter.isAdult(it) }
+            catalog.live.count { Visibility.isVisible(it, hideAdult, hiddenKeys) }
         }
         val heroItems = if (hero.items.isNotEmpty()) {
             hero.items
         } else {
             catalog.live
-                .filter { !hideAdult || !AdultFilter.isAdult(it) }
+                .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
                 .take(5)
         }
         // Spotlight: daily-rotating biggest movie category, best rated.
@@ -518,7 +544,9 @@ object CatalogQuery {
             val topCategories = catalog.vodCategories
                 .filter {
                     (categoryCounts[it.id] ?: 0) >= 10 &&
-                        (!hideAdult || !AdultFilter.isAdult(it.name))
+                        Visibility.isVisibleCategory(
+                            ContentType.VOD, it.id, it.name, hideAdult, hiddenKeys,
+                        )
                 }
                 .sortedByDescending { categoryCounts[it.id] ?: 0 }
                 .take(10)
@@ -527,7 +555,7 @@ object CatalogQuery {
                 val spot = TopN(20)
                 for (item in catalog.vod) {
                     if (item.categoryId != chosen.id) continue
-                    if (hideAdult && AdultFilter.isAdult(item)) continue
+                    if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
                     spot.offer(item, ImdbRatings.effectiveRating(item, imdbCache, tmdbCache))
                 }
                 spotlightTitle = chosen.name
@@ -554,17 +582,23 @@ object CatalogQuery {
         hideAdult: Boolean,
         dayOfYear: Int,
         limit: Int = 20,
+        hiddenKeys: Set<String> = emptySet(),
     ): Pair<String, List<StreamItem>> {
         if (catalog.vod.isEmpty() || catalog.vodCategories.isEmpty()) {
             return "" to emptyList()
         }
         val counts = HashMap<String, Int>()
         for (item in catalog.vod) {
-            if (hideAdult && AdultFilter.isAdult(item)) continue
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             counts[item.categoryId] = (counts[item.categoryId] ?: 0) + 1
         }
         val topCategories = catalog.vodCategories
-            .filter { (counts[it.id] ?: 0) >= 10 && (!hideAdult || !AdultFilter.isAdult(it.name)) }
+            .filter {
+                (counts[it.id] ?: 0) >= 10 &&
+                    Visibility.isVisibleCategory(
+                        ContentType.VOD, it.id, it.name, hideAdult, hiddenKeys,
+                    )
+            }
             .sortedByDescending { counts[it.id] ?: 0 }
             .take(10)
         if (topCategories.isEmpty()) return "" to emptyList()
@@ -572,7 +606,7 @@ object CatalogQuery {
         val spot = TopN(limit)
         for (item in catalog.vod) {
             if (item.categoryId != chosen.id) continue
-            if (hideAdult && AdultFilter.isAdult(item)) continue
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             spot.offer(item, knownRating(item))
         }
         return chosen.name to spot.items
@@ -745,7 +779,11 @@ object CatalogQuery {
     ) {
         val personCount: Int get() = byKey.size
 
-        fun titlesFor(personName: String, hideAdult: Boolean): List<StreamItem> {
+        fun titlesFor(
+            personName: String,
+            hideAdult: Boolean,
+            hiddenKeys: Set<String> = emptySet(),
+        ): List<StreamItem> {
             val key = personKey(personName)
             if (key.isBlank()) return emptyList()
             val matchedKeys = LinkedHashSet<String>()
@@ -771,7 +809,7 @@ object CatalogQuery {
             val byItem = LinkedHashMap<String, StreamItem>()
             for (k in matchedKeys) {
                 for (item in byKey[k].orEmpty()) {
-                    if (hideAdult && AdultFilter.isAdult(item)) continue
+                    if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
                     byItem["${item.type}_${item.id}"] = item
                 }
             }
@@ -872,25 +910,31 @@ object CatalogQuery {
         catalogItems: List<StreamItem>,
         hideAdult: Boolean,
         peopleIndex: PeopleIndex? = null,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val key = personKey(personName)
         if (key.isBlank()) return emptyList()
         val byItemKey = LinkedHashMap<String, StreamItem>()
-        val fromIndex = peopleIndex?.titlesFor(personName, hideAdult)
+        val fromIndex = peopleIndex?.titlesFor(personName, hideAdult, hiddenKeys)
             ?: buildPeopleIndex(
                 Catalog(
                     vod = catalogItems.filter { it.type == ContentType.VOD },
                     series = catalogItems.filter { it.type == ContentType.SERIES },
                 )
-            ).titlesFor(personName, hideAdult)
+            ).titlesFor(personName, hideAdult, hiddenKeys)
         for (item in fromIndex) byItemKey["${item.type}_${item.id}"] = item
+        val catalogByKey = catalogItems.associateBy { "${it.type}_${it.id}" }
         for (entry in index) {
             if (entry.profileId != profileId) continue
             if (!personMatches(personName, entry.personName)) continue
             if (hideAdult && AdultFilter.isAdult(entry.itemName)) continue
             val itemKey = "${entry.itemType}_${entry.itemId}"
+            val catalogItem = catalogByKey[itemKey]
+            if (catalogItem != null &&
+                !Visibility.isVisible(catalogItem, hideAdult, hiddenKeys)
+            ) continue
             if (itemKey !in byItemKey) {
-                byItemKey[itemKey] = StreamItem(
+                byItemKey[itemKey] = catalogItem ?: StreamItem(
                     id = entry.itemId,
                     name = entry.itemName,
                     icon = entry.itemIcon,
@@ -966,6 +1010,7 @@ object CatalogQuery {
         limit: Int = 18,
         hideAdult: Boolean = false,
         boostTitleKeys: Set<String> = emptySet(),
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val genres = genreList(item.genre)
         val genreSet = genres.toSet()
@@ -989,7 +1034,7 @@ object CatalogQuery {
                     // Same movie in another quality (FHD/4K...) is
                     // not "more like this".
                     !sameMovie(it, itemTitleKey, itemYear) &&
-                    (!hideAdult || !AdultFilter.isAdult(it))
+                    Visibility.isVisible(it, hideAdult, hiddenKeys)
             }
             .mapNotNull { candidate ->
                 val candGenres = genreList(candidate.genre)
@@ -1119,6 +1164,7 @@ object CatalogQuery {
         pool: List<StreamItem>,
         limit: Int = 18,
         hideAdult: Boolean = false,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         if (limit <= 0 || pool.isEmpty()) return emptyList()
         val genres = genreList(item.genre)
@@ -1136,7 +1182,7 @@ object CatalogQuery {
 
         for (candidate in pool) {
             if (candidate.type != item.type || candidate.id == item.id) continue
-            if (hideAdult && AdultFilter.isAdult(candidate)) continue
+            if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) continue
             var score = 0.0
             if (item.categoryId.isNotBlank() &&
                 candidate.categoryId == item.categoryId
@@ -1241,6 +1287,7 @@ object CatalogQuery {
         excludeKeys: Set<String> = emptySet(),
         limit: Int = 18,
         hideAdult: Boolean = false,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val watched = history.filter { it.type != ContentType.LIVE }
             .distinctBy { "${it.type}_${it.id}" }.take(30)
@@ -1275,7 +1322,7 @@ object CatalogQuery {
                 it.type != ContentType.LIVE &&
                     "${it.type}_${it.id}" !in historyKeys &&
                     "${it.type}_${it.id}" !in excludeKeys &&
-                    (!hideAdult || !AdultFilter.isAdult(it))
+                    Visibility.isVisible(it, hideAdult, hiddenKeys)
             }
             .mapNotNull { candidate ->
                 var score = 0.0
@@ -1319,6 +1366,7 @@ object CatalogQuery {
         hideAdult: Boolean,
         seed: Long,
         type: ContentType? = null,
+        hiddenKeys: Set<String> = emptySet(),
     ): StreamItem? {
         val pool = when (type) {
             ContentType.LIVE -> catalog.live
@@ -1326,7 +1374,7 @@ object CatalogQuery {
             ContentType.SERIES -> catalog.series
             // Surprise Me: movies/series only, never live channels.
             null -> catalog.vod + catalog.series
-        }.filter { !hideAdult || !AdultFilter.isAdult(it) }
+        }.filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
         if (pool.isEmpty()) return null
         return pool[kotlin.random.Random(seed).nextInt(pool.size)]
     }
@@ -1507,11 +1555,15 @@ object CatalogQuery {
         val titleCount: Int get() = byKey.size
 
         /** Best catalog item for one filmography credit, or null. */
-        fun match(entry: FilmographyEntry, hideAdult: Boolean): StreamItem? {
+        fun match(
+            entry: FilmographyEntry,
+            hideAdult: Boolean,
+            hiddenKeys: Set<String> = emptySet(),
+        ): StreamItem? {
             val key = titleKey(entry.title)
             if (key.isBlank()) return null
             val exact = byKey[key].orEmpty()
-                .filter { !hideAdult || !AdultFilter.isAdult(it) }
+                .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
             pickByYear(exact, entry.year)?.let { return it }
             // Fuzzy: candidates sharing at least one token.
             val keyTokens = key.split(' ').toSet()
@@ -1526,7 +1578,7 @@ object CatalogQuery {
                 if (candidateKey == key) continue
                 val score = titleMatchScore(key, candidateKey) ?: continue
                 for (item in byKey[candidateKey].orEmpty()) {
-                    if (hideAdult && AdultFilter.isAdult(item)) continue
+                    if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
                     if (!yearCompatible(yearOf(item), entry.year)) continue
                     val total = score + normalizeRating(item.rating) * 0.01
                     if (total > bestScore) {
@@ -1614,10 +1666,11 @@ object CatalogQuery {
         entries: List<FilmographyEntry>,
         titleIndex: TitleIndex,
         hideAdult: Boolean,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
         val byItem = LinkedHashMap<String, StreamItem>()
         for (entry in entries) {
-            val item = titleIndex.match(entry, hideAdult) ?: continue
+            val item = titleIndex.match(entry, hideAdult, hiddenKeys) ?: continue
             byItem["${item.type}_${item.id}"] = item
         }
         return sortActorTitles(byItem.values.toList())

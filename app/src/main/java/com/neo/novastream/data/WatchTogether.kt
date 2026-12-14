@@ -145,6 +145,7 @@ object WatchTogether {
         catalog: Catalog,
         hideAdult: Boolean,
         limit: Int = 6,
+        hiddenKeys: Set<String> = emptySet(),
     ): List<Candidate> {
         val pool = when (identity.type) {
             "SERIES" -> catalog.series
@@ -155,7 +156,7 @@ object WatchTogether {
             identity.aliases).filter { it.isNotBlank() }.distinct()
         val scored = ArrayList<Candidate>()
         for (item in pool) {
-            if (hideAdult && AdultFilter.isAdult(item)) continue
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             var best = 0.0
             for (query in queries) {
                 val score = CatalogQuery.smartMatchScore(query, item.name) ?: 0.0

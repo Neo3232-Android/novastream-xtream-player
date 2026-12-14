@@ -120,6 +120,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Visibility
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -608,6 +609,11 @@ fun NovaApp(vm: AppViewModel) {
 fun adultHidden(state: UiState): Boolean =
     state.settings.parentalEnabled && !state.adultUnlocked
 
+/** Hidden-category keys for the active profile. */
+fun hiddenKeys(state: UiState): Set<String> = Visibility.hiddenKeys(
+    state.hiddenCategories, state.activeProfileId,
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
@@ -642,7 +648,7 @@ fun HomeScreen(
     val recommendations by produceState<List<StreamItem>>(
         initialValue = emptyList(), state.history, catalog,
         state.itemIndex, state.watchedKeys, hideAdultRecs,
-        state.activeProfileId,
+        state.activeProfileId, state.hiddenCategories,
     ) {
         val cat = catalog
         value = if (cat == null) emptyList() else withContext(Dispatchers.Default) {
@@ -654,6 +660,7 @@ fun HomeScreen(
                 pool = cat.vod + cat.series,
                 excludeKeys = state.watchedKeys,
                 hideAdult = hideAdultRecs,
+                hiddenKeys = hiddenKeys(state),
             )
         }
     }
@@ -1015,9 +1022,10 @@ fun HomeScreen(
             }
         }
 
-        val continueItems = state.continueWatching.filter {
-            it.profileId == state.activeProfileId
-        }
+        val continueItems = Visibility.visibleContinue(
+            state.continueWatching, state.activeProfileId, state.itemIndex,
+            adultHidden(state), hiddenKeys(state),
+        )
         if (continueItems.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1142,7 +1150,20 @@ fun HomeScreen(
                 )
             }
         }
-        if ((allFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null) {
+        val visibleFavorites = favorites.filter { item ->
+            val saved = savedByKey["${item.type}_${item.id}"]
+            if (state.itemIndex["${item.type}_${item.id}"] != null) {
+                Visibility.isVisible(item, adultHidden(state), hiddenKeys(state))
+            } else if (saved != null) {
+                Visibility.isRowVisible(
+                    saved.type, saved.categoryId, saved.isAdult, saved.name,
+                    adultHidden(state), hiddenKeys(state),
+                )
+            } else {
+                Visibility.isVisible(item, adultHidden(state), hiddenKeys(state))
+            }
+        }
+        if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
@@ -1171,7 +1192,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(favorites, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
+                    items(visibleFavorites, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
                         ItemGridCard(
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
@@ -1185,7 +1206,10 @@ fun HomeScreen(
             }
         }
 
-        val recent = state.history.filter { it.profileId == state.activeProfileId }.take(20)
+        val recent = Visibility.visibleHistory(
+            state.history, state.activeProfileId, state.itemIndex,
+            adultHidden(state), hiddenKeys(state),
+        ).take(20)
         if (recent.isNotEmpty() && catalog != null) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1399,7 +1423,7 @@ fun HomeScreen(
                                 vm.cacheSizeBytes() / (1024 * 1024)
                             }
                             Text(
-                                "${state.downloads.size} saved · catalog cache ${cacheMb} MB",
+                                "${Visibility.visibleDownloads(state.downloads, state.activeProfileId, state.itemIndex, adultHidden(state), hiddenKeys(state)).size} saved · catalog cache ${cacheMb} MB",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -1498,6 +1522,7 @@ private fun WatchTogetherJoinDialog(
     val identity = session.hostIdentity
     val candidates by produceState<List<WatchTogether.Candidate>>(
         initialValue = emptyList(), identity, state.catalog?.fetchedAt,
+        adultHidden(state), state.hiddenCategories, state.activeProfileId,
     ) {
         val cat = state.catalog
         value = if (identity == null || cat == null) {
@@ -1506,6 +1531,7 @@ private fun WatchTogetherJoinDialog(
             withContext(Dispatchers.Default) {
                 WatchTogether.matchCandidates(
                     identity, cat, adultHidden(state),
+                    hiddenKeys = hiddenKeys(state),
                 )
             }
         }
@@ -1918,14 +1944,16 @@ fun BrowseScreen(
             allCategories.filterNot { it.id in hiddenIds }
         }
 
-        val categoryCounts = remember(catalog, type, hiddenIds) {
+        val categoryCounts = remember(catalog, type, hiddenIds, hideAdult) {
             val items = when (type) {
                 ContentType.LIVE -> catalog.live
                 ContentType.VOD -> catalog.vod
                 ContentType.SERIES -> catalog.series
             }
             items.asSequence()
-                .filterNot { it.categoryId in hiddenIds }
+                .filter {
+                    Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+                }
                 .groupingBy { it.categoryId }.eachCount()
         }
 
@@ -1944,7 +1972,10 @@ fun BrowseScreen(
             querying = true
             if (query.isNotBlank()) delay(160)
             sorted = withContext(Dispatchers.Default) {
-                CatalogQuery.filterAndSort(allItems, selectedCategory, query, sort, hideAdult)
+                CatalogQuery.filterAndSort(
+                    allItems, selectedCategory, query, sort, hideAdult,
+                    hiddenKeys = hiddenKeys(state),
+                )
             }
             querying = false
         }
@@ -1961,7 +1992,11 @@ fun BrowseScreen(
         val sortedState = rememberUpdatedState(sorted)
         val openState = rememberUpdatedState(onOpenItem)
         var visibleCount by scroll::visibleCount
-        val windowed = remember(sorted, visibleCount) { sorted.take(visibleCount) }
+        val windowed = remember(sorted, visibleCount, hideAdult, state.hiddenCategories) {
+            sorted.filter {
+                Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+            }.take(visibleCount)
+        }
 
         val browseHeader: @Composable (Int) -> Unit = { insetDp ->
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -2222,6 +2257,7 @@ fun BrowseScreen(
                 if (ok) showPinDialog = false
                 ok
             },
+            lockMessage = { vm.parentalPinLockMessage() },
         )
     }
 }
@@ -2420,6 +2456,7 @@ fun SearchScreen(
             // Previous results paint instantly on return from a title.
             initialValue = uiState.results,
             catalog, query, genreFilter, hideAdult, typeFilter, minRating, year,
+            state.hiddenCategories, state.activeProfileId,
         ) {
             delay(180)
             value = withContext(Dispatchers.Default) {
@@ -2431,22 +2468,32 @@ fun SearchScreen(
                     else CatalogQuery.byGenre(
                         items, genreFilter, hideAdult,
                         categories.associate { it.id to it.name },
+                        hiddenKeys = hiddenKeys(state),
                     )
                 Triple(
                     if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(pool(catalog.live, catalog.liveCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.live, catalog.liveCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state))
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(pool(catalog.vod, catalog.vodCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.vod, catalog.vodCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state))
                     } else emptyList(),
                     if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(pool(catalog.series, catalog.seriesCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap())
+                        CatalogQuery.searchFiltered(pool(catalog.series, catalog.seriesCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state))
                     } else emptyList(),
                 )
             }
             uiState.results = value
         }
-        val (live, vod, series) = results
+        val (rawLive, rawVod, rawSeries) = results
+        val live = rawLive.filter {
+            Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+        }
+        val vod = rawVod.filter {
+            Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+        }
+        val series = rawSeries.filter {
+            Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+        }
         val suggestion = remember(query, results) {
             listOf(vod, series, live).firstOrNull { it.isNotEmpty() }
                 ?.let { CatalogQuery.didYouMean(query, it) }
@@ -2518,9 +2565,16 @@ fun PinDialog(
     title: String,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Boolean,
+    confirmNewPin: Boolean = false,
+    lockMessage: () -> String = { "" },
 ) {
     var pin by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    var mismatch by remember { mutableStateOf(false) }
+    var attempts by remember { mutableIntStateOf(0) }
+    val currentLockMessage = lockMessage()
+    val locked = currentLockMessage.isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -2531,15 +2585,45 @@ fun PinDialog(
                     onValueChange = {
                         pin = it.filter { c -> c.isDigit() }.take(4)
                         error = false
+                        mismatch = false
                     },
                     label = { Text("4-digit PIN") },
                     singleLine = true,
+                    enabled = !locked,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
                     ),
                 )
-                if (error) {
+                if (confirmNewPin) {
+                    OutlinedTextField(
+                        value = confirm,
+                        onValueChange = {
+                            confirm = it.filter { c -> c.isDigit() }.take(4)
+                            mismatch = false
+                        },
+                        label = { Text("Confirm PIN") },
+                        singleLine = true,
+                        modifier = Modifier.padding(top = 8.dp),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                        ),
+                    )
+                }
+                if (locked) {
+                    Text(
+                        currentLockMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                } else if (mismatch) {
+                    Text(
+                        "PINs do not match",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                } else if (error) {
                     Text(
                         "Incorrect PIN",
                         color = MaterialTheme.colorScheme.error,
@@ -2550,9 +2634,16 @@ fun PinDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { if (!onSubmit(pin)) error = true },
-                enabled = pin.length == 4,
-            ) { Text("Unlock") }
+                onClick = {
+                    attempts++
+                    when {
+                        confirmNewPin && pin != confirm -> mismatch = true
+                        !onSubmit(pin) -> error = true
+                    }
+                },
+                enabled = !locked && pin.length == 4 &&
+                    (!confirmNewPin || confirm.length == 4),
+            ) { Text(if (confirmNewPin) "Set PIN" else "Unlock") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -2999,11 +3090,16 @@ private fun LiveNowRow(
 ) {
     val channels = remember(
         state.favorites, state.history, state.itemIndex, state.activeProfileId,
+        state.settings.parentalEnabled, state.adultUnlocked,
+        state.hiddenCategories,
     ) {
         val seen = LinkedHashSet<String>()
         val out = ArrayList<StreamItem>()
         fun add(item: StreamItem?) {
-            if (item != null && item.type == ContentType.LIVE && seen.add(item.id)) {
+            if (item != null && item.type == ContentType.LIVE &&
+                Visibility.isVisible(item, adultHidden(state), hiddenKeys(state)) &&
+                seen.add(item.id)
+            ) {
                 out.add(item)
             }
         }
