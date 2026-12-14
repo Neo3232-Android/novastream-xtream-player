@@ -989,7 +989,7 @@ object CatalogQuery {
                     // Same movie in another quality (FHD/4K...) is
                     // not "more like this".
                     !sameMovie(it, itemTitleKey, itemYear) &&
-                    (!hideAdult || !AdultFilter.isAdult(it.name))
+                    (!hideAdult || !AdultFilter.isAdult(it))
             }
             .mapNotNull { candidate ->
                 val candGenres = genreList(candidate.genre)
@@ -1275,7 +1275,7 @@ object CatalogQuery {
                 it.type != ContentType.LIVE &&
                     "${it.type}_${it.id}" !in historyKeys &&
                     "${it.type}_${it.id}" !in excludeKeys &&
-                    (!hideAdult || !AdultFilter.isAdult(it.name))
+                    (!hideAdult || !AdultFilter.isAdult(it))
             }
             .mapNotNull { candidate ->
                 var score = 0.0

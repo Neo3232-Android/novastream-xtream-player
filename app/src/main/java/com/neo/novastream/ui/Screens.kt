@@ -1912,7 +1912,7 @@ fun BrowseScreen(
                 ContentType.LIVE -> catalog.liveCategories
                 ContentType.VOD -> catalog.vodCategories
                 ContentType.SERIES -> catalog.seriesCategories
-            }.filterNot { hideAdult && AdultFilter.isAdult(it) }
+            }.filterNot { hideAdult && AdultFilter.isAdult(it.name) }
         }
         val categories = remember(allCategories, hiddenIds) {
             allCategories.filterNot { it.id in hiddenIds }
