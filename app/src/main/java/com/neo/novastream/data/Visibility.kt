@@ -1,0 +1,148 @@
+package com.neo.novastream.data
+
+/**
+ * Single source of truth for "may this title be shown right now":
+ * parental adult filtering plus the active profile's hidden
+ * categories. Used for catalog items AND for saved rows
+ * (Continue Watching / My List / Recently Watched / downloads),
+ * whose catalog item may no longer exist — those fall back to the
+ * categoryId/isAdult snapshot stored on the row, then to the title.
+ */
+object Visibility {
+
+    /** Hidden-category key; Xtream category ids repeat across types. */
+    fun hiddenKey(type: ContentType, categoryId: String): String =
+        "${type.name}_$categoryId"
+
+    fun hiddenKeys(
+        hidden: List<HiddenCategory>,
+        profileId: String,
+    ): Set<String> = hidden
+        .filter { it.profileId == profileId }
+        .map { hiddenKey(it.type, it.categoryId) }
+        .toSet()
+
+    /** Stable cache key for a hidden set (order-independent). */
+    fun hiddenKey(keys: Set<String>): String =
+        if (keys.isEmpty()) "" else keys.sorted().joinToString(",").hashCode().toString()
+
+    fun isVisible(
+        item: StreamItem,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): Boolean {
+        if (hiddenKey(item.type, item.categoryId) in hiddenKeys) return false
+        if (hideAdult && AdultFilter.isAdult(item)) return false
+        return true
+    }
+
+    fun isVisibleCategory(
+        type: ContentType,
+        categoryId: String,
+        name: String,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): Boolean {
+        if (hiddenKey(type, categoryId) in hiddenKeys) return false
+        if (hideAdult && AdultFilter.isAdultCategory(name)) return false
+        return true
+    }
+
+    /** Saved-row check when the catalog item may be gone. */
+    fun isRowVisible(
+        type: ContentType,
+        categoryId: String,
+        isAdult: Boolean,
+        name: String,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): Boolean {
+        if (categoryId.isNotBlank() &&
+            hiddenKey(type, categoryId) in hiddenKeys
+        ) return false
+        if (hideAdult && (isAdult || AdultFilter.isAdult(name))) return false
+        return true
+    }
+
+    fun visibleFavorites(
+        favorites: List<FavItem>,
+        profileId: String,
+        index: Map<String, StreamItem>,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): List<FavItem> = favorites.filter { fav ->
+        if (fav.profileId != profileId) return@filter false
+        val item = index["${fav.type}_${fav.itemId}"]
+        if (item != null) isVisible(item, hideAdult, hiddenKeys)
+        else isRowVisible(
+            fav.type, fav.categoryId, fav.isAdult, fav.name,
+            hideAdult, hiddenKeys,
+        )
+    }
+
+    fun visibleHistory(
+        history: List<HistoryItem>,
+        profileId: String,
+        index: Map<String, StreamItem>,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): List<HistoryItem> = history.filter { row ->
+        if (row.profileId != profileId) return@filter false
+        val item = index["${row.type}_${row.itemId}"]
+        if (item != null) isVisible(item, hideAdult, hiddenKeys)
+        else isRowVisible(
+            row.type, row.categoryId, row.isAdult, row.name,
+            hideAdult, hiddenKeys,
+        )
+    }
+
+    fun visibleContinue(
+        rows: List<ContinueItem>,
+        profileId: String,
+        index: Map<String, StreamItem>,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): List<ContinueItem> = rows.filter { row ->
+        if (row.profileId != profileId) return@filter false
+        val item = index["${row.type}_${row.itemId}"]
+        if (item != null) isVisible(item, hideAdult, hiddenKeys)
+        else isRowVisible(
+            row.type, row.categoryId, row.isAdult, row.name,
+            hideAdult, hiddenKeys,
+        )
+    }
+
+    /**
+     * Downloads: rows stamped with another profile are not shown.
+     * Legacy unstamped rows (profileId == "") are real files on the
+     * device with unknown ownership, so they stay visible under any
+     * profile — but parental/hidden filtering still applies.
+     */
+    fun visibleDownloads(
+        downloads: List<DownloadEntry>,
+        profileId: String,
+        index: Map<String, StreamItem>,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ): List<DownloadEntry> = downloads.filter { row ->
+        if (row.profileId.isNotBlank() && row.profileId != profileId) {
+            return@filter false
+        }
+        val item = index["${row.type}_${row.itemId}"]
+        if (item != null) isVisible(item, hideAdult, hiddenKeys)
+        else isRowVisible(
+            row.type, row.categoryId, row.isAdult, row.title,
+            hideAdult, hiddenKeys,
+        )
+    }
+
+    fun <T> visibleItems(
+        items: List<T>,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+        itemOf: (T) -> StreamItem?,
+    ): List<T> = items.filter { entry ->
+        val item = itemOf(entry) ?: return@filter true
+        isVisible(item, hideAdult, hiddenKeys)
+    }
+}
