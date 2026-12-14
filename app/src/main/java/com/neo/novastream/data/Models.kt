@@ -314,7 +314,7 @@ data class AppSettings(
         const val DEFAULT_UA = "Streamora/1.2.10 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
-        val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Royal", "Mono")
+        val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Crimson", "Royal", "Mono")
         val DESIGN_THEMES = listOf("Nebula Silk", "Aurora", "Classic")
         val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green")
         val AUTO_REFRESH_OPTIONS = listOf("Manual only", "Every 12 hours", "Daily", "Every 3 days", "Weekly")

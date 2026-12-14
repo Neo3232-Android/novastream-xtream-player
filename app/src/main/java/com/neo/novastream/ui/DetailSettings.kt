@@ -1930,31 +1930,19 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "Settings",
                     style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 40.sp),
                     fontWeight = FontWeight.ExtraBold,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .width(54.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(NovaColors.accentGradient)
-                    )
-                    Text(
-                        "Everything, tidy and easy to find",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Box(
+                    Modifier
+                        .width(54.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient)
+                )
             }
         }
         item {
@@ -2034,6 +2022,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text("Accent color", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Highlights only: buttons, chips and selected states",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -2053,25 +2046,18 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                             .clip(CircleShape)
                             .background(color)
                             .clickable {
-                                // Last-tapped-wins (v1.2.74): an accent
-                                // pick must visibly recolor the app, so
-                                // it clears the competing theme-pack /
-                                // dynamic overrides instead of being
-                                // silently overridden by them.
+                                // Independent axes (v1.2.75): accent =
+                                // highlights, theme pack = surfaces.
+                                // Picking an accent never resets the
+                                // pack; it only replaces dynamic
+                                // wallpaper highlights.
                                 vm.updateSettings {
-                                    it.copy(
-                                        accent = accent,
-                                        themePack = "Nova",
-                                        dynamicColor = false,
-                                    )
+                                    it.copy(accent = accent, dynamicColor = false)
                                 }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (settings.accent == accent &&
-                            settings.themePack == "Nova" &&
-                            !settings.dynamicColor
-                        ) {
+                        if (settings.accent == accent && !settings.dynamicColor) {
                             Icon(
                                 Icons.Filled.CheckCircle,
                                 contentDescription = "Selected",
@@ -2083,7 +2069,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
             SettingsSwitch(
                 title = "Dynamic color (Material You)",
-                subtitle = "Use colors from your wallpaper",
+                subtitle = "Wallpaper colors for highlights; theme pack surfaces stay",
                 checked = settings.dynamicColor,
                 onChecked = { v -> vm.updateSettings { it.copy(dynamicColor = v) } },
             )
@@ -2125,6 +2111,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 }
             }
             Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Surfaces, background, cards and borders — combines with your accent",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
@@ -2132,10 +2123,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     .padding(vertical = 8.dp),
             ) {
                 AppSettings.THEME_PACKS.forEach { pack ->
-                    NovaChip(pack, settings.themePack == pack && !settings.dynamicColor) {
-                        vm.updateSettings {
-                            it.copy(themePack = pack, dynamicColor = false)
-                        }
+                    NovaChip(pack, settings.themePack == pack) {
+                        vm.updateSettings { it.copy(themePack = pack) }
                     }
                 }
             }

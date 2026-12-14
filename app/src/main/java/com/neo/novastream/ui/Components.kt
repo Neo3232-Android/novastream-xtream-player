@@ -410,21 +410,23 @@ private fun renderAuroraBitmap(): android.graphics.Bitmap {
         canvas.drawCircle(centerX, centerY, radius, paint)
         paint.shader = null
     }
-    blob(0.02f, 0.04f, 0.80f, NovaColors.Cyan, 0.30f)
-    blob(0.14f, 0.12f, 0.55f, NovaColors.Cyan, 0.14f)
-    blob(0.55f, -0.10f, 0.70f, NovaColors.Violet, 0.26f)
-    blob(0.98f, 0.02f, 0.80f, NovaColors.Violet, 0.30f)
-    blob(1.05f, 0.24f, 0.50f, NovaColors.Magenta, 0.12f)
-    blob(0.92f, 0.66f, 0.55f, NovaColors.Violet, 0.08f)
-    blob(0.02f, 0.78f, 0.55f, NovaColors.Cyan, 0.09f)
-    blob(0.45f, 1.08f, 0.70f, NovaColors.Magenta, 0.10f)
+    // Backdrop pools are theme-pack MOOD, not accent highlights.
+    val mood = NovaColors.packMood
+    blob(0.02f, 0.04f, 0.80f, mood[1], 0.30f)
+    blob(0.14f, 0.12f, 0.55f, mood[1], 0.14f)
+    blob(0.55f, -0.10f, 0.70f, mood[0], 0.26f)
+    blob(0.98f, 0.02f, 0.80f, mood[0], 0.30f)
+    blob(1.05f, 0.24f, 0.50f, mood[2], 0.12f)
+    blob(0.92f, 0.66f, 0.55f, mood[0], 0.08f)
+    blob(0.02f, 0.78f, 0.55f, mood[1], 0.09f)
+    blob(0.45f, 1.08f, 0.70f, mood[2], 0.10f)
     for (i in 0..6) {
         val t = i / 6f
-        blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, NovaColors.Cyan, 0.06f)
-        blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, NovaColors.Violet, 0.06f)
+        blob(-0.05f + t * 0.45f, 0.02f + t * 0.30f, 0.34f, mood[1], 0.06f)
+        blob(1.05f - t * 0.40f, -0.02f + t * 0.34f, 0.34f, mood[0], 0.06f)
     }
     // Glowy dust motes + stars (was the second animated layer).
-    val particleColors = listOf(NovaColors.Cyan, NovaColors.Violet, NovaColors.Magenta, Color.White)
+    val particleColors = listOf(mood[1], mood[0], mood[2], Color.White)
     for (i in 0 until 72) {
         val cx = w * (((i * 173 + 41) % 997) / 997f)
         val cy = h * (((i * 311 + 97) % 997) / 997f)
@@ -475,6 +477,18 @@ private fun renderNebulaBitmap(context: android.content.Context): android.graphi
         null, android.graphics.Shader.TileMode.CLAMP,
     )
     canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), paint)
+    // Theme-pack mood wash over the artwork (Nova = near-invisible
+    // violet, Emerald/Crimson/Ocean/Mono visibly re-mood Nebula).
+    paint.shader = android.graphics.LinearGradient(
+        0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(),
+        intArrayOf(
+            argb(NovaColors.packMood[0], 0.20f),
+            argb(NovaColors.packMood[1], 0.10f),
+            argb(NovaColors.Ink, 0.22f),
+        ),
+        null, android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), paint)
     return bmp
 }
 
@@ -496,7 +510,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         Box(
             modifier = modifier.background(
                 if (dark) NovaColors.backdropGradient
-                else Brush.verticalGradient(listOf(Color(0xFFECE9FF), Color(0xFFF6F6FB)))
+                else Brush.verticalGradient(listOf(NovaColors.packMood[0].copy(alpha = 0.16f), Color(0xFFF6F6FB)))
             )
         ) {
             if (dark) {
@@ -522,8 +536,8 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                                 radius = radius, center = center,
                             )
                         }
-                        blob(0.85f, -0.05f, 0.85f, Color(0xFF7C3AED), 0.30f)
-                        blob(-0.05f, 0.45f, 0.70f, Color(0xFF06B6D4), 0.18f)
+                        blob(0.85f, -0.05f, 0.85f, NovaColors.packMood[0], 0.30f)
+                        blob(-0.05f, 0.45f, 0.70f, NovaColors.packMood[1], 0.18f)
                     }
                 }
             }
@@ -531,7 +545,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         return
     }
     val context = LocalContext.current
-    val cacheKey = if (flow) "nebula" else "aurora-" + NovaColors.accentColors.hashCode()
+    val cacheKey = (if (flow) "nebula-" else "aurora-") + NovaColors.packMood.hashCode()
     val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
         initialValue = BackdropCache.get(cacheKey),
         cacheKey,
