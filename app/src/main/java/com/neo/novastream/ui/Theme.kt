@@ -115,11 +115,8 @@ object NovaColors {
     // moment the choice changes (plain vars let Compose skip them,
     // which is why accent taps looked like they did nothing).
     var Violet by mutableStateOf(Color(0xFF8B5CF6)))
-        private set
     var Magenta by mutableStateOf(Color(0xFFEC4899)))
-        private set
     var Cyan by mutableStateOf(Color(0xFF22D3EE)))
-        private set
     val Gold = Color(0xFFFBBF24)
     val LiveRed = Color(0xFFEF4444)
     val HeartPink = Color(0xFFF43F5E)
@@ -130,11 +127,8 @@ object NovaColors {
 
     /** Signature accent gradient (accent / theme-pack / dynamic). */
     var accentColors: List<Color> by mutableStateOf(listOf(Violet, Magenta, Cyan)))
-        private set
     var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors)))
-        private set
     var accentGradientDiagonal: Brush by mutableStateOf(Brush.linearGradient(accentColors)))
-        private set
 
     private fun Color.darken(factor: Float): Color =
         Color(red * factor, green * factor, blue * factor, alpha)
@@ -247,7 +241,6 @@ object NovaColors {
 
     /** Ambient backdrop: deep ink with a violet wash at the top. */
     var backdropGradient: Brush by mutableStateOf(defaultBackdrop)
-        private set
 
     /** Glass panel fill (translucent white over the backdrop). */
     val glassFill = Brush.verticalGradient(
@@ -263,17 +256,14 @@ object NovaColors {
     var auroraRim: Brush by mutableStateOf( Brush.linearGradient(
         listOf(Color(0xFF22D3EE), Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
     ))
-        private set
     // Deep near-black glass, NOT saturated rainbow tints
     // (muddy brown/orange card bodies, v1.2.39).
     var auroraCardFill: Brush by mutableStateOf( Brush.verticalGradient(
         listOf(Color(0xFF0C1428), Color(0xFF070B18), Color(0xFF04060F))
     ))
-        private set
     var auroraGlassFill: Brush by mutableStateOf( Brush.verticalGradient(
         listOf(Color(0xFF0E2233).copy(alpha = 0.72f), Color(0xFF141033).copy(alpha = 0.72f), Color(0xFF070B18).copy(alpha = 0.78f))
     ))
-        private set
     var auroraButtonFill: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
             Color(0xFF155E75).copy(alpha = 0.55f),
@@ -281,7 +271,6 @@ object NovaColors {
             Color(0xFF134E4A).copy(alpha = 0.55f),
         )
     ))
-        private set
     var auroraButtonBorder: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
             Color(0xFF67E8F9).copy(alpha = 0.85f),
@@ -289,9 +278,7 @@ object NovaColors {
             Color(0xFF67E8F9).copy(alpha = 0.85f),
         )
     ))
-        private set
     var auroraGlowColor: Color by mutableStateOf( Color(0xFF22D3EE))
-        private set
 
     // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
     // glass body + glowing rim (like the approved reference, where
