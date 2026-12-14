@@ -602,7 +602,7 @@ internal object CatalogStreamParser {
                     key in NAME_KEYS && name.isBlank() ->
                         name = readScalarCoerced().orEmpty()
                     key in CAST_KEYS || key in DIRECTOR_KEYS -> {
-                        val found = readCastNames(depth + 1)
+                        val found = readCastNames()
                         if (nested.isEmpty()) nested = found
                     }
                     else -> skipValue()

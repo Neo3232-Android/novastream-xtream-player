@@ -416,7 +416,7 @@ fun NovaApp(vm: AppViewModel) {
                     // child open non-favorite catalog titles.
                     onOpenItem = { item, siblings ->
                         if (state.favorites.any {
-                                it.id == item.id && it.type == item.type
+                                it.itemId == item.id && it.type == item.type
                             }
                         ) {
                             detailItem = item; detailSiblings = siblings
