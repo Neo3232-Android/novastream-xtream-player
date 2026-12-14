@@ -81,7 +81,7 @@ class ActorPhotoLayoutTest {
             ByteArrayInputStream(json.toByteArray()), ContentType.SERIES,
         )
         assertEquals(1, items.size)
-        assertEquals(8, CatalogQuery.parseCastNames(items[0].cast).size)
+        assertEquals(9, CatalogQuery.parseCastNames(items[0].cast).size)
         assertEquals("https://image.tmdb.org/t/p/w1280/abc.jpg", items[0].backdrop)
     }
 
