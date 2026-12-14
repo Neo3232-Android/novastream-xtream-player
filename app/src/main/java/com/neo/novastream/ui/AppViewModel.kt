@@ -208,6 +208,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Profile whose catalog is currently published in state. */
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
+    /** Generation guard: stale loads never touch state/cache again. */
+    private val catalogLoadGuard = CatalogQuery.CatalogLoadGuard()
+    private var catalogLoadProfileId: String = ""
     private var derivedJob: Job? = null
     private var featuredCache: Pair<Int, List<Featured.PopularTitle>>? = null
     private var indexJob: Job? = null
@@ -277,9 +280,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadCatalog(active)
                 } else if (active == null) {
                     loadedProfileId = ""
+                    catalogLoadGuard.invalidate()
+                    catalogJob?.cancel()
                     _state.update {
                         it.copy(
                             catalog = null, catalogError = null,
+                            catalogLoading = false, showLoadingScreen = false,
+                            catalogUpdating = false, loadStep = "",
                             smartCollections = emptyList(),
                             smartCollectionsKey = "",
                         )
@@ -635,6 +642,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun newProfileId(): String = UUID.randomUUID().toString()
 
     fun deleteProfile(id: String) {
+        // Stop an in-flight load for this profile FIRST (synchronously,
+        // before any async delete): its cache write checks the guard
+        // at commit time, so the deleted cache cannot resurrect, and
+        // its handlers cannot republish the deleted catalog.
+        if (id == catalogLoadProfileId || id == _state.value.activeProfileId) {
+            catalogLoadGuard.invalidate()
+            catalogJob?.cancel()
+        }
+        if (_state.value.activeProfileId == id) {
+            _state.update {
+                it.copy(
+                    catalog = null, catalogError = null,
+                    catalogLoading = false, showLoadingScreen = false,
+                    catalogUpdating = false, loadStep = "",
+                    heroItems = emptyList(), recentlyAdded = emptyList(),
+                    topRated = emptyList(), spotlightItems = emptyList(),
+                    spotlightTitle = "", smartCollections = emptyList(),
+                    smartCollectionsKey = "", itemIndex = emptyMap(),
+                    titleIndex = null,
+                )
+            }
+        }
         viewModelScope.launch {
             val remaining = _state.value.profiles.filter { it.id != id }
             store.saveProfiles(remaining)
@@ -1174,9 +1203,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelRefresh() {
+        // Invalidate first: the cancelled job's own handler, progress
+        // callbacks and any pending cache commit become no-ops, so
+        // they cannot clear a newer load's state or save over it.
+        catalogLoadGuard.invalidate()
         catalogJob?.cancel()
         _state.update {
             it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+        }
+        // The load cleared derived indexes while streaming; rebuild
+        // them for the catalog we kept (only that profile's catalog).
+        val st = _state.value
+        val kept = st.catalog
+        if (kept != null && catalogProfileId == st.activeProfileId &&
+            st.itemIndex.isEmpty()
+        ) {
+            publishCatalog(kept, catalogProfileId)
         }
     }
 
@@ -1186,8 +1228,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         profileEdited: Boolean = false,
         background: Boolean = false,
     ) {
+        val generation = catalogLoadGuard.begin()
+        catalogLoadProfileId = profile.id
         catalogJob?.cancel()
         catalogJob = viewModelScope.launch {
+            fun isCurrent() = catalogLoadGuard.isCurrent(generation)
             // Reuse the catalog already in memory for this profile instead
             // of stream-decoding a second ~60k-item copy from disk on every
             // refresh (that duplicate was part of the Series OOM spike).
@@ -1195,6 +1240,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ?.takeIf { catalogProfileId == profile.id }
             val cacheStartNs = System.nanoTime()
             val cached = inMemory ?: store.loadCatalogCache(profile.id)
+            if (!isCurrent()) return@launch
             if (inMemory == null) {
                 Log.d(
                     "StreamoraPerf",
@@ -1216,9 +1262,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     cacheFetchedAtMs = cached?.fetchedAt ?: 0L,
                 )
             ) {
-                _state.update { it.copy(catalogLoading = false, showLoadingScreen = false) }
+                if (isCurrent()) {
+                    _state.update {
+                        it.copy(catalogLoading = false, showLoadingScreen = false)
+                    }
+                }
                 return@launch
             }
+            if (!isCurrent()) return@launch
             _state.update {
                 it.copy(
                     catalogLoading = true,
@@ -1266,7 +1317,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
             val sectionBytes = java.util.concurrent.ConcurrentHashMap<String, Long>()
-            val onProgress: (String, Int) -> Unit = { step, count ->
+            val onProgress: (String, Int) -> Unit = progress@{ step, count ->
+                if (!isCurrent()) return@progress
                 shownPercent[step] = 100
                 _state.update { st ->
                     when (step) {
@@ -1284,7 +1336,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            val onBytes: (String, Long, Long) -> Unit = { step, received, total ->
+            val onBytes: (String, Long, Long) -> Unit = bytes@{ step, received, total ->
+                if (!isCurrent()) return@bytes
                 val steps = if (step == "all") {
                     listOf("live", "vod", "series")
                 } else listOf(step)
@@ -1311,7 +1364,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val onWarning: (String) -> Unit = { message ->
-                _state.update { it.copy(serverNotice = message) }
+                if (isCurrent()) {
+                    _state.update { it.copy(serverNotice = message) }
+                }
             }
             suspend fun fetch(p: Profile): Catalog = when (p.type) {
                 ProfileType.XTREAM -> api().fetchCatalog(
@@ -1344,33 +1399,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         ) && profile.type == ProfileType.XTREAM
                     ) {
                         val backupCatalog = fetch(profile.copy(server = profile.backupServer))
-                        _state.update {
-                            it.copy(serverNotice = "Primary server failed — loaded from your backup server.")
+                        if (isCurrent()) {
+                            _state.update {
+                                it.copy(serverNotice = "Primary server failed — loaded from your backup server.")
+                            }
                         }
                         backupCatalog
                     } else throw e
                 }
+                if (!isCurrent()) return@launch
                 runCatching {
                     store.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
                 }
-                store.saveCatalogCache(profile.id, fresh)
-                if (_state.value.activeProfileId == profile.id) {
+                // Commit-time guard: cancel/delete/clear during the
+                // encode must not resurrect this cache afterwards.
+                store.saveCatalogCache(profile.id, fresh) { isCurrent() }
+                if (isCurrent() && _state.value.activeProfileId == profile.id) {
                     _state.update {
                         it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
                     }
                     publishCatalog(fresh, profile.id)
                 }
             } catch (e: CancellationException) {
-                _state.update {
-                    it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+                // Only the current generation may touch UI state: a
+                // superseded load's handler used to clear the new
+                // load's loading flags and republish the old catalog.
+                if (isCurrent()) {
+                    _state.update {
+                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+                    }
+                    if (catalogProfileId == profile.id) {
+                        _state.value.catalog?.let { publishCatalog(it, profile.id) }
+                    }
                 }
-                // Restore derived data for the catalog we kept.
-                _state.value.catalog?.let { publishCatalog(it, profile.id) }
                 throw e
             } catch (e: Throwable) {
                 // Includes OutOfMemoryError: degrade to an error state with
                 // the old catalog intact instead of crashing.
-                if (_state.value.activeProfileId == profile.id) {
+                if (isCurrent() && _state.value.activeProfileId == profile.id) {
                     _state.update {
                         it.copy(
                             catalogLoading = false,
@@ -1390,7 +1456,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             } else it.serverNotice,
                         )
                     }
-                    _state.value.catalog?.let { publishCatalog(it, profile.id) }
+                    if (catalogProfileId == profile.id) {
+                        _state.value.catalog?.let { publishCatalog(it, profile.id) }
+                    }
                 }
             }
         }
@@ -1447,6 +1515,58 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * Person search for the Search screen: bounded candidates from
+     * the SQLite cast index (title counts attached), ranked by
+     * CatalogQuery.rankPeople. Before the index is built, falls back
+     * to people already in the local cast index. Off-main; never a
+     * catalog scan per keystroke.
+     */
+    suspend fun searchPeople(
+        query: String,
+    ): List<CatalogQuery.PersonHit> {
+        if (query.isBlank()) return emptyList()
+        val st = _state.value
+        val catalog = st.catalog ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            val fromDb = runCatching {
+                castDb.searchPeople(st.activeProfileId, catalog.fetchedAt, query)
+            }.getOrDefault(emptyList())
+            val candidates = if (fromDb.isNotEmpty()) {
+                val photoByKey = st.castIndex
+                    .filter { it.photoUrl.isNotBlank() }
+                    .associate { it.personKey to it.photoUrl }
+                fromDb.map { hit ->
+                    hit.copy(
+                        photoUrl = photoByKey[
+                            CatalogQuery.personKey(hit.name)
+                        ] ?: st.personPhotos[
+                            CatalogQuery.personKey(hit.name)
+                        ]?.takeUnless {
+                            it.startsWith("!") || it.startsWith("~")
+                        }.orEmpty(),
+                    )
+                }
+            } else {
+                st.castIndex
+                    .filter { it.profileId == st.activeProfileId }
+                    .groupBy { it.personKey }
+                    .map { (_, entries) ->
+                        CatalogQuery.PersonHit(
+                            name = entries.first().personName,
+                            photoUrl = entries.firstOrNull {
+                                it.photoUrl.isNotBlank()
+                            }?.photoUrl.orEmpty(),
+                            titleCount = entries
+                                .map { "${it.itemType}_${it.itemId}" }
+                                .distinct().size,
+                        )
+                    }
+            }
+            CatalogQuery.rankPeople(candidates, query)
         }
     }
 
@@ -2396,8 +2516,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearCache() {
+        // Invalidate + cancel first so an in-flight load cannot
+        // re-save the cache we are about to clear.
+        catalogLoadGuard.invalidate()
+        catalogJob?.cancel()
         store.clearCatalogCaches()
-        _state.update { it.copy(catalog = null) }
+        _state.update {
+            it.copy(
+                catalog = null, itemIndex = emptyMap(), titleIndex = null,
+                catalogLoading = false, showLoadingScreen = false,
+                catalogUpdating = false, loadStep = "",
+            )
+        }
         refreshCatalog()
     }
 
@@ -2444,40 +2574,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Group mutations apply to state synchronously, then persist.
+     * The old launch-then-read-state shape let two rapid toggles
+     * read the same stale list and overwrite each other (the second
+     * save silently undid the first) while DataStore caught up.
+     */
+    private fun updateFavGroups(transform: (List<FavGroup>) -> List<FavGroup>) {
+        val next = transform(_state.value.favGroups)
+        if (next == _state.value.favGroups) return
+        _state.update { it.copy(favGroups = next) }
+        viewModelScope.launch { store.saveFavGroups(next) }
+    }
+
     fun createFavGroup(name: String) {
-        if (name.isBlank()) return
-        viewModelScope.launch {
-            store.saveFavGroups(
-                _state.value.favGroups + FavGroup(
-                    id = UUID.randomUUID().toString(),
-                    profileId = _state.value.activeProfileId,
-                    name = name.trim(),
-                )
+        val profileId = _state.value.activeProfileId
+        if (CatalogQuery.groupNameTaken(
+                _state.value.favGroups, profileId, name,
+            )
+        ) return
+        updateFavGroups { groups ->
+            groups + FavGroup(
+                id = UUID.randomUUID().toString(),
+                profileId = profileId,
+                name = name.trim(),
             )
         }
     }
 
     fun renameFavGroup(id: String, name: String) {
-        if (name.isBlank()) return
-        viewModelScope.launch {
-            store.saveFavGroups(_state.value.favGroups.map {
+        val group = _state.value.favGroups.firstOrNull { it.id == id }
+            ?: return
+        if (CatalogQuery.groupNameTaken(
+                _state.value.favGroups, group.profileId, name, exceptId = id,
+            )
+        ) return
+        updateFavGroups { groups ->
+            groups.map {
                 if (it.id == id) it.copy(name = name.trim()) else it
-            })
+            }
         }
     }
 
     fun deleteFavGroup(id: String) {
-        viewModelScope.launch {
-            store.saveFavGroups(_state.value.favGroups.filterNot { it.id == id })
-        }
+        updateFavGroups { groups -> groups.filterNot { it.id == id } }
     }
 
     fun toggleItemInGroup(groupId: String, item: StreamItem) {
-        viewModelScope.launch {
-            store.saveFavGroups(
-                CatalogQuery.toggleGroupItem(
-                    _state.value.favGroups, groupId, "${item.type}_${item.id}"
-                )
+        updateFavGroups { groups ->
+            CatalogQuery.toggleGroupItem(
+                groups, groupId, "${item.type}_${item.id}",
             )
         }
     }

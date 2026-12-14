@@ -79,7 +79,12 @@ object Featured {
         val matched = ArrayList<StreamItem>()
         val seen = HashSet<String>()
         for (title in popular) {
-            val candidates = byKey[CatalogQuery.titleKey(title.name)].orEmpty()
+            val titleKey = CatalogQuery.titleKey(title.name)
+            if (titleKey.isBlank()) continue
+            // Trending + Popular can list the same title twice (and
+            // two remakes of it): the hero shows it once.
+            if (!seen.add("${title.isSeries}|$titleKey")) continue
+            val candidates = byKey[titleKey].orEmpty()
                 .filter { item ->
                     (item.type == ContentType.SERIES) == title.isSeries &&
                         (title.year == null ||
@@ -87,22 +92,25 @@ object Featured {
                                 kotlin.math.abs(it - title.year) <= 1
                             } != false)
                 }
-            // Prefer FHD, never 4K when a better copy exists (same
-            // rule as More Like This); rating breaks ties.
-            fun qualityRank(name: String): Int {
-                val n = name.uppercase()
+            // Closest year first (an undated or ±1 remake copy must
+            // not beat the exact-year copy just for being FHD), then
+            // FHD / never 4K when a lighter copy exists, then the
+            // known IMDb/TMDB rating, server rating last.
+            fun yearDistance(item: StreamItem): Int {
+                val itemYear = CatalogQuery.yearOf(item)
                 return when {
-                    "FHD" in n || "1080" in n -> 0
-                    "4K" in n || "UHD" in n || "2160" in n -> 3
-                    "HD" in n || "720" in n -> 1
-                    else -> 2
+                    title.year == null || itemYear == null -> 1
+                    else -> kotlin.math.abs(itemYear - title.year)
                 }
             }
             val best = candidates.minWithOrNull(
-                compareBy<StreamItem> { qualityRank(it.name) }
+                compareBy<StreamItem> { yearDistance(it) }
+                    .thenBy { CatalogQuery.qualityRank(it.name) }
+                    .thenByDescending { CatalogQuery.knownRating(it) }
                     .thenByDescending { CatalogQuery.normalizeRating(it.rating) }
+                    .thenBy { it.name.lowercase() }
             )
-            if (best != null && seen.add("${best.type}_${best.id}")) matched.add(best)
+            if (best != null) matched.add(best)
         }
         if (matched.size <= limit) return matched
         val start = dayOfYear.mod(matched.size)

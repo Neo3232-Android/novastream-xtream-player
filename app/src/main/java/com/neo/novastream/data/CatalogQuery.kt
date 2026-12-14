@@ -19,6 +19,133 @@ object CatalogQuery {
     fun knownRating(item: StreamItem): Double =
         ImdbRatings.effectiveRating(item, ImdbRatings.resolved, TmdbRatings.resolved)
 
+    /**
+     * THE quality rank for every dedupe in the app (Featured, More
+     * Like This, actor pages, smart rows, Watch Together): FHD best,
+     * then HD, SD, untagged, and 4K always last so a 4K copy is only
+     * kept when no lighter copy exists (Mohammed's rule). Token-based
+     * so "Mahdi" is not HD and bare "1080"/"720"/"2160" tags count
+     * the same as "1080p"/"720p"/"2160p" — the per-call-site copies
+     * of this logic disagreed on both.
+     */
+    fun qualityRank(name: String): Int {
+        val tokens = personKey(name).split(' ').toSet()
+        return when {
+            "fhd" in tokens || "1080p" in tokens || "1080" in tokens -> 0
+            "hd" in tokens || "720p" in tokens || "720" in tokens -> 1
+            "sd" in tokens || "480p" in tokens || "480" in tokens -> 2
+            "4k" in tokens || "uhd" in tokens ||
+                "2160p" in tokens || "2160" in tokens -> 4
+            else -> 3
+        }
+    }
+
+    /**
+     * Collapse copies of one title to a single entry, keeping the
+     * best [qualityRank] copy (FHD, never 4K when a lighter copy
+     * exists); ties keep the higher known rating, then the newer
+     * copy. Copies match on type + normalized title with compatible
+     * years (equal, or either unknown) so remakes stay separate but
+     * a year-less FHD copy still collapses with its dated 4K twin.
+     * First-seen position is preserved.
+     */
+    fun dedupeByTitle(items: List<StreamItem>): List<StreamItem> {
+        val kept = ArrayList<StreamItem>(items.size)
+        val keptYears = ArrayList<Int?>(items.size)
+        // Key -> kept indices (remakes share a key, differ by year),
+        // so large pools stay linear instead of scanning kept.
+        val indicesByKey = HashMap<String, MutableList<Int>>()
+        for (item in items) {
+            val key = "${item.type}|${titleKey(item.name).ifBlank { item.id }}"
+            val year = yearOf(item)
+            var dup = -1
+            for (i in indicesByKey[key].orEmpty()) {
+                if (keptYears[i] == null || year == null ||
+                    keptYears[i] == year
+                ) { dup = i; break }
+            }
+            if (dup < 0) {
+                indicesByKey.getOrPut(key) { ArrayList() }.add(kept.size)
+                kept.add(item); keptYears.add(year)
+            } else {
+                val existing = kept[dup]
+                val better = qualityRank(item.name) < qualityRank(existing.name) ||
+                    (qualityRank(item.name) == qualityRank(existing.name) &&
+                        (knownRating(item) > knownRating(existing) ||
+                            (knownRating(item) == knownRating(existing) &&
+                                item.added > existing.added)))
+                if (better) {
+                    kept[dup] = item
+                    if (keptYears[dup] == null) keptYears[dup] = year
+                }
+            }
+        }
+        return kept
+    }
+
+    /**
+     * Generation guard for catalog loads: every new load / cancel /
+     * profile delete invalidates the previous generation, so a stale
+     * load's progress callbacks, error/cancel handlers and cache
+     * writes can never clobber the load that replaced it (the old
+     * code let a cancelled job's handler clear the new load's
+     * loading state and republish the old catalog over it).
+     */
+    class CatalogLoadGuard {
+        @Volatile private var generation = 0L
+        /** Start a load; returns its generation token. */
+        fun begin(): Long = synchronized(this) { ++generation }
+        /** Invalidate any in-flight load without starting a new one. */
+        fun invalidate() { synchronized(this) { generation++ } }
+        fun isCurrent(token: Long): Boolean = token == generation
+    }
+
+    /** One person-search hit: display name, photo, titles on server. */
+    data class PersonHit(
+        val name: String,
+        val photoUrl: String = "",
+        val titleCount: Int = 0,
+    )
+
+    /**
+     * Rank person-search candidates (from the cast DB or the local
+     * cast index) for [query]: smart title-style matching on the
+     * name (typos, token order, Arabic/Latin folding via personKey),
+     * most titles first on ties. Pure; caller bounds the candidate
+     * pool so this never scans the catalog.
+     */
+    fun rankPeople(
+        candidates: List<PersonHit>,
+        query: String,
+        limit: Int = 30,
+    ): List<PersonHit> {
+        if (query.isBlank()) return emptyList()
+        val byKey = LinkedHashMap<String, PersonHit>()
+        for (hit in candidates) {
+            val key = personKey(hit.name)
+            if (key.isBlank()) continue
+            val existing = byKey[key]
+            if (existing == null || hit.titleCount > existing.titleCount) {
+                byKey[key] = if (existing != null && hit.photoUrl.isBlank()) {
+                    hit.copy(photoUrl = existing.photoUrl)
+                } else hit
+            }
+        }
+        return byKey.values
+            .mapNotNull { hit ->
+                val score = smartMatchScore(query, hit.name)
+                    ?: if (personMatches(query, hit.name)) 90.0 else null
+                score?.let { hit to it }
+            }
+            .sortedWith(
+                compareByDescending<Pair<PersonHit, Double>> { it.second }
+                    .thenByDescending { it.first.titleCount }
+                    .thenBy { it.first.name.lowercase() }
+            )
+            .take(limit)
+            .map { it.first }
+    }
+
     /** Fresh-launch default sort: Movies/Series recently added, Live A-Z. */
     fun defaultSortFor(type: ContentType): SortMode = when (type) {
         ContentType.VOD, ContentType.SERIES -> SortMode.RECENT
@@ -193,9 +320,9 @@ object CatalogQuery {
                 SortMode.RECENT -> compareByDescending<Pair<StreamItem, Double>> {
                     it.first.added
                 }.thenByDescending { yearOf(it.first) ?: 0 }
-                SortMode.RATING -> compareByDescending {
+                SortMode.RATING -> compareByDescending<Pair<StreamItem, Double>> {
                     knownRating(it.first)
-                }
+                }.thenByDescending { normalizeRating(it.first.rating) }
             }
             return scored
                 .sortedWith(compareByDescending<Pair<StreamItem, Double>> { it.second }
@@ -211,9 +338,20 @@ object CatalogQuery {
                     .thenByDescending { it.id.toLongOrNull() ?: 0L }
                     .thenBy { it.name.lowercase() }
             )
+            // Known IMDb/TMDB ratings first. Titles with no cached
+            // rating yet order among themselves by the server rating
+            // as a hint only (never displayed, never above a known
+            // rating) instead of arbitrary catalog order; the browse
+            // screen resolves the top of this list in the background
+            // and re-sorts as real ratings land.
             SortMode.RATING -> filtered
                 .map { it to knownRating(it) }
-                .sortedByDescending { it.second }
+                .sortedWith(
+                    compareByDescending<Pair<StreamItem, Double>> { it.second }
+                        .thenByDescending { normalizeRating(it.first.rating) }
+                        .thenByDescending { it.first.added }
+                        .thenBy { it.first.name.lowercase() }
+                )
                 .map { it.first }
         }
     }
@@ -1070,19 +1208,6 @@ object CatalogQuery {
             // One entry per movie: FHD/4K/HD copies collapse to the
             // best-ranked one.
             .let { ranked ->
-                // Quality preference: keep FHD, never 4K when an
-                // FHD/HD copy of the same movie exists.
-                fun qualityRank(name: String): Int {
-                    val tokens = personKey(name).split(' ').toSet()
-                    return when {
-                        "fhd" in tokens || "1080p" in tokens -> 0
-                        "hd" in tokens || "720p" in tokens -> 1
-                        "sd" in tokens -> 2
-                        "4k" in tokens || "uhd" in tokens ||
-                            "2160p" in tokens -> 4
-                        else -> 3
-                    }
-                }
                 val kept = ArrayList<StreamItem>(limit)
                 for (candidate in ranked) {
                     val key = titleKey(candidate.name)
@@ -1200,32 +1325,9 @@ object CatalogQuery {
         // Dedupe finalists only: same movie in FHD/4K/HD collapses,
         // keeping FHD, never 4K when a better copy exists.
         val itemKey = titleKey(item.name)
-        val kept = ArrayList<StreamItem>(limit)
-        val keptKeys = ArrayList<String>(limit)
-        fun qualityRank(name: String): Int {
-            val n = name.lowercase()
-            return when {
-                "fhd" in n || "1080p" in n -> 0
-                "hd" in n || "720p" in n -> 1
-                "sd" in n -> 2
-                "4k" in n || "uhd" in n || "2160p" in n -> 4
-                else -> 3
-            }
-        }
-        for ((candidate, _) in top) {
-            val key = titleKey(candidate.name)
-            if (key == itemKey) continue
-            val dup = keptKeys.indexOf(key)
-            if (dup >= 0) {
-                if (qualityRank(candidate.name) < qualityRank(kept[dup].name)) {
-                    kept[dup] = candidate
-                }
-            } else if (kept.size < limit) {
-                kept += candidate
-                keptKeys += key
-            }
-        }
-        return kept
+        val finalists = top.map { it.first }
+            .filter { titleKey(it.name) != itemKey }
+        return dedupeByTitle(finalists).take(limit)
     }
 
     /**
@@ -1308,9 +1410,10 @@ object CatalogQuery {
                     .thenByDescending { normalizeRating(it.first.rating) }
                     .thenBy { it.first.name.lowercase() }
             )
-            .take(limit)
             .map { it.first }
             .toList()
+            // FHD/4K/HD copies of one title must not fill the row.
+            .let { dedupeByTitle(it).take(limit) }
     }
 
     /** Deterministic shuffle pick (seeded so it is unit-testable). */
@@ -1352,9 +1455,41 @@ object CatalogQuery {
     fun toggleGroupItem(groups: List<FavGroup>, groupId: String, itemKey: String): List<FavGroup> =
         groups.map { group ->
             if (group.id != groupId) group
-            else if (itemKey in group.itemKeys) group.copy(itemKeys = group.itemKeys - itemKey)
-            else group.copy(itemKeys = group.itemKeys + itemKey)
+            // distinct(): legacy groups could hold a key twice, which
+            // showed the same card twice and broke LazyGrid keys.
+            else if (itemKey in group.itemKeys) {
+                group.copy(itemKeys = group.itemKeys.filterNot { it == itemKey })
+            } else {
+                group.copy(itemKeys = (group.itemKeys + itemKey).distinct())
+            }
         }
+
+    /** True when another group of this profile already uses [name]. */
+    fun groupNameTaken(
+        groups: List<FavGroup>,
+        profileId: String,
+        name: String,
+        exceptId: String? = null,
+    ): Boolean {
+        val wanted = name.trim().lowercase()
+        if (wanted.isBlank()) return true
+        return groups.any {
+            it.profileId == profileId && it.id != exceptId &&
+                it.name.trim().lowercase() == wanted
+        }
+    }
+
+    /**
+     * Browse category selection that is still selectable: a category
+     * that was hidden, adult-locked or removed by a catalog refresh
+     * must fall back to "All categories" instead of trapping the
+     * section on an empty list labelled "All categories".
+     */
+    fun validCategorySelection(
+        selectedCategory: String?,
+        availableCategoryIds: Collection<String>,
+    ): String? =
+        selectedCategory?.takeIf { it in availableCategoryIds }
 
     fun updatedSearchHistory(old: List<String>, query: String, limit: Int = 12): List<String> {
         val q = query.trim()
@@ -1429,7 +1564,10 @@ object CatalogQuery {
 
     private val qualityTokens = setOf(
         "4k", "uhd", "hd", "fhd", "sd", "hevc", "x265", "x264", "h265", "h264",
-        "1080p", "720p", "2160p", "480p", "bluray", "blu", "ray", "webdl", "web",
+        // Bare resolution tags too: "Heat 720" and "Heat 2160p" are
+        // copies of one title and must share a titleKey to dedupe.
+        "1080p", "720p", "2160p", "480p", "1080", "720", "2160", "480",
+        "bluray", "blu", "ray", "webdl", "web",
         "webrip", "hdtv", "dvdrip", "remux", "proper", "repack", "cam", "ts",
         "extended", "unrated", "dubbed", "subbed", "multi", "arabic", "english",
         "hindi", "tamil", "telugu", "korean", "french", "german", "spanish",
@@ -1550,7 +1688,8 @@ object CatalogQuery {
                 compareBy<StreamItem> {
                     if (entryYear == null) 0
                     else kotlin.math.abs((yearOf(it) ?: entryYear) - entryYear)
-                }.thenByDescending { normalizeRating(it.rating) }
+                }.thenBy { qualityRank(it.name) }
+                    .thenByDescending { normalizeRating(it.rating) }
                     .thenBy { it.name.lowercase() }
             ).first()
         }
@@ -1615,12 +1754,12 @@ object CatalogQuery {
         titleIndex: TitleIndex,
         hideAdult: Boolean,
     ): List<StreamItem> {
-        val byItem = LinkedHashMap<String, StreamItem>()
+        val matched = ArrayList<StreamItem>()
         for (entry in entries) {
-            val item = titleIndex.match(entry, hideAdult) ?: continue
-            byItem["${item.type}_${item.id}"] = item
+            titleIndex.match(entry, hideAdult)?.let(matched::add)
         }
-        return sortActorTitles(byItem.values.toList())
+        // Two credits can land on FHD + 4K copies of one title.
+        return sortActorTitles(dedupeByTitle(matched))
     }
 
     /** Actor-page order: newest first, then rating, then name. */
@@ -1645,27 +1784,8 @@ object CatalogQuery {
      * One entry per title: FHD/4K/HD copies collapse, keeping FHD
      * (never 4K when an FHD/HD copy exists), then sorted for display.
      */
-    fun dedupeActorTitles(items: List<StreamItem>): List<StreamItem> {
-        fun qualityRank(name: String): Int {
-            val tokens = personKey(name).split(' ').toSet()
-            return when {
-                "fhd" in tokens || "1080p" in tokens -> 0
-                "hd" in tokens || "720p" in tokens -> 1
-                "sd" in tokens -> 2
-                "4k" in tokens || "uhd" in tokens || "2160p" in tokens -> 4
-                else -> 3
-            }
-        }
-        val kept = LinkedHashMap<String, StreamItem>()
-        for (item in items) {
-            val key = "${item.type}|${titleKey(item.name)}|${yearOf(item) ?: 0}"
-            val existing = kept[key]
-            if (existing == null ||
-                qualityRank(item.name) < qualityRank(existing.name)
-            ) kept[key] = item
-        }
-        return sortActorTitles(kept.values.toList())
-    }
+    fun dedupeActorTitles(items: List<StreamItem>): List<StreamItem> =
+        sortActorTitles(dedupeByTitle(items))
 
     // ---- Recently/Continue removal (pure, unit-tested) ----
 

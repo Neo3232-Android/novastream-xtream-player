@@ -383,7 +383,16 @@ class Store(private val context: Context) {
         }
     }
 
-    suspend fun saveCatalogCache(profileId: String, catalog: Catalog) {
+    // Serializes cache commit vs delete/clear: a load cancelled or
+    // a profile deleted while its cache was still encoding must not
+    // rename the tmp file in afterwards and resurrect the cache.
+    private val catalogCacheLock = Any()
+
+    suspend fun saveCatalogCache(
+        profileId: String,
+        catalog: Catalog,
+        shouldCommit: () -> Boolean = { true },
+    ) {
         withContext(Dispatchers.IO) {
             val target = cacheFile(profileId)
             val tmp = File(context.filesDir, target.name + ".tmp")
@@ -393,30 +402,43 @@ class Store(private val context: Context) {
                 BufferedOutputStream(tmp.outputStream(), 64 * 1024).use { output ->
                     CatalogCacheCodec.encode(catalog, output)
                 }
-                if (!tmp.renameTo(target)) {
-                    tmp.inputStream().use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
+                synchronized(catalogCacheLock) {
+                    if (!shouldCommit()) {
+                        runCatching { tmp.delete() }
+                        return@withContext
                     }
-                    tmp.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.inputStream().use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        tmp.delete()
+                    }
+                    // ~150 MB combined budget: catalogs share 50 MB,
+                    // LRU-trim oldest other profiles (v1.2.50).
+                    trimCatalogCaches(keepName = target.name)
                 }
             } catch (e: Throwable) {
                 // Cache write failure (incl. OOM) is non-fatal: the fresh
                 // catalog is already in memory and usable.
                 runCatching { tmp.delete() }
             }
-            // ~150 MB combined budget: catalogs share 50 MB, LRU-trim
-            // oldest other profiles on this IO thread (v1.2.50).
-            trimCatalogCaches(keepName = target.name)
         }
     }
 
     fun deleteCatalogCache(profileId: String) {
-        runCatching { cacheFile(profileId).delete() }
+        synchronized(catalogCacheLock) {
+            runCatching { cacheFile(profileId).delete() }
+            runCatching {
+                File(context.filesDir, cacheFile(profileId).name + ".tmp").delete()
+            }
+        }
     }
 
     fun clearCatalogCaches() {
-        context.filesDir.listFiles { f -> f.name.startsWith("catalog_") }
-            ?.forEach { runCatching { it.delete() } }
+        synchronized(catalogCacheLock) {
+            context.filesDir.listFiles { f -> f.name.startsWith("catalog_") }
+                ?.forEach { runCatching { it.delete() } }
+        }
     }
 
     fun cacheSizeBytes(): Long =

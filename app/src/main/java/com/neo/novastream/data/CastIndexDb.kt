@@ -148,6 +148,48 @@ class CastIndexDb(context: Context) :
         }
     }
 
+    /**
+     * Bounded person-search candidates for [query]: people whose
+     * canonical key contains the query's first token (indexed table,
+     * candidate cap, title counts attached). Ranking/typo tolerance
+     * is CatalogQuery.rankPeople on this small pool — never a scan
+     * of the catalog or of every person on each keystroke. Empty
+     * when the index is not built for this catalog yet.
+     */
+    fun searchPeople(
+        profileId: String,
+        catalogFetchedAt: Long,
+        query: String,
+        limit: Int = 300,
+    ): List<CatalogQuery.PersonHit> {
+        if (!isBuiltFor(profileId, catalogFetchedAt)) return emptyList()
+        val token = CatalogQuery.personKey(query)
+            .split(' ').firstOrNull { it.length >= 2 } ?: return emptyList()
+        val pattern = "%" + token.replace("%", "").replace("_", "") + "%"
+        return runCatching {
+            readableDatabase.rawQuery(
+                "SELECT p.display_name, COUNT(t.item_id) FROM people p " +
+                    "LEFT JOIN titles t ON t.profile_id = p.profile_id " +
+                    "AND t.person_key = p.person_key " +
+                    "WHERE p.profile_id = ? AND p.person_key LIKE ? " +
+                    "GROUP BY p.person_key " +
+                    "ORDER BY COUNT(t.item_id) DESC LIMIT ?",
+                arrayOf(profileId, pattern, limit.toString()),
+            ).use { c ->
+                val out = ArrayList<CatalogQuery.PersonHit>()
+                while (c.moveToNext()) {
+                    out.add(
+                        CatalogQuery.PersonHit(
+                            name = c.getString(0).orEmpty(),
+                            titleCount = c.getInt(1),
+                        )
+                    )
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
+    }
+
     /** Title keys ("TYPE_id") for a person, exact/alias/skeleton/fuzzy. */
     fun titleKeysFor(profileId: String, personName: String): List<String> =
         runCatching {

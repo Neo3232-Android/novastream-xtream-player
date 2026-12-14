@@ -205,6 +205,13 @@ class SearchUiState {
     var results by mutableStateOf(
         Triple(emptyList<StreamItem>(), emptyList<StreamItem>(), emptyList<StreamItem>())
     )
+    var people by mutableStateOf<List<CatalogQuery.PersonHit>>(emptyList())
+    // Show-more windows per section (reset when the search changes).
+    var visibleLive by mutableIntStateOf(50)
+    var visibleVod by mutableIntStateOf(50)
+    var visibleSeries by mutableIntStateOf(50)
+    var visiblePeople by mutableIntStateOf(10)
+    var lastWindowKey: String = ""
     val listState = LazyListState()
 }
 
@@ -587,6 +594,7 @@ fun NovaApp(vm: AppViewModel) {
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
+                                onOpenActor = { actorPerson = it },
                             )
                             Section.DOWNLOADS -> DownloadsScreen(vm, state, onPlay = { playRequest = it })
                             Section.SETTINGS -> SettingsScreen(
@@ -622,7 +630,9 @@ fun HomeScreen(
     onGuide: () -> Unit = {},
 ) {
     val profile = state.activeProfile
-    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var selectedGroupId by remember(state.activeProfileId) {
+        mutableStateOf<String?>(null)
+    }
     var showGroups by remember { mutableStateOf(false) }
     val catalog = state.catalog
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1128,11 +1138,13 @@ fun HomeScreen(
         // "All" = hearted titles + every group title (de-duplicated),
         // matching My List; hearted-only made All look empty while a
         // group showed its items.
-        val shownKeys = if (selectedGroupId == null) {
+        // A deleted group must fall back to All, not an empty row
+        // with no chip selected.
+        val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
+        val shownKeys = if (selectedGroup == null) {
             CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
         } else {
-            groups.firstOrNull { it.id == selectedGroupId }
-                ?.itemKeys.orEmpty()
+            selectedGroup.itemKeys.distinct()
         }
         val favorites: List<StreamItem> = shownKeys.mapNotNull { key ->
             state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
@@ -1154,7 +1166,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         item {
-                            NovaChip("All", selectedGroupId == null) { selectedGroupId = null }
+                            NovaChip("All", selectedGroup == null) { selectedGroupId = null }
                         }
                         items(groups, key = { it.id }, contentType = { "group" }) { group ->
                             NovaChip(group.name, selectedGroupId == group.id) {
@@ -1917,8 +1929,18 @@ fun BrowseScreen(
         val categories = remember(allCategories, hiddenIds) {
             allCategories.filterNot { it.id in hiddenIds }
         }
+        // Category trap: hiding / adult-locking / a refresh removing
+        // the selected category left the section filtered to a
+        // category that no longer exists (empty list, pill reading
+        // "All categories"). Fall back to All instead.
+        LaunchedEffect(categories, selectedCategory) {
+            val valid = CatalogQuery.validCategorySelection(
+                selectedCategory, categories.map { it.id },
+            )
+            if (valid != selectedCategory) selectedCategory = valid
+        }
 
-        val categoryCounts = remember(catalog, type, hiddenIds) {
+        val categoryCounts = remember(catalog, type, hiddenIds, hideAdult) {
             val items = when (type) {
                 ContentType.LIVE -> catalog.live
                 ContentType.VOD -> catalog.vod
@@ -1926,6 +1948,7 @@ fun BrowseScreen(
             }
             items.asSequence()
                 .filterNot { it.categoryId in hiddenIds }
+                .filter { !hideAdult || !AdultFilter.isAdult(it) }
                 .groupingBy { it.categoryId }.eachCount()
         }
 
@@ -1947,6 +1970,52 @@ fun BrowseScreen(
                 CatalogQuery.filterAndSort(allItems, selectedCategory, query, sort, hideAdult)
             }
             querying = false
+        }
+        // Rating sort beyond the cached ratings, without lag: the
+        // top of the list (server-rating hint order among unknowns)
+        // resolves real IMDb/TMDB ratings in the background — bounded
+        // to 150 titles, throttled + miss-cached inside the rating
+        // resolvers, never a catalog-wide scan — and the list
+        // re-sorts once per burst as ratings land (700ms debounce,
+        // off-main) instead of staying in hint order.
+        LaunchedEffect(sorted, sort) {
+            if (sort != SortMode.RATING || type == ContentType.LIVE) {
+                return@LaunchedEffect
+            }
+            withContext(Dispatchers.Default) {
+                sorted.take(150)
+                    .filter { CatalogQuery.knownRating(it) <= 0.0 }
+                    .forEach { item ->
+                        com.neo.novastream.data.ImdbRatings.resolve(item)
+                        com.neo.novastream.data.TmdbRatings.resolve(item)
+                    }
+            }
+        }
+        // snapshotFlow (not a composition read) so each resolved
+        // rating does not recompose the whole browse screen.
+        val ratingSortInputs = rememberUpdatedState(
+            Triple(allItems, selectedCategory, query) to hideAdult,
+        )
+        LaunchedEffect(sort) {
+            if (sort != SortMode.RATING) return@LaunchedEffect
+            fun cacheSize() =
+                com.neo.novastream.data.ImdbRatings.resolved.size +
+                    com.neo.novastream.data.TmdbRatings.resolved.size
+            var lastSize = cacheSize()
+            snapshotFlow { cacheSize() }.collect { size ->
+                if (size == lastSize) return@collect
+                delay(700)
+                val latest = cacheSize()
+                if (latest == lastSize) return@collect
+                lastSize = latest
+                val (inputs, hide) = ratingSortInputs.value
+                sorted = withContext(Dispatchers.Default) {
+                    CatalogQuery.filterAndSort(
+                        inputs.first, inputs.second, inputs.third,
+                        SortMode.RATING, hide,
+                    )
+                }
+            }
         }
 
         // Windowed rendering: reveal in chunks as the user scrolls so the
@@ -2261,6 +2330,7 @@ fun SearchScreen(
     seedGenre: String = "",
     uiState: SearchUiState,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onOpenActor: (CastMember) -> Unit = {},
 ) {
     // v1.2.32: hoisted state — back from a title keeps query, filters,
     // results and scroll position. A new genre seed (genre chip on a
@@ -2416,12 +2486,33 @@ fun SearchScreen(
         }
         val hideAdult = adultHidden(state)
         val year = yearText.toIntOrNull()
+        // Show-more windows reset for a new search, kept on return
+        // from a title (same hoisted-state pattern as the query).
+        val windowKey = "$query|$genreFilter|$typeFilter|$minRating|$yearText"
+        if (windowKey != uiState.lastWindowKey) {
+            uiState.lastWindowKey = windowKey
+            uiState.visibleLive = 50
+            uiState.visibleVod = 50
+            uiState.visibleSeries = 50
+            uiState.visiblePeople = 10
+        }
         val results by produceState(
             // Previous results paint instantly on return from a title.
+            // titleIndex key: people search fills in once the cast
+            // index has built, without retyping the query.
             initialValue = uiState.results,
             catalog, query, genreFilter, hideAdult, typeFilter, minRating, year,
+            state.titleIndex,
         ) {
             delay(180)
+            uiState.people = if (
+                query.isBlank() || genreFilter.isNotBlank() ||
+                typeFilter == ContentType.LIVE
+            ) {
+                emptyList()
+            } else {
+                vm.searchPeople(query)
+            }
             value = withContext(Dispatchers.Default) {
                 fun pool(
                     items: List<StreamItem>,
@@ -2466,13 +2557,22 @@ fun SearchScreen(
                 NovaChip(suggestion, false) { query = suggestion }
             }
         }
+        // Read in composition scope so people/show-more updates
+        // recompose the results list reliably.
+        val people = uiState.people
+        val visiblePeople = uiState.visiblePeople
+        val visibleLive = uiState.visibleLive
+        val visibleVod = uiState.visibleVod
+        val visibleSeries = uiState.visibleSeries
         LazyColumn(
             state = uiState.listState,
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (live.isEmpty() && vod.isEmpty() && series.isEmpty()) {
+            if (live.isEmpty() && vod.isEmpty() && series.isEmpty() &&
+                people.isEmpty()
+            ) {
                 item {
                     Text(
                         if (genreFilter.isNotBlank() && query.isBlank())
@@ -2482,31 +2582,124 @@ fun SearchScreen(
                     )
                 }
             }
+            if (people.isNotEmpty()) {
+                item { SectionHeader("People (${people.size})") }
+                items(
+                    people.take(visiblePeople),
+                    key = { "person_${CatalogQuery.personKey(it.name)}" },
+                    contentType = { "person" },
+                ) { person ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                vm.recordSearch(query)
+                                onOpenActor(
+                                    CastMember(
+                                        name = person.name,
+                                        photoUrl = person.photoUrl,
+                                    )
+                                )
+                            }
+                            .padding(vertical = 6.dp),
+                    ) {
+                        PersonAvatar(
+                            name = person.name,
+                            photoUrl = person.photoUrl,
+                            size = 52.dp,
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                person.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (person.titleCount > 0) {
+                                Text(
+                                    if (person.titleCount == 1) {
+                                        "1 title on your server"
+                                    } else {
+                                        "${person.titleCount} titles on your server"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (people.size > visiblePeople) {
+                    item(key = "__more_people", contentType = "more") {
+                        GlassButton(
+                            text = "Show more people " +
+                                "(${people.size - visiblePeople} left)",
+                            onClick = { uiState.visiblePeople += 10 },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             if (live.isNotEmpty()) {
                 item { SectionHeader("Live (${live.size})") }
-                items(live.take(50), key = { "live_${it.id}" }, contentType = { "row" }) { item ->
+                items(live.take(visibleLive), key = { "live_${it.id}" }, contentType = { "row" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, live) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         watched = "${item.type}_${item.id}" in state.watchedKeys)
                 }
+                if (live.size > visibleLive) {
+                    item(key = "__more_live", contentType = "more") {
+                        GlassButton(
+                            text = "Show more channels " +
+                                "(${live.size - visibleLive} left)",
+                            onClick = { uiState.visibleLive += 50 },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
             if (vod.isNotEmpty()) {
                 item { SectionHeader("Movies (${vod.size})") }
-                items(vod.take(50), key = { "vod_${it.id}" }, contentType = { "row" }) { item ->
+                items(vod.take(visibleVod), key = { "vod_${it.id}" }, contentType = { "row" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, vod) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         watched = "${item.type}_${item.id}" in state.watchedKeys)
                 }
+                if (vod.size > visibleVod) {
+                    item(key = "__more_vod", contentType = "more") {
+                        GlassButton(
+                            text = "Show more movies " +
+                                "(${vod.size - visibleVod} left)",
+                            onClick = { uiState.visibleVod += 50 },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
             if (series.isNotEmpty()) {
                 item { SectionHeader("Series (${series.size})") }
-                items(series.take(50), key = { "series_${it.id}" }, contentType = { "row" }) { item ->
+                items(series.take(visibleSeries), key = { "series_${it.id}" }, contentType = { "row" }) { item ->
                     ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, series) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
                         watched = "${item.type}_${item.id}" in state.watchedKeys)
+                }
+                if (series.size > visibleSeries) {
+                    item(key = "__more_series", contentType = "more") {
+                        GlassButton(
+                            text = "Show more series " +
+                                "(${series.size - visibleSeries} left)",
+                            onClick = { uiState.visibleSeries += 50 },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }

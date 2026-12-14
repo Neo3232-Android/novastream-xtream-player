@@ -15,34 +15,13 @@ object SmartCollections {
     private const val MAX_ITEMS = 20
     private const val MIN_ITEMS = 8
 
-    /** Quality rank from title tags: FHD best, then HD/SD, 4K last. */
-    fun qualityRank(name: String): Int {
-        val n = name.lowercase()
-        return when {
-            "fhd" in n || "1080" in n -> 0
-            "4k" in n || "uhd" in n || "2160" in n -> 3
-            "hd" in n || "720" in n -> 1
-            else -> 2
-        }
-    }
+    /** Shared quality rank (FHD best, 4K last) — see CatalogQuery. */
+    fun qualityRank(name: String): Int = CatalogQuery.qualityRank(name)
 
-    private fun dedupe(items: List<StreamItem>): List<StreamItem> {
-        val best = LinkedHashMap<String, StreamItem>()
-        for (item in items) {
-            val key = item.type.name + "|" + CatalogQuery.titleKey(item.name)
-                .ifBlank { item.id }
-            val existing = best[key]
-            if (existing == null ||
-                qualityRank(item.name) < qualityRank(existing.name) ||
-                (qualityRank(item.name) == qualityRank(existing.name) &&
-                    CatalogQuery.knownRating(item) >
-                    CatalogQuery.knownRating(existing))
-            ) {
-                best[key] = item
-            }
-        }
-        return best.values.toList()
-    }
+    // Shared dedupe: remakes (different years) stay separate, a
+    // year-less copy still collapses with its dated twin.
+    private fun dedupe(items: List<StreamItem>): List<StreamItem> =
+        CatalogQuery.dedupeByTitle(items)
 
     private fun row(
         title: String,
