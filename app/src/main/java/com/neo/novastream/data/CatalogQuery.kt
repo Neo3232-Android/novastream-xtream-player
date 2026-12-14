@@ -295,6 +295,98 @@ object CatalogQuery {
     }
 
     /**
+     * Closest-match recovery for Search (approved redesign): when the
+     * strict every-token smart search finds nothing, rank by partial
+     * token coverage, looser edit distance, genre/cast/director tokens
+     * and popularity. Arabic and Latin fold through the same titleKey
+     * pipeline as smart search, so an Arabic query can recover a
+     * transliterated title and vice versa. If even the relaxed score
+     * finds nothing (gibberish query), the best-known visible titles
+     * are returned instead of a dead-end empty screen. Cancellation
+     * follows smartSearch: a superseded scan returns empty.
+     */
+    fun closestSearch(
+        items: List<StreamItem>,
+        query: String,
+        hideAdult: Boolean,
+        limit: Int = 60,
+        hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
+    ): List<StreamItem> {
+        val queryTokens = searchTokens(query)
+        if (queryTokens.isEmpty() || limit <= 0) return emptyList()
+        val scored = ArrayList<Pair<StreamItem, Double>>()
+        val fallback = ArrayList<Pair<StreamItem, Double>>()
+        var scanned = 0
+        for (item in items) {
+            if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
+            if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
+            // Popularity fallback is bounded by the caller's pool and
+            // only sorted if no relaxed match clears the threshold.
+            fallback.add(
+                item to (knownRating(item) * 100.0 +
+                    normalizeRating(item.rating) +
+                    (item.added.coerceAtLeast(0L) / 1_000_000_000.0)),
+            )
+            val titleTokens = searchTokens(item.name)
+            if (titleTokens.isEmpty()) continue
+            val metaTokens = searchTokens(
+                listOf(item.genre, item.cast, item.director)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" "),
+            )
+            var total = 0.0
+            var matched = 0
+            for (qt in queryTokens) {
+                var best = titleTokens.mapNotNull { tokenMatchScore(qt, it) }
+                    .maxOrNull() ?: 0.0
+                if (best == 0.0 && qt.length >= 4) {
+                    // Looser than smart search: "thrones" should still
+                    // recover "dragon"-style neighbours by shared
+                    // letters when no exact token exists on the server.
+                    for (tt in titleTokens) {
+                        if (tt.length < 4) continue
+                        val maxDist = maxOf(2, qt.length / 3)
+                        val dist = editDistance(qt, tt, maxDist)
+                        if (dist <= maxDist) {
+                            best = maxOf(best, 52.0 - dist * 7.0)
+                        } else if (qt.take(3) == tt.take(3)) {
+                            best = maxOf(best, 38.0)
+                        }
+                    }
+                }
+                if (best == 0.0 && metaTokens.isNotEmpty()) {
+                    best = (metaTokens.mapNotNull { tokenMatchScore(qt, it) }
+                        .maxOrNull() ?: 0.0) * 0.68
+                }
+                if (best > 0.0) matched++
+                total += best
+            }
+            if (matched == 0) continue
+            var score = total / queryTokens.size
+            score += 28.0 * matched / queryTokens.size
+            score += 8.0 * queryTokens.size /
+                maxOf(titleTokens.size, queryTokens.size)
+            // A full smart match (shouldn't normally reach here) and
+            // known quality break ties toward the obvious title.
+            smartMatchScore(query, item.name)?.let { score += it }
+            score += knownRating(item) * 0.35
+            if (score >= 24.0) scored.add(item to score)
+        }
+        if (!shouldContinue()) return emptyList()
+        val ranked = if (scored.isNotEmpty()) scored else fallback
+        return ranked
+            .sortedWith(
+                compareByDescending<Pair<StreamItem, Double>> { it.second }
+                    .thenByDescending { knownRating(it.first) }
+                    .thenByDescending { it.first.added }
+                    .thenBy { it.first.name.lowercase() }
+            )
+            .take(limit)
+            .map { it.first }
+    }
+
+    /**
      * "Did you mean" correction when the query only matched fuzzily:
      * the top result's cleaned title, or null for exact matches.
      */
@@ -570,20 +662,61 @@ object CatalogQuery {
         var scanned = 0
         for (item in items) {
             if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
-            if (ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) >= minRating &&
+            if (Visibility.isVisible(item, hideAdult, hiddenKeys) &&
+                ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) >= minRating &&
                 (year == null || yearOf(item) == year)
             ) {
                 pool.add(item)
             }
         }
+        if (!shouldContinue()) return emptyList()
         return if (q.isEmpty()) {
-            pool.filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
+            // Filter-only browsing (Arabic / genre / year / rating
+            // with no query): newest and best-known first, not raw
+            // provider order.
+            pool.sortedWith(
+                compareByDescending<StreamItem> { it.added }
+                    .thenByDescending {
+                        ImdbRatings.effectiveRating(it, imdbCache, tmdbCache)
+                    }
+                    .thenBy { it.name.lowercase() }
+            )
         } else {
             smartSearch(
                 pool, q, hideAdult, hiddenKeys = hiddenKeys,
                 shouldContinue = shouldContinue,
             )
         }
+    }
+
+    /** Closest matches under the same rating/year filters as search. */
+    fun closestFiltered(
+        items: List<StreamItem>,
+        query: String,
+        hideAdult: Boolean,
+        minRating: Double = 0.0,
+        year: Int? = null,
+        imdbCache: Map<String, String> = emptyMap(),
+        tmdbCache: Map<String, String> = emptyMap(),
+        hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
+    ): List<StreamItem> {
+        val pool = ArrayList<StreamItem>()
+        var scanned = 0
+        for (item in items) {
+            if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
+            if (Visibility.isVisible(item, hideAdult, hiddenKeys) &&
+                ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) >= minRating &&
+                (year == null || yearOf(item) == year)
+            ) {
+                pool.add(item)
+            }
+        }
+        if (!shouldContinue()) return emptyList()
+        return closestSearch(
+            pool, query, hideAdult, hiddenKeys = hiddenKeys,
+            shouldContinue = shouldContinue,
+        )
     }
 
     /**

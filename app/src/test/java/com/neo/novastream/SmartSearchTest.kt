@@ -87,6 +87,50 @@ class SmartSearchTest {
     }
 
     @Test
+    fun `closest matches recover partial titles instead of dead end`() {
+        val pool = listOf(
+            item(20, "House of the Dragon", ContentType.SERIES),
+            item(21, "The Witcher", ContentType.SERIES),
+            item(22, "Vikings", ContentType.SERIES),
+        )
+        // Strict every-token search cannot match "Game of Thrones"
+        // here; closest recovery still surfaces the nearest title.
+        assertTrue(
+            CatalogQuery.smartSearch(pool, "Game of Thrones", false).isEmpty(),
+        )
+        val closest = CatalogQuery.closestSearch(
+            pool, "Game of Thrones", hideAdult = false,
+        )
+        assertEquals("20", closest.first().id)
+        // Even a gibberish query returns visible titles, never empty.
+        assertTrue(
+            CatalogQuery.closestSearch(pool, "zzzzqqqq", false).isNotEmpty(),
+        )
+    }
+
+    @Test
+    fun `closest matches fold arabic and latin and respect year`() {
+        val pool = listOf(
+            StreamItem(
+                id = "30", name = "الشبيهان السوري", type = ContentType.SERIES,
+                releaseDate = "2024-01-01",
+            ),
+            StreamItem(
+                id = "31", name = "Breaking Bad", type = ContentType.SERIES,
+                releaseDate = "2008-01-01",
+            ),
+        )
+        val arabic = CatalogQuery.closestSearch(
+            pool, "الشبيهان", hideAdult = false,
+        )
+        assertEquals("30", arabic.first().id)
+        val filtered = CatalogQuery.closestFiltered(
+            pool, "breaking", hideAdult = false, year = 2024,
+        )
+        assertEquals(listOf("30"), filtered.map { it.id })
+    }
+
+    @Test
     fun `browse filter uses smart search`() {
         val results = CatalogQuery.filterAndSort(
             catalog, null, "matlok", SortMode.RECENT, hideAdult = false,

@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,8 +83,12 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
@@ -152,6 +158,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -214,6 +221,7 @@ class SearchUiState {
     var query by mutableStateOf("")
     var genreFilter by mutableStateOf("")
     var typeFilter by mutableStateOf<ContentType?>(null)
+    var arabicOnly by mutableStateOf(false)
     var minRating by mutableStateOf(0.0)
     var yearText by mutableStateOf("")
     var lastSeedGenre: String? = null
@@ -224,13 +232,18 @@ class SearchUiState {
     // Query+lock state [people] was computed for; stale people are
     // cleared the moment either changes (audit v1.2.83).
     var peopleKey: String = ""
+    // Closest-match recovery + the exact search [results] belong to,
+    // so stale results never paint as the new query's answer.
+    var closest by mutableStateOf(false)
+    var resultsKey: String = ""
     // Show-more windows per section (reset when the search changes).
-    var visibleLive by mutableIntStateOf(50)
-    var visibleVod by mutableIntStateOf(50)
-    var visibleSeries by mutableIntStateOf(50)
+    var visibleLive by mutableIntStateOf(30)
+    var visibleVod by mutableIntStateOf(30)
+    var visibleSeries by mutableIntStateOf(30)
     var visiblePeople by mutableIntStateOf(10)
     var lastWindowKey: String = ""
-    val listState = LazyListState()
+    val gridState = LazyGridState()
+    val emptyListState = LazyListState()
 }
 
 @androidx.media3.common.util.UnstableApi
@@ -2413,6 +2426,7 @@ fun SkeletonGrid(columns: Int) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     vm: AppViewModel,
@@ -2432,10 +2446,13 @@ fun SearchScreen(
     var query by uiState::query
     var genreFilter by uiState::genreFilter
     var typeFilter by uiState::typeFilter
+    var arabicOnly by uiState::arabicOnly
     var minRating by uiState::minRating
     var yearText by uiState::yearText
     val catalog = state.catalog
     val context = androidx.compose.ui.platform.LocalContext.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var showYearDialog by remember { mutableStateOf(false) }
     val voiceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -2447,143 +2464,361 @@ fun SearchScreen(
             vm.recordSearch(spoken)
         }
     }
+    fun launchVoiceSearch() {
+        val intent = android.content.Intent(
+            android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_PROMPT,
+                "Say a title…",
+            )
+        }
+        runCatching { voiceLauncher.launch(intent) }.onFailure {
+            android.widget.Toast.makeText(
+                context, "Voice search is not available on this device",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            "Search",
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 12.dp),
-        )
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = 20.dp, end = 20.dp, top = 20.dp),
         ) {
+            Text(
+                "Search",
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Spacer(Modifier.height(7.dp))
+            Box(
+                modifier = Modifier
+                    .width(92.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient),
+            )
+            Spacer(Modifier.height(16.dp))
             NovaSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Search live, movies and series…",
-                modifier = Modifier.weight(1f),
+                placeholder = "Titles, channels, actors…",
+                gradientBorder = true,
+                onSearch = {
+                    vm.recordSearch(query)
+                    keyboard?.hide()
+                },
+                trailingContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .semantics {
+                                        contentDescription = "Clear search"
+                                        role = Role.Button
+                                    }
+                                    .clickable { query = "" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            MaterialTheme.colorScheme
+                                                .surfaceVariant.copy(alpha = 0.72f)
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = "Voice search"
+                                    role = Role.Button
+                                }
+                                .clickable { launchVoiceSearch() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        MaterialTheme.colorScheme
+                                            .surfaceVariant.copy(alpha = 0.42f)
+                                    )
+                                    .border(
+                                        1.5.dp,
+                                        Brush.linearGradient(
+                                            listOf(
+                                                NovaColors.Cyan,
+                                                NovaColors.Violet,
+                                                NovaColors.Magenta,
+                                            )
+                                        ),
+                                        CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Mic,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp),
             )
-            Spacer(Modifier.width(8.dp))
-            GlassIconButton(
-                icon = Icons.Filled.Mic,
-                contentDescription = "Voice search",
-                onClick = {
-                    val intent = android.content.Intent(
-                        android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-                    ).apply {
-                        putExtra(
-                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                        )
-                        putExtra(
-                            android.speech.RecognizerIntent.EXTRA_PROMPT,
-                            "Say a title…",
-                        )
-                    }
-                    runCatching { voiceLauncher.launch(intent) }.onFailure {
-                        android.widget.Toast.makeText(
-                            context, "Voice search is not available on this device",
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+            Spacer(Modifier.height(12.dp))
+            // Approved fitting: every filter chip fits on one row,
+            // Arabic included — nothing is cut off at the edge.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NovaChip(
+                    "All",
+                    typeFilter == null && !arabicOnly,
+                    modifier = Modifier.weight(0.78f),
+                    fillWidth = true,
+                ) {
+                    typeFilter = null
+                    arabicOnly = false
+                }
+                NovaChip(
+                    "Live",
+                    typeFilter == ContentType.LIVE,
+                    modifier = Modifier.weight(0.88f),
+                    fillWidth = true,
+                ) { typeFilter = ContentType.LIVE }
+                NovaChip(
+                    "Movies",
+                    typeFilter == ContentType.VOD,
+                    modifier = Modifier.weight(1.14f),
+                    fillWidth = true,
+                ) { typeFilter = ContentType.VOD }
+                NovaChip(
+                    "Series",
+                    typeFilter == ContentType.SERIES,
+                    modifier = Modifier.weight(1.04f),
+                    fillWidth = true,
+                ) { typeFilter = ContentType.SERIES }
+                NovaChip(
+                    "Arabic",
+                    arabicOnly,
+                    modifier = Modifier.weight(1.08f),
+                    fillWidth = true,
+                ) { arabicOnly = !arabicOnly }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val yearLabel = when {
+                    yearText.isNotBlank() && minRating > 0.0 ->
+                        "Year · $yearText · ★${minRating.toInt()}+"
+                    yearText.isNotBlank() -> "Year · $yearText"
+                    minRating > 0.0 -> "Year · Any · ★${minRating.toInt()}+"
+                    else -> "Year · Any"
+                }
+                SearchFilterPill(
+                    label = yearLabel,
+                    icon = Icons.Filled.CalendarMonth,
+                    borderColors = listOf(NovaColors.Violet, NovaColors.Cyan),
+                    modifier = Modifier.weight(1f),
+                ) { showYearDialog = true }
+                val saved = query.isNotBlank() && state.searchHistory.any {
+                    it.equals(query.trim(), ignoreCase = true)
+                }
+                SearchFilterPill(
+                    label = if (saved) "Saved" else "Save search",
+                    icon = if (saved) Icons.Filled.Favorite
+                    else Icons.Filled.FavoriteBorder,
+                    borderColors = listOf(NovaColors.Magenta, NovaColors.Violet),
+                    enabled = query.isNotBlank(),
+                    selected = saved,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (saved) vm.removeSearchHistory(query)
+                    else vm.recordSearch(query)
+                }
+            }
+            if (genreFilter.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NovaChip("Genre: $genreFilter ✕", true) { genreFilter = "" }
+                }
+            }
+        }
+
+        if (showYearDialog) {
+            SearchYearRatingDialog(
+                initialYear = yearText,
+                initialRating = minRating,
+                onDismiss = { showYearDialog = false },
+                onApply = { year, rating ->
+                    yearText = year
+                    minRating = rating
+                    showYearDialog = false
                 },
             )
         }
-        // Filters: type + minimum rating + year
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(top = 12.dp),
-        ) {
-            item { NovaChip("All", typeFilter == null) { typeFilter = null } }
-            item {
-                NovaChip("Live", typeFilter == ContentType.LIVE) {
-                    typeFilter = ContentType.LIVE
-                }
-            }
-            item {
-                NovaChip("Movies", typeFilter == ContentType.VOD) {
-                    typeFilter = ContentType.VOD
-                }
-            }
-            item {
-                NovaChip("Series", typeFilter == ContentType.SERIES) {
-                    typeFilter = ContentType.SERIES
-                }
-            }
-            item { NovaChip("Any rating", minRating == 0.0) { minRating = 0.0 } }
-            item { NovaChip("★ 6+", minRating == 6.0) { minRating = 6.0 } }
-            item { NovaChip("★ 7+", minRating == 7.0) { minRating = 7.0 } }
-            item { NovaChip("★ 8+", minRating == 8.0) { minRating = 8.0 } }
-        }
-        if (genreFilter.isNotBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NovaChip("Genre: $genreFilter ✕", true) { genreFilter = "" }
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = yearText,
-                onValueChange = { yearText = it.filter { c -> c.isDigit() }.take(4) },
-                label = { Text("Year (optional)") },
-                singleLine = true,
-                modifier = Modifier.width(170.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            TextButton(
-                onClick = { vm.recordSearch(query) },
-                enabled = query.isNotBlank(),
-            ) { Text("Save search") }
-        }
+
         if (catalog == null) {
-            EmptyState("Catalog not loaded yet.")
+            LazyColumn(
+                state = uiState.emptyListState,
+                contentPadding = PaddingValues(
+                    start = 20.dp, end = 20.dp, top = 28.dp, bottom = 24.dp,
+                ),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item {
+                    SearchOrbEmpty(
+                        title = "Catalog not loaded yet",
+                        subtitle = "Load your catalog, then find anything instantly",
+                    )
+                }
+            }
             return@Column
         }
-        if (query.isBlank() && genreFilter.isBlank() && minRating == 0.0 && yearText.isBlank()) {
-            if (state.searchHistory.isNotEmpty()) {
-                SectionHeader("Recent searches")
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(state.searchHistory, key = { it }, contentType = { "history" }) { past ->
-                        NovaChip(past, false) { query = past }
-                    }
+
+        val isEmptySearch = query.isBlank() && genreFilter.isBlank() &&
+            !arabicOnly && typeFilter == null &&
+            minRating == 0.0 && yearText.isBlank()
+        if (isEmptySearch) {
+            LazyColumn(
+                state = uiState.emptyListState,
+                contentPadding = PaddingValues(
+                    start = 20.dp, end = 20.dp, top = 22.dp, bottom = 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (state.searchHistory.isNotEmpty()) {
                     item {
-                        TextButton(onClick = { vm.clearSearchHistory() }) {
-                            Text("Clear")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Recent",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { vm.clearSearchHistory() }) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                    items(
+                        state.searchHistory.take(3),
+                        key = { "recent_$it" },
+                        contentType = { "recent" },
+                    ) { past ->
+                        SearchRecentRow(
+                            label = past,
+                            onClick = { query = past },
+                            onRemove = { vm.removeSearchHistory(past) },
+                        )
+                    }
+                    item { Spacer(Modifier.height(8.dp)) }
+                }
+                item {
+                    Text(
+                        "Trending now",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                item {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        NovaChip("Egyptian & Arabic", false) {
+                            arabicOnly = true
+                            typeFilter = null
+                            genreFilter = ""
+                        }
+                        NovaChip("Animation", false) {
+                            genreFilter = "Animation"
+                            arabicOnly = false
+                        }
+                        NovaChip("Sci-Fi", false) {
+                            genreFilter = "Science Fiction"
+                            arabicOnly = false
+                        }
+                        NovaChip("Action", false) {
+                            genreFilter = "Action"
+                            arabicOnly = false
                         }
                     }
                 }
-            } else {
-                EmptyState("Type to search everything in your catalog.")
+                item {
+                    Spacer(Modifier.height(18.dp))
+                    SearchOrbEmpty(
+                        title = "Find anything, instantly",
+                        subtitle = "Typo-proof · Arabic & English · people too",
+                    )
+                }
             }
             return@Column
         }
+
         val hideAdult = adultHidden(state)
         val year = yearText.toIntOrNull()
+        val hidden = remember(state.hiddenCategories, state.activeProfileId) {
+            hiddenKeys(state)
+        }
+        val liveCategoryNames = remember(catalog) {
+            catalog.liveCategories.associate { it.id to it.name }
+        }
+        val vodCategoryNames = remember(catalog) {
+            catalog.vodCategories.associate { it.id to it.name }
+        }
+        val seriesCategoryNames = remember(catalog) {
+            catalog.seriesCategories.associate { it.id to it.name }
+        }
         // Show-more windows reset for a new search, kept on return
         // from a title (same hoisted-state pattern as the query).
-        val windowKey = "$query|$genreFilter|$typeFilter|$minRating|$yearText"
-        if (windowKey != uiState.lastWindowKey) {
-            uiState.lastWindowKey = windowKey
-            uiState.visibleLive = 50
-            uiState.visibleVod = 50
-            uiState.visibleSeries = 50
+        val searchKey = listOf(
+            query, genreFilter, typeFilter, arabicOnly, minRating,
+            yearText, hideAdult, state.activeProfileId, catalog.fetchedAt,
+        ).joinToString("|")
+        if (searchKey != uiState.lastWindowKey) {
+            uiState.lastWindowKey = searchKey
+            uiState.visibleLive = 30
+            uiState.visibleVod = 30
+            uiState.visibleSeries = 30
             uiState.visiblePeople = 10
         }
         val results by produceState(
@@ -2591,116 +2826,220 @@ fun SearchScreen(
             // titleIndex key: people search fills in once the cast
             // index has built, without retyping the query.
             initialValue = uiState.results,
-            catalog, query, genreFilter, hideAdult, typeFilter, minRating, year,
-            state.hiddenCategories, state.activeProfileId, state.titleIndex,
+            catalog, query, genreFilter, hideAdult, typeFilter,
+            arabicOnly, minRating, year, hidden,
+            state.activeProfileId, state.titleIndex,
         ) {
             // Stale people from a previous query / lock state must
-            // not paint under the new one (results are re-filtered
-            // in composition, people were not). Same query+lock on
-            // return from a title keeps its instant paint.
+            // not paint under the new one.
             val peopleKey = "$query|$hideAdult|${state.activeProfileId}"
             if (uiState.peopleKey != peopleKey) {
                 uiState.people = emptyList()
                 uiState.peopleKey = peopleKey
             }
-            delay(180)
-            // Cancellation checkpoints inside the CPU scans: a
-            // superseded keystroke search stops instead of running
-            // the full catalog scan on the Default pool.
+            // Instant search-as-you-type: a short coalescing window
+            // only, with cancellation checkpoints inside the scans.
+            delay(55)
             val searchJob = currentCoroutineContext()[kotlinx.coroutines.Job]
             val shouldContinue = { searchJob?.isActive != false }
-            uiState.people = if (
-                query.isBlank() || genreFilter.isNotBlank() ||
-                typeFilter == ContentType.LIVE
-            ) {
-                emptyList()
-            } else {
-                vm.searchPeople(query)
+            // People run beside title search, never in front of it.
+            launch {
+                uiState.people = if (
+                    query.isBlank() || genreFilter.isNotBlank() ||
+                    typeFilter == ContentType.LIVE
+                ) {
+                    emptyList()
+                } else {
+                    vm.searchPeople(query)
+                }
             }
             value = withContext(Dispatchers.Default) {
+                // Rating caches copied once per search, not once per
+                // section; hidden keys likewise computed once above.
+                val imdbCache = com.neo.novastream.data.ImdbRatings.resolved.toMap()
+                val tmdbCache = com.neo.novastream.data.TmdbRatings.resolved.toMap()
+
                 fun pool(
                     items: List<StreamItem>,
-                    categories: List<com.neo.novastream.data.Category>,
-                ): List<StreamItem> =
-                    if (genreFilter.isBlank()) items
-                    else CatalogQuery.byGenre(
-                        items, genreFilter, hideAdult,
-                        categories.associate { it.id to it.name },
-                        hiddenKeys = hiddenKeys(state),
-                        shouldContinue = shouldContinue,
-                    )
-                Triple(
-                    if (typeFilter == null || typeFilter == ContentType.LIVE) {
-                        CatalogQuery.searchFiltered(pool(catalog.live, catalog.liveCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state), shouldContinue = shouldContinue)
-                    } else emptyList(),
-                    if (typeFilter == null || typeFilter == ContentType.VOD) {
-                        CatalogQuery.searchFiltered(pool(catalog.vod, catalog.vodCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state), shouldContinue = shouldContinue)
-                    } else emptyList(),
-                    if (typeFilter == null || typeFilter == ContentType.SERIES) {
-                        CatalogQuery.searchFiltered(pool(catalog.series, catalog.seriesCategories), query, hideAdult, minRating, year, com.neo.novastream.data.ImdbRatings.resolved.toMap(), com.neo.novastream.data.TmdbRatings.resolved.toMap(), hiddenKeys = hiddenKeys(state), shouldContinue = shouldContinue)
-                    } else emptyList(),
-                )
+                    categoryNames: Map<String, String>,
+                    applyFilters: Boolean = true,
+                ): List<StreamItem> {
+                    if (!applyFilters) return items
+                    var out = if (genreFilter.isBlank()) {
+                        items
+                    } else {
+                        CatalogQuery.byGenre(
+                            items, genreFilter, hideAdult, categoryNames,
+                            hiddenKeys = hidden,
+                            shouldContinue = shouldContinue,
+                        )
+                    }
+                    if (arabicOnly) {
+                        out = out.filter { item ->
+                            SmartCollections.isArabic(
+                                item, categoryNames[item.categoryId].orEmpty(),
+                            )
+                        }
+                    }
+                    return out
+                }
+
+                fun dedupe(type: ContentType, items: List<StreamItem>) =
+                    if (type == ContentType.LIVE) items
+                    else CatalogQuery.dedupeByTitle(items)
+
+                suspend fun section(
+                    type: ContentType,
+                    items: List<StreamItem>,
+                    categoryNames: Map<String, String>,
+                    closest: Boolean,
+                    applyFilters: Boolean = true,
+                ): List<StreamItem> {
+                    if (typeFilter != null && typeFilter != type) {
+                        return emptyList()
+                    }
+                    val filteredPool = pool(items, categoryNames, applyFilters)
+                    val found = if (closest) {
+                        CatalogQuery.closestFiltered(
+                            filteredPool, query, hideAdult,
+                            if (applyFilters) minRating else 0.0,
+                            if (applyFilters) year else null,
+                            imdbCache, tmdbCache,
+                            hiddenKeys = hidden,
+                            shouldContinue = shouldContinue,
+                        )
+                    } else {
+                        CatalogQuery.searchFiltered(
+                            filteredPool, query, hideAdult,
+                            minRating, year, imdbCache, tmdbCache,
+                            hiddenKeys = hidden,
+                            shouldContinue = shouldContinue,
+                        )
+                    }
+                    return dedupe(type, found)
+                        .take(if (query.isBlank()) 300 else 500)
+                }
+
+                suspend fun allSections(
+                    closest: Boolean,
+                    applyFilters: Boolean = true,
+                ): Triple<List<StreamItem>, List<StreamItem>, List<StreamItem>> =
+                    coroutineScope {
+                        // Live / Movies / Series scan in parallel on
+                        // the Default pool instead of one after another.
+                        val live = async {
+                            section(
+                                ContentType.LIVE, catalog.live,
+                                liveCategoryNames, closest, applyFilters,
+                            )
+                        }
+                        val vod = async {
+                            section(
+                                ContentType.VOD, catalog.vod,
+                                vodCategoryNames, closest, applyFilters,
+                            )
+                        }
+                        val series = async {
+                            section(
+                                ContentType.SERIES, catalog.series,
+                                seriesCategoryNames, closest, applyFilters,
+                            )
+                        }
+                        Triple(live.await(), vod.await(), series.await())
+                    }
+
+                var found = allSections(closest = false)
+                var isClosest = false
+                if (query.isNotBlank() &&
+                    found.first.isEmpty() && found.second.isEmpty() &&
+                    found.third.isEmpty() && shouldContinue()
+                ) {
+                    // Never a dead end: closest under the same filters
+                    // first, then relaxed filters if those excluded
+                    // everything (year/rating/genre/Arabic).
+                    found = allSections(closest = true)
+                    if (found.first.isEmpty() && found.second.isEmpty() &&
+                        found.third.isEmpty() && shouldContinue()
+                    ) {
+                        found = allSections(
+                            closest = true, applyFilters = false,
+                        )
+                    }
+                    isClosest = found.first.isNotEmpty() ||
+                        found.second.isNotEmpty() || found.third.isNotEmpty()
+                }
+                if (shouldContinue()) {
+                    uiState.closest = isClosest
+                    uiState.results = found
+                    uiState.resultsKey = searchKey
+                }
+                found
             }
-            uiState.results = value
         }
         val (rawLive, rawVod, rawSeries) = results
         val live = rawLive.filter {
-            Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+            Visibility.isVisible(it, hideAdult, hidden)
         }
         val vod = rawVod.filter {
-            Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+            Visibility.isVisible(it, hideAdult, hidden)
         }
         val series = rawSeries.filter {
-            Visibility.isVisible(it, hideAdult, hiddenKeys(state))
+            Visibility.isVisible(it, hideAdult, hidden)
         }
-        val suggestion = remember(query, results) {
-            listOf(vod, series, live).firstOrNull { it.isNotEmpty() }
-                ?.let { CatalogQuery.didYouMean(query, it) }
-        }
-        if (suggestion != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Did you mean: ",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                NovaChip(suggestion, false) { query = suggestion }
-            }
-        }
-        // Read in composition scope so people/show-more updates
-        // recompose the results list reliably.
+        val searching = uiState.resultsKey != searchKey
+        val closest = uiState.closest && !searching
         val people = uiState.people
         val visiblePeople = uiState.visiblePeople
         val visibleLive = uiState.visibleLive
         val visibleVod = uiState.visibleVod
         val visibleSeries = uiState.visibleSeries
-        LazyColumn(
-            state = uiState.listState,
-            contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        val totalMatches = live.size + vod.size + series.size + people.size
+        val suggestion = remember(query, results, closest) {
+            if (closest) null
+            else listOf(vod, series, live).firstOrNull { it.isNotEmpty() }
+                ?.let { CatalogQuery.didYouMean(query, it) }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            state = uiState.gridState,
+            contentPadding = PaddingValues(
+                start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (live.isEmpty() && vod.isEmpty() && series.isEmpty() &&
-                people.isEmpty()
-            ) {
-                item {
-                    Text(
-                        if (genreFilter.isNotBlank() && query.isBlank())
-                            "No titles tagged $genreFilter on your server yet"
-                        else "No results for \"$query\"",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            item(span = { GridItemSpan(maxLineSpan) }, contentType = "instant") {
+                SearchInstantBar(
+                    text = when {
+                        searching -> "Searching instantly…"
+                        closest ->
+                            "Closest matches · $totalMatches · best first"
+                        totalMatches == 1 -> "Instant · 1 match · best first"
+                        else -> "Instant · $totalMatches matches · best first"
+                    },
+                )
+            }
+            if (suggestion != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "suggestion") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Did you mean: ",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        NovaChip(suggestion, false) { query = suggestion }
+                    }
                 }
             }
             if (people.isNotEmpty()) {
-                item { SectionHeader("People (${people.size})") }
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                    SearchSectionHeader("People (${people.size})")
+                }
                 items(
                     people.take(visiblePeople),
+                    span = { GridItemSpan(maxLineSpan) },
                     key = { "person_${CatalogQuery.personKey(it.name)}" },
                     contentType = { "person" },
                 ) { person ->
@@ -2750,7 +3089,11 @@ fun SearchScreen(
                     }
                 }
                 if (people.size > visiblePeople) {
-                    item(key = "__more_people", contentType = "more") {
+                    item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "__more_people",
+                        contentType = "more",
+                    ) {
                         GlassButton(
                             text = "Show more people " +
                                 "(${people.size - visiblePeople} left)",
@@ -2760,61 +3103,601 @@ fun SearchScreen(
                     }
                 }
             }
+            if (closest) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                    SearchSectionHeader("Closest matches")
+                }
+            } else if (typeFilter != null && totalMatches > 0) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                    SearchSectionHeader("Best matches")
+                }
+            }
+            if (!searching && live.isEmpty() && vod.isEmpty() &&
+                series.isEmpty() && people.isEmpty()
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
+                    SearchOrbEmpty(
+                        title = "No matches on this server",
+                        subtitle = "Try another title, actor or genre",
+                    )
+                }
+            }
             if (live.isNotEmpty()) {
-                item { SectionHeader("Live (${live.size})") }
-                items(live.take(visibleLive), key = { "live_${it.id}" }, contentType = { "row" }) { item ->
-                    ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
+                if (typeFilter == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        SearchSectionHeader("Live (${live.size})")
+                    }
+                }
+                itemsIndexed(
+                    live.take(visibleLive),
+                    key = { _, item -> "live_${item.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
+                    SearchResultCard(
+                        item = item,
+                        index = index,
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, live) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
-                        watched = "${item.type}_${item.id}" in state.watchedKeys)
+                    )
                 }
                 if (live.size > visibleLive) {
-                    item(key = "__more_live", contentType = "more") {
+                    item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "__more_live",
+                        contentType = "more",
+                    ) {
                         GlassButton(
                             text = "Show more channels " +
                                 "(${live.size - visibleLive} left)",
-                            onClick = { uiState.visibleLive += 50 },
+                            onClick = { uiState.visibleLive += 30 },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
             }
             if (vod.isNotEmpty()) {
-                item { SectionHeader("Movies (${vod.size})") }
-                items(vod.take(visibleVod), key = { "vod_${it.id}" }, contentType = { "row" }) { item ->
-                    ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
+                if (typeFilter == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        SearchSectionHeader("Movies (${vod.size})")
+                    }
+                }
+                itemsIndexed(
+                    vod.take(visibleVod),
+                    key = { _, item -> "vod_${item.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
+                    SearchResultCard(
+                        item = item,
+                        index = index,
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, vod) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
-                        watched = "${item.type}_${item.id}" in state.watchedKeys)
+                    )
                 }
                 if (vod.size > visibleVod) {
-                    item(key = "__more_vod", contentType = "more") {
+                    item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "__more_vod",
+                        contentType = "more",
+                    ) {
                         GlassButton(
                             text = "Show more movies " +
                                 "(${vod.size - visibleVod} left)",
-                            onClick = { uiState.visibleVod += 50 },
+                            onClick = { uiState.visibleVod += 30 },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
             }
             if (series.isNotEmpty()) {
-                item { SectionHeader("Series (${series.size})") }
-                items(series.take(visibleSeries), key = { "series_${it.id}" }, contentType = { "row" }) { item ->
-                    ItemListRow(item, "${item.type}_${item.id}" in state.favoriteKeys,
+                if (typeFilter == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        SearchSectionHeader("Series (${series.size})")
+                    }
+                }
+                itemsIndexed(
+                    series.take(visibleSeries),
+                    key = { _, item -> "series_${item.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
+                    SearchResultCard(
+                        item = item,
+                        index = index,
+                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                        watched = "${item.type}_${item.id}" in state.watchedKeys,
                         onClick = { vm.recordSearch(query); onOpenItem(item, series) },
                         onToggleFavorite = { vm.toggleFavorite(item) },
-                        watched = "${item.type}_${item.id}" in state.watchedKeys)
+                    )
                 }
                 if (series.size > visibleSeries) {
-                    item(key = "__more_series", contentType = "more") {
+                    item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "__more_series",
+                        contentType = "more",
+                    ) {
                         GlassButton(
                             text = "Show more series " +
                                 "(${series.size - visibleSeries} left)",
-                            onClick = { uiState.visibleSeries += 50 },
+                            onClick = { uiState.visibleSeries += 30 },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
+            }
+            if (closest) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
+                    Text(
+                        "No exact title? We show closest — never a dead end.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Equal fitted Year / Save pills from the approved Search preview. */
+@Composable
+private fun SearchFilterPill(
+    label: String,
+    icon: ImageVector,
+    borderColors: List<Color>,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val dark = LocalNovaDark.current
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .pressBounce(interaction, 0.96f)
+            .clip(shape)
+            .background(
+                if (dark) Color.White.copy(alpha = 0.05f)
+                else NovaColors.lightSurface
+            )
+            .border(
+                1.2.dp,
+                Brush.horizontalGradient(borderColors),
+                shape,
+            )
+            .semantics {
+                role = Role.Button
+                this.selected = selected
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+            ) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                label,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchRecentRow(
+    label: String,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(shape)
+            .background(
+                if (dark) Color.White.copy(alpha = 0.04f)
+                else NovaColors.lightSurface
+            )
+            .border(
+                1.dp,
+                NovaColors.Violet.copy(alpha = if (dark) 0.55f else 0.38f),
+                shape,
+            )
+            .clickable { onClick() }
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.History,
+            contentDescription = null,
+            tint = NovaColors.Cyan,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = "Remove $label from recent searches"
+                    role = Role.Button
+                }
+                .clickable { onRemove() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+/** Concentric search orb + copy from the approved empty state. */
+@Composable
+private fun SearchOrbEmpty(title: String, subtitle: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier.size(132.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(132.dp)
+                    .clip(CircleShape)
+                    .border(
+                        1.5.dp,
+                        Brush.sweepGradient(
+                            listOf(
+                                NovaColors.Violet, NovaColors.Magenta,
+                                NovaColors.Cyan, NovaColors.Violet,
+                            )
+                        ),
+                        CircleShape,
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(CircleShape)
+                    .border(
+                        1.5.dp,
+                        NovaColors.Magenta.copy(alpha = 0.72f),
+                        CircleShape,
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradientDiagonal)
+                    .border(1.5.dp, NovaColors.Cyan.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            title,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            subtitle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun SearchInstantBar(text: String) {
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(shape)
+            .background(
+                if (dark) NovaColors.Cyan.copy(alpha = 0.08f)
+                else NovaColors.lightSurfaceVariant
+            )
+            .border(
+                1.dp,
+                NovaColors.Cyan.copy(alpha = if (dark) 0.62f else 0.45f),
+                shape,
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.Bolt,
+            contentDescription = null,
+            tint = NovaColors.Cyan,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text,
+            color = if (dark) Color(0xFFCFFAFE)
+            else MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SearchSectionHeader(title: String) {
+    Text(
+        title,
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+/**
+ * Poster-grid result from the approved preview: full uncropped art,
+ * title and type/year below it. Existing cardMotion is reused as-is;
+ * animation v2 itself is untouched.
+ */
+@Composable
+private fun SearchResultCard(
+    item: StreamItem,
+    index: Int,
+    isFavorite: Boolean,
+    watched: Boolean,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .cardMotion(index, interaction, item, 0.94f)
+            .semantics {
+                contentDescription = item.name
+                role = Role.Button
+            }
+            .clickable(interactionSource = interaction, indication = null) {
+                onClick()
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(shape)
+                .background(
+                    if (dark) MaterialTheme.colorScheme.surfaceContainer
+                    else NovaColors.lightSurfaceVariant
+                )
+                .border(
+                    1.dp,
+                    if (dark) NovaColors.glassBorderSoft
+                    else NovaColors.lightOutlineVariant,
+                    shape,
+                ),
+        ) {
+            PosterImage(
+                url = item.icon,
+                type = item.type,
+                title = item.name,
+                fitLogo = item.type == ContentType.LIVE,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (item.type == ContentType.LIVE) LiveBadge()
+                if (watched) WatchedBadge()
+            }
+            val favoriteLabel = stringResource(
+                if (isFavorite) R.string.a11y_remove_favorite
+                else R.string.a11y_add_favorite,
+                item.name,
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = favoriteLabel
+                        role = Role.Button
+                        selected = isFavorite
+                    }
+                    .clickable { onToggleFavorite() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.18f),
+                            CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FavoriteHeart(
+                        isFavorite,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            item.name,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.height(40.dp),
+        )
+        val year = remember(item.releaseDate, item.name) {
+            CatalogQuery.yearOf(item)?.toString().orEmpty()
+        }
+        val typeLabel = when (item.type) {
+            ContentType.LIVE -> "Live"
+            ContentType.VOD -> "Movie"
+            ContentType.SERIES -> "Series"
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.height(20.dp),
+        ) {
+            Text(
+                listOf(typeLabel, year).filter { it.isNotBlank() }
+                    .joinToString(" · "),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ImdbRatingBadge(item)
+        }
+    }
+}
+
+/** Year + minimum-rating filters behind the fitted Year pill. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchYearRatingDialog(
+    initialYear: String,
+    initialRating: Double,
+    onDismiss: () -> Unit,
+    onApply: (String, Double) -> Unit,
+) {
+    var draftYear by remember(initialYear) { mutableStateOf(initialYear) }
+    var draftRating by remember(initialRating) {
+        mutableStateOf(initialRating)
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(20.dp)) {
+            Column {
+                Text(
+                    "Year & rating",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = draftYear,
+                    onValueChange = {
+                        draftYear = it.filter { c -> c.isDigit() }.take(4)
+                    },
+                    label = { Text("Year (optional)") },
+                    placeholder = { Text("Any year") },
+                    singleLine = true,
+                    keyboardOptions =
+                        androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType =
+                                androidx.compose.ui.text.input.KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "Minimum rating",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    NovaChip("Any rating", draftRating == 0.0) {
+                        draftRating = 0.0
+                    }
+                    NovaChip("★ 6+", draftRating == 6.0) { draftRating = 6.0 }
+                    NovaChip("★ 7+", draftRating == 7.0) { draftRating = 7.0 }
+                    NovaChip("★ 8+", draftRating == 8.0) { draftRating = 8.0 }
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassButton(
+                        text = "Clear",
+                        onClick = { onApply("", 0.0) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GradientButton(
+                        text = "Apply",
+                        onClick = { onApply(draftYear, draftRating) },
+                        modifier = Modifier.weight(1f),
+                        fitText = true,
+                    )
                 }
             }
         }

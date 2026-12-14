@@ -1316,6 +1316,9 @@ fun NovaSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    trailingContent: (@Composable () -> Unit)? = null,
+    onSearch: (() -> Unit)? = null,
+    gradientBorder: Boolean = false,
 ) {
     val dark = LocalNovaDark.current
     OutlinedTextField(
@@ -1326,28 +1329,54 @@ fun NovaSearchField(
                 placeholder,
                 color = if (dark) NovaColors.TextSecondary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
+                // Approved Search fitting: placeholder is always one
+                // line, never wraps inside the pill.
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         leadingIcon = {
             Icon(
                 Icons.Filled.Search, contentDescription = null,
-                tint = if (dark) NovaColors.TextSecondary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = when {
+                    gradientBorder && dark -> NovaColors.Cyan
+                    dark -> NovaColors.TextSecondary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         },
+        trailingIcon = trailingContent,
         singleLine = true,
         shape = RoundedCornerShape(50),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+            onSearch = { onSearch?.invoke() },
+        ),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = if (dark) Color.White.copy(alpha = 0.08f) else NovaColors.lightSurface,
             unfocusedContainerColor = if (dark) Color.White.copy(alpha = 0.05f) else NovaColors.lightSurface,
-            focusedBorderColor = NovaColors.Violet,
-            unfocusedBorderColor = if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
+            focusedBorderColor = if (gradientBorder) Color.Transparent else NovaColors.Violet,
+            unfocusedBorderColor = when {
+                gradientBorder -> Color.Transparent
+                dark -> NovaColors.glassBorderSoft
+                else -> NovaColors.lightOutlineVariant
+            },
             focusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
             unfocusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
             cursorColor = NovaColors.Magenta,
         ),
-        modifier = modifier,
+        modifier = modifier.then(
+            if (gradientBorder) {
+                Modifier.border(
+                    1.5.dp,
+                    Brush.horizontalGradient(
+                        listOf(NovaColors.Cyan, NovaColors.Violet, NovaColors.Magenta),
+                    ),
+                    RoundedCornerShape(50),
+                )
+            } else Modifier
+        ),
     )
 }
 

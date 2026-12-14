@@ -137,6 +137,34 @@ object SmartCollections {
         return arabicTitle && arabicMetadata
     }
 
+    /**
+     * Search "Arabic" chip: strict Egyptian/Arabic evidence for
+     * movies/series (same rule as the Home row, so dubbed/subtitled
+     * foreign titles stay out); live channels count when the channel
+     * or its category is explicitly Arabic/Egyptian.
+     */
+    fun isArabic(item: StreamItem, category: String): Boolean {
+        if (item.type != ContentType.LIVE) {
+            return isEgyptianArabic(item, category)
+        }
+        val categoryTokens = tokens(category)
+        val titleTokens = tokens(item.name)
+        val foreignMarker = hasAny(
+            categoryTokens,
+            "foreign", "english", "hollywood", "american", "british",
+            "korean", "turkish", "hindi", "bollywood", "spanish",
+            "french", "german", "italian", "japanese", "chinese",
+            "anime", "أجنبي", "أجنبية", "اجنبي", "اجنبية",
+        )
+        if (foreignMarker) return false
+        return isArabicText(item.name) || isArabicText(category) ||
+            hasAny(
+                categoryTokens + titleTokens,
+                "arabic", "arab", "egypt", "egyptian",
+                "عربي", "عربية", "العربية", "مصر", "مصري", "مصرية",
+            )
+    }
+
     fun build(
         catalog: Catalog,
         hideAdult: Boolean,

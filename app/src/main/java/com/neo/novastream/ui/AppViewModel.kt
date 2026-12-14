@@ -3599,6 +3599,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         updateSearchHistory { emptyList() }
     }
 
+    /** Remove one recent/saved search (Search redesign row X). */
+    fun removeSearchHistory(query: String) {
+        updateSearchHistory { history ->
+            history.filterNot { it.equals(query.trim(), ignoreCase = true) }
+        }
+    }
+
     /** Schedule an EPG reminder 5 minutes before the programme. False if too late. */
     fun addReminder(channel: StreamItem, program: EpgProgram): Boolean {
         val trigger = CatalogQuery.reminderTriggerMs(

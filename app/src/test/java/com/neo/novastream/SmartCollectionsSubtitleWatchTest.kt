@@ -117,6 +117,34 @@ class SmartCollectionsSubtitleWatchTest {
     }
 
     @Test
+    fun searchArabicChipStrictForTitlesAndLiveChannels() {
+        assertTrue(
+            SmartCollections.isArabic(
+                item("1", "Assad Wa Arbaa Qotat 2007"),
+                "أفلام مصرية",
+            ),
+        )
+        assertFalse(
+            SmartCollections.isArabic(
+                item("2", "South Park", type = ContentType.SERIES),
+                "مسلسلات أجنبية مترجمة",
+            ),
+        )
+        assertTrue(
+            SmartCollections.isArabic(
+                item("3", "CBC Drama", type = ContentType.LIVE),
+                "Arabic Channels",
+            ),
+        )
+        assertFalse(
+            SmartCollections.isArabic(
+                item("4", "beIN Sports 1", type = ContentType.LIVE),
+                "English Sports",
+            ),
+        )
+    }
+
+    @Test
     fun egyptianArabicCategoryIdsDoNotCollideAcrossTypes() {
         val egyptian = (1..10).map {
             item(
