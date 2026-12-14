@@ -2908,7 +2908,7 @@ fun FloatingGlassNav(
                 ) {
                     Box {
                         val iconPop = animateFloatAsState(
-                            targetValue = if (selected) 1.3f else 1f,
+                            targetValue = if (selected) 1.18f else 1f,
                             animationSpec = AnimationPrefs.popSpec(),
                             label = "navIconPop",
                         )
@@ -2922,8 +2922,7 @@ fun FloatingGlassNav(
                                 .graphicsLayer {
                                     scaleX = iconPop.value
                                     scaleY = iconPop.value
-                                    translationY = (1f - iconPop.value) * 16f
-                                    rotationZ = (iconPop.value - 1f) * 22f
+                                    translationY = (1f - iconPop.value) * 10f
                                 },
                         )
                         if (s == Section.SETTINGS && updateAvailable) {
@@ -3005,7 +3004,7 @@ fun GlassRail(
             ) {
                 Box {
                     val railPop = animateFloatAsState(
-                        targetValue = if (selected) 1.3f else 1f,
+                        targetValue = if (selected) 1.18f else 1f,
                         animationSpec = AnimationPrefs.popSpec(),
                         label = "railIconPop",
                     )
