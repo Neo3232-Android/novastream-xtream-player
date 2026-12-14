@@ -2974,11 +2974,15 @@ private fun SettingsGroupIcon(kind: String) {
             val stroke = Stroke(width = w * 0.075f, cap = StrokeCap.Round)
             when (kind) {
                 "profile" -> {
-                    drawCircle(fg, w * 0.16f, Offset(w * 0.5f, h * 0.36f), style = stroke)
+                    // Option D (approved preview): simple thin white
+                    // outline person, nothing else — quieter than the
+                    // other Settings icons, clean at row size.
+                    val thin = Stroke(width = w * 0.055f, cap = StrokeCap.Round)
+                    drawCircle(fg, w * 0.145f, Offset(w * 0.5f, h * 0.335f), style = thin)
                     drawArc(
-                        fg, 200f, 140f, false,
-                        topLeft = Offset(w * 0.18f, h * 0.48f),
-                        size = Size(w * 0.64f, h * 0.58f), style = stroke,
+                        fg, 180f, 180f, false,
+                        topLeft = Offset(w * 0.20f, h * 0.50f),
+                        size = Size(w * 0.60f, h * 0.52f), style = thin,
                     )
                 }
                 "appearance" -> {
