@@ -34,8 +34,21 @@ object BackdropArt {
 
     data class Art(val backdrop: String = "", val poster: String = "")
 
-    /** cacheKey -> "backdrop\nposter", or "!epochDay" miss. */
+    /** cacheKey -> "backdrop\nposter", or "!epochDay" miss.
+     *  Bounded (backlog D): capped at [MAX_ENTRIES] in memory and
+     *  in the persisted copy — it previously grew for the life of
+     *  the install, one entry per title ever displayed. */
     val resolved = mutableStateMapOf<String, String>()
+
+    const val MAX_ENTRIES = 600
+
+    /** Drop eldest entries (misses first) down to the cap. */
+    fun trimToCap() {
+        if (resolved.size <= MAX_ENTRIES) return
+        val trimmed = trimStringCache(resolved.toMap(), MAX_ENTRIES)
+        val drop = resolved.keys.filter { it !in trimmed }
+        drop.forEach { resolved.remove(it) }
+    }
 
     @Volatile var persist: ((Map<String, String>) -> Unit)? = null
 
@@ -50,7 +63,7 @@ object BackdropArt {
         persistJob?.cancel()
         persistJob = scope.launch {
             delay(2_000)
-            persist?.invoke(resolved.toMap())
+            persist?.invoke(trimStringCache(resolved.toMap(), MAX_ENTRIES))
         }
     }
 
@@ -66,7 +79,12 @@ object BackdropArt {
     fun cacheKey(item: StreamItem): String = ImdbRatings.cacheKey(item)
 
     fun loadCached(cached: Map<String, String>) {
-        for ((k, v) in cached) if (k !in resolved) resolved[k] = v
+        // Trim BEFORE merging so an oversized legacy persisted map
+        // never lands in memory whole.
+        for ((k, v) in trimStringCache(cached, MAX_ENTRIES)) {
+            if (k !in resolved) resolved[k] = v
+        }
+        trimToCap()
     }
 
     fun artFor(item: StreamItem): Art {
@@ -98,6 +116,7 @@ object BackdropArt {
                     ) {
                         "${found.backdrop}\n${found.poster}"
                     } else "!$today"
+                    trimToCap()
                     schedulePersist()
                 }
             } finally {

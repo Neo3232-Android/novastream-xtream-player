@@ -1,0 +1,62 @@
+<resources>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_live">مباشر</string>
+    <string name="nav_movies">أفلام</string>
+    <string name="nav_series">مسلسلات</string>
+    <string name="nav_search">بحث</string>
+    <string name="nav_downloads">التنزيلات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="nav_my_list">قائمتي</string>
+
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_remove">إزالة</string>
+    <string name="action_play">تشغيل</string>
+    <string name="action_pause">إيقاف مؤقت</string>
+
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_search_hint">ابحث في الإعدادات</string>
+    <string name="settings_search_clear">مسح بحث الإعدادات</string>
+    <string name="settings_manage_profiles">إدارة الملفات الشخصية</string>
+    <string name="settings_appearance">المظهر</string>
+    <string name="settings_appearance_subtitle">السمة • اللون • الحركات</string>
+    <string name="settings_design_theme">سمة التصميم</string>
+    <string name="settings_bouncy_animations">حركات مرنة</string>
+    <string name="settings_bouncy_paused_data_saver">متوقفة أثناء تشغيل توفير البيانات</string>
+    <string name="settings_more_appearance">المزيد من المظهر</string>
+    <string name="settings_theme">السمة</string>
+    <string name="settings_theme_system">النظام</string>
+    <string name="settings_theme_dark">داكن</string>
+    <string name="settings_theme_light">فاتح</string>
+    <string name="settings_accent_color">لون التمييز</string>
+    <string name="settings_accent_subtitle">للتمييز فقط: الأزرار والشرائح وحالات الاختيار</string>
+    <string name="settings_dynamic_color">الألوان الديناميكية (Material You)</string>
+    <string name="settings_dynamic_color_subtitle">ألوان الخلفية للتمييز فقط</string>
+    <string name="settings_dynamic_color_needs_android12">يتطلب Android 12 أو أحدث</string>
+    <string name="settings_refresh_rate">معدل تحديث الشاشة</string>
+    <string name="settings_theme_pack">حزمة السمة</string>
+    <string name="settings_theme_pack_subtitle">ألوان خفيفة للبطاقات والأسطح والحدود فقط — تبقى الأعمال الفنية والخلفية كما هي</string>
+    <string name="settings_amoled">أسود AMOLED نقي</string>
+    <string name="settings_amoled_subtitle">خلفية سوداء حقيقية لشاشات OLED (السمة الداكنة)</string>
+    <string name="settings_data_saver">توفير البيانات</string>
+    <string name="settings_data_saver_subtitle">ملصقات أصغر وحركة أهدأ (بدون حركات مرنة أو محيطة)</string>
+    <string name="settings_font_size">حجم الخط: %1$d%%</string>
+    <string name="settings_grid_columns">أعمدة الشبكة: %1$d</string>
+    <string name="settings_start_section">قسم البدء</string>
+    <string name="settings_expand">توسيع %1$s</string>
+    <string name="settings_collapse">طي %1$s</string>
+
+    <string name="player_aspect_ratio">نسبة العرض</string>
+    <string name="player_playback_speed">سرعة التشغيل</string>
+    <string name="player_audio_track">المسار الصوتي</string>
+    <string name="player_subtitles">الترجمة</string>
+    <string name="player_subtitles_off">إيقاف</string>
+    <string name="player_more_options">خيارات إضافية</string>
+    <string name="player_next_episode_in">الحلقة التالية خلال %1$d…</string>
+
+    <string name="a11y_add_favorite">إضافة %1$s إلى المفضلة</string>
+    <string name="a11y_remove_favorite">إزالة %1$s من المفضلة</string>
+    <string name="a11y_accent">لون تمييز %1$s</string>
+</resources>

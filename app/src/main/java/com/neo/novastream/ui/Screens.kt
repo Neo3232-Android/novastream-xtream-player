@@ -119,6 +119,12 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import com.neo.novastream.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.Visibility
 import kotlinx.coroutines.Dispatchers
@@ -158,14 +164,17 @@ import com.neo.novastream.data.WatchTogetherSession
 import androidx.compose.material.icons.filled.Groups
 import com.neo.novastream.player.PlayerScreen
 
-enum class Section(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Filled.Home),
-    LIVE("Live", Icons.Filled.LiveTv),
-    VOD("Movies", Icons.Filled.Movie),
-    SERIES("Series", Icons.Filled.Tv),
-    SEARCH("Search", Icons.Filled.Search),
-    DOWNLOADS("Downloads", Icons.Filled.Download),
-    SETTINGS("Settings", Icons.Filled.Settings),
+enum class Section(
+    @androidx.annotation.StringRes val labelRes: Int,
+    val icon: ImageVector,
+) {
+    HOME(R.string.nav_home, Icons.Filled.Home),
+    LIVE(R.string.nav_live, Icons.Filled.LiveTv),
+    VOD(R.string.nav_movies, Icons.Filled.Movie),
+    SERIES(R.string.nav_series, Icons.Filled.Tv),
+    SEARCH(R.string.nav_search, Icons.Filled.Search),
+    DOWNLOADS(R.string.nav_downloads, Icons.Filled.Download),
+    SETTINGS(R.string.nav_settings, Icons.Filled.Settings),
 }
 
 /** Scroll window for one browse filter combination (v1.2.32). */
@@ -789,7 +798,7 @@ fun HomeScreen(
                     })
                 }
                 item {
-                    GlassButton(text = "My List", icon = Icons.Filled.Bookmark, small = true, onClick = onMyList)
+                    GlassButton(text = stringResource(R.string.nav_my_list), icon = Icons.Filled.Bookmark, small = true, onClick = onMyList)
                 }
                 item {
                     GlassButton(text = "TV Guide", icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
@@ -2858,11 +2867,11 @@ fun FloatingGlassNav(
                         MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
                         MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
                     )
-                ) else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+                ) else Brush.verticalGradient(listOf(NovaColors.lightSurface, NovaColors.lightSurfaceVariant))
             )
             .border(
                 1.dp,
-                if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2),
+                if (dark) NovaColors.glassBorder else NovaColors.lightOutlineVariant,
                 RoundedCornerShape(30.dp),
             )
             .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -2886,10 +2895,15 @@ fun FloatingGlassNav(
                                 listOf(Color.Transparent, Color.Transparent)
                             )
                         )
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = selected
+                        }
                         .clickable(interactionSource = interaction, indication = null) {
                             onSelect(s)
                         }
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        // 48dp touch height (22dp icon + 13+13).
+                        .padding(horizontal = 8.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
@@ -2900,7 +2914,7 @@ fun FloatingGlassNav(
                         )
                         Icon(
                             s.icon,
-                            contentDescription = s.label,
+                            contentDescription = stringResource(s.labelRes),
                             tint = if (selected) Color.White
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -2925,7 +2939,7 @@ fun FloatingGlassNav(
                     if (selected) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            s.label,
+                            stringResource(s.labelRes),
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -2954,11 +2968,11 @@ fun GlassRail(
             .clip(RoundedCornerShape(28.dp))
             .background(
                 if (dark) NovaColors.glassFill
-                else Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+                else Brush.verticalGradient(listOf(NovaColors.lightSurface, NovaColors.lightSurfaceVariant))
             )
             .border(
                 1.dp,
-                if (dark) NovaColors.glassBorderSoft else Color(0xFFE2E2F2),
+                if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
                 RoundedCornerShape(28.dp),
             )
             .padding(vertical = 16.dp),
@@ -2973,6 +2987,10 @@ fun GlassRail(
             Column(
                 modifier = Modifier
                     .pressBounce(interaction, 0.9f)
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = selected
+                    }
                     .clip(RoundedCornerShape(18.dp))
                     .background(
                         if (selected) NovaColors.accentGradient
@@ -2992,7 +3010,7 @@ fun GlassRail(
                     )
                     Icon(
                         s.icon,
-                        contentDescription = s.label,
+                        contentDescription = stringResource(s.labelRes),
                         tint = if (selected) Color.White
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -3015,7 +3033,7 @@ fun GlassRail(
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    s.label,
+                    stringResource(s.labelRes),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     color = if (selected) Color.White

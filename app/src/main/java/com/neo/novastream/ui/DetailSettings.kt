@@ -35,6 +35,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -127,6 +129,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.neo.novastream.R
+import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.CastMember
@@ -539,12 +543,13 @@ fun ItemDetailScreen(
                     selected = vm.isWatched(detail),
                     modifier = Modifier.weight(1.25f),
                     neonGlow = true,
+                    fillWidth = true,
                     onClick = { vm.toggleWatched(detail) },
                 )
-                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.25f), neonGlow = true, onClick = {
+                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.25f), neonGlow = true, fillWidth = true, onClick = {
                     showGroups = true
                 })
-                NovaChip(label = "Share", selected = false, modifier = Modifier.weight(0.75f), neonGlow = true, onClick = {
+                NovaChip(label = "Share", selected = false, modifier = Modifier.weight(0.75f), neonGlow = true, fillWidth = true, onClick = {
                     // Text info card only — never stream URL or credentials.
                     val text = buildString {
                         append(detail.name)
@@ -1008,7 +1013,7 @@ private fun EpgRow(
                     modifier = Modifier.weight(1f),
                 )
                 if (onRemind != null) {
-                    IconButton(onClick = onRemind, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onRemind, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Filled.Notifications,
                             contentDescription = "Remind me 5 minutes before",
@@ -1964,7 +1969,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Settings",
+                    stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 40.sp),
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -1991,7 +1996,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         ) {
             item(key = "profiles") {
                 SettingsGroupCard(
-                    title = "Manage profiles",
+                    title = stringResource(R.string.settings_manage_profiles),
                     subtitle = state.activeProfile?.let { "${it.name} • Connected" }
                         ?: "No profile",
                     icon = "profile",
@@ -2004,8 +2009,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("appearance"))) {
             item(key = "appearance") {
                 SettingsGroupCard(
-                    title = "Appearance",
-                    subtitle = "Theme • accent • animations",
+                    title = stringResource(R.string.settings_appearance),
+                    subtitle = stringResource(R.string.settings_appearance_subtitle),
                     icon = "appearance",
                     expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "appearance" else "appearance" !in searchCollapsed,
                     onToggle = {
@@ -2022,12 +2027,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Design theme", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_design_theme), style = MaterialTheme.typography.bodyLarge)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
             ) {
                 AppSettings.DESIGN_THEMES.forEach { design ->
                     NovaChip(design, settings.designTheme == design) {
@@ -2036,48 +2041,65 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 }
             }
             SettingsSwitch(
-                title = "Bouncy animations",
-                subtitle = if (settings.dataSaver) "Paused while Data saver is on" else "",
+                title = stringResource(R.string.settings_bouncy_animations),
+                subtitle = if (settings.dataSaver) stringResource(R.string.settings_bouncy_paused_data_saver) else "",
                 checked = settings.bouncyAnimations,
                 onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
             )
-            Spacer(Modifier.height(10.dp))
-            Text("More appearance", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.settings_more_appearance), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
             Text(
                 "Nebula Silk: still glowy premium aurora borealis artwork. Aurora: stylish glass, moving lights. Classic: previous look.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text("Theme", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ThemeMode.entries.forEach { mode ->
-                    NovaChip(label = mode.name.lowercase()
-                                    .replaceFirstChar { c -> c.uppercase() }, selected = settings.themeMode == mode, onClick = { vm.updateSettings { it.copy(themeMode = mode) } })
+                    NovaChip(
+                        label = stringResource(
+                            when (mode) {
+                                ThemeMode.SYSTEM -> R.string.settings_theme_system
+                                ThemeMode.DARK -> R.string.settings_theme_dark
+                                ThemeMode.LIGHT -> R.string.settings_theme_light
+                            }
+                        ),
+                        selected = settings.themeMode == mode,
+                        onClick = { vm.updateSettings { it.copy(themeMode = mode) } },
+                    )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("Accent color", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_accent_color), style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Highlights only: buttons, chips and selected states",
+                stringResource(R.string.settings_accent_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // All six swatches fit the card width (screenshot:
+            // the 6th was cut off at the card edge): size derives
+            // from available width, capped at 52dp, never clipped.
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val swatch = minOf(
+                    52.dp,
+                    (maxWidth - 8.dp * (AppSettings.ACCENTS.size - 1)) /
+                        AppSettings.ACCENTS.size,
+                )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
             ) {
                 AppSettings.ACCENTS.forEach { accent ->
-                    val color = when (accent) {
-                        "teal" -> Color(0xFF2DD4BF)
-                        "violet" -> Color(0xFF8B5CF6)
-                        "amber" -> Color(0xFFF59E0B)
-                        "rose" -> Color(0xFFEC4899)
-                        "green" -> Color(0xFF34D399)
-                        else -> Color(0xFF818CF8)
-                    }
+                    val accentLabel = stringResource(
+                        R.string.a11y_accent,
+                        accent.replaceFirstChar { c -> c.uppercase() },
+                    )
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(swatch)
+                            .semantics {
+                                contentDescription = accentLabel
+                            }
                             .clip(CircleShape)
                             .background(
                                 androidx.compose.ui.graphics.Brush.linearGradient(
@@ -2102,22 +2124,23 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         if (settings.accent == accent && !settings.dynamicColor) {
                             Icon(
                                 Icons.Filled.CheckCircle,
-                                contentDescription = "Selected",
+                                contentDescription = null,
                                 tint = Color.White,
                             )
                         }
                     }
                 }
             }
+            }
             SettingsSwitch(
-                title = "Dynamic color (Material You)",
+                title = stringResource(R.string.settings_dynamic_color),
                 subtitle = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
-                    "Wallpaper colors for highlights; theme pack surfaces stay"
-                else "Needs Android 12 or newer",
+                    stringResource(R.string.settings_dynamic_color_subtitle)
+                else stringResource(R.string.settings_dynamic_color_needs_android12),
                 checked = settings.dynamicColor,
                 onChecked = { v -> vm.updateSettings { it.copy(dynamicColor = v) } },
             )
-            Text("Display refresh rate", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_refresh_rate), style = MaterialTheme.typography.bodyLarge)
             // Real read-back from the display, refreshed every second.
             var hzInfo by remember { mutableStateOf(0f to 0f) }
             LaunchedEffect(settings.refreshRate) {
@@ -2145,7 +2168,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
             ) {
                 listOf("Auto", "120", "90", "60").forEach { option ->
                     NovaChip(
@@ -2154,9 +2177,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     ) { vm.updateSettings { it.copy(refreshRate = option) } }
                 }
             }
-            Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_theme_pack), style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Surfaces, background, cards and borders — combines with your accent",
+                stringResource(R.string.settings_theme_pack_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2164,7 +2187,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
             ) {
                 AppSettings.THEME_PACKS.forEach { pack ->
                     NovaChip(pack, settings.themePack == pack) {
@@ -2173,14 +2196,14 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 }
             }
             SettingsSwitch(
-                title = "AMOLED pure black",
-                subtitle = "True-black background for OLED screens (dark theme)",
+                title = stringResource(R.string.settings_amoled),
+                subtitle = stringResource(R.string.settings_amoled_subtitle),
                 checked = settings.amoledBlack,
                 onChecked = { v -> vm.updateSettings { it.copy(amoledBlack = v) } },
             )
             SettingsSwitch(
-                title = "Data saver",
-                subtitle = "Smaller posters and calmer motion (no bouncy or ambient animation)",
+                title = stringResource(R.string.settings_data_saver),
+                subtitle = stringResource(R.string.settings_data_saver_subtitle),
                 checked = settings.dataSaver,
                 onChecked = { v -> vm.updateSettings { it.copy(dataSaver = v) } },
             )
@@ -2191,10 +2214,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 mutableFloatStateOf(settings.fontScale)
             }
             Text(
-                "Font size: ${(fontScaleLocal * 100).toInt()}%",
+                stringResource(R.string.settings_font_size, (fontScaleLocal * 100).toInt()),
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Slider(
+            NovaSlider(
                 value = fontScaleLocal,
                 onValueChange = { v -> fontScaleLocal = v },
                 onValueChangeFinished = {
@@ -2206,10 +2229,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 mutableFloatStateOf(settings.gridColumns.toFloat())
             }
             Text(
-                "Grid columns: ${gridLocal.toInt()}",
+                stringResource(R.string.settings_grid_columns, gridLocal.toInt()),
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Slider(
+            NovaSlider(
                 value = gridLocal,
                 onValueChange = { v -> gridLocal = v },
                 onValueChangeFinished = {
@@ -2220,7 +2243,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 valueRange = 2f..6f,
                 steps = 3,
             )
-            Text("Start section", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_start_section), style = MaterialTheme.typography.bodyLarge)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -2261,7 +2284,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 NovaChip(label = "HLS (.m3u8)", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
                 NovaChip(label = "MPEG-TS (.ts)", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
             }
-            Spacer(Modifier.height(12.dp))
             Text("Buffer profile", style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BufferProfile.entries.forEach { profile ->
@@ -2269,7 +2291,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                                     .replaceFirstChar { c -> c.uppercase() }, selected = settings.bufferProfile == profile, onClick = { vm.updateSettings { it.copy(bufferProfile = profile) } })
                 }
             }
-            Spacer(Modifier.height(12.dp))
             Text("User agent", style = MaterialTheme.typography.bodyLarge)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2345,7 +2366,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
             ) {
                 AppSettings.AUTO_REFRESH_OPTIONS.forEach { option ->
                     NovaChip(option, settings.autoRefresh == option) {
@@ -2367,7 +2388,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(8.dp))
             SettingsRow(
                 title = "Refresh catalog now",
                 subtitle = "Live TV, then Movies, then Series",
@@ -2437,7 +2457,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 "Skip intro fallback: ${skipLocal.toInt()}s (used when no timestamp data)",
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Slider(
+            NovaSlider(
                 value = skipLocal,
                 onValueChange = { v -> skipLocal = v },
                 onValueChangeFinished = {
@@ -2457,13 +2477,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 checked = settings.resumeLastLive,
                 onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
             )
-            Spacer(Modifier.height(8.dp))
             var subSizeLocal by remember(settings.subtitleSizeSp) {
                 mutableFloatStateOf(settings.subtitleSizeSp.toFloat())
             }
             Text("Subtitle size: ${subSizeLocal.toInt()}sp",
                 style = MaterialTheme.typography.bodyLarge)
-            Slider(
+            NovaSlider(
                 value = subSizeLocal,
                 onValueChange = { v -> subSizeLocal = v },
                 onValueChangeFinished = {
@@ -2472,7 +2491,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 valueRange = 12f..32f,
             )
             Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
                 AppSettings.SUBTITLE_COLORS.forEach { color ->
                     NovaChip(color, settings.subtitleColor == color) {
                         vm.updateSettings { it.copy(subtitleColor = color) }
@@ -2502,7 +2524,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
             Text("Preferred subtitle language",
                 style = MaterialTheme.typography.bodyLarge)
             Row(
@@ -2583,7 +2604,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 },
             )
         }
-            Spacer(Modifier.height(8.dp))
             Text("Parental control", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
         Column(
             modifier = Modifier,
@@ -2716,7 +2736,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 },
                 onClick = { vm.openUpdateDialog() },
             )
-            Spacer(Modifier.height(12.dp))
             Text(
                 "Streamora " + remember {
                     runCatching {
@@ -2836,7 +2855,7 @@ private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .height(54.dp)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
             .border(1.dp, NovaColors.auroraRim, shape)
@@ -2853,7 +2872,7 @@ private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) 
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) {
                 Text(
-                    "Search settings",
+                    stringResource(R.string.settings_search_hint),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2880,8 +2899,8 @@ private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Close, contentDescription = "Clear settings search")
+            IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.settings_search_clear))
             }
         }
     }
@@ -2936,18 +2955,16 @@ private fun SettingsGroupCard(
     val cardBrush = remember(surfaceHigh, surface) {
         Brush.verticalGradient(listOf(surfaceHigh, surface))
     }
-    // Silk sheen (approved full preview): one soft diagonal silk
-    // band across the right of each opaque category box, in the
-    // theme-pack mood color (violet on Nova, as previewed).
-    // Icons unchanged.
-    val sheenMood = NovaColors.packMood[0]
-    val sheenBrush = remember(sheenMood) {
+    // Silk sheen: one soft diagonal band across the right of each
+    // opaque category box. Neutral white (not theme-pack mood):
+    // packs must not wash tint over cards/text/icons.
+    val sheenBrush = remember {
         Brush.linearGradient(
             colorStops = arrayOf(
                 0f to Color.Transparent,
                 0.52f to Color.Transparent,
-                0.76f to sheenMood.copy(alpha = 0.20f),
-                0.90f to sheenMood.copy(alpha = 0.07f),
+                0.76f to Color.White.copy(alpha = 0.07f),
+                0.90f to Color.White.copy(alpha = 0.03f),
                 1f to Color.Transparent,
             ),
             start = Offset.Zero,
@@ -3000,7 +3017,7 @@ private fun SettingsGroupCard(
             }
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
@@ -3008,7 +3025,11 @@ private fun SettingsGroupCard(
             ) {
                 Icon(
                     Icons.Filled.KeyboardArrowRight,
-                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    contentDescription = stringResource(
+                        if (expanded) R.string.settings_collapse
+                        else R.string.settings_expand,
+                        title,
+                    ),
                     modifier = Modifier
                         .size(22.dp)
                         // Draw-phase read: rotation never recomposes.
@@ -3050,6 +3071,9 @@ private fun SettingsGroupCard(
                 )
                 Spacer(Modifier.height(14.dp))
                 content()
+                // Bottom inset (screenshot: Start-section chips
+                // clipped against the card's bottom corner).
+                Spacer(Modifier.height(18.dp))
             }
         }
     }
@@ -3279,9 +3303,11 @@ private fun SettingsSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onChecked(!checked) }
-            .padding(vertical = 10.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
             modifier = Modifier.weight(1f),

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,7 +52,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaultsDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +98,15 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.R
+import com.neo.novastream.data.BoundedLruCache
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.ImdbRatings
@@ -380,14 +393,20 @@ private object BackdropCache {
     // produceState retaining its previous value across a key change
     // meant switching Aurora -> Nebula Silk kept Aurora's bitmap:
     // the producer saw value != null and never loaded Nebula.
-    private val bitmaps = mutableMapOf<String, android.graphics.Bitmap?>()
+    // Bounded (backlog D): keys include the pack mood, so the old
+    // unbounded map kept a ~2.5 MB bitmap per pack ever tried for
+    // the whole session. LRU: at most 4 bitmaps / 12 MB; evicted
+    // bitmaps are unreferenced, never recycled (may be on screen).
+    private val bitmaps = BoundedLruCache<String, android.graphics.Bitmap>(
+        maxEntries = 4,
+        maxBytes = 12L * 1024 * 1024,
+        sizeOf = { it.byteCount.toLong() },
+    )
 
-    @Synchronized
-    fun get(key: String): android.graphics.Bitmap? = bitmaps[key]
+    fun get(key: String): android.graphics.Bitmap? = bitmaps.get(key)
 
-    @Synchronized
     fun put(key: String, bitmap: android.graphics.Bitmap?) {
-        bitmaps[key] = bitmap
+        if (bitmap != null) bitmaps.put(key, bitmap)
     }
 }
 
@@ -422,8 +441,9 @@ private fun renderAuroraBitmap(): android.graphics.Bitmap {
         canvas.drawCircle(centerX, centerY, radius, paint)
         paint.shader = null
     }
-    // Backdrop pools are theme-pack MOOD, not accent highlights.
-    val mood = NovaColors.packMood
+    // Backdrop pools are the fixed signature trio in every pack:
+    // theme packs must not tint/wash the background artwork.
+    val mood = listOf(Color(0xFF8B5CF6), Color(0xFF22D3EE), Color(0xFFEC4899))
     blob(0.02f, 0.04f, 0.80f, mood[1], 0.30f)
     blob(0.14f, 0.12f, 0.55f, mood[1], 0.14f)
     blob(0.55f, -0.10f, 0.70f, mood[0], 0.26f)
@@ -489,18 +509,10 @@ private fun renderNebulaBitmap(context: android.content.Context): android.graphi
         null, android.graphics.Shader.TileMode.CLAMP,
     )
     canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), paint)
-    // Theme-pack mood wash over the artwork (Nova = near-invisible
-    // violet, Emerald/Crimson/Ocean/Mono visibly re-mood Nebula).
-    paint.shader = android.graphics.LinearGradient(
-        0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(),
-        intArrayOf(
-            argb(NovaColors.packMood[0], 0.20f),
-            argb(NovaColors.packMood[1], 0.10f),
-            argb(NovaColors.Ink, 0.22f),
-        ),
-        null, android.graphics.Shader.TileMode.CLAMP,
-    )
-    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), paint)
+    // No theme-pack wash over the artwork (Mohammed): Nebula Silk
+    // stays true in every pack; packs only recolor subtle card/
+    // surface/border tokens. The neutral dim above is readability,
+    // not tint, and is identical in every pack.
     return bmp
 }
 
@@ -515,6 +527,13 @@ private fun renderNebulaBitmap(context: android.content.Context): android.graphi
 @Composable
 fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
     val dark = LocalNovaDark.current
+    // AMOLED pure black (backlog D): true-black backdrop, no
+    // nebula bitmap, no gradient, no canvas blobs — OLED pixels
+    // fully off behind the UI, and one less full-screen layer.
+    if (dark && DesignPrefs.amoledBlack) {
+        Box(modifier = modifier.background(Color.Black))
+        return
+    }
     val aurora = dark && DesignPrefs.aurora
     val flow = dark && DesignPrefs.nebulaSilk
     if (!aurora) {
@@ -522,7 +541,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         Box(
             modifier = modifier.background(
                 if (dark) NovaColors.backdropGradient
-                else Brush.verticalGradient(listOf(NovaColors.packMood[0].copy(alpha = 0.16f), Color(0xFFF6F6FB)))
+                else NovaColors.lightBackdropGradient
             )
         ) {
             if (dark) {
@@ -548,8 +567,8 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                                 radius = radius, center = center,
                             )
                         }
-                        blob(0.85f, -0.05f, 0.85f, NovaColors.packMood[0], 0.30f)
-                        blob(-0.05f, 0.45f, 0.70f, NovaColors.packMood[1], 0.18f)
+                        blob(0.85f, -0.05f, 0.85f, Color(0xFF8B5CF6), 0.30f)
+                        blob(-0.05f, 0.45f, 0.70f, Color(0xFF22D3EE), 0.18f)
                     }
                 }
             }
@@ -557,7 +576,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         return
     }
     val context = LocalContext.current
-    val cacheKey = (if (flow) "nebula-" else "aurora-") + NovaColors.packMood.hashCode()
+    val cacheKey = if (flow) "nebula" else "aurora" // pack-independent artwork
     val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
         initialValue = BackdropCache.get(cacheKey),
         cacheKey,
@@ -661,14 +680,20 @@ fun GlassCard(
                 when {
                     dark && DesignPrefs.aurora -> NovaColors.auroraGlassFill
                     dark -> NovaColors.glassFill
-                    else -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1FA)))
+                    else -> Brush.verticalGradient(
+                        listOf(NovaColors.lightSurface, NovaColors.lightSurfaceVariant)
+                    )
                 }
             )
             .then(
                 if (dark && DesignPrefs.aurora) {
                     Modifier.border(1.5.dp, NovaColors.auroraRim, shape)
                 } else {
-                    Modifier.border(1.dp, if (dark) NovaColors.glassBorder else Color(0xFFE2E2F2), shape)
+                    Modifier.border(
+                        1.dp,
+                        if (dark) NovaColors.glassBorder else NovaColors.lightOutlineVariant,
+                        shape,
+                    )
                 }
             )
             .then(
@@ -982,7 +1007,7 @@ fun GlassButton(
             .pressBounce(interaction, 0.96f)
             .classicButton(shape, dark, neonGlow = neonGlow)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .heightIn(min = if (small) 40.dp else 50.dp)
+            .heightIn(min = if (small) 48.dp else 50.dp) // >=48dp touch target
             .padding(
                 horizontal = horizontalPadding ?: when { compact -> 6.dp; small -> 14.dp; else -> 18.dp },
                 vertical = if (small) 6.dp else 8.dp,
@@ -1022,16 +1047,28 @@ fun GlassIconButton(
     neonGlow: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    // Accessibility (backlog D): touch target is at least 48dp
+    // even when the visual circle is smaller (44dp default); the
+    // label + button role live on the target, not the icon, so
+    // TalkBack announces one button instead of an unlabelled tap.
     Box(
         modifier = modifier
-            .size(size)
+            .size(maxOf(size, 48.dp))
             .pressBounce(interaction, 0.88f)
-            .classicCircle(neonGlow)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            }
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint,
-            modifier = Modifier.size(iconSize))
+        Box(
+            modifier = Modifier.size(size).classicCircle(neonGlow),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint,
+                modifier = Modifier.size(iconSize))
+        }
     }
 }
 
@@ -1162,7 +1199,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0xFF059669).copy(alpha = 0.9f))
+            .background(Color(0xFF047857)) // white text 5.48:1 (was 059669 @0.9, ~3.4:1)
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1181,6 +1218,10 @@ fun NovaChip(
     selected: Boolean,
     modifier: Modifier = Modifier,
     neonGlow: Boolean = false,
+    // Weighted detail-action chips fill their share; ordinary
+    // chips wrap their label. Explicit because a wrap chip must
+    // never fillMaxWidth inside a horizontal-scroll row.
+    fillWidth: Boolean = false,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1197,48 +1238,62 @@ fun NovaChip(
             pop.animateTo(1f, AnimationPrefs.popSpec())
         }
     }
+    // Fitting (screenshots 2026-12-14): short labels ("Dark",
+    // "Nova", "Live") rendered as near-circles — 48dp tall with
+    // only 10dp side padding. Now a proper pill: 48dp touch
+    // target, 42dp visual height, 18dp side padding, label
+    // optically centered. Animation unchanged.
     Box(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .graphicsLayer {
                 scaleX = pop.value
                 scaleY = pop.value
             }
             .pressBounce(interaction, 0.92f)
-            .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        // Without this the Box top-aligns the label and the min-height
-        // slack collects below it ("Mark watched" sat above center).
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+            }
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        // Fit-to-width (v1.2.39): "Mark watched" was clipped in its
-        // weighted share. Shrink the label, never cut it off.
-        val chipStyle = MaterialTheme.typography.labelLarge
-        BoxWithConstraints(contentAlignment = Alignment.Center) {
-            val measurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val availablePx = with(density) { maxWidth.toPx() }
-            val measuredPx = remember(label, chipStyle, density.fontScale) {
-                measurer.measure(label, chipStyle, maxLines = 1, softWrap = false).size.width
+        Box(
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .heightIn(min = 42.dp)
+                .classicButton(shape, dark, primary = selected, neonGlow = neonGlow)
+                .padding(horizontal = 18.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Fit-to-width (v1.2.39): "Mark watched" was clipped in
+            // its weighted share. Shrink the label, never cut it.
+            val chipStyle = MaterialTheme.typography.labelLarge
+            BoxWithConstraints(contentAlignment = Alignment.Center) {
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val availablePx = with(density) { maxWidth.toPx() }
+                val measuredPx = remember(label, chipStyle, density.fontScale) {
+                    measurer.measure(label, chipStyle, maxLines = 1, softWrap = false).size.width
+                }
+                val scale = if (measuredPx > 0 && availablePx > 0) {
+                    (availablePx * 0.98f / measuredPx).coerceIn(0.55f, 1f)
+                } else 1f
+                Text(
+                    label,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = chipStyle.copy(fontSize = chipStyle.fontSize * scale),
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = when {
+                        selected -> Color.White
+                        dark -> NovaColors.TextPrimary.copy(alpha = 0.88f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
             }
-            val scale = if (measuredPx > 0 && availablePx > 0) {
-                (availablePx * 0.98f / measuredPx).coerceIn(0.55f, 1f)
-            } else 1f
-        Text(
-            label,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Visible,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            style = chipStyle.copy(fontSize = chipStyle.fontSize * scale),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = when {
-                selected -> Color.White
-                dark -> NovaColors.TextPrimary.copy(alpha = 0.88f)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
         }
     }
 }
@@ -1273,10 +1328,10 @@ fun NovaSearchField(
         shape = RoundedCornerShape(50),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = if (dark) Color.White.copy(alpha = 0.08f) else Color.White,
-            unfocusedContainerColor = if (dark) Color.White.copy(alpha = 0.05f) else Color.White,
+            focusedContainerColor = if (dark) Color.White.copy(alpha = 0.08f) else NovaColors.lightSurface,
+            unfocusedContainerColor = if (dark) Color.White.copy(alpha = 0.05f) else NovaColors.lightSurface,
             focusedBorderColor = NovaColors.Violet,
-            unfocusedBorderColor = if (dark) NovaColors.glassBorderSoft else Color(0xFFDEDEEE),
+            unfocusedBorderColor = if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
             focusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
             unfocusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
             cursorColor = NovaColors.Magenta,
@@ -1298,7 +1353,7 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
         label = "shimmerShift",
     )
     val dark = LocalNovaDark.current
-    val base = if (dark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFE4E4F2)
+    val base = if (dark) MaterialTheme.colorScheme.surfaceContainer else NovaColors.lightSurfaceVariant
     val highlight = if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
     Box(
         modifier = modifier
@@ -1650,21 +1705,32 @@ fun DismissXButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 48dp touch target around the unchanged 36dp visual circle.
     Box(
         modifier = modifier
-            .size(36.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.55f))
-            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+            .size(48.dp)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            }
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            Icons.Filled.Close,
-            contentDescription = contentDescription,
-            tint = Color.White,
-            modifier = Modifier.size(17.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp),
+            )
+        }
     }
 }
 
@@ -1699,16 +1765,30 @@ fun ItemGridCard(
                     dark -> Modifier.background(
                         MaterialTheme.colorScheme.surfaceContainer
                     )
-                    else -> Modifier.background(Color.White)
+                    else -> Modifier.background(NovaColors.lightSurface)
                 }
             )
             .then(
                 if (dark && DesignPrefs.aurora) {
                     Modifier.border(1.dp, NovaColors.auroraRimBrush(item.name), shape)
                 } else {
-                    Modifier.border(1.dp, if (dark) NovaColors.glassBorderSoft else Color(0xFFE6E6F4), shape)
+                    Modifier.border(
+                        1.dp,
+                        if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
+                        shape,
+                    )
                 }
             )
+            .semantics {
+                contentDescription = item.name
+                role = Role.Button
+                if (onRemove != null) {
+                    onLongClick(label = removeLabel) {
+                        showRemoveMenu = true
+                        true
+                    }
+                }
+            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -1744,18 +1824,34 @@ fun ItemGridCard(
                     if (isLive) LiveBadge()
                     if (watched) WatchedBadge()
                 }
+                // 48dp labelled touch target; 42dp visual circle.
+                val favoriteLabel = stringResource(
+                    if (isFavorite) R.string.a11y_remove_favorite
+                    else R.string.a11y_add_favorite,
+                    item.name,
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = favoriteLabel
+                            role = Role.Button
+                            selected = isFavorite
+                        }
                         .clickable { onToggleFavorite() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
+                    }
                 }
                 if (onRemove != null) {
                     // Top-start corner, opposite the heart (top-end),
@@ -1763,9 +1859,7 @@ fun ItemGridCard(
                     DismissXButton(
                         contentDescription = removeLabel,
                         onClick = onRemove,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp),
+                        modifier = Modifier.align(Alignment.TopStart),
                     )
                     DropdownMenu(
                         expanded = showRemoveMenu,
@@ -1883,15 +1977,31 @@ fun ItemListRow(
                     }
                 }
             }
+            val favoriteLabel = stringResource(
+                if (isFavorite) R.string.a11y_remove_favorite
+                else R.string.a11y_add_favorite,
+                item.name,
+            )
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = favoriteLabel
+                        role = Role.Button
+                        selected = isFavorite
+                    }
                     .clickable { onToggleFavorite() },
                 contentAlignment = Alignment.Center,
             ) {
-                FavoriteHeart(isFavorite, modifier = Modifier.size(20.dp), onDark = false)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FavoriteHeart(isFavorite, modifier = Modifier.size(20.dp), onDark = false)
+                }
             }
         }
     }
@@ -2058,7 +2168,7 @@ fun ErrorState(message: String, onRetry: () -> Unit) {
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(18.dp))
-            GradientButton("Retry", onClick = onRetry, icon = Icons.Filled.Refresh)
+            GradientButton(stringResource(R.string.action_retry), onClick = onRetry, icon = Icons.Filled.Refresh)
         }
     }
 }
@@ -2087,4 +2197,93 @@ fun formatDuration(secs: Long): String {
         m > 0 -> "${m}m"
         else -> "${secs}s"
     }
+}
+
+/**
+ * Fitted slider (screenshots 2026-12-14): the stock Material3
+ * expressive slider rendered a ~45dp vertical-bar thumb and a
+ * thick split track that looked distorted in Settings. Same
+ * gesture/semantics, premium proportions: 22dp round thumb,
+ * 6dp pill track, accent-gradient active portion, step ticks.
+ * 48dp touch height preserved by the Slider itself.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun NovaSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val inactive = MaterialTheme.colorScheme.surfaceContainerHighest
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = onValueChangeFinished,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.Transparent,
+            inactiveTrackColor = Color.Transparent,
+            activeTickColor = Color.White.copy(alpha = 0.7f),
+            inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant
+                .copy(alpha = 0.55f),
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .shadow(4.dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(2.dp, NovaColors.Magenta, CircleShape),
+            )
+        },
+        track = { state ->
+            val fraction = if (state.valueRange.endInclusive > state.valueRange.start) {
+                ((state.value - state.valueRange.start) /
+                    (state.valueRange.endInclusive - state.valueRange.start))
+                    .coerceIn(0f, 1f)
+            } else 0f
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(inactive),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient),
+                )
+                if (state.steps > 0) {
+                    for (i in 0..state.steps + 1) {
+                        val tickFraction = i.toFloat() / (state.steps + 1)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = (maxWidth - 5.dp) * tickFraction)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (tickFraction <= fraction) {
+                                        Color.White.copy(alpha = 0.75f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                            .copy(alpha = 0.55f)
+                                    }
+                                ),
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
