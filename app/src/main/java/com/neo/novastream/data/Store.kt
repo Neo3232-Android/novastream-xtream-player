@@ -3,6 +3,7 @@ package com.neo.novastream.data
 import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -91,6 +92,186 @@ class Store(private val context: Context) {
         .distinctUntilChanged()
         .map(decode)
         .flowOn(Dispatchers.Default)
+
+
+    init {
+        DataStoreBackup.dir = context.filesDir
+        // Rolling corruption backup of the raw stored preferences.
+        scope.launch {
+            safeData.collect { prefs -> DataStoreBackup.write(prefs) }
+        }
+        scope.launch { migrateCredentialUrls() }
+    }
+
+    /**
+     * One-time (idempotent) migration: rewrite any legacy plaintext
+     * credential-bearing URL through the encrypting save paths.
+     */
+    private suspend fun migrateCredentialUrls() {
+        runCatching {
+            val prefs = safeData.first()
+            if (CredentialUrls.needsMigration(prefs[K.profiles], "m3uUrl")) {
+                saveProfiles(
+                    StoreRecovery.salvageList<Profile>(json, prefs[K.profiles])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[K.favorites], "directUrl")) {
+                saveFavorites(
+                    StoreRecovery.salvageList<FavItem>(json, prefs[K.favorites])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[K.watchlist], "directUrl")) {
+                saveWatchlist(
+                    StoreRecovery.salvageList<FavItem>(json, prefs[K.watchlist])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[K.watched], "directUrl")) {
+                saveWatched(
+                    StoreRecovery.salvageList<FavItem>(json, prefs[K.watched])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[K.history], "directUrl")) {
+                saveHistory(
+                    StoreRecovery.salvageList<HistoryItem>(json, prefs[K.history])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[K.continueWatching], "directUrl")) {
+                saveContinue(
+                    StoreRecovery.salvageList<ContinueItem>(json, prefs[K.continueWatching])
+                        .map { it.plainForm() },
+                )
+            }
+            if (CredentialUrls.needsMigration(prefs[K.homeSnapshot], "directUrl")) {
+                saveHomeSnapshot(
+                    decodeOr(prefs[K.homeSnapshot], HomeSnapshot()).plainForm(),
+                )
+            }
+            // Catalog caches: chunk-scan for a plain directUrl/epgUrl
+            // before paying a full decode+rewrite of a big catalog.
+            val profileIds = StoreRecovery
+                .salvageList<Profile>(json, prefs[K.profiles])
+                .map { it.id }
+            for (profileId in profileIds) {
+                val file = catalogFile(profileId)
+                if (!file.exists()) continue
+                val needs = runCatching {
+                    file.bufferedReader().use { reader ->
+                        val buf = CharArray(64 * 1024)
+                        var tail = ""
+                        var found = false
+                        while (true) {
+                            val read = reader.read(buf)
+                            if (read < 0) break
+                            val chunk = tail + String(buf, 0, read)
+                            if (CredentialUrls.needsMigration(chunk, "directUrl") ||
+                                CredentialUrls.needsMigration(chunk, "epgUrl")
+                            ) {
+                                found = true
+                                break
+                            }
+                            tail = chunk.takeLast(64)
+                        }
+                        found
+                    }
+                }.getOrDefault(false)
+                if (needs) {
+                    loadCatalogCache(profileId)?.let { catalog ->
+                        saveCatalogCache(profileId, catalog)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Credential-bearing URLs encrypted at rest -----------------
+    // Callers always see plain values; encryption happens only at
+    // the storage boundary. Legacy plain values read back unchanged
+    // and are rewritten encrypted by migrateCredentialUrls()/saves.
+
+    private fun encUrl(value: String): String =
+        CredentialUrls.encrypt(value, Crypto::encryptValue)
+
+    private fun decUrl(value: String): String =
+        CredentialUrls.decrypt(value, Crypto::decryptValue)
+
+    private fun Profile.storedForm(): Profile =
+        if (m3uUrl.isBlank()) this else copy(m3uUrl = encUrl(m3uUrl))
+
+    private fun Profile.plainForm(): Profile =
+        if (m3uUrl.isBlank()) this else copy(m3uUrl = decUrl(m3uUrl))
+
+    private fun FavItem.storedForm(): FavItem =
+        if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
+
+    private fun FavItem.plainForm(): FavItem =
+        if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
+
+    private fun HistoryItem.storedForm(): HistoryItem =
+        if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
+
+    private fun HistoryItem.plainForm(): HistoryItem =
+        if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
+
+    private fun ContinueItem.storedForm(): ContinueItem =
+        if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
+
+    private fun ContinueItem.plainForm(): ContinueItem =
+        if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
+
+    private fun StreamItem.storedForm(): StreamItem {
+        if (directUrl.isBlank() && httpHeaders.isEmpty()) return this
+        return copy(
+            directUrl = encUrl(directUrl),
+            httpHeaders = CredentialUrls.encryptHeaders(
+                httpHeaders, Crypto::encryptValue,
+            ),
+        )
+    }
+
+    private fun StreamItem.plainForm(): StreamItem {
+        if (directUrl.isBlank() && httpHeaders.isEmpty()) return this
+        return copy(
+            directUrl = decUrl(directUrl),
+            httpHeaders = CredentialUrls.decryptHeaders(
+                httpHeaders, Crypto::decryptValue,
+            ),
+        )
+    }
+
+    private fun Catalog.storedForm(): Catalog = copy(
+        live = live.map { it.storedForm() },
+        vod = vod.map { it.storedForm() },
+        series = series.map { it.storedForm() },
+        epgUrl = encUrl(epgUrl),
+    )
+
+    private fun Catalog.plainForm(): Catalog = copy(
+        live = live.map { it.plainForm() },
+        vod = vod.map { it.plainForm() },
+        series = series.map { it.plainForm() },
+        epgUrl = decUrl(epgUrl),
+    )
+
+    private fun HomeSnapshot.storedForm(): HomeSnapshot = copy(
+        rows = rows.map { row ->
+            row.copy(items = row.items.map { it.storedForm() })
+        },
+        hero = hero.map { it.storedForm() },
+        spotlight = spotlight.map { it.storedForm() },
+    )
+
+    private fun HomeSnapshot.plainForm(): HomeSnapshot = copy(
+        rows = rows.map { row ->
+            row.copy(items = row.items.map { it.plainForm() })
+        },
+        hero = hero.map { it.plainForm() },
+        spotlight = spotlight.map { it.plainForm() },
+    )
 
     val profiles: Flow<List<Profile>> =
         keyFlow(Keys.PROFILES) { decodeList(it, Profile.serializer()) }
