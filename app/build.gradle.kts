@@ -14,8 +14,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 82
-        versionName = "1.2.78"
+        versionCode = 83
+        versionName = "1.2.79"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

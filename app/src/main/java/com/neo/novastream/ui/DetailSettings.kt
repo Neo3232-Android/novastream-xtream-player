@@ -2938,7 +2938,7 @@ private fun SettingsGroupCard(
             animationSpec = if (AnimationPrefs.bouncy) {
                 // Firm spring: settles in ~300 ms with a hint of bounce
                 // (clipped, so overshoot never spills over other cards).
-                spring(dampingRatio = 0.86f, stiffness = 650f)
+                spring(dampingRatio = 0.8f, stiffness = 780f)
             } else {
                 tween(durationMillis = 240, easing = FastOutSlowInEasing)
             },
@@ -2948,7 +2948,7 @@ private fun SettingsGroupCard(
     val chevronRotation = animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = if (AnimationPrefs.bouncy) {
-            spring(dampingRatio = 0.7f, stiffness = 650f)
+            spring(dampingRatio = 0.58f, stiffness = 780f)
         } else {
             tween(durationMillis = 240, easing = FastOutSlowInEasing)
         },
