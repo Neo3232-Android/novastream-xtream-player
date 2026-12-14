@@ -2223,11 +2223,9 @@ fun NovaSlider(
         SliderState(
             value = value,
             steps = steps,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
+            trackRange = valueRange,
         )
     }
-    sliderState.onValueChangeFinished = onValueChangeFinished
     LaunchedEffect(value) {
         if (sliderState.value != value) sliderState.value = value
     }
@@ -2235,6 +2233,7 @@ fun NovaSlider(
         state = sliderState,
         onValueChange = onValueChange,
         modifier = modifier,
+        onValueChangeFinished = onValueChangeFinished,
         colors = SliderDefaults.colors(
             thumbColor = Color.White,
             activeTrackColor = Color.Transparent,
@@ -2254,9 +2253,9 @@ fun NovaSlider(
             )
         },
         track = { state ->
-            val fraction = if (state.valueRange.endInclusive > state.valueRange.start) {
-                ((state.value - state.valueRange.start) /
-                    (state.valueRange.endInclusive - state.valueRange.start))
+            val fraction = if (state.trackRange.endInclusive > state.trackRange.start) {
+                ((state.value - state.trackRange.start) /
+                    (state.trackRange.endInclusive - state.trackRange.start))
                     .coerceIn(0f, 1f)
             } else 0f
             BoxWithConstraints(
