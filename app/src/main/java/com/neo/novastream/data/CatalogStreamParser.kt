@@ -341,7 +341,7 @@ internal object CatalogStreamParser {
                         if (first.isNotBlank()) fields["category_ids"] = first
                     }
                     lowerKey in WANTED_FIELDS -> {
-                        val value = readScalarCoerced(depth + 1)
+                        val value = readScalarCoerced()
                         if (value != null && fields[lowerKey].isNullOrBlank()) {
                             fields[lowerKey] = value
                         }
