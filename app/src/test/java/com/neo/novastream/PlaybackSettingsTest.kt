@@ -12,6 +12,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSettingsTest {
+    @Test fun nebulaSilkIsDefaultDesignTheme() {
+        // New installs / settings without a stored choice: Nebula Silk.
+        assertEquals("Nebula Silk", AppSettings().designTheme)
+        // An explicit stored choice is preserved, never migrated away.
+        assertEquals("Aurora", AppSettings(designTheme = "Aurora").designTheme)
+        assertEquals("Classic", AppSettings(designTheme = "Classic").designTheme)
+    }
+
     @Test fun liveFormatChangesUrlExtension() {
         val p = Profile(id="p", name="p", server = "http://example.com:8080", username = "u")
         val hls = XtreamApi.liveUrl(p, "pw", "42", StreamFormat.HLS)

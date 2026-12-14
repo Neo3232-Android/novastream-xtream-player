@@ -45,7 +45,9 @@ object DesignPrefs {
     // AmbientBackdrop on a theme switch, so Nebula Silk could keep
     // showing Aurora's backdrop. State-backed reads recompose.
     var aurora: Boolean by mutableStateOf(true)
-    var nebulaSilk: Boolean by mutableStateOf(false)
+    // Nebula Silk default (v1.2.71) so the very first frame before
+    // settings load already shows the default theme, no Aurora flash.
+    var nebulaSilk: Boolean by mutableStateOf(true)
 }
 
 /** Global animation preference, mirrored from settings (read by components). */

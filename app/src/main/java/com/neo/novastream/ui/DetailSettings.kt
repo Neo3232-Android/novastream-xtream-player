@@ -8,12 +8,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
@@ -108,7 +107,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -2791,23 +2794,49 @@ private fun SettingsGroupCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val interaction = remember { MutableInteractionSource() }
-    val chevronRotation by animateFloatAsState(
+    // Smooth expand/close (v1.2.71): ONE Animatable fraction read only
+    // in the layout + draw phases, so animating never recomposes the
+    // card or its (heavy) content per frame. The old AnimatedVisibility
+    // + slow spring + fade recomposed/redrew everything each frame and
+    // felt laggy even at 120 Hz. Height is clipped in layout, so the
+    // content can never overlap neighbouring cards, and cards below
+    // glide with the animated height. Frame pacing follows the panel
+    // (120/90/60 Hz) because the spring is time-based, not frame-count.
+    val fraction = remember { Animatable(if (expanded) 1f else 0f) }
+    var contentComposed by remember { mutableStateOf(expanded) }
+    LaunchedEffect(expanded) {
+        if (expanded) contentComposed = true
+        fraction.animateTo(
+            targetValue = if (expanded) 1f else 0f,
+            animationSpec = if (AnimationPrefs.bouncy) {
+                // Firm spring: settles in ~300 ms with a hint of bounce
+                // (clipped, so overshoot never spills over other cards).
+                spring(dampingRatio = 0.86f, stiffness = 650f)
+            } else {
+                tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            },
+        )
+        if (!expanded) contentComposed = false
+    }
+    val chevronRotation = animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = AnimationPrefs.springSpec(),
+        animationSpec = if (AnimationPrefs.bouncy) {
+            spring(dampingRatio = 0.7f, stiffness = 650f)
+        } else {
+            tween(durationMillis = 240, easing = FastOutSlowInEasing)
+        },
         label = "settingsChevron",
     )
+    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val cardBrush = remember(surfaceHigh, surface) {
+        Brush.verticalGradient(listOf(surfaceHigh, surface))
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                        MaterialTheme.colorScheme.surfaceContainer,
-                    )
-                )
-            )
+            .background(cardBrush)
             .border(1.dp, NovaColors.accentGradient, shape)
             .padding(horizontal = 16.dp, vertical = 15.dp),
     ) {
@@ -2852,27 +2881,35 @@ private fun SettingsGroupCard(
                     contentDescription = if (expanded) "Collapse $title" else "Expand $title",
                     modifier = Modifier
                         .size(22.dp)
-                        .rotate(chevronRotation),
+                        // Draw-phase read: rotation never recomposes.
+                        .graphicsLayer { rotationZ = chevronRotation.value },
                 )
             }
         }
-        // AnimatedVisibility clips the expanding content to the card's
-        // animated height. The previous animateContentSize drew the full
-        // content immediately, so it overlapped the cards below/above.
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(
-                animationSpec = AnimationPrefs.springSpec(),
-                expandFrom = Alignment.Top,
-                clip = true,
-            ) + fadeIn(animationSpec = AnimationPrefs.springSpec()),
-            exit = shrinkVertically(
-                animationSpec = AnimationPrefs.springSpec(),
-                shrinkTowards = Alignment.Top,
-                clip = true,
-            ) + fadeOut(animationSpec = AnimationPrefs.springSpec()),
-        ) {
-            Column(Modifier.fillMaxWidth()) {
+        if (contentComposed) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // Animated clipped height, layout-phase only: measure
+                    // the content at full height once, report
+                    // fraction * height, clip the rest. No per-frame
+                    // recomposition, no overlap, cheap at any refresh rate.
+                    // Hard clip to the animated height (no fade layer:
+                    // alpha forced a full redraw of heavy content).
+                    .drawWithContent {
+                        clipRect(0f, 0f, size.width, size.height) { this@drawWithContent.drawContent() }
+                    }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+                        )
+                        val animatedHeight =
+                            (placeable.height * fraction.value.coerceIn(0f, 1f)).toInt()
+                        layout(placeable.width, animatedHeight) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    },
+            ) {
                 Spacer(Modifier.height(14.dp))
                 Box(
                     Modifier
@@ -2941,19 +2978,22 @@ private fun SettingsGroupIcon(kind: String) {
                     drawPath(tri, NovaColors.Magenta)
                 }
                 "catalog" -> {
+                    // Poster stack kept clear of the bottom-right badge
+                    // (v1.2.71): stack sits top-left, badge bottom-right,
+                    // neither overlaps the other nor the circle edge.
                     drawRoundRect(
-                        NovaColors.Cyan, Offset(w * 0.30f, h * 0.06f),
-                        Size(w * 0.52f, h * 0.68f),
+                        NovaColors.Cyan, Offset(w * 0.26f, h * 0.04f),
+                        Size(w * 0.46f, h * 0.60f),
                         androidx.compose.ui.geometry.CornerRadius(w * 0.09f), style = stroke,
                     )
                     drawRoundRect(
-                        fg, Offset(w * 0.10f, h * 0.16f), Size(w * 0.54f, h * 0.72f),
+                        fg, Offset(w * 0.06f, h * 0.14f), Size(w * 0.48f, h * 0.64f),
                         androidx.compose.ui.geometry.CornerRadius(w * 0.09f), style = stroke,
                     )
                     val tri = Path().apply {
-                        moveTo(w * 0.31f, h * 0.36f)
-                        lineTo(w * 0.31f, h * 0.66f)
-                        lineTo(w * 0.53f, h * 0.51f)
+                        moveTo(w * 0.24f, h * 0.32f)
+                        lineTo(w * 0.24f, h * 0.60f)
+                        lineTo(w * 0.44f, h * 0.46f)
                         close()
                     }
                     drawPath(tri, NovaColors.Magenta)
@@ -3000,8 +3040,11 @@ private fun SettingsGroupIcon(kind: String) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 4.dp, bottom = 4.dp)
-                    .size(19.dp)
+                    // Fully inside the 46dp circle (centre ~12dp from
+                    // card centre + 8.5dp radius < 23dp): the old 19dp
+                    // badge at 4dp padding touched/clipped at the edge.
+                    .padding(end = 6.dp, bottom = 6.dp)
+                    .size(17.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF12121F))
                     .border(1.dp, NovaColors.Violet, CircleShape),
@@ -3011,7 +3054,7 @@ private fun SettingsGroupIcon(kind: String) {
                     Icons.Filled.Refresh,
                     contentDescription = null,
                     tint = NovaColors.Cyan,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(12.dp),
                 )
             }
         }

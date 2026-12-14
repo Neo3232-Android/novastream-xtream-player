@@ -276,7 +276,11 @@ data class AppSettings(
      *  = stylish glass design, moving nebula lights; "Classic" =
      *  previous look. All remain selectable; theme packs above
      *  remain selectable under any design. */
-    val designTheme: String = "Aurora",
+    // Nebula Silk is the default (v1.2.71): new installs and any
+    // settings JSON without a designTheme key land on Nebula Silk.
+    // A stored explicit choice (Aurora/Classic/Nebula Silk) is kept
+    // exactly as saved — no migration overrides the user's pick.
+    val designTheme: String = "Nebula Silk",
     val amoledBlack: Boolean = false,
     val fontScale: Float = 1f,
     val dataSaver: Boolean = false,
