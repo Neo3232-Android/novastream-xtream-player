@@ -233,6 +233,15 @@ fun PlayerScreen(
     onSaveContinue: (positionMs: Long, durationMs: Long) -> Unit,
     onRecordHistory: () -> Unit,
     onFetchEpg: suspend (String) -> List<EpgProgram> = { emptyList() },
+    /**
+     * Watch Together guest auto-switch resolver: given the host's
+     * new identity + position, returns a request for the same
+     * title/episode from THIS device's own catalog/account, or
+     * null when it cannot be matched safely.
+     */
+    onWatchTogetherSwitch: suspend (
+        WatchTogether.Identity, PlayRequest, Long,
+    ) -> PlayRequest? = { _, _, _ -> null },
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -383,6 +392,16 @@ fun PlayerScreen(
     var subtitleStatus by remember { mutableStateOf("") }
     var subtitleBusy by remember { mutableStateOf(false) }
     var showWatchTogether by remember { mutableStateOf(false) }
+    // Backup-server failover: URL actually playing (switches once
+    // to request.fallbackUrl if the primary fails).
+    var activePlaybackUrl by remember(request.url) {
+        mutableStateOf(request.url)
+    }
+    var triedFallbackUrl by remember(request.url) { mutableStateOf(false) }
+    // True while this title is playing on the TV: Continue
+    // Watching must persist the CAST position, never the paused
+    // phone player's stale spot.
+    var castActive by remember(request.url) { mutableStateOf(false) }
     var showCastDialog by remember { mutableStateOf(false) }
     var castStatus by remember { mutableStateOf("") }
     var castVolume by remember { mutableFloatStateOf(0.5f) }
@@ -411,7 +430,7 @@ fun PlayerScreen(
                 player.pause()
                 CastSupport.load(
                     session = session,
-                    url = request.url,
+                    url = activePlaybackUrl,
                     title = request.title,
                     posterUrl = request.icon,
                     ext = request.ext,
@@ -419,7 +438,10 @@ fun PlayerScreen(
                     startMs = 0L,
                     subtitleUrl = lastSubtitleUrl,
                     subtitleLanguage = lastSubtitleLanguage,
-                ) { _, message -> castStatus = message }
+                ) { ok, message ->
+                    castActive = ok
+                    castStatus = message
+                }
             }
         }
     }
@@ -429,14 +451,39 @@ fun PlayerScreen(
     // loses the resume spot (v1.2.40).
     val lastPositionState = rememberUpdatedState(positionMs)
     val lastDurationState = rememberUpdatedState(durationMs)
+    val castActiveState = rememberUpdatedState(castActive)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
+
+    /**
+     * Progress to persist right now. While casting, the TV's
+     * position wins — the paused phone player still sits at the
+     * pre-cast spot and saving it would overwrite cast progress.
+     */
+    fun currentPersistProgress(): Pair<Long, Long> {
+        val localPos = runCatching { player.currentPosition }
+            .getOrDefault(0L)
+        val localDur = runCatching { player.duration }.getOrDefault(0L)
+        if (!castActiveState.value) {
+            return localPos.coerceAtLeast(lastPositionState.value) to
+                localDur.coerceAtLeast(lastDurationState.value)
+        }
+        val session = CastSupport.currentSession(context)
+        val castPos = session?.let { CastSupport.positionMs(it) } ?: 0L
+        val castDur = session?.let { CastSupport.durationMs(it) } ?: 0L
+        return CastSupport.persistPositionMs(
+            castActive = true,
+            localPositionMs = lastPositionState.value,
+            castPositionMs = castPos,
+        ) to CastSupport.persistDurationMs(
+            castActive = true,
+            localDurationMs = lastDurationState.value,
+            castDurationMs = castDur,
+        )
+    }
 
     // Save resume position while the player is still alive, then leave.
     val exitPlayer: () -> Unit = {
-        val pos = runCatching { player.currentPosition }.getOrDefault(0L)
-            .coerceAtLeast(lastPositionState.value)
-        val dur = runCatching { player.duration }.getOrDefault(0L)
-            .coerceAtLeast(lastDurationState.value)
+        val (pos, dur) = currentPersistProgress()
         saveContinueState.value(pos, dur)
         onBack()
     }
@@ -499,6 +546,46 @@ fun PlayerScreen(
                     isBuffering = true
                     return
                 }
+                // Backup-server failover: retry the same title on
+                // the profile's other server once, at the same
+                // position, before showing an error. Default
+                // playback is untouched when no backup exists.
+                if (!triedFallbackUrl &&
+                    request.fallbackUrl.isNotBlank() &&
+                    request.fallbackUrl != activePlaybackUrl &&
+                    !activePlaybackUrl.startsWith("file:") &&
+                    !activePlaybackUrl.startsWith("content:")
+                ) {
+                    triedFallbackUrl = true
+                    val resumeMs = runCatching { player.currentPosition }
+                        .getOrDefault(0L).coerceAtLeast(0L)
+                        .takeIf { it > 0L } ?: request.resumePositionMs
+                    activePlaybackUrl = request.fallbackUrl
+                    errorText = null
+                    isBuffering = true
+                    gestureHint = "Primary server failed — trying backup"
+                    val mime = when {
+                        request.fallbackUrl.contains(".m3u8") ->
+                            MimeTypes.APPLICATION_M3U8
+                        request.fallbackUrl.contains(".mpd") ->
+                            MimeTypes.APPLICATION_MPD
+                        request.fallbackUrl.contains(".ts") ->
+                            MimeTypes.VIDEO_MP2T
+                        else -> null
+                    }
+                    player.setMediaItem(
+                        MediaItem.Builder()
+                            .setUri(request.fallbackUrl)
+                            .apply {
+                                if (mime != null) setMimeType(mime)
+                            }
+                            .build()
+                    )
+                    player.prepare()
+                    if (resumeMs > 0L) player.seekTo(resumeMs)
+                    player.playWhenReady = true
+                    return
+                }
                 isBuffering = false
                 isPlaying = false
                 PlayerHolder.isPlaying = false
@@ -520,13 +607,13 @@ fun PlayerScreen(
         }
         player.addListener(listener)
         val mime = when {
-            request.url.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
-            request.url.contains(".mpd") -> MimeTypes.APPLICATION_MPD
-            request.url.contains(".ts") -> MimeTypes.VIDEO_MP2T
+            activePlaybackUrl.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
+            activePlaybackUrl.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            activePlaybackUrl.contains(".ts") -> MimeTypes.VIDEO_MP2T
             else -> null
         }
         val mediaItem = MediaItem.Builder()
-            .setUri(request.url)
+            .setUri(activePlaybackUrl)
             .apply { if (mime != null) setMimeType(mime) }
             .build()
         runCatching {
@@ -550,10 +637,7 @@ fun PlayerScreen(
         player.playWhenReady = true
         onRecordHistory()
         onDispose {
-            val pos = runCatching { player.currentPosition }.getOrDefault(0L)
-                .coerceAtLeast(lastPositionState.value)
-            val dur = runCatching { player.duration }.getOrDefault(0L)
-                .coerceAtLeast(lastDurationState.value)
+            val (pos, dur) = currentPersistProgress()
             saveContinueState.value(pos, dur)
             player.removeListener(listener)
             PlayerHolder.reset()
@@ -664,13 +748,41 @@ fun PlayerScreen(
         while (true) {
             delay(250)
             tick++
-            if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0)
-            durationMs = player.duration.coerceAtLeast(0)
+            if (castActiveState.value) {
+                // TV is the playing device: track + persist ITS
+                // progress, never the paused local player's.
+                val session = CastSupport.currentSession(context)
+                val castPos = session?.let {
+                    CastSupport.positionMs(it)
+                } ?: 0L
+                val castDur = session?.let {
+                    CastSupport.durationMs(it)
+                } ?: 0L
+                if (!scrubbing && castPos > 0L) positionMs = castPos
+                if (castDur > 0L) durationMs = castDur
+                if (tick % 20 == 0 && castPos > 0L) {
+                    saveContinueState.value(
+                        castPos,
+                        CastSupport.persistDurationMs(
+                            castActive = true,
+                            localDurationMs = durationMs,
+                            castDurationMs = castDur,
+                        ),
+                    )
+                }
+            } else {
+                if (!scrubbing) {
+                    positionMs = player.currentPosition.coerceAtLeast(0)
+                }
+                durationMs = player.duration.coerceAtLeast(0)
+                if (tick % 20 == 0) {
+                    saveContinueState.value(
+                        player.currentPosition, player.duration,
+                    )
+                }
+            }
             bufferedMs = player.bufferedPosition.coerceAtLeast(0)
             inPip = activity?.isInPictureInPictureMode == true
-            if (tick % 20 == 0) {
-                saveContinueState.value(player.currentPosition, player.duration)
-            }
         }
     }
 
@@ -812,8 +924,13 @@ fun PlayerScreen(
             wtBroadcastState(scheduledResume = isPlaying)
         }
     }
-    // Guest: apply host state.
+    // Guest: apply host state, auto-switching title/episode when
+    // the host moves (resolved from this device's own catalog /
+    // account; ambiguous matches never switch silently).
     var wtAppliedSeq by remember { mutableLongStateOf(-1L) }
+    var wtSwitchAttempted by remember {
+        mutableStateOf<Set<String>>(emptySet())
+    }
     LaunchedEffect(wtSession.lastHostState?.seq) {
         val host = wtSession.lastHostState ?: return@LaunchedEffect
         if (!WatchTogetherSession.active || wtSession.isHost) {
@@ -821,33 +938,68 @@ fun PlayerScreen(
         }
         if (host.seq == wtAppliedSeq) return@LaunchedEffect
         wtAppliedSeq = host.seq
-        // Never seek/pause a different title/episode than the host's.
-        val hid = host.identity
-        if (hid != null && (hid.season != wtIdentity.season ||
-                hid.episode != wtIdentity.episode ||
-                (hid.canonicalTitle.isNotBlank() &&
-                    wtIdentity.canonicalTitle.isNotBlank() &&
-                    hid.canonicalTitle != wtIdentity.canonicalTitle))
-        ) {
-            gestureHint = "Host moved to another title/episode"
-            return@LaunchedEffect
-        }
         val nowLocal = System.currentTimeMillis()
         // Shared-clock offset estimate from host send time.
         val offsetMs = host.sentAtHostMs - nowLocal
         val executeLocalMs = host.executeAtHostMs - offsetMs
         val waitMs = (executeLocalMs - nowLocal).coerceIn(0L, 5_000L)
+        // Host position projected to now, so transit lag does not
+        // eat the ~0.5s drift budget. No speed correction, ever.
+        val hostPositionNow = WatchTogether.projectedHostPosition(
+            hostPositionMs = host.positionMs,
+            hostPlaying = host.playing,
+            executeAtLocalMs = executeLocalMs,
+            nowLocalMs = nowLocal,
+        )
+        when (
+            WatchTogether.guestSwitchDecision(
+                guest = wtIdentity,
+                host = host.identity,
+                attemptedIdentityKeys = wtSwitchAttempted,
+            )
+        ) {
+            WatchTogether.GuestSwitch.SWITCH -> {
+                val identity = host.identity ?: return@LaunchedEffect
+                val key = WatchTogether.identityKey(identity)
+                wtSwitchAttempted = wtSwitchAttempted + key
+                gestureHint = "Host moved — switching to match…"
+                player.pause()
+                val switched = runCatching {
+                    onWatchTogetherSwitch(
+                        identity, request, hostPositionNow,
+                    )
+                }.getOrNull()
+                // Host may have moved again while resolving: only
+                // switch if this identity is still the latest.
+                val latest = WatchTogetherSession.state.value
+                    .lastHostState?.identity
+                if (switched != null && latest != null &&
+                    WatchTogether.identityKey(latest) == key &&
+                    switched.url.isNotBlank() &&
+                    switched.url != activePlaybackUrl
+                ) {
+                    onPlayRequest(switched)
+                } else if (switched == null) {
+                    gestureHint = "Host moved to another title/episode " +
+                        "that couldn't be matched safely in your catalog"
+                }
+                return@LaunchedEffect
+            }
+            WatchTogether.GuestSwitch.ALREADY_TRIED ->
+                return@LaunchedEffect
+            WatchTogether.GuestSwitch.NONE -> Unit
+        }
         when (
             WatchTogether.syncDecision(
                 guestPositionMs = player.currentPosition,
                 guestPlaying = player.isPlaying,
-                hostPositionMs = host.positionMs,
+                hostPositionMs = hostPositionNow,
                 hostPlaying = host.playing,
             )
         ) {
             WatchTogether.SyncAction.PAUSE -> player.pause()
             WatchTogether.SyncAction.HARD_SEEK -> {
-                player.seekTo(host.positionMs)
+                player.seekTo(hostPositionNow)
             }
             WatchTogether.SyncAction.SCHEDULED_RESUME -> {
                 // Pre-buffer paused at the future host position, then
@@ -855,7 +1007,7 @@ fun PlayerScreen(
                 player.pause()
                 player.seekTo(
                     WatchTogether.scheduledSeekTarget(
-                        host.positionMs, waitMs,
+                        hostPositionNow, waitMs,
                     )
                 )
                 if (waitMs > 0) delay(waitMs)
@@ -935,7 +1087,7 @@ fun PlayerScreen(
             val pos = player.currentPosition
             val wasPlaying = player.isPlaying
             val item = MediaItem.Builder()
-                .setUri(request.url)
+                .setUri(activePlaybackUrl)
                 .setSubtitleConfigurations(
                     listOf(
                         MediaItem.SubtitleConfiguration.Builder(uri)
@@ -2003,7 +2155,7 @@ fun PlayerScreen(
                     TextButton(onClick = {
                         showMoreDialog = false
                         val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(Uri.parse(request.url), "video/*")
+                            setDataAndType(Uri.parse(activePlaybackUrl), "video/*")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         runCatching { context.startActivity(intent) }
@@ -2015,7 +2167,18 @@ fun PlayerScreen(
                     if (!isLive) {
                         TextButton(onClick = {
                             showMoreDialog = false
-                            onDownload(request)
+                            onDownload(
+                                request.copy(
+                                    url = activePlaybackUrl,
+                                    fallbackUrl = if (
+                                        activePlaybackUrl == request.url
+                                    ) {
+                                        request.fallbackUrl
+                                    } else {
+                                        request.url
+                                    },
+                                )
+                            )
                         }) {
                             Icon(Icons.Filled.Download, null)
                             Spacer(Modifier.width(10.dp))
@@ -2339,7 +2502,7 @@ fun PlayerScreen(
                                             else -> MimeTypes.APPLICATION_SUBRIP
                                         }
                                         val item = MediaItem.Builder()
-                                            .setUri(request.url)
+                                            .setUri(activePlaybackUrl)
                                             .setSubtitleConfigurations(
                                                 listOf(
                                                     MediaItem.SubtitleConfiguration
@@ -2436,7 +2599,7 @@ fun PlayerScreen(
                             player.pause()
                             CastSupport.load(
                                 session = session,
-                                url = request.url,
+                                url = activePlaybackUrl,
                                 title = request.title,
                                 posterUrl = request.icon,
                                 ext = request.ext,
@@ -2444,7 +2607,10 @@ fun PlayerScreen(
                                 startMs = player.currentPosition,
                                 subtitleUrl = lastSubtitleUrl,
                                 subtitleLanguage = lastSubtitleLanguage,
-                            ) { _, message -> castStatus = message }
+                            ) { ok, message ->
+                                castActive = ok
+                                castStatus = message
+                            }
                             castStatus = "Sending to " +
                                 CastSupport.deviceName(session)
                                     .ifBlank { "TV" } + "…"
@@ -2507,14 +2673,23 @@ fun PlayerScreen(
                                 CastSupport.positionMs(it)
                             } ?: 0L
                             session?.let { CastSupport.stop(it) }
+                            // Persist TV progress before local
+                            // playback (and its saves) resumes.
                             if (!isLive && pos > 0) {
+                                saveContinueState.value(pos, durationMs)
                                 player.seekTo(pos)
                                 player.play()
                             }
+                            castActive = false
                             castStatus =
                                 "Stopped casting — resumed on phone"
                         }) { Text("Stop + resume here") }
                         TextButton(onClick = {
+                            val (pos, dur) = currentPersistProgress()
+                            if (!isLive && pos > 0) {
+                                saveContinueState.value(pos, dur)
+                            }
+                            castActive = false
                             CastSupport.disconnect(context)
                             castStatus = "Disconnected from TV"
                         }) { Text("Disconnect") }
@@ -2579,7 +2754,7 @@ fun PlayerScreen(
                                     runCatching {
                                         Dlna.playOn(
                                             device = device,
-                                            url = request.url,
+                                            url = activePlaybackUrl,
                                             ext = request.ext,
                                             title = request.title,
                                             posterUrl = request.icon,

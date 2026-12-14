@@ -47,7 +47,7 @@ import okio.ByteString.Companion.toByteString
  * Sync design (Mohammed: NO micro speed correction):
  * host-authoritative state, shared-clock offset estimate, scheduled
  * future start/resume after pre-buffer, pause-the-room when a member
- * buffers, hard seek only on big drift (>1.5s). Target ~0.5s on
+ * buffers, hard seek only on drift over 0.5s. Target ~0.5s on
  * movies/series; live is best-effort.
  */
 object WatchTogether {
@@ -229,6 +229,82 @@ object WatchTogether {
             drift > 500L -> SyncAction.HARD_SEEK
             else -> SyncAction.NONE
         }
+    }
+
+    /**
+     * Stable identity of what the host is watching, for guest
+     * auto-switch dedupe: one switch attempt per distinct title /
+     * episode, never a retry storm on every 2s host state.
+     */
+    fun identityKey(identity: Identity): String =
+        identity.type + "|" +
+            CatalogQuery.titleKey(
+                identity.canonicalTitle.ifBlank { identity.title }
+            ) + "|" + (identity.season ?: -1) + "|" +
+            (identity.episode ?: -1)
+
+    /**
+     * True when [guest] is already watching what [host] is: same
+     * type, same season/episode, and titles matching under
+     * normalization (Arabic/Latin folding via titleKey, aliases
+     * included). Anything else means the host moved and the guest
+     * must switch title/episode — syncing position across
+     * different titles is never correct.
+     */
+    fun sameTitle(guest: Identity, host: Identity): Boolean {
+        if (guest.type != host.type) return false
+        if (guest.season != host.season || guest.episode != host.episode) {
+            return false
+        }
+        fun keys(id: Identity): Set<String> =
+            (listOf(id.canonicalTitle, id.title) + id.aliases)
+                .map { CatalogQuery.titleKey(it) }
+                .filter { it.isNotBlank() }
+                .toSet()
+        val guestKeys = keys(guest)
+        val hostKeys = keys(host)
+        if (guestKeys.isEmpty() || hostKeys.isEmpty()) return false
+        return guestKeys.intersect(hostKeys).isNotEmpty()
+    }
+
+    enum class GuestSwitch { NONE, SWITCH, ALREADY_TRIED }
+
+    /**
+     * Guest auto-switch decision for a host state. SWITCH only
+     * when the host is on a different title/episode and this exact
+     * identity has not been attempted yet (a failed/ambiguous
+     * match must not re-resolve every 2s; the guest is told once).
+     */
+    fun guestSwitchDecision(
+        guest: Identity,
+        host: Identity?,
+        attemptedIdentityKeys: Set<String>,
+    ): GuestSwitch {
+        if (host == null || sameTitle(guest, host)) return GuestSwitch.NONE
+        return if (identityKey(host) in attemptedIdentityKeys) {
+            GuestSwitch.ALREADY_TRIED
+        } else {
+            GuestSwitch.SWITCH
+        }
+    }
+
+    /**
+     * Where the host will be at [nowLocalMs], given its state was
+     * stamped for [executeAtLocalMs] (already clock-offset
+     * corrected). Projecting forward removes message-transit lag
+     * from the drift the guest hard-seeks on, keeping the ~0.5s
+     * target honest. Capped so a stale state cannot project the
+     * guest minutes ahead. No speed correction, ever.
+     */
+    fun projectedHostPosition(
+        hostPositionMs: Long,
+        hostPlaying: Boolean,
+        executeAtLocalMs: Long,
+        nowLocalMs: Long,
+    ): Long {
+        if (!hostPlaying) return hostPositionMs.coerceAtLeast(0L)
+        val elapsed = (nowLocalMs - executeAtLocalMs).coerceIn(0L, 5_000L)
+        return (hostPositionMs + elapsed).coerceAtLeast(0L)
     }
 
     /** Guest seek target for a resume scheduled [delayMs] ahead. */

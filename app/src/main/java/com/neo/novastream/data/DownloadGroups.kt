@@ -39,7 +39,11 @@ object DownloadGroups {
         return rest.ifBlank { episodeLabel(entry) ?: entry.title }
     }
 
-    private fun seasonEpisode(entry: DownloadEntry): Pair<Int, Int> {
+    /** (season, episode) from stored fields, else parsed from title. */
+    fun seasonEpisode(entry: DownloadEntry): Pair<Int, Int> {
+        if (entry.season > 0 || entry.episodeNum > 0) {
+            return entry.season to entry.episodeNum
+        }
         val m = episodeSuffix.find(entry.title) ?: return 0 to 0
         return (m.groupValues[1].toIntOrNull() ?: 0) to
             (m.groupValues[2].toIntOrNull() ?: 0)

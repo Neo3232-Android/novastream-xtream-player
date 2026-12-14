@@ -123,6 +123,36 @@ class XtreamApi(private val userAgent: String) {
             return "${normalizeServer(profile.server)}/timeshift/${enc(profile.username)}/${enc(password)}/$durationMinutes/$start/${enc(streamId)}.ts"
         }
 
+        /**
+         * The profile pointed at its backup server, or null when no
+         * distinct backup is configured. Same credentials — a backup
+         * server is the same account on another host.
+         */
+        fun backupProfile(profile: Profile): Profile? {
+            if (profile.type != ProfileType.XTREAM) return null
+            val backup = normalizeServer(profile.backupServer)
+            if (backup.isBlank() ||
+                backup.equals(normalizeServer(profile.server), true)
+            ) {
+                return null
+            }
+            return profile.copy(server = backup, backupServer = profile.server)
+        }
+
+        /**
+         * Profile whose server playback/detail URLs should use
+         * first: normally the primary; when the loaded catalog came
+         * from the backup server its stream ids belong there, so
+         * the backup becomes primary and the original primary is
+         * the fallback (see [fallbackProfile]).
+         */
+        fun effectiveProfile(profile: Profile, catalogViaBackup: Boolean): Profile =
+            if (catalogViaBackup) backupProfile(profile) ?: profile else profile
+
+        /** The other server, for one-shot playback failover. */
+        fun fallbackProfile(profile: Profile, catalogViaBackup: Boolean): Profile? =
+            backupProfile(effectiveProfile(profile, catalogViaBackup))
+
         private fun enc(s: String): String =
             URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     }

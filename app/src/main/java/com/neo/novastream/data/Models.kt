@@ -147,6 +147,15 @@ data class Catalog(
     val series: List<StreamItem> = emptyList(),
     val account: AccountInfo? = null,
     val fetchedAt: Long = 0L,
+    /**
+     * True when this catalog was loaded from the profile's backup
+     * server (primary failed). Playback/detail URLs must then be
+     * built against the backup server first — the stream ids in
+     * this catalog belong to that server — with the primary as the
+     * fallback. Persisted with the cache so a relaunch keeps the
+     * same routing until a primary refresh succeeds.
+     */
+    val viaBackupServer: Boolean = false,
 )
 
 /**
@@ -252,6 +261,10 @@ data class DownloadEntry(
     val itemId: String = "",
     val type: ContentType = ContentType.VOD,
     val resumePositionMs: Long = 0L,
+    /** Episode identity for series downloads (empty for legacy entries). */
+    val episodeId: String = "",
+    val season: Int = 0,
+    val episodeNum: Int = 0,
 )
 
 @Serializable
@@ -346,6 +359,19 @@ data class PlayRequest(
     val isCatchup: Boolean = false,
     /** 1-based position inside liveSiblings, for channel-number display. */
     val channelNumber: Int = 0,
+    /**
+     * Same title on the profile's other server (backup when playing
+     * from primary, primary when the catalog came from backup).
+     * The player retries this once, at the same position, if the
+     * primary URL fails. Empty = no failover (M3U/direct/local).
+     */
+    val fallbackUrl: String = "",
+    /**
+     * Downloaded episodes: episodeId -> local file URI. Episode
+     * navigation must play these offline instead of re-streaming
+     * (which would also burn the account's single connection).
+     */
+    val localEpisodeUrls: Map<String, String> = emptyMap(),
 )
 
 @Serializable
