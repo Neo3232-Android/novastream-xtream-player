@@ -54,9 +54,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaultsDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -2218,13 +2217,24 @@ fun NovaSlider(
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val inactive = MaterialTheme.colorScheme.surfaceContainerHighest
+    // thumb/track slots exist only on the SliderState overload in
+    // this Material3; keep state synced with the hoisted value.
+    val sliderState = remember(steps, valueRange) {
+        SliderState(
+            value = value,
+            steps = steps,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+        )
+    }
+    sliderState.onValueChangeFinished = onValueChangeFinished
+    LaunchedEffect(value) {
+        if (sliderState.value != value) sliderState.value = value
+    }
     Slider(
-        value = value,
+        state = sliderState,
         onValueChange = onValueChange,
         modifier = modifier,
-        valueRange = valueRange,
-        steps = steps,
-        onValueChangeFinished = onValueChangeFinished,
         colors = SliderDefaults.colors(
             thumbColor = Color.White,
             activeTrackColor = Color.Transparent,
