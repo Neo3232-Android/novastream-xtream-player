@@ -2853,11 +2853,30 @@ private fun SettingsGroupCard(
     val cardBrush = remember(surfaceHigh, surface) {
         Brush.verticalGradient(listOf(surfaceHigh, surface))
     }
+    // Silk sheen (approved full preview): one soft diagonal silk
+    // band across the right of each opaque category box, in the
+    // theme-pack mood color (violet on Nova, as previewed).
+    // Icons unchanged.
+    val sheenMood = NovaColors.packMood[0]
+    val sheenBrush = remember(sheenMood) {
+        Brush.linearGradient(
+            colorStops = arrayOf(
+                0f to Color.Transparent,
+                0.52f to Color.Transparent,
+                0.76f to sheenMood.copy(alpha = 0.20f),
+                0.90f to sheenMood.copy(alpha = 0.07f),
+                1f to Color.Transparent,
+            ),
+            start = Offset.Zero,
+            end = Offset.Infinite,
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(cardBrush)
+            .background(sheenBrush)
             .border(1.dp, NovaColors.accentGradient, shape)
             .padding(horizontal = 16.dp, vertical = 15.dp),
     ) {
