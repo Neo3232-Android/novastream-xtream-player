@@ -30,6 +30,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -245,6 +248,20 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 )
             }
         }
+        // Arabic titles (v1.2.82): provider names can contain
+        // newlines/double spaces that split a short title over
+        // two lines, and the LTR column left-aligned RTL text.
+        // Normalize whitespace, align RTL titles right-to-left,
+        // and use the Arabic-safe style (no letter-spacing,
+        // taller line box). English layout is unchanged.
+        val displayName = remember(detail.name) {
+            detail.name.replace(Regex("\\s+"), " ").trim()
+        }
+        val titleRtl = displayName.isRtlText()
+        CompositionLocalProvider(
+            LocalLayoutDirection provides
+                if (titleRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -252,11 +269,13 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp),
         ) {
             Text(
-                detail.name,
-                style = MaterialTheme.typography.headlineLarge,
+                displayName,
+                style = MaterialTheme.typography.headlineLarge
+                    .rtlSafe(displayName),
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
@@ -276,6 +295,7 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                     )
                 }
             }
+        }
         }
     }
 }
@@ -604,8 +624,8 @@ fun ItemDetailScreen(
                             detail.plot,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
-                            ),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                            ).rtlSafe(detail.plot),
+                            textAlign = if (detail.plot.isRtlText()) androidx.compose.ui.text.style.TextAlign.Right else androidx.compose.ui.text.style.TextAlign.Start,
                         )
                     }
                 } else {
@@ -613,8 +633,8 @@ fun ItemDetailScreen(
                         detail.plot,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             lineHeight = MaterialTheme.typography.bodyMedium.fontSize * 1.45f,
-                        ),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        ).rtlSafe(detail.plot),
+                        textAlign = if (detail.plot.isRtlText()) androidx.compose.ui.text.style.TextAlign.Right else androidx.compose.ui.text.style.TextAlign.Start,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 14.dp),

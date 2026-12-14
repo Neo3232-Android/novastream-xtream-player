@@ -562,26 +562,50 @@ private val CenteredLineHeight = LineHeightStyle(
     trim = LineHeightStyle.Trim.Both,
 )
 
+
+/** True when the first strong-directional character is RTL
+ *  (Arabic/Hebrew blocks). Used to align Arabic titles/plots
+ *  right-to-left instead of forcing them into the LTR column. */
+fun String.isRtlText(): Boolean {
+    for (ch in this) {
+        when {
+            ch in '\u0590'..'\u08FF' || ch in '\uFB1D'..'\uFDFF' ||
+                ch in '\uFE70'..'\uFEFF' -> return true
+            ch.isLetter() -> return false
+        }
+    }
+    return false
+}
+
+/** Arabic-safe variant of a text style: letter-spacing breaks
+ *  Arabic cursive joining, and Arabic glyphs/diacritics need a
+ *  taller line box than Latin at the same size. */
+fun TextStyle.rtlSafe(text: String): TextStyle =
+    if (text.isRtlText()) copy(
+        letterSpacing = 0.sp,
+        lineHeight = fontSize * 1.45f,
+    ) else this
+
 private val NovaTypography = Typography(
     displaySmall = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.ExtraBold,
-        fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.5).sp,
+        fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = 0.sp,
     ),
     headlineLarge = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.ExtraBold,
-        fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.4).sp,
+        fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = 0.sp,
     ),
     headlineMedium = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
-        fontSize = 27.sp, lineHeight = 33.sp, letterSpacing = (-0.3).sp,
+        fontSize = 27.sp, lineHeight = 33.sp, letterSpacing = 0.sp,
     ),
     headlineSmall = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
         fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold,
-        fontSize = 23.sp, lineHeight = 29.sp, letterSpacing = (-0.2).sp,
+        fontSize = 23.sp, lineHeight = 29.sp, letterSpacing = 0.sp,
     ),
     titleLarge = TextStyle(
         platformStyle = CenteredPlatform, lineHeightStyle = CenteredLineHeight,
