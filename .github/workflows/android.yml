@@ -62,6 +62,7 @@ jobs:
             gradle.lockfile
             app/gradle.lockfile
             baselineprofile/gradle.lockfile
+          retention-days: 3
             buildscript-gradle.lockfile
           if-no-files-found: ignore
 
@@ -78,6 +79,7 @@ jobs:
           name: lint-report
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
+          retention-days: 3
 
       # Decode the ONE stable signing keystore from secrets. Fails loudly
       # if secrets are missing so we never ship an APK signed with a
@@ -134,6 +136,7 @@ jobs:
           name: novastream-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+          retention-days: 1
 
   smoke:
     name: Emulator launch smoke test
@@ -174,6 +177,7 @@ jobs:
             logcat.txt
             smoke.png
           if-no-files-found: ignore
+          retention-days: 3
 
   instrumented:
     name: Instrumented UI smoke tests
@@ -230,3 +234,4 @@ jobs:
             app/build/reports/androidTests/**
             app/build/outputs/androidTest-results/**
           if-no-files-found: ignore
+          retention-days: 3

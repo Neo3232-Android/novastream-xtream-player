@@ -64,3 +64,4 @@ jobs:
             app/src/main/generated/baselineProfiles/**
             baselineprofile/build/outputs/**
           if-no-files-found: warn
+          retention-days: 7
