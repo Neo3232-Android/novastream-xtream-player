@@ -61,8 +61,8 @@ object AnimationPrefs {
 
     fun <T> springSpec() = if (bouncy) {
         spring<T>(
-            dampingRatio = 0.62f,
-            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = 0.5f,
+            stiffness = 260f,
         )
     } else {
         spring<T>(
@@ -73,7 +73,7 @@ object AnimationPrefs {
 
     /** Big overshoot pop (heart, chip select, play/pause, nav icon). */
     fun <T> popSpec() = if (bouncy) {
-        spring<T>(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium)
+        spring<T>(dampingRatio = 0.34f, stiffness = 420f)
     } else {
         spring<T>(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -83,7 +83,7 @@ object AnimationPrefs {
 
     /** Snappy press squash with a lively bounce-back on release. */
     fun <T> pressSpec() = if (bouncy) {
-        spring<T>(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium)
+        spring<T>(dampingRatio = 0.42f, stiffness = 520f)
     } else {
         spring<T>(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -93,7 +93,7 @@ object AnimationPrefs {
 
     /** Whole-screen entrance: firm enough to feel instant, soft landing. */
     fun <T> screenSpec() = if (bouncy) {
-        spring<T>(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        spring<T>(dampingRatio = 0.68f, stiffness = 260f)
     } else {
         spring<T>(
             dampingRatio = Spring.DampingRatioNoBouncy,

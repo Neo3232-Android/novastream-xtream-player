@@ -2938,7 +2938,7 @@ private fun SettingsGroupCard(
             animationSpec = if (AnimationPrefs.bouncy) {
                 // Firm spring: settles in ~300 ms with a hint of bounce
                 // (clipped, so overshoot never spills over other cards).
-                spring(dampingRatio = 0.86f, stiffness = 650f)
+                spring(dampingRatio = 0.72f, stiffness = 420f)
             } else {
                 tween(durationMillis = 240, easing = FastOutSlowInEasing)
             },
@@ -2948,7 +2948,7 @@ private fun SettingsGroupCard(
     val chevronRotation = animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = if (AnimationPrefs.bouncy) {
-            spring(dampingRatio = 0.7f, stiffness = 650f)
+            spring(dampingRatio = 0.55f, stiffness = 420f)
         } else {
             tween(durationMillis = 240, easing = FastOutSlowInEasing)
         },
@@ -3045,6 +3045,14 @@ private fun SettingsGroupCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val f = fraction.value.coerceIn(0f, 1f)
+                        translationY = (1f - f) * -42f
+                        scaleX = 0.97f + f * 0.03f
+                        scaleY = 0.97f + f * 0.03f
+                        transformOrigin =
+                            androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                    }
                     .padding(horizontal = 16.dp)
                     // Animated clipped height, layout-phase only: measure
                     // the content at full height once, report

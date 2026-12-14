@@ -133,12 +133,12 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
     var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
-            if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
+            if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,
                 androidx.compose.animation.core.spring(
-                    dampingRatio = 0.48f,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    dampingRatio = 0.42f,
+                    stiffness = 240f,
                 ),
             )
         } else {
@@ -156,13 +156,13 @@ fun Modifier.bouncyEntrance(index: Int): Modifier {
         // are draw-phase only; no alpha (offscreen layer per card).
         val t = progress.value
         val rest = 1f - t
-        translationY = rest * 84f
-        // Squash-and-stretch: rises slightly stretched, lands squashed.
-        scaleX = 1f - rest * 0.16f
-        scaleY = 1f - rest * 0.10f
-        rotationZ = rest * -3.2f
-        // Subtle 3D tilt as it rises, flat at rest.
-        rotationX = rest * 7f
+        translationY = rest * 190f
+        translationX = rest * if (index % 2 == 0) -72f else 72f
+        scaleX = 1f - rest * 0.32f
+        scaleY = 1f - rest * 0.22f
+        rotationZ = rest * -8f
+        rotationX = rest * 16f
+        rotationY = rest * if (index % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -191,12 +191,16 @@ fun Modifier.screenEntrance(fromRight: Boolean = false): Modifier {
     return this.graphicsLayer {
         val rest = 1f - progress.value
         if (fromRight) {
-            translationX = rest * size.width * 0.16f
-            translationY = rest * 26f
+            translationX = rest * size.width * 0.58f
+            translationY = rest * 72f
+            rotationY = rest * -14f
+            cameraDistance = 18f * density
         } else {
-            translationY = rest * 64f
+            translationY = rest * 170f
+            rotationX = rest * 10f
+            cameraDistance = 18f * density
         }
-        val scale = 1f - rest * 0.035f
+        val scale = 1f - rest * 0.12f
         scaleX = scale
         scaleY = scale
     }
@@ -222,12 +226,13 @@ fun Modifier.popEntrance(delayMillis: Long = 0L): Modifier {
     if (finished) return this
     return this.graphicsLayer {
         val rest = 1f - progress.value
-        translationY = rest * 56f
-        val scale = 1f - rest * 0.22f
+        translationY = rest * 150f
+        val scale = 1f - rest * 0.52f
         scaleX = scale
         scaleY = scale
-        rotationZ = rest * -2.4f
-        rotationX = rest * 6f
+        rotationZ = rest * -9f
+        rotationX = rest * 14f
+        rotationY = rest * 10f
         cameraDistance = 16f * density
     }
 }
@@ -252,12 +257,12 @@ fun Modifier.cardMotion(
     var entranceDone by remember { mutableStateOf(!animateEntrance) }
     LaunchedEffect(Unit) {
         if (animateEntrance && AnimationPrefs.bouncy) {
-            if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
+            if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,
                 androidx.compose.animation.core.spring(
-                    dampingRatio = 0.48f,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    dampingRatio = 0.42f,
+                    stiffness = 240f,
                 ),
             )
         } else {
@@ -285,11 +290,13 @@ fun Modifier.cardMotion(
         val t = progress.value
         val rest = 1f - t
         val s = press.value
-        translationY = rest * 84f + (1f - s) * 14f
-        scaleX = (1f - rest * 0.16f) * (1f - (1f - s) * 0.55f)
-        scaleY = (1f - rest * 0.10f) * s
-        rotationZ = rest * -3.2f
-        rotationX = rest * 7f
+        translationY = rest * 190f + (1f - s) * 26f
+        translationX = rest * if (index % 2 == 0) -72f else 72f
+        scaleX = (1f - rest * 0.32f) * (1f + (1f - s) * 0.85f)
+        scaleY = (1f - rest * 0.22f) * s
+        rotationZ = rest * -8f + (1f - s) * -2.5f
+        rotationX = rest * 16f + (1f - s) * 12f
+        rotationY = rest * if (index % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -315,8 +322,11 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
         // overshoots taller + narrower, then settles. Draw-phase only.
         val s = scale.value
         scaleY = s
-        scaleX = 1f - (1f - s) * 0.55f
-        translationY = (1f - s) * 14f
+        scaleX = 1f + (1f - s) * 0.9f
+        translationY = (1f - s) * 26f
+        rotationX = (1f - s) * 14f
+        rotationZ = (1f - s) * -2.2f
+        cameraDistance = 16f * density
     }
 }
 
@@ -330,7 +340,7 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
         if (first) {
             first = false
         } else if (AnimationPrefs.bouncy) {
-            scale.snapTo(0.45f)
+            scale.snapTo(0.18f)
             scale.animateTo(1f, AnimationPrefs.popSpec())
         }
     }
@@ -1233,7 +1243,7 @@ fun NovaChip(
         if (chipFirst) {
             chipFirst = false
         } else if (selected && AnimationPrefs.bouncy) {
-            pop.snapTo(0.86f)
+            pop.snapTo(0.62f)
             pop.animateTo(1f, AnimationPrefs.popSpec())
         }
     }
@@ -1248,6 +1258,8 @@ fun NovaChip(
             .graphicsLayer {
                 scaleX = pop.value
                 scaleY = pop.value
+                translationY = (1f - pop.value) * 42f
+                rotationZ = (pop.value - 1f) * 24f
             }
             .pressBounce(interaction, 0.92f)
             .semantics {
@@ -2082,8 +2094,8 @@ fun StartupSplash() {
 fun LoadingState(message: String = "Loading…") {
     val transition = rememberInfiniteTransition(label = "logoPulse")
     val pulse by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.06f,
+        initialValue = 0.84f,
+        targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
             tween(durationMillis = 700),
             repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
@@ -2097,6 +2109,7 @@ fun LoadingState(message: String = "Loading…") {
                 modifier = Modifier.graphicsLayer {
                     scaleX = pulse
                     scaleY = pulse
+                    rotationZ = (pulse - 1f) * 55f
                 },
             )
             Spacer(Modifier.height(20.dp))

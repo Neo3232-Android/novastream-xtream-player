@@ -9,6 +9,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -847,7 +851,7 @@ fun HomeScreen(
                 AnimatedContent(
                     targetState = heroItems,
                     transitionSpec = {
-                        fadeIn(tween(450)) togetherWith fadeOut(tween(250))
+                        (fadeIn(tween(380)) + scaleIn(AnimationPrefs.popSpec(), initialScale = 0.9f) + slideInHorizontally(AnimationPrefs.springSpec()) { it / 5 }) togetherWith (fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.94f) + slideOutHorizontally(tween(220)) { -it / 6 })
                     },
                     label = "heroFeatured",
                 ) { items ->
@@ -2770,6 +2774,7 @@ fun PinDialog(
     val locked = currentLockMessage.isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.popEntrance(),
         title = { Text(title) },
         text = {
             Column {
@@ -2908,7 +2913,7 @@ fun FloatingGlassNav(
                 ) {
                     Box {
                         val iconPop = animateFloatAsState(
-                            targetValue = if (selected) 1.18f else 1f,
+                            targetValue = if (selected) 1.24f else 1f,
                             animationSpec = AnimationPrefs.popSpec(),
                             label = "navIconPop",
                         )
@@ -2922,7 +2927,10 @@ fun FloatingGlassNav(
                                 .graphicsLayer {
                                     scaleX = iconPop.value
                                     scaleY = iconPop.value
-                                    translationY = (1f - iconPop.value) * 10f
+                                    translationY = (1f - iconPop.value) * 34f
+                                    // Upright at rest: zero at 1f and 1.24f.
+                                    rotationZ = (iconPop.value - 1f) *
+                                        (1.24f - iconPop.value) * 260f
                                 },
                         )
                         if (s == Section.SETTINGS && updateAvailable) {
@@ -3004,7 +3012,7 @@ fun GlassRail(
             ) {
                 Box {
                     val railPop = animateFloatAsState(
-                        targetValue = if (selected) 1.18f else 1f,
+                        targetValue = if (selected) 1.24f else 1f,
                         animationSpec = AnimationPrefs.popSpec(),
                         label = "railIconPop",
                     )
@@ -3018,6 +3026,9 @@ fun GlassRail(
                             .graphicsLayer {
                                 scaleX = railPop.value
                                 scaleY = railPop.value
+                                translationY = (1f - railPop.value) * 34f
+                                rotationZ = (railPop.value - 1f) *
+                                    (1.24f - railPop.value) * 260f
                             },
                     )
                     if (s == Section.SETTINGS && updateAvailable) {
@@ -3090,9 +3101,10 @@ fun HeroCarousel(
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
                         val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-                        scaleX = 1f - distance * 0.07f
-                        scaleY = 1f - distance * 0.07f
-                        rotationY = pageOffset.coerceIn(-1f, 1f) * -9f
+                        scaleX = 1f - distance * 0.16f
+                        scaleY = 1f - distance * 0.16f
+                        rotationY = pageOffset.coerceIn(-1f, 1f) * -22f
+                        translationY = distance * 34f
                         cameraDistance = 18f * density
                     }
                     .pressBounce(interaction, 0.98f)
@@ -3112,7 +3124,7 @@ fun HeroCarousel(
                         val pageOffset = runCatching {
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
-                        translationX = pageOffset.coerceIn(-1f, 1f) * -34f
+                        translationX = pageOffset.coerceIn(-1f, 1f) * -86f
                     },
                 ) {
                 if (item.type == ContentType.LIVE) {
@@ -3423,6 +3435,7 @@ fun UpdateDialog(vm: AppViewModel, state: UiState) {
     ) {
         Box(
             modifier = Modifier
+                .popEntrance()
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp)
                 .shadow(18.dp, shape, clip = false)

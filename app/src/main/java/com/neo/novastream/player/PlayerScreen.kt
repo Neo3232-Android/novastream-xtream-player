@@ -167,6 +167,7 @@ import com.neo.novastream.ui.NovaLogo
 import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.NovaColors
 import com.neo.novastream.ui.bouncyEntrance
+import com.neo.novastream.ui.popEntrance
 import com.neo.novastream.ui.pressBounce
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.delay
@@ -1699,11 +1700,11 @@ fun PlayerScreen(
         AnimatedVisibility(
             visible = showControls && !locked && !inPip,
             enter = fadeIn(AnimationPrefs.springSpec()) +
-                scaleIn(AnimationPrefs.popSpec(), initialScale = 0.96f) +
-                slideInVertically(AnimationPrefs.springSpec()) { it / 10 },
+                scaleIn(AnimationPrefs.popSpec(), initialScale = 0.82f) +
+                slideInVertically(AnimationPrefs.springSpec()) { it / 4 },
             exit = fadeOut(AnimationPrefs.springSpec()) +
-                scaleOut(AnimationPrefs.springSpec(), targetScale = 0.97f) +
-                slideOutVertically(AnimationPrefs.springSpec()) { it / 10 },
+                scaleOut(AnimationPrefs.springSpec(), targetScale = 0.9f) +
+                slideOutVertically(AnimationPrefs.springSpec()) { it / 5 },
             modifier = Modifier.fillMaxSize(),
         ) {
           Box(modifier = Modifier.fillMaxSize()) {
@@ -1879,7 +1880,7 @@ fun PlayerScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     val playPop = animateFloatAsState(
-                        targetValue = if (isPlaying) 1f else 1.12f,
+                        targetValue = if (isPlaying) 1f else 1.28f,
                         animationSpec = AnimationPrefs.popSpec(),
                         label = "playIconPop",
                     )
@@ -1892,6 +1893,8 @@ fun PlayerScreen(
                             .graphicsLayer {
                                 scaleX = playPop.value
                                 scaleY = playPop.value
+                                rotationZ = (playPop.value - 1f) *
+                                    (1.28f - playPop.value) * 220f
                             },
                     )
                 }
@@ -3169,6 +3172,7 @@ private fun PlayerSheet(
     ) {
         Column(
             modifier = Modifier
+                .popEntrance(50L)
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 10.dp)
