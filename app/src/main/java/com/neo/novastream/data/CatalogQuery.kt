@@ -518,7 +518,7 @@ object CatalogQuery {
             val topCategories = catalog.vodCategories
                 .filter {
                     (categoryCounts[it.id] ?: 0) >= 10 &&
-                        (!hideAdult || !AdultFilter.isAdult(it))
+                        (!hideAdult || !AdultFilter.isAdult(it.name))
                 }
                 .sortedByDescending { categoryCounts[it.id] ?: 0 }
                 .take(10)
@@ -564,7 +564,7 @@ object CatalogQuery {
             counts[item.categoryId] = (counts[item.categoryId] ?: 0) + 1
         }
         val topCategories = catalog.vodCategories
-            .filter { (counts[it.id] ?: 0) >= 10 && (!hideAdult || !AdultFilter.isAdult(it)) }
+            .filter { (counts[it.id] ?: 0) >= 10 && (!hideAdult || !AdultFilter.isAdult(it.name)) }
             .sortedByDescending { counts[it.id] ?: 0 }
             .take(10)
         if (topCategories.isEmpty()) return "" to emptyList()
@@ -989,7 +989,7 @@ object CatalogQuery {
                     // Same movie in another quality (FHD/4K...) is
                     // not "more like this".
                     !sameMovie(it, itemTitleKey, itemYear) &&
-                    (!hideAdult || !AdultFilter.isAdult(it))
+                    (!hideAdult || !AdultFilter.isAdult(it.name))
             }
             .mapNotNull { candidate ->
                 val candGenres = genreList(candidate.genre)
@@ -1275,7 +1275,7 @@ object CatalogQuery {
                 it.type != ContentType.LIVE &&
                     "${it.type}_${it.id}" !in historyKeys &&
                     "${it.type}_${it.id}" !in excludeKeys &&
-                    (!hideAdult || !AdultFilter.isAdult(it))
+                    (!hideAdult || !AdultFilter.isAdult(it.name))
             }
             .mapNotNull { candidate ->
                 var score = 0.0
