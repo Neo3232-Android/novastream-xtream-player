@@ -8,6 +8,24 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1840,6 +1858,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     var customUa by remember(settings.userAgentCustom) {
         mutableStateOf(settings.userAgentCustom)
     }
+    var settingsQuery by remember { mutableStateOf("") }
+    var expandedSettingsGroup by remember { mutableStateOf<String?>("appearance") }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -1881,602 +1901,745 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text(
-                "Settings",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
-            )
-        }
-
-        item { SectionHeader("Profiles", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            SettingsRow(
-                title = "Manage profiles",
-                subtitle = state.activeProfile?.name ?: "No profile",
-                onClick = onProfiles,
-            )
-        }
-
-        item { SectionHeader("Appearance", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Theme", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        NovaChip(label = mode.name.lowercase()
-                                        .replaceFirstChar { c -> c.uppercase() }, selected = settings.themeMode == mode, onClick = { vm.updateSettings { it.copy(themeMode = mode) } })
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Accent color", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(vertical = 8.dp),
-                ) {
-                    AppSettings.ACCENTS.forEach { accent ->
-                        val color = when (accent) {
-                            "teal" -> Color(0xFF2DD4BF)
-                            "violet" -> Color(0xFF8B5CF6)
-                            "amber" -> Color(0xFFF59E0B)
-                            "rose" -> Color(0xFFEC4899)
-                            "green" -> Color(0xFF34D399)
-                            else -> Color(0xFF818CF8)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .clickable {
-                                    vm.updateSettings { it.copy(accent = accent) }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (settings.accent == accent) {
-                                Icon(
-                                    Icons.Filled.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = Color.White,
-                                )
-                            }
-                        }
-                    }
-                }
-                SettingsSwitch(
-                    title = "Dynamic color (Material You)",
-                    subtitle = "Use colors from your wallpaper",
-                    checked = settings.dynamicColor,
-                    onChecked = { v -> vm.updateSettings { it.copy(dynamicColor = v) } },
-                )
-                SettingsSwitch(
-                    title = "Bouncy animations",
-                    subtitle = "Springy cards, hearts and transitions",
-                    checked = settings.bouncyAnimations,
-                    onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
-                )
-                Text("Display refresh rate", style = MaterialTheme.typography.bodyLarge)
-                // Real read-back from the display, refreshed every second.
-                var hzInfo by remember { mutableStateOf(0f to 0f) }
-                LaunchedEffect(settings.refreshRate) {
-                    while (true) {
-                        hzInfo = (context as? android.app.Activity)
-                            ?.let { RefreshRate.info(it) } ?: (0f to 0f)
-                        kotlinx.coroutines.delay(1000)
-                    }
-                }
+            Column {
                 Text(
-                    if (hzInfo.first > 0f) {
-                        String.format(java.util.Locale.US,
-                            "Now running at %.0fHz · panel max %.0fHz at this resolution",
-                            hzInfo.first, hzInfo.second) +
-                            if (hzInfo.first < hzInfo.second - 1f &&
-                                settings.refreshRate == "Auto"
-                            ) " (device may cap it in display settings)" else ""
-                    } else {
-                        "Auto uses your panel's highest rate (120/90Hz if available)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Settings",
+                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 40.sp),
+                    fontWeight = FontWeight.ExtraBold,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    listOf("Auto", "120", "90", "60").forEach { option ->
-                        NovaChip(
-                            if (option == "Auto") "Auto (max)" else "${option}Hz",
-                            settings.refreshRate == option,
-                        ) { vm.updateSettings { it.copy(refreshRate = option) } }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("Design theme", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Nebula Silk: still glowy premium aurora borealis artwork. Aurora: stylish glass, moving lights. Classic: previous look.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp),
-                ) {
-                    AppSettings.DESIGN_THEMES.forEach { design ->
-                        NovaChip(design, settings.designTheme == design) {
-                            vm.updateSettings { it.copy(designTheme = design) }
-                        }
-                    }
-                }
-                Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp),
-                ) {
-                    AppSettings.THEME_PACKS.forEach { pack ->
-                        NovaChip(pack, settings.themePack == pack) {
-                            vm.updateSettings { it.copy(themePack = pack) }
-                        }
-                    }
-                }
-                SettingsSwitch(
-                    title = "AMOLED pure black",
-                    subtitle = "True-black background for OLED screens",
-                    checked = settings.amoledBlack,
-                    onChecked = { v -> vm.updateSettings { it.copy(amoledBlack = v) } },
-                )
-                SettingsSwitch(
-                    title = "Data saver",
-                    subtitle = "Smaller posters and calmer motion (no bouncy or ambient animation)",
-                    checked = settings.dataSaver,
-                    onChecked = { v -> vm.updateSettings { it.copy(dataSaver = v) } },
-                )
-                // Local slider state, commit on release only (v1.2.29):
-                // writing settings per tick persisted to DataStore and
-                // recomposed the whole app (new typography) every tick.
-                var fontScaleLocal by remember(settings.fontScale) {
-                    mutableFloatStateOf(settings.fontScale)
-                }
-                Text(
-                    "Font size: ${(fontScaleLocal * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Slider(
-                    value = fontScaleLocal,
-                    onValueChange = { v -> fontScaleLocal = v },
-                    onValueChangeFinished = {
-                        vm.updateSettings { it.copy(fontScale = fontScaleLocal) }
-                    },
-                    valueRange = 0.85f..1.3f,
-                )
-                var gridLocal by remember(settings.gridColumns) {
-                    mutableFloatStateOf(settings.gridColumns.toFloat())
-                }
-                Text(
-                    "Grid columns: ${gridLocal.toInt()}",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Slider(
-                    value = gridLocal,
-                    onValueChange = { v -> gridLocal = v },
-                    onValueChangeFinished = {
-                        vm.updateSettings {
-                            it.copy(gridColumns = gridLocal.toInt().coerceIn(2, 6))
-                        }
-                    },
-                    valueRange = 2f..6f,
-                    steps = 3,
-                )
-                Text("Start section", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    StartSection.entries.forEach { section ->
-                        NovaChip(label = section.name.lowercase()
-                                        .replaceFirstChar { c -> c.uppercase() }, selected = settings.startSection == section, onClick = { vm.updateSettings { it.copy(startSection = section) } })
-                    }
-                }
-            }
-        }
-
-        item { SectionHeader("Playback", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Live stream format", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NovaChip(label = "HLS (.m3u8)", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
-                    NovaChip(label = "MPEG-TS (.ts)", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Buffer profile", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BufferProfile.entries.forEach { profile ->
-                        NovaChip(label = profile.name.lowercase()
-                                        .replaceFirstChar { c -> c.uppercase() }, selected = settings.bufferProfile == profile, onClick = { vm.updateSettings { it.copy(bufferProfile = profile) } })
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("User agent", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    AppSettings.UA_PRESETS.forEach { preset ->
-                        NovaChip(label = preset, selected = settings.userAgentPreset == preset, onClick = { vm.updateSettings { it.copy(userAgentPreset = preset) } })
-                    }
-                }
-                if (settings.userAgentPreset == "Custom") {
-                    OutlinedTextField(
-                        value = customUa,
-                        onValueChange = { customUa = it },
-                        label = { Text("Custom user agent") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextButton(onClick = {
-                        vm.updateSettings { it.copy(userAgentCustom = customUa) }
-                        Toast.makeText(context, "User agent saved", Toast.LENGTH_SHORT).show()
-                    }) { Text("Save user agent") }
-                }
-                SettingsSwitch(
-                    title = "Auto picture-in-picture",
-                    subtitle = "Shrink to PiP when you leave the app while playing",
-                    checked = settings.autoPip,
-                    onChecked = { v -> vm.updateSettings { it.copy(autoPip = v) } },
-                )
-                SettingsSwitch(
-                    title = "Keep screen on",
-                    subtitle = "Prevent the screen sleeping during playback",
-                    checked = settings.keepScreenOn,
-                    onChecked = { v -> vm.updateSettings { it.copy(keepScreenOn = v) } },
-                )
-            }
-        }
-
-        item { SectionHeader("Catalog refresh", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    "Automatic refresh",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    "Manual Refresh is always available. Auto-refresh never " +
-                        "interrupts playback — it waits until you exit the player, " +
-                        "and updates quietly in the background while you browse.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp),
-                ) {
-                    AppSettings.AUTO_REFRESH_OPTIONS.forEach { option ->
-                        NovaChip(option, settings.autoRefresh == option) {
-                            vm.updateSettings { it.copy(autoRefresh = option) }
-                        }
-                    }
-                }
-                val fetchedAt = state.catalog?.fetchedAt ?: 0L
-                if (fetchedAt > 0) {
-                    val nextAuto = CatalogQuery.nextAutoRefreshAt(
-                        settings.autoRefresh, fetchedAt
+                    Box(
+                        Modifier
+                            .width(54.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient)
                     )
                     Text(
-                        "Catalog updated " + formatCatalogTimestamp(fetchedAt) +
-                            if (nextAuto != null) {
-                                " · Next auto-refresh " + formatCatalogTimestamp(nextAuto)
-                            } else " · Manual refresh only",
+                        "Everything, tidy and easy to find",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                SettingsRow(
-                    title = "Refresh catalog now",
-                    subtitle = "Live TV, then Movies, then Series",
-                    onClick = { vm.refreshCatalog() },
-                )
-                SettingsRow(
-                    title = "Server health check",
-                    subtitle = healthResult ?: "Ping your server and check account status",
-                    onClick = {
-                        if (!healthChecking) {
-                            healthChecking = true
-                            healthResult = "Checking…"
-                            settingsScope.launch {
-                                vm.serverHealth()
-                                    .onSuccess { healthResult = it }
-                                    .onFailure {
-                                        healthResult = it.message ?: "Server unreachable"
-                                    }
-                                healthChecking = false
-                            }
-                        }
-                    },
-                )
+            }
+        }
+        item {
+            SettingsSearchField(
+                value = settingsQuery,
+                onValueChange = { settingsQuery = it },
+            )
+        }
+        if (settingsGroupVisible(
+                settingsQuery,
+                "Manage profiles profile server account connected " +
+                    (state.activeProfile?.name ?: ""),
+            )
+        ) {
+            item {
+                SettingsGroupCard(
+                    title = "Manage profiles",
+                    subtitle = state.activeProfile?.let { "${it.name} • Connected" }
+                        ?: "No profile",
+                    icon = "profile",
+                    expanded = false,
+                    onToggle = onProfiles,
+                ) {}
             }
         }
 
-        item { SectionHeader("Player extras", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        if (settingsGroupVisible(settingsQuery, "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver font size grid columns start section")) {
+            item {
+                SettingsGroupCard(
+                    title = "Appearance",
+                    subtitle = "Theme • accent • animations",
+                    icon = "appearance",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "appearance",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "appearance") null else "appearance"
+                        }
+                    },
+                ) {
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Design theme", style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
             ) {
-                SettingsSwitch(
-                    title = "Auto-play next episode",
-                    subtitle = "Countdown at the end of an episode, tap to cancel",
-                    checked = settings.autoNextEpisode,
-                    onChecked = { v -> vm.updateSettings { it.copy(autoNextEpisode = v) } },
+                AppSettings.DESIGN_THEMES.forEach { design ->
+                    NovaChip(design, settings.designTheme == design) {
+                        vm.updateSettings { it.copy(designTheme = design) }
+                    }
+                }
+            }
+            SettingsSwitch(
+                title = "Bouncy animations",
+                subtitle = "",
+                checked = settings.bouncyAnimations,
+                onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("More appearance", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            Text(
+                "Nebula Silk: still glowy premium aurora borealis artwork. Aurora: stylish glass, moving lights. Classic: previous look.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text("Theme", style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    NovaChip(label = mode.name.lowercase()
+                                    .replaceFirstChar { c -> c.uppercase() }, selected = settings.themeMode == mode, onClick = { vm.updateSettings { it.copy(themeMode = mode) } })
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Accent color", style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 8.dp),
+            ) {
+                AppSettings.ACCENTS.forEach { accent ->
+                    val color = when (accent) {
+                        "teal" -> Color(0xFF2DD4BF)
+                        "violet" -> Color(0xFF8B5CF6)
+                        "amber" -> Color(0xFFF59E0B)
+                        "rose" -> Color(0xFFEC4899)
+                        "green" -> Color(0xFF34D399)
+                        else -> Color(0xFF818CF8)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                            .clickable {
+                                vm.updateSettings { it.copy(accent = accent) }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (settings.accent == accent) {
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = "Selected",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+            SettingsSwitch(
+                title = "Dynamic color (Material You)",
+                subtitle = "Use colors from your wallpaper",
+                checked = settings.dynamicColor,
+                onChecked = { v -> vm.updateSettings { it.copy(dynamicColor = v) } },
+            )
+            Text("Display refresh rate", style = MaterialTheme.typography.bodyLarge)
+            // Real read-back from the display, refreshed every second.
+            var hzInfo by remember { mutableStateOf(0f to 0f) }
+            LaunchedEffect(settings.refreshRate) {
+                while (true) {
+                    hzInfo = (context as? android.app.Activity)
+                        ?.let { RefreshRate.info(it) } ?: (0f to 0f)
+                    kotlinx.coroutines.delay(1000)
+                }
+            }
+            Text(
+                if (hzInfo.first > 0f) {
+                    String.format(java.util.Locale.US,
+                        "Now running at %.0fHz · panel max %.0fHz at this resolution",
+                        hzInfo.first, hzInfo.second) +
+                        if (hzInfo.first < hzInfo.second - 1f &&
+                            settings.refreshRate == "Auto"
+                        ) " (device may cap it in display settings)" else ""
+                } else {
+                    "Auto uses your panel's highest rate (120/90Hz if available)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+            ) {
+                listOf("Auto", "120", "90", "60").forEach { option ->
+                    NovaChip(
+                        if (option == "Auto") "Auto (max)" else "${option}Hz",
+                        settings.refreshRate == option,
+                    ) { vm.updateSettings { it.copy(refreshRate = option) } }
+                }
+            }
+            Text("Theme pack", style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+            ) {
+                AppSettings.THEME_PACKS.forEach { pack ->
+                    NovaChip(pack, settings.themePack == pack) {
+                        vm.updateSettings { it.copy(themePack = pack) }
+                    }
+                }
+            }
+            SettingsSwitch(
+                title = "AMOLED pure black",
+                subtitle = "True-black background for OLED screens",
+                checked = settings.amoledBlack,
+                onChecked = { v -> vm.updateSettings { it.copy(amoledBlack = v) } },
+            )
+            SettingsSwitch(
+                title = "Data saver",
+                subtitle = "Smaller posters and calmer motion (no bouncy or ambient animation)",
+                checked = settings.dataSaver,
+                onChecked = { v -> vm.updateSettings { it.copy(dataSaver = v) } },
+            )
+            // Local slider state, commit on release only (v1.2.29):
+            // writing settings per tick persisted to DataStore and
+            // recomposed the whole app (new typography) every tick.
+            var fontScaleLocal by remember(settings.fontScale) {
+                mutableFloatStateOf(settings.fontScale)
+            }
+            Text(
+                "Font size: ${(fontScaleLocal * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Slider(
+                value = fontScaleLocal,
+                onValueChange = { v -> fontScaleLocal = v },
+                onValueChangeFinished = {
+                    vm.updateSettings { it.copy(fontScale = fontScaleLocal) }
+                },
+                valueRange = 0.85f..1.3f,
+            )
+            var gridLocal by remember(settings.gridColumns) {
+                mutableFloatStateOf(settings.gridColumns.toFloat())
+            }
+            Text(
+                "Grid columns: ${gridLocal.toInt()}",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Slider(
+                value = gridLocal,
+                onValueChange = { v -> gridLocal = v },
+                onValueChangeFinished = {
+                    vm.updateSettings {
+                        it.copy(gridColumns = gridLocal.toInt().coerceIn(2, 6))
+                    }
+                },
+                valueRange = 2f..6f,
+                steps = 3,
+            )
+            Text("Start section", style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                StartSection.entries.forEach { section ->
+                    NovaChip(label = section.name.lowercase()
+                                    .replaceFirstChar { c -> c.uppercase() }, selected = settings.startSection == section, onClick = { vm.updateSettings { it.copy(startSection = section) } })
+                }
+            }
+        }
+                }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on")) {
+            item {
+                SettingsGroupCard(
+                    title = "Playback",
+                    subtitle = "Buffer • format • user agent",
+                    icon = "playback",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "playback",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "playback") null else "playback"
+                        }
+                    },
+                ) {
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Live stream format", style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NovaChip(label = "HLS (.m3u8)", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
+                NovaChip(label = "MPEG-TS (.ts)", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Buffer profile", style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BufferProfile.entries.forEach { profile ->
+                    NovaChip(label = profile.name.lowercase()
+                                    .replaceFirstChar { c -> c.uppercase() }, selected = settings.bufferProfile == profile, onClick = { vm.updateSettings { it.copy(bufferProfile = profile) } })
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("User agent", style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                AppSettings.UA_PRESETS.forEach { preset ->
+                    NovaChip(label = preset, selected = settings.userAgentPreset == preset, onClick = { vm.updateSettings { it.copy(userAgentPreset = preset) } })
+                }
+            }
+            if (settings.userAgentPreset == "Custom") {
+                OutlinedTextField(
+                    value = customUa,
+                    onValueChange = { customUa = it },
+                    label = { Text("Custom user agent") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                SettingsSwitch(
-                    title = "Skip Intro & Next Episode",
-                    subtitle = "Timed from intro/credits databases per episode; " +
-                        "no data for an episode means no button",
-                    checked = settings.skipSegmentsEnabled,
-                    onChecked = { v -> vm.updateSettings { it.copy(skipSegmentsEnabled = v) } },
+                TextButton(onClick = {
+                    vm.updateSettings { it.copy(userAgentCustom = customUa) }
+                    Toast.makeText(context, "User agent saved", Toast.LENGTH_SHORT).show()
+                }) { Text("Save user agent") }
+            }
+            SettingsSwitch(
+                title = "Auto picture-in-picture",
+                subtitle = "Shrink to PiP when you leave the app while playing",
+                checked = settings.autoPip,
+                onChecked = { v -> vm.updateSettings { it.copy(autoPip = v) } },
+            )
+            SettingsSwitch(
+                title = "Keep screen on",
+                subtitle = "Prevent the screen sleeping during playback",
+                checked = settings.keepScreenOn,
+                onChecked = { v -> vm.updateSettings { it.copy(keepScreenOn = v) } },
+            )
+        }
+                }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account")) {
+            item {
+                SettingsGroupCard(
+                    title = "Catalog refresh",
+                    subtitle = "Auto-refresh • server health",
+                    icon = "catalog",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "catalog",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "catalog") null else "catalog"
+                        }
+                    },
+                ) {
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Automatic refresh",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                "Manual Refresh is always available. Auto-refresh never " +
+                    "interrupts playback — it waits until you exit the player, " +
+                    "and updates quietly in the background while you browse.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+            ) {
+                AppSettings.AUTO_REFRESH_OPTIONS.forEach { option ->
+                    NovaChip(option, settings.autoRefresh == option) {
+                        vm.updateSettings { it.copy(autoRefresh = option) }
+                    }
+                }
+            }
+            val fetchedAt = state.catalog?.fetchedAt ?: 0L
+            if (fetchedAt > 0) {
+                val nextAuto = CatalogQuery.nextAutoRefreshAt(
+                    settings.autoRefresh, fetchedAt
                 )
                 Text(
-                    "Skip intro: ${settings.skipIntroSeconds}s",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Slider(
-                    value = settings.skipIntroSeconds.toFloat(),
-                    onValueChange = { v ->
-                        vm.updateSettings { it.copy(skipIntroSeconds = v.toInt()) }
-                    },
-                    valueRange = 10f..180f,
-                )
-                SettingsSwitch(
-                    title = "Playback stats overlay",
-                    subtitle = "Resolution, bitrate, codec and buffer health on video",
-                    checked = settings.statsOverlay,
-                    onChecked = { v -> vm.updateSettings { it.copy(statsOverlay = v) } },
-                )
-                SettingsSwitch(
-                    title = "Resume last live channel",
-                    subtitle = "Reopen your last channel when the app starts",
-                    checked = settings.resumeLastLive,
-                    onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("Subtitle size: ${settings.subtitleSizeSp}sp",
-                    style = MaterialTheme.typography.bodyLarge)
-                Slider(
-                    value = settings.subtitleSizeSp.toFloat(),
-                    onValueChange = { v ->
-                        vm.updateSettings { it.copy(subtitleSizeSp = v.toInt()) }
-                    },
-                    valueRange = 12f..32f,
-                )
-                Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AppSettings.SUBTITLE_COLORS.forEach { color ->
-                        NovaChip(color, settings.subtitleColor == color) {
-                            vm.updateSettings { it.copy(subtitleColor = color) }
-                        }
-                    }
-                }
-                SettingsSwitch(
-                    title = "Subtitle background",
-                    subtitle = "Dark box behind subtitle text",
-                    checked = settings.subtitleBackground,
-                    onChecked = { v ->
-                        vm.updateSettings { it.copy(subtitleBackground = v) }
-                    },
-                )
-                Text("Preferred audio language",
-                    style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    AppSettings.LANGUAGES.forEach { lang ->
-                        NovaChip(
-                            if (lang.isBlank()) "Auto" else lang.uppercase(),
-                            settings.preferredAudioLanguage == lang,
-                        ) {
-                            vm.updateSettings { it.copy(preferredAudioLanguage = lang) }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("Preferred subtitle language",
-                    style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    AppSettings.LANGUAGES.forEach { lang ->
-                        NovaChip(
-                            if (lang.isBlank()) "Auto" else lang.uppercase(),
-                            settings.preferredSubtitleLanguage == lang,
-                        ) {
-                            vm.updateSettings { it.copy(preferredSubtitleLanguage = lang) }
-                        }
-                    }
-                }
-            }
-        }
-
-        item { SectionHeader("Security & kids", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (settings.appLockEnabled) {
-                    Text(
-                        "App lock is on (PIN + fingerprint/face when available).",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Row {
-                        TextButton(onClick = { showAppLockSetup = true }) {
-                            Text("Change PIN")
-                        }
-                        TextButton(onClick = { showAppLockDisable = true }) {
-                            Text("Turn off")
-                        }
-                    }
-                } else {
-                    TextButton(onClick = { showAppLockSetup = true }) {
-                        Text("Set app lock PIN")
-                    }
-                }
-                SettingsSwitch(
-                    title = "Kids mode",
-                    subtitle = if (settings.parentalEnabled) {
-                        "Only favorites are shown; exit needs the parental PIN"
-                    } else {
-                        "Set a parental PIN first (below), then enable kids mode"
-                    },
-                    checked = settings.kidsMode,
-                    onChecked = { v ->
-                        if (!v || settings.parentalEnabled) {
-                            vm.updateSettings { it.copy(kidsMode = v) }
-                        } else {
-                            Toast.makeText(
-                                context,
-                                "Set a parental PIN first",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                )
-            }
-        }
-
-        item { SectionHeader("Parental control", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (settings.parentalEnabled) {
-                    Text(
-                        "Adult categories are hidden behind your PIN.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Row {
-                        TextButton(onClick = { showPinSetup = true }) {
-                            Text("Change PIN")
-                        }
-                        TextButton(onClick = { showPinDisable = true }) {
-                            Text("Turn off")
-                        }
-                    }
-                } else {
-                    Text(
-                        "Hide adult categories and channels behind a 4-digit PIN.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    TextButton(onClick = { showPinSetup = true }) {
-                        Text("Set PIN and enable")
-                    }
-                }
-            }
-        }
-
-        item { SectionHeader("Data", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SettingsRow(
-                    title = "Clear catalog cache",
-                    subtitle = "Cached catalogs: ${vm.cacheSizeBytes() / 1024} KB",
-                    onClick = {
-                        vm.clearCache()
-                        Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                SettingsRow(
-                    title = "Clear watch history",
-                    subtitle = "${state.history.size} entries",
-                    onClick = {
-                        vm.clearHistory()
-                        Toast.makeText(context, "History cleared", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                SettingsRow(
-                    title = "Clear favorites",
-                    subtitle = "${state.favorites.size} favorites",
-                    onClick = {
-                        vm.clearFavorites()
-                        Toast.makeText(context, "Favorites cleared", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                SettingsRow(
-                    title = "Clear continue watching",
-                    subtitle = "${state.continueWatching.size} items",
-                    onClick = {
-                        vm.clearContinue()
-                        Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
-                    },
-                )
-                SettingsRow(
-                    title = "Export backup",
-                    subtitle = "Profiles, settings, favorites & history. " +
-                        "Passwords are NOT included.",
-                    onClick = { exportLauncher.launch("novastream-backup.json") },
-                )
-                SettingsRow(
-                    title = "Import backup",
-                    subtitle = "Restore from a Streamora backup file",
-                    onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                )
-            }
-        }
-
-        item { SectionHeader("About", modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) }
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SettingsRow(
-                    title = if (state.updateAvailable) {
-                        "Update available: v" +
-                            state.availableUpdates.first().versionName
-                    } else "Check for updates",
-                    subtitle = when {
-                        state.updateChecking -> "Checking…"
-                        state.updateStatus.isNotBlank() -> state.updateStatus
-                        else -> "Streamora checks automatically and " +
-                            "shows all missed patch notes"
-                    },
-                    onClick = { vm.openUpdateDialog() },
-                )
-                Spacer(Modifier.height(12.dp))
-                Text("Streamora 1.2.8", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "An IPTV player for your own Xtream Codes account or M3U playlist. " +
-                        "Streamora includes no content, playlists, servers or credentials — " +
-                        "bring your own subscription.",
+                    "Catalog updated " + formatCatalogTimestamp(fetchedAt) +
+                        if (nextAuto != null) {
+                            " · Next auto-refresh " + formatCatalogTimestamp(nextAuto)
+                        } else " · Manual refresh only",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(32.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            SettingsRow(
+                title = "Refresh catalog now",
+                subtitle = "Live TV, then Movies, then Series",
+                onClick = { vm.refreshCatalog() },
+            )
+            SettingsRow(
+                title = "Server health check",
+                subtitle = healthResult ?: "Ping your server and check account status",
+                onClick = {
+                    if (!healthChecking) {
+                        healthChecking = true
+                        healthResult = "Checking…"
+                        settingsScope.launch {
+                            vm.serverHealth()
+                                .onSuccess { healthResult = it }
+                                .onFailure {
+                                    healthResult = it.message ?: "Server unreachable"
+                                }
+                            healthChecking = false
+                        }
+                    }
+                },
+            )
+        }
+                }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel subtitle size color background preferred audio language preferred subtitle language")) {
+            item {
+                SettingsGroupCard(
+                    title = "Player extras",
+                    subtitle = "Subtitles • audio • Skip Intro",
+                    icon = "extras",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "extras",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "extras") null else "extras"
+                        }
+                    },
+                ) {
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsSwitch(
+                title = "Auto-play next episode",
+                subtitle = "Countdown at the end of an episode, tap to cancel",
+                checked = settings.autoNextEpisode,
+                onChecked = { v -> vm.updateSettings { it.copy(autoNextEpisode = v) } },
+            )
+            SettingsSwitch(
+                title = "Skip Intro & Next Episode",
+                subtitle = "Timed from intro/credits databases per episode; " +
+                    "no data for an episode means no button",
+                checked = settings.skipSegmentsEnabled,
+                onChecked = { v -> vm.updateSettings { it.copy(skipSegmentsEnabled = v) } },
+            )
+            Text(
+                "Skip intro: ${settings.skipIntroSeconds}s",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Slider(
+                value = settings.skipIntroSeconds.toFloat(),
+                onValueChange = { v ->
+                    vm.updateSettings { it.copy(skipIntroSeconds = v.toInt()) }
+                },
+                valueRange = 10f..180f,
+            )
+            SettingsSwitch(
+                title = "Playback stats overlay",
+                subtitle = "Resolution, bitrate, codec and buffer health on video",
+                checked = settings.statsOverlay,
+                onChecked = { v -> vm.updateSettings { it.copy(statsOverlay = v) } },
+            )
+            SettingsSwitch(
+                title = "Resume last live channel",
+                subtitle = "Reopen your last channel when the app starts",
+                checked = settings.resumeLastLive,
+                onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Subtitle size: ${settings.subtitleSizeSp}sp",
+                style = MaterialTheme.typography.bodyLarge)
+            Slider(
+                value = settings.subtitleSizeSp.toFloat(),
+                onValueChange = { v ->
+                    vm.updateSettings { it.copy(subtitleSizeSp = v.toInt()) }
+                },
+                valueRange = 12f..32f,
+            )
+            Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppSettings.SUBTITLE_COLORS.forEach { color ->
+                    NovaChip(color, settings.subtitleColor == color) {
+                        vm.updateSettings { it.copy(subtitleColor = color) }
+                    }
+                }
+            }
+            SettingsSwitch(
+                title = "Subtitle background",
+                subtitle = "Dark box behind subtitle text",
+                checked = settings.subtitleBackground,
+                onChecked = { v ->
+                    vm.updateSettings { it.copy(subtitleBackground = v) }
+                },
+            )
+            Text("Preferred audio language",
+                style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                AppSettings.LANGUAGES.forEach { lang ->
+                    NovaChip(
+                        if (lang.isBlank()) "Auto" else lang.uppercase(),
+                        settings.preferredAudioLanguage == lang,
+                    ) {
+                        vm.updateSettings { it.copy(preferredAudioLanguage = lang) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Preferred subtitle language",
+                style = MaterialTheme.typography.bodyLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                AppSettings.LANGUAGES.forEach { lang ->
+                    NovaChip(
+                        if (lang.isBlank()) "Auto" else lang.uppercase(),
+                        settings.preferredSubtitleLanguage == lang,
+                    ) {
+                        vm.updateSettings { it.copy(preferredSubtitleLanguage = lang) }
+                    }
+                }
+            }
+        }
+                }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock")) {
+            item {
+                SettingsGroupCard(
+                    title = "Security & kids",
+                    subtitle = "PIN • parental • kids mode",
+                    icon = "security",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "security",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "security") null else "security"
+                        }
+                    },
+                ) {
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (settings.appLockEnabled) {
+                Text(
+                    "App lock is on (PIN + fingerprint/face when available).",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row {
+                    TextButton(onClick = { showAppLockSetup = true }) {
+                        Text("Change PIN")
+                    }
+                    TextButton(onClick = { showAppLockDisable = true }) {
+                        Text("Turn off")
+                    }
+                }
+            } else {
+                TextButton(onClick = { showAppLockSetup = true }) {
+                    Text("Set app lock PIN")
+                }
+            }
+            SettingsSwitch(
+                title = "Kids mode",
+                subtitle = if (settings.parentalEnabled) {
+                    "Only favorites are shown; exit needs the parental PIN"
+                } else {
+                    "Set a parental PIN first (below), then enable kids mode"
+                },
+                checked = settings.kidsMode,
+                onChecked = { v ->
+                    if (!v || settings.parentalEnabled) {
+                        vm.updateSettings { it.copy(kidsMode = v) }
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Set a parental PIN first",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+        }
+            Spacer(Modifier.height(8.dp))
+            Text("Parental control", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (settings.parentalEnabled) {
+                Text(
+                    "Adult categories are hidden behind your PIN.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row {
+                    TextButton(onClick = { showPinSetup = true }) {
+                        Text("Change PIN")
+                    }
+                    TextButton(onClick = { showPinDisable = true }) {
+                        Text("Turn off")
+                    }
+                }
+            } else {
+                Text(
+                    "Hide adult categories and channels behind a 4-digit PIN.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { showPinSetup = true }) {
+                    Text("Set PIN and enable")
+                }
+            }
+        }
+                }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords")) {
+            item {
+                SettingsGroupCard(
+                    title = "Data & backup",
+                    subtitle = "Cache • history • export / import",
+                    icon = "data",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "data",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "data") null else "data"
+                        }
+                    },
+                ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SettingsRow(
+                title = "Clear catalog cache",
+                subtitle = "Cached catalogs: ${vm.cacheSizeBytes() / 1024} KB",
+                onClick = {
+                    vm.clearCache()
+                    Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingsRow(
+                title = "Clear watch history",
+                subtitle = "${state.history.size} entries",
+                onClick = {
+                    vm.clearHistory()
+                    Toast.makeText(context, "History cleared", Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingsRow(
+                title = "Clear favorites",
+                subtitle = "${state.favorites.size} favorites",
+                onClick = {
+                    vm.clearFavorites()
+                    Toast.makeText(context, "Favorites cleared", Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingsRow(
+                title = "Clear continue watching",
+                subtitle = "${state.continueWatching.size} items",
+                onClick = {
+                    vm.clearContinue()
+                    Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingsRow(
+                title = "Export backup",
+                subtitle = "Profiles, settings, favorites & history. " +
+                    "Passwords are NOT included.",
+                onClick = { exportLauncher.launch("novastream-backup.json") },
+            )
+            SettingsRow(
+                title = "Import backup",
+                subtitle = "Restore from a Streamora backup file",
+                onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+            )
+        }
+                }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, "About Version • check for updates update available check updates version streamora iptv player xtream m3u")) {
+            item {
+                SettingsGroupCard(
+                    title = "About",
+                    subtitle = "Version • check for updates",
+                    icon = "about",
+                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "about",
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "about") null else "about"
+                        }
+                    },
+                ) {
+        Column(
+            modifier = Modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsRow(
+                title = if (state.updateAvailable) {
+                    "Update available: v" +
+                        state.availableUpdates.first().versionName
+                } else "Check for updates",
+                subtitle = when {
+                    state.updateChecking -> "Checking…"
+                    state.updateStatus.isNotBlank() -> state.updateStatus
+                    else -> "Streamora checks automatically and " +
+                        "shows all missed patch notes"
+                },
+                onClick = { vm.openUpdateDialog() },
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("Streamora 1.2.69", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "An IPTV player for your own Xtream Codes account or M3U playlist. " +
+                    "Streamora includes no content, playlists, servers or credentials — " +
+                    "bring your own subscription.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+                }
+            }
+        }
+
+        if (settingsQuery.isNotBlank() && !settingsAnyVisible(settingsQuery, state.activeProfile?.name ?: "")) {
+            item {
+                SettingsGroupCard(
+                    title = "No settings found",
+                    subtitle = "Try “buffer”, “theme” or “PIN”",
+                    icon = "about",
+                    expanded = false,
+                    onToggle = { settingsQuery = "" },
+                ) {}
             }
         }
     }
@@ -2535,27 +2698,318 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     }
 }
 
+private fun settingsGroupVisible(query: String, keywords: String): Boolean {
+    val q = query.trim().lowercase()
+    if (q.isBlank()) return true
+    val haystack = keywords.lowercase()
+    return q.split(Regex("\\s+")).all { it in haystack }
+}
+
+private fun settingsAnyVisible(query: String, profileName: String): Boolean =
+    listOf(
+        "Manage profiles profile server account connected $profileName",
+        "Appearance Theme accent animations design nebula silk aurora classic bouncy dynamic refresh amoled data saver font grid start",
+        "Playback Buffer format user agent hls ts pip keep screen",
+        "Catalog refresh Auto-refresh server health manual ping",
+        "Player extras Subtitles audio Skip Intro next episode stats resume language",
+        "Security kids PIN parental app lock fingerprint face adult",
+        "Data backup Cache history export import clear favorites continue",
+        "About Version check updates streamora",
+    ).any { settingsGroupVisible(query, it) }
+
 @Composable
-private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
-    // One clean shape: single surface + hairline border. (GlassCard's
-    // layered gradient/shadow showed a nested inner rectangle here.)
-    val shape = RoundedCornerShape(18.dp)
+private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
+            .border(1.dp, NovaColors.accentGradient, shape)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            Icons.Filled.Search,
+            contentDescription = null,
+            tint = NovaColors.Cyan,
+            modifier = Modifier.size(25.dp),
+        )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(
+                    "Search settings",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 17.sp,
+                ),
+                cursorBrush = SolidColor(NovaColors.Magenta),
+                keyboardOptions = KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (value.isEmpty()) {
+            Text(
+                "try \"buffer\"",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear settings search")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    title: String,
+    subtitle: String,
+    icon: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(22.dp)
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .animateContentSize(animationSpec = AnimationPrefs.springSpec())
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        MaterialTheme.colorScheme.surfaceContainer,
+                    )
+                )
+            )
+            .border(1.dp, NovaColors.accentGradient, shape)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressBounce(interaction, 0.98f)
+                .clickable(interactionSource = interaction, indication = null, onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SettingsGroupIcon(icon)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowDown
+                    else Icons.Filled.KeyboardArrowRight,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        if (expanded) {
+            Spacer(Modifier.height(14.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(NovaColors.accentGradient)
+            )
+            Spacer(Modifier.height(14.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupIcon(kind: String) {
+    val fg = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.78f))
+            .border(1.dp, NovaColors.accentGradient, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(27.dp)) {
+            val w = size.width
+            val h = size.height
+            val stroke = Stroke(width = w * 0.075f, cap = StrokeCap.Round)
+            when (kind) {
+                "profile" -> {
+                    drawCircle(fg, w * 0.16f, Offset(w * 0.5f, h * 0.36f), style = stroke)
+                    drawArc(
+                        fg, 200f, 140f, false,
+                        topLeft = Offset(w * 0.18f, h * 0.48f),
+                        size = Size(w * 0.64f, h * 0.58f), style = stroke,
+                    )
+                }
+                "appearance" -> {
+                    val cols = listOf(
+                        Color(0xFFEC4899), Color(0xFFD946EF), Color(0xFF8B5CF6),
+                        Color(0xFF6366F1), Color(0xFF22D3EE), Color(0xFF2DD4BF),
+                    )
+                    cols.forEachIndexed { i, c ->
+                        drawArc(
+                            c, -90f + i * 60f + 4f, 52f, false,
+                            topLeft = Offset(w * 0.14f, h * 0.14f),
+                            size = Size(w * 0.72f, h * 0.72f),
+                            style = Stroke(width = w * 0.19f, cap = StrokeCap.Butt),
+                        )
+                    }
+                    drawCircle(fg, w * 0.07f, center)
+                }
+                "playback" -> {
+                    drawRoundRect(
+                        fg, Offset(w * 0.08f, h * 0.18f), Size(w * 0.84f, h * 0.64f),
+                        androidx.compose.ui.geometry.CornerRadius(w * 0.12f), style = stroke,
+                    )
+                    val tri = Path().apply {
+                        moveTo(w * 0.42f, h * 0.34f)
+                        lineTo(w * 0.42f, h * 0.66f)
+                        lineTo(w * 0.68f, h * 0.5f)
+                        close()
+                    }
+                    drawPath(tri, NovaColors.Magenta)
+                }
+                "catalog" -> {
+                    drawRoundRect(
+                        NovaColors.Cyan, Offset(w * 0.30f, h * 0.06f),
+                        Size(w * 0.52f, h * 0.68f),
+                        androidx.compose.ui.geometry.CornerRadius(w * 0.09f), style = stroke,
+                    )
+                    drawRoundRect(
+                        fg, Offset(w * 0.10f, h * 0.16f), Size(w * 0.54f, h * 0.72f),
+                        androidx.compose.ui.geometry.CornerRadius(w * 0.09f), style = stroke,
+                    )
+                    val tri = Path().apply {
+                        moveTo(w * 0.31f, h * 0.36f)
+                        lineTo(w * 0.31f, h * 0.66f)
+                        lineTo(w * 0.53f, h * 0.51f)
+                        close()
+                    }
+                    drawPath(tri, NovaColors.Magenta)
+                    val badge = Offset(w * 0.72f, h * 0.74f)
+                    drawCircle(Color(0xFF12121F), w * 0.24f, badge)
+                    drawCircle(NovaColors.Violet, w * 0.24f, badge, style = stroke)
+                    // Proper refresh arc: arrowhead tangent at top-right.
+                    drawArc(
+                        NovaColors.Cyan, 40f, 300f, false,
+                        topLeft = Offset(badge.x - w * 0.14f, badge.y - h * 0.14f),
+                        size = Size(w * 0.28f, h * 0.28f), style = stroke,
+                    )
+                    val tip = Offset(badge.x + w * 0.121f, badge.y - h * 0.07f)
+                    drawLine(NovaColors.Cyan, tip, Offset(tip.x - w * 0.13f, tip.y - h * 0.015f), w * 0.075f, StrokeCap.Round)
+                    drawLine(NovaColors.Cyan, tip, Offset(tip.x - w * 0.035f, tip.y + h * 0.125f), w * 0.075f, StrokeCap.Round)
+                }
+                "extras" -> {
+                    listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->
+                        drawLine(muted, Offset(w * 0.12f, h * y), Offset(w * 0.88f, h * y), w * 0.07f, StrokeCap.Round)
+                        val x = listOf(0.36f, 0.66f, 0.48f)[i]
+                        drawCircle(NovaColors.accentColors[i % 3], w * 0.09f, Offset(w * x, h * y))
+                        drawCircle(fg, w * 0.09f, Offset(w * x, h * y), style = stroke)
+                    }
+                }
+                "security" -> {
+                    val shield = Path().apply {
+                        moveTo(w * 0.5f, h * 0.08f)
+                        lineTo(w * 0.82f, h * 0.20f)
+                        lineTo(w * 0.82f, h * 0.48f)
+                        cubicTo(w * 0.82f, h * 0.72f, w * 0.68f, h * 0.86f, w * 0.5f, h * 0.94f)
+                        cubicTo(w * 0.32f, h * 0.86f, w * 0.18f, h * 0.72f, w * 0.18f, h * 0.48f)
+                        lineTo(w * 0.18f, h * 0.20f)
+                        close()
+                    }
+                    drawPath(shield, fg, style = stroke)
+                    drawLine(NovaColors.Cyan, Offset(w * 0.36f, h * 0.5f), Offset(w * 0.47f, h * 0.62f), w * 0.08f, StrokeCap.Round)
+                    drawLine(NovaColors.Cyan, Offset(w * 0.47f, h * 0.62f), Offset(w * 0.66f, h * 0.38f), w * 0.08f, StrokeCap.Round)
+                }
+                "data" -> {
+                    drawOval(fg, Offset(w * 0.16f, h * 0.12f), Size(w * 0.68f, h * 0.28f), style = stroke)
+                    drawLine(fg, Offset(w * 0.16f, h * 0.26f), Offset(w * 0.16f, h * 0.74f), w * 0.075f, StrokeCap.Round)
+                    drawLine(fg, Offset(w * 0.84f, h * 0.26f), Offset(w * 0.84f, h * 0.74f), w * 0.075f, StrokeCap.Round)
+                    drawArc(NovaColors.Cyan, 0f, 180f, false, Offset(w * 0.16f, h * 0.36f), Size(w * 0.68f, h * 0.28f), style = stroke)
+                    drawArc(fg, 0f, 180f, false, Offset(w * 0.16f, h * 0.60f), Size(w * 0.68f, h * 0.28f), style = stroke)
+                }
+                else -> {
+                    drawCircle(fg, w * 0.40f, center, style = stroke)
+                    drawCircle(NovaColors.Cyan, w * 0.055f, Offset(w * 0.5f, h * 0.32f))
+                    drawLine(fg, Offset(w * 0.5f, h * 0.46f), Offset(w * 0.5f, h * 0.70f), w * 0.085f, StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .pressBounce(interaction, 0.98f)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Icon(
+            Icons.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
         )
     }
 }
@@ -2578,12 +3032,32 @@ private fun SettingsSwitch(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChecked,
+            thumbContent = if (checked) {
+                {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = NovaColors.Magenta,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            } else null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = NovaColors.Magenta,
+                checkedThumbColor = Color.White,
+                checkedBorderColor = NovaColors.Cyan,
+            ),
+        )
     }
 }
