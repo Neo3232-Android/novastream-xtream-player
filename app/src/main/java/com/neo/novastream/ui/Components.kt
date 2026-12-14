@@ -1524,12 +1524,22 @@ fun PosterImage(
  * a black hero (Insidious). Aspect defaults by candidate kind
  * (backdrop 16:9, poster 2:3), then corrects to the loaded image's
  * intrinsic aspect. Monogram only when every candidate fails.
+ *
+ * [stableWideAspect] (Featured hero, v1.2.93): the container is
+ * locked to 16:9 from the FIRST frame. Without it, a title whose
+ * server art is only a portrait poster opened as a huge 2:3 card,
+ * then shrank to the small wide card when the fetched TMDB backdrop
+ * arrived and swapped the candidate (Mohammed's Street Fighter
+ * screenshots). With it, the poster is Fit inside the wide box
+ * (full art, no crop) until the backdrop lands in the same box —
+ * the card size never jumps. Detail page keeps natural aspect.
  */
 @Composable
 fun WideArtImage(
     item: StreamItem,
     modifier: Modifier = Modifier,
     posterFirst: Boolean = false,
+    stableWideAspect: Boolean = false,
 ) {
     // Only fetch TMDB art when the primary art is actually missing.
     // v1.2.25 resolved unconditionally: every Featured page + detail
@@ -1578,7 +1588,10 @@ fun WideArtImage(
     }
     Box(
         modifier = modifier
-            .aspectRatio(aspect.coerceIn(0.5f, 2.4f))
+            .aspectRatio(
+                if (stableWideAspect) 16f / 9f
+                else aspect.coerceIn(0.5f, 2.4f)
+            )
             // Gradient only behind monogram fallback: under real
             // art it showed as a purple frame/halo around the
             // detail poster and was pure overdraw (v1.2.58).
@@ -1620,7 +1633,11 @@ fun WideArtImage(
                     ) {
                         val real = size.width / size.height
                         PosterAspects.byUrl[current.first] = real
-                        if (kotlin.math.abs(real - aspect) > 0.02f) aspect = real
+                        // Stable-wide hero: never relayout to the
+                        // intrinsic aspect — size is fixed 16:9.
+                        if (!stableWideAspect &&
+                            kotlin.math.abs(real - aspect) > 0.02f
+                        ) aspect = real
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

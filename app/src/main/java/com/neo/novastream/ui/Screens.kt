@@ -923,24 +923,32 @@ fun HomeScreen(
                             },
                         )
                     } else {
-                        // Reserved Featured slot: same height as the
-                        // carousel (300dp card + dots) so nothing below
-                        // moves when Featured lands.
+                        // Reserved Featured slot: exact carousel
+                        // height so nothing below moves when Featured
+                        // lands — 16:9 art (stable from first frame,
+                        // v1.2.93) + 162dp text/buttons block
+                        // (20 pad + 33 title + 5 + 20 meta + 14 +
+                        // 50 buttons + 20 pad), then dots 12 + 7.
                         Column(modifier = Modifier.padding(top = 10.dp)) {
-                            Box(
+                            BoxWithConstraints(
                                 modifier = Modifier
                                     .padding(horizontal = 20.dp)
-                                    .fillMaxWidth()
-                                    .height(300.dp)
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(
-                                        NovaColors.Violet.copy(alpha = 0.14f)
-                                    )
-                                    .border(
-                                        1.dp, MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(28.dp),
-                                    ),
-                            )
+                                    .fillMaxWidth(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(maxWidth * (9f / 16f) + 162.dp)
+                                        .clip(RoundedCornerShape(28.dp))
+                                        .background(
+                                            NovaColors.Violet.copy(alpha = 0.14f)
+                                        )
+                                        .border(
+                                            1.dp, MaterialTheme.colorScheme.outlineVariant,
+                                            RoundedCornerShape(28.dp),
+                                        ),
+                                )
+                            }
                             Spacer(Modifier.height(19.dp))
                         }
                     }
@@ -4114,7 +4122,14 @@ fun HeroCarousel(
                             .aspectRatio(16f / 9f),
                     )
                 } else {
-                    WideArtImage(item = item, modifier = Modifier.fillMaxWidth())
+                    // Stable 16:9 from the first frame: a portrait
+                    // poster must not open huge then shrink when
+                    // the fetched backdrop arrives (v1.2.93).
+                    WideArtImage(
+                        item = item,
+                        modifier = Modifier.fillMaxWidth(),
+                        stableWideAspect = true,
+                    )
                 }
                 }
                 Column(
