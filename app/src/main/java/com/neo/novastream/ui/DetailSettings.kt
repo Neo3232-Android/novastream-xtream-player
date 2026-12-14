@@ -1564,6 +1564,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                         val own = MediaDownloads.progress.value[entry.downloadId]
                         val file = vm.downloadFile(entry)
                         val status = when {
+                            own?.state == "queued" ->
+                                DownloadManager.STATUS_PENDING
                             own?.state == "running" ->
                                 DownloadManager.STATUS_RUNNING
                             own?.state == "done" || file != null ->
@@ -1678,7 +1680,10 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     if (detail.isNotBlank()) " · $detail" else ""
             DownloadManager.STATUS_PENDING -> "Waiting…"
             DownloadManager.STATUS_PAUSED -> "Paused"
-            DownloadManager.STATUS_FAILED -> "Failed"
+            DownloadManager.STATUS_FAILED ->
+                MediaDownloads.progress.value[entry.downloadId]
+                    ?.message?.ifBlank { null }
+                    ?: "Failed — tap Retry to resume"
             else -> "Unknown status"
         }
     }
@@ -1713,7 +1718,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     vm.downloadFile(entry) != null
                 GlassCard(
                     onClick = {
-                        if (playable) vm.downloadPlayRequest(entry)?.let(onPlay)
+                        if (playable) vm.downloadPlayRequest(entry, selected.entries)?.let(onPlay)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1762,6 +1767,22 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                        }
+                        if (status == DownloadManager.STATUS_FAILED) {
+                            TextButton(onClick = {
+                                vm.retryDownload(entry) { started ->
+                                    Toast.makeText(
+                                        context,
+                                        if (started) {
+                                            "Resuming download…"
+                                        } else {
+                                            "Couldn't resume — title " +
+                                                "not in your catalog"
+                                        },
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }) { Text("Retry") }
                         }
                         if (playable) {
                             Icon(

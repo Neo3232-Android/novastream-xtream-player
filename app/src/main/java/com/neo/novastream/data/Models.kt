@@ -156,6 +156,15 @@ data class Catalog(
     val fetchedAt: Long = 0L,
     /** XMLTV EPG URL from an M3U #EXTM3U x-tvg-url header ("" = none). */
     val epgUrl: String = "",
+    /**
+     * True when this catalog was loaded from the profile's backup
+     * server (primary failed). Playback/detail URLs must then be
+     * built against the backup server first — the stream ids in
+     * this catalog belong to that server — with the primary as the
+     * fallback. Persisted with the cache so a relaunch keeps the
+     * same routing until a primary refresh succeeds.
+     */
+    val viaBackupServer: Boolean = false,
 )
 
 /**
@@ -275,6 +284,10 @@ data class DownloadEntry(
     val profileId: String = "",
     val categoryId: String = "",
     val isAdult: Boolean = false,
+    /** Episode identity for series downloads (empty for legacy entries). */
+    val episodeId: String = "",
+    val season: Int = 0,
+    val episodeNum: Int = 0,
 )
 
 @Serializable
@@ -381,6 +394,19 @@ data class PlayRequest(
     val isAdult: Boolean = false,
     /** M3U per-stream HTTP headers (see StreamItem.httpHeaders). */
     val httpHeaders: Map<String, String> = emptyMap(),
+    /**
+     * Same title on the profile's other server (backup when playing
+     * from primary, primary when the catalog came from backup).
+     * The player retries this once, at the same position, if the
+     * primary URL fails. Empty = no failover (M3U/direct/local).
+     */
+    val fallbackUrl: String = "",
+    /**
+     * Downloaded episodes: episodeId -> local file URI. Episode
+     * navigation must play these offline instead of re-streaming
+     * (which would also burn the account's single connection).
+     */
+    val localEpisodeUrls: Map<String, String> = emptyMap(),
 )
 
 @Serializable

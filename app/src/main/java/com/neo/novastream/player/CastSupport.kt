@@ -187,8 +187,42 @@ object CastSupport {
         runCatching { session.castDevice?.friendlyName.orEmpty() }
             .getOrDefault("")
 
+    /**
+     * Which position Continue Watching must persist. While casting,
+     * the phone player is paused at the pre-cast spot; saving its
+     * stale position would overwrite the TV's progress. Cast
+     * position wins whenever a cast is active and reporting.
+     * Pure + unit-tested.
+     */
+    fun persistPositionMs(
+        castActive: Boolean,
+        localPositionMs: Long,
+        castPositionMs: Long,
+    ): Long =
+        if (castActive && castPositionMs > 0L) {
+            castPositionMs
+        } else {
+            localPositionMs.coerceAtLeast(0L)
+        }
+
+    /** Duration to persist alongside [persistPositionMs]. Pure. */
+    fun persistDurationMs(
+        castActive: Boolean,
+        localDurationMs: Long,
+        castDurationMs: Long,
+    ): Long =
+        if (castActive && castDurationMs > 0L) {
+            castDurationMs
+        } else {
+            localDurationMs.coerceAtLeast(0L)
+        }
+
     fun positionMs(session: CastSession): Long = runCatching {
         session.remoteMediaClient?.approximateStreamPosition ?: 0L
+    }.getOrDefault(0L)
+
+    fun durationMs(session: CastSession): Long = runCatching {
+        session.remoteMediaClient?.mediaInfo?.streamDuration ?: 0L
     }.getOrDefault(0L)
 
     fun isPlaying(session: CastSession): Boolean = runCatching {

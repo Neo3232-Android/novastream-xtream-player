@@ -326,22 +326,15 @@ fun NovaApp(vm: AppViewModel) {
                         }
                     },
                     onEpisodeNav = { delta ->
-                        val episodes = currentPlay.episodes
-                        val nextIdx = currentPlay.episodeIndex + delta
-                        if (nextIdx in episodes.indices) {
-                            val seriesStub = StreamItem(
-                                id = currentPlay.seriesId,
-                                name = currentPlay.seriesName.ifBlank {
-                                    currentPlay.title.substringBefore(" —")
-                                },
-                                icon = currentPlay.icon,
-                                type = ContentType.SERIES,
-                                releaseDate = currentPlay.seriesReleaseDate,
-                            )
-                            playRequest = vm.playRequestForEpisode(
-                                seriesStub, episodes[nextIdx], episodes
-                            )
+                        // Downloaded episodes stay offline (local
+                        // file); streamed ones get fresh
+                        // primary+backup URLs.
+                        vm.episodeNavRequest(currentPlay, delta)?.let {
+                            playRequest = it
                         }
+                    },
+                    onWatchTogetherSwitch = { identity, current, pos ->
+                        vm.resolveWatchTogetherSwitch(identity, current, pos)
                     },
                     onZapIndex = { number ->
                         val siblings = currentPlay.liveSiblings
@@ -1060,7 +1053,7 @@ fun HomeScreen(
                                 .width(200.dp)
                                 .combinedClickable(
                                     onClick = {
-                                        vm.playRequestForContinue(item)?.let(onPlay)
+                                        vm.playContinue(item, onPlay)
                                     },
                                     onLongClick = { showMenu = true },
                                 ),

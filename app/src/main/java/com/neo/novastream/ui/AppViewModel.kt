@@ -62,6 +62,8 @@ import com.neo.novastream.data.TrailerCandidate
 import com.neo.novastream.data.ReleaseInfo
 import com.neo.novastream.data.TrailerSearch
 import com.neo.novastream.data.Updater
+import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.DownloadGroups
 import com.neo.novastream.data.XtreamApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -772,6 +774,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 java.io.File(dir, entry.fileName + ".part").delete()
             }
+            runCatching {
+                java.io.File(dir, entry.fileName + ".part.meta").delete()
+            }
         } else {
             val dm = context.getSystemService(
                 Context.DOWNLOAD_SERVICE
@@ -787,12 +792,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun adultHiddenNow(): Boolean =
         _state.value.settings.parentalEnabled && !_state.value.adultUnlocked
 
+    /** Server routing of the last published catalog (backup or not). */
+    private var lastCatalogViaBackup: Boolean? = null
+
+    /**
+     * True when the published catalog for [profile] came from its
+     * backup server: playback/detail URLs must target backup first
+     * (ids belong there), primary becomes the fallback.
+     */
+    private fun catalogViaBackup(profile: Profile): Boolean =
+        catalogProfileId == profile.id &&
+            _state.value.catalog?.viaBackupServer == true
+
+    private fun effectiveProfile(profile: Profile): Profile =
+        XtreamApi.effectiveProfile(profile, catalogViaBackup(profile))
+
+    private fun fallbackProfile(profile: Profile): Profile? =
+        XtreamApi.fallbackProfile(profile, catalogViaBackup(profile))
+
     /**
      * Publish a catalog plus its derived data (hero picks, visible counts,
      * item index), computed on Dispatchers.Default. Doing this work in
      * composition over ~60k items was the main source of UI lag.
      */
     private fun publishCatalog(rawCatalog: Catalog, profileId: String = catalogProfileId) {
+        // Detail/episode ids are server-specific: a primary<->backup
+        // routing change invalidates cached details.
+        if (lastCatalogViaBackup != null &&
+            lastCatalogViaBackup != rawCatalog.viaBackupServer
+        ) {
+            // runCatching: caches are declared later in the class.
+            runCatching {
+                synchronized(detailCache) { detailCache.clear() }
+                synchronized(seriesCache) { seriesCache.clear() }
+            }
+        }
+        lastCatalogViaBackup = rawCatalog.viaBackupServer
         // Parental: items in adult categories are adult even when
         // their own name/flag is innocuous.
         val adultCats = (rawCatalog.liveCategories + rawCatalog.vodCategories +
@@ -1523,7 +1558,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             alreadyTriedBackup = false,
                         ) && profile.type == ProfileType.XTREAM
                     ) {
-                        val backupCatalog = fetch(profile.copy(server = profile.backupServer))
+                        val backupCatalog = fetch(
+                            profile.copy(server = profile.backupServer)
+                        ).copy(viaBackupServer = true)
                         if (isCurrent()) {
                             _state.update {
                                 it.copy(serverNotice = "Primary server failed — loaded from your backup server.")
@@ -1939,8 +1976,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         cachedDetail(item)?.let { return it }
         val profile = _state.value.activeProfile ?: return item
         if (profile.type != ProfileType.XTREAM) return item
-        val detail = runCatching { api().vodInfo(profile, passwordFor(profile), item) }
-            .getOrDefault(item)
+        val detail = runCatching {
+            api().vodInfo(effectiveProfile(profile), passwordFor(profile), item)
+        }.recoverCatching {
+            if (it is CancellationException) throw it
+            val fallback = fallbackProfile(profile) ?: throw it
+            api().vodInfo(fallback, passwordFor(profile), item)
+        }.getOrDefault(item)
         if (detail !== item) {
             synchronized(detailCache) { detailCache[detailKey(item)] = detail }
         }
@@ -1952,7 +1994,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         cachedSeriesDetail(item)?.let { return Result.success(it) }
         val profile = _state.value.activeProfile
             ?: return Result.failure(Exception("No active profile"))
-        val result = runCatching { api().seriesInfo(profile, passwordFor(profile), item) }
+        val result = runCatching {
+            api().seriesInfo(effectiveProfile(profile), passwordFor(profile), item)
+        }.recoverCatching {
+            if (it is CancellationException) throw it
+            // Same account, other host: ids may exist on both.
+            val fallback = fallbackProfile(profile) ?: throw it
+            api().seriesInfo(fallback, passwordFor(profile), item)
+        }
         result.onSuccess {
             synchronized(seriesCache) { seriesCache[detailKey(item)] = it }
             synchronized(detailCache) { detailCache[detailKey(item)] = it.item }
@@ -2054,7 +2103,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
             return fetchM3uEpg(item, limit = 12)
         }
-        return runCatching { api().shortEpg(profile, passwordFor(profile), streamId) }
+        if (profile.type != ProfileType.XTREAM) return emptyList()
+        return runCatching {
+            api().shortEpg(effectiveProfile(profile), passwordFor(profile), streamId)
+        }.recoverCatching {
+            if (it is CancellationException) throw it
+            val fallback = fallbackProfile(profile) ?: throw it
+            api().shortEpg(fallback, passwordFor(profile), streamId)
+        }
             .getOrDefault(emptyList())
     }
 
@@ -2064,7 +2120,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
             return fetchM3uEpg(item, limit = 48)
         }
-        return runCatching { api().fullEpg(profile, passwordFor(profile), streamId) }
+        if (profile.type != ProfileType.XTREAM) return emptyList()
+        return runCatching {
+            api().fullEpg(effectiveProfile(profile), passwordFor(profile), streamId)
+        }.recoverCatching {
+            if (it is CancellationException) throw it
+            val fallback = fallbackProfile(profile) ?: throw it
+            api().fullEpg(fallback, passwordFor(profile), streamId)
+        }
             .getOrDefault(emptyList())
     }
 
@@ -2083,14 +2146,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun streamUrlFor(item: StreamItem): String {
         if (item.directUrl.isNotBlank()) return item.directUrl
         val profile = _state.value.activeProfile ?: return ""
-        val password = passwordFor(profile)
+        return streamUrlOn(effectiveProfile(profile), profile, item)
+    }
+
+    /**
+     * Same title on the profile's other server (backup, or primary
+     * when the catalog came from backup), for one-shot player
+     * failover. Empty for M3U/direct URLs or no backup configured.
+     */
+    fun fallbackStreamUrlFor(item: StreamItem): String {
+        if (item.directUrl.isNotBlank()) return ""
+        val profile = _state.value.activeProfile ?: return ""
+        val fallback = fallbackProfile(profile) ?: return ""
+        return streamUrlOn(fallback, profile, item)
+    }
+
+    private fun streamUrlOn(
+        serverProfile: Profile,
+        accountProfile: Profile,
+        item: StreamItem,
+    ): String {
+        val password = passwordFor(accountProfile)
         return when (item.type) {
             ContentType.LIVE -> XtreamApi.liveUrl(
-                profile, password, item.id, _state.value.settings.streamFormat
+                serverProfile, password, item.id,
+                _state.value.settings.streamFormat,
             )
-            ContentType.VOD -> XtreamApi.movieUrl(profile, password, item.id, item.ext)
+            ContentType.VOD -> XtreamApi.movieUrl(
+                serverProfile, password, item.id, item.ext,
+            )
             ContentType.SERIES -> ""
         }
+    }
+
+    private fun episodeUrls(
+        episode: Episode,
+    ): Pair<String, String> {
+        val profile = _state.value.activeProfile ?: return "" to ""
+        val password = passwordFor(profile)
+        val primary = XtreamApi.episodeUrl(
+            effectiveProfile(profile), password, episode.id, episode.ext,
+        )
+        val fallback = fallbackProfile(profile)?.let {
+            XtreamApi.episodeUrl(it, password, episode.id, episode.ext)
+        } ?: ""
+        return primary to fallback
     }
 
     /** Warm DNS/TCP/TLS to the stream origin while on the detail screen. */
@@ -2124,6 +2224,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ext = item.ext,
             directUrl = item.directUrl,
             resumePositionMs = if (item.type == ContentType.VOD) resume else 0L,
+            fallbackUrl = fallbackStreamUrlFor(item),
             liveSiblings = visibleSiblings,
             channelNumber = if (item.type == ContentType.LIVE) {
                 visibleSiblings.indexOfFirst { it.id == item.id } + 1
@@ -2184,10 +2285,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         episodes: List<Episode>,
         resumeOverrideMs: Long? = null,
     ): PlayRequest {
-        val profile = _state.value.activeProfile
-        val url = if (profile != null) {
-            XtreamApi.episodeUrl(profile, passwordFor(profile), episode.id, episode.ext)
-        } else ""
+        val (url, fallbackUrl) = episodeUrls(episode)
         val resume = resumeOverrideMs ?: _state.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId && it.episodeId == episode.id
         }?.positionMs ?: 0L
@@ -2207,6 +2305,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             categoryId = series.categoryId,
             isAdult = AdultFilter.isAdult(series),
             httpHeaders = series.httpHeaders,
+            fallbackUrl = fallbackUrl,
         )
     }
 
@@ -2219,24 +2318,126 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         item: StreamItem,
         season: Int?,
         episode: Int?,
+        resumePositionMs: Long = 0L,
+        exactEpisode: Boolean = false,
     ): PlayRequest? {
-        if (item.type != ContentType.SERIES) return playRequestFor(item)
+        if (item.type != ContentType.SERIES) {
+            return playRequestFor(item).copy(
+                resumePositionMs = resumePositionMs,
+            )
+        }
         val detail = fetchSeriesDetail(item).getOrNull() ?: return null
         val target = detail.episodes.firstOrNull {
             it.season == season && it.episodeNum == episode
-        } ?: detail.episodes.firstOrNull() ?: return null
-        return playRequestForEpisode(detail.item, target, detail.episodes)
+        } ?: if (exactEpisode) {
+            // Auto-switch must never silently play the wrong episode.
+            return null
+        } else {
+            detail.episodes.firstOrNull() ?: return null
+        }
+        return playRequestForEpisode(
+            detail.item, target, detail.episodes, resumePositionMs,
+        )
+    }
+
+    /**
+     * Watch Together guest auto-switch: the host moved to another
+     * title/episode, so resolve that title in THIS profile's own
+     * catalog/account (the room never carries URLs/credentials)
+     * and return a request to switch to, resuming at the host
+     * position. Safety rules: an episode change inside the series
+     * already playing resolves directly; a new title auto-switches
+     * only on an unambiguous match; the exact season/episode must
+     * exist. Ambiguous/missing returns null — the guest stays put
+     * and is told, instead of silently watching the wrong title.
+     * No speed correction: sync after the switch is the existing
+     * scheduled-resume / >0.5s hard-seek path.
+     */
+    suspend fun resolveWatchTogetherSwitch(
+        identity: WatchTogether.Identity,
+        current: PlayRequest,
+        hostPositionMs: Long,
+    ): PlayRequest? {
+        val catalog = _state.value.catalog ?: return null
+        // Episode change within the series already playing.
+        if (identity.type == "SERIES" &&
+            current.type == ContentType.SERIES &&
+            current.seriesId.isNotBlank()
+        ) {
+            val currentItem = _state.value.itemIndex[
+                "SERIES_${current.seriesId}"
+            ] ?: StreamItem(
+                id = current.seriesId,
+                name = current.seriesName.ifBlank {
+                    current.title.substringBefore(" —")
+                },
+                icon = current.icon,
+                type = ContentType.SERIES,
+                releaseDate = current.seriesReleaseDate,
+            )
+            val sameSeries = WatchTogether.sameTitle(
+                WatchTogether.Identity(
+                    title = currentItem.name,
+                    canonicalTitle = currentItem.name,
+                    type = "SERIES",
+                    season = identity.season,
+                    episode = identity.episode,
+                ),
+                identity,
+            )
+            if (sameSeries) {
+                return playRequestForWatchTogether(
+                    currentItem, identity.season, identity.episode,
+                    resumePositionMs = hostPositionMs,
+                    exactEpisode = true,
+                )
+            }
+        }
+        val candidates = withContext(Dispatchers.Default) {
+            WatchTogether.matchCandidates(
+                identity, catalog, adultHiddenNow(),
+            )
+        }
+        if (!WatchTogether.isUnambiguous(candidates)) return null
+        return playRequestForWatchTogether(
+            candidates.first().item, identity.season, identity.episode,
+            resumePositionMs = hostPositionMs,
+            exactEpisode = identity.type == "SERIES",
+        )
     }
 
     fun playRequestForContinue(item: ContinueItem): PlayRequest? {
         val profile = _state.value.activeProfile ?: return null
         val password = passwordFor(profile)
-        val url = when {
-            item.directUrl.isNotBlank() -> item.directUrl
-            item.type == ContentType.SERIES && item.episodeId.isNotBlank() ->
-                XtreamApi.episodeUrl(profile, password, item.episodeId, item.ext)
-            item.type == ContentType.VOD ->
-                XtreamApi.movieUrl(profile, password, item.itemId, item.ext)
+        val effective = effectiveProfile(profile)
+        val fallback = fallbackProfile(profile)
+        val url: String
+        val fallbackUrl: String
+        when {
+            item.directUrl.isNotBlank() -> {
+                url = item.directUrl
+                fallbackUrl = ""
+            }
+            item.type == ContentType.SERIES &&
+                item.episodeId.isNotBlank() &&
+                !item.episodeId.startsWith("dl_") -> {
+                url = XtreamApi.episodeUrl(
+                    effective, password, item.episodeId, item.ext,
+                )
+                fallbackUrl = fallback?.let {
+                    XtreamApi.episodeUrl(
+                        it, password, item.episodeId, item.ext,
+                    )
+                } ?: ""
+            }
+            item.type == ContentType.VOD -> {
+                url = XtreamApi.movieUrl(
+                    effective, password, item.itemId, item.ext,
+                )
+                fallbackUrl = fallback?.let {
+                    XtreamApi.movieUrl(it, password, item.itemId, item.ext)
+                } ?: ""
+            }
             else -> return null
         }
         return PlayRequest(
@@ -2253,7 +2454,97 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             isAdult = item.isAdult,
             httpHeaders = _state.value.itemIndex["${item.type}_${item.itemId}"]
                 ?.httpHeaders ?: emptyMap(),
+            seriesName = if (item.type == ContentType.SERIES) {
+                item.title.substringBefore(" —")
+            } else {
+                ""
+            },
+            fallbackUrl = fallbackUrl,
         )
+    }
+
+    /**
+     * Continue Watching tap: series entries resolve the full
+     * episode list first (so next/previous episode and auto-next
+     * work from Continue, exactly like opening from the series
+     * page), resuming the saved episode/position. Falls back to
+     * the direct episode request if the detail fetch fails, so
+     * playback is never blocked by the list lookup.
+     */
+    fun playContinue(item: ContinueItem, onPlay: (PlayRequest) -> Unit) {
+        if (item.type != ContentType.SERIES || item.directUrl.isNotBlank()) {
+            playRequestForContinue(item)?.let(onPlay)
+            return
+        }
+        viewModelScope.launch {
+            val seriesItem = _state.value.itemIndex[
+                "SERIES_${item.itemId}"
+            ] ?: StreamItem(
+                id = item.itemId,
+                name = item.title.substringBefore(" —"),
+                icon = item.icon,
+                type = ContentType.SERIES,
+            )
+            val detail = fetchSeriesDetail(seriesItem).getOrNull()
+            val code = Regex("""S(\d+)\s*E(\d+)""").find(item.title)
+            val episode = detail?.episodes?.firstOrNull {
+                it.id == item.episodeId
+            } ?: code?.let { match ->
+                detail?.episodes?.firstOrNull {
+                    it.season == match.groupValues[1].toInt() &&
+                        it.episodeNum == match.groupValues[2].toInt()
+                }
+            }
+            val request = if (detail != null && episode != null) {
+                playRequestForEpisode(
+                    detail.item, episode, detail.episodes,
+                    resumeOverrideMs = item.positionMs,
+                )
+            } else {
+                playRequestForContinue(item)
+            }
+            request?.let(onPlay)
+        }
+    }
+
+    /**
+     * Next/previous episode request for the player. Downloaded
+     * episodes play their local file (offline, no connection
+     * burned); streamed episodes build fresh primary+fallback
+     * URLs. Null at either end of the list.
+     */
+    fun episodeNavRequest(current: PlayRequest, delta: Int): PlayRequest? {
+        val nextIdx = current.episodeIndex + delta
+        val episode = current.episodes.getOrNull(nextIdx) ?: return null
+        val localUrl = current.localEpisodeUrls[episode.id]
+        if (!localUrl.isNullOrBlank()) {
+            val resume = _state.value.downloads.firstOrNull {
+                it.title.startsWith(
+                    "${current.seriesName} — S${episode.season} " +
+                        "E${episode.episodeNum}"
+                ) || (it.episodeId == episode.id && episode.id.isNotBlank())
+            }?.resumePositionMs ?: 0L
+            return current.copy(
+                title = "${current.seriesName} — S${episode.season} " +
+                    "E${episode.episodeNum} ${episode.title}",
+                url = localUrl,
+                icon = episode.icon.ifBlank { current.icon },
+                ext = episode.ext,
+                resumePositionMs = resume,
+                episodeIndex = nextIdx,
+                fallbackUrl = "",
+            )
+        }
+        val seriesStub = StreamItem(
+            id = current.seriesId,
+            name = current.seriesName.ifBlank {
+                current.title.substringBefore(" —")
+            },
+            icon = current.icon,
+            type = ContentType.SERIES,
+            releaseDate = current.seriesReleaseDate,
+        )
+        return playRequestForEpisode(seriesStub, episode, current.episodes)
     }
 
     fun catchupRequest(item: StreamItem, program: EpgProgram): PlayRequest? {
@@ -2263,7 +2554,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return PlayRequest(
             title = "${item.name} — ${program.title}",
             url = XtreamApi.timeshiftUrl(
-                profile, passwordFor(profile), item.id, program.start, durationMin
+                effectiveProfile(profile), passwordFor(profile),
+                item.id, program.start, durationMin,
             ),
             type = ContentType.LIVE,
             itemId = item.id,
@@ -2272,6 +2564,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             categoryId = item.categoryId,
             isAdult = AdultFilter.isAdult(item),
             httpHeaders = item.httpHeaders,
+            fallbackUrl = fallbackProfile(profile)?.let {
+                XtreamApi.timeshiftUrl(
+                    it, passwordFor(profile), item.id,
+                    program.start, durationMin,
+                )
+            } ?: "",
         )
     }
 
@@ -2498,7 +2796,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return started
     }
 
-    fun download(request: PlayRequest): Boolean {
+    /**
+     * Account connection limit for download parallelism. Unknown
+     * (0) means 1: a max-1 account must never see parallel
+     * segment connections, and downloads are serialized anyway.
+     */
+    private fun downloadMaxConnections(): Int =
+        (_state.value.catalog?.account?.maxConnections
+            ?: _state.value.homeAccount?.maxConnections ?: 0)
+            .coerceAtLeast(1)
+
+    fun download(request: PlayRequest): Boolean =
+        startDownload(request, reuseEntry = null)
+
+    /**
+     * Retry/resume a failed download: re-resolve the title from
+     * THIS profile's catalog (URLs/credentials are never persisted
+     * with the entry), then restart under the SAME entry id and
+     * file name so the existing .part resumes instead of a fresh
+     * "(2)" copy starting from zero. False when the title/episode
+     * is no longer in the catalog.
+     */
+    fun retryDownload(
+        entry: DownloadEntry,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val item = _state.value.itemIndex[
+                "${entry.type}_${entry.itemId}"
+            ]
+            val request = when {
+                item == null -> null
+                entry.type == ContentType.SERIES -> {
+                    val detail = fetchSeriesDetail(item).getOrNull()
+                    val (season, episodeNum) =
+                        DownloadGroups.seasonEpisode(entry)
+                    val episode = detail?.episodes?.firstOrNull {
+                        entry.episodeId.isNotBlank() &&
+                            it.id == entry.episodeId
+                    } ?: detail?.episodes?.firstOrNull {
+                        it.season == season && it.episodeNum == episodeNum
+                    }
+                    if (detail != null && episode != null) {
+                        playRequestForEpisode(
+                            detail.item, episode, detail.episodes,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                entry.type == ContentType.VOD -> playRequestFor(item)
+                else -> null
+            }
+            onResult(
+                request != null && startDownload(request, reuseEntry = entry)
+            )
+        }
+    }
+
+    private fun startDownload(
+        request: PlayRequest,
+        reuseEntry: DownloadEntry?,
+    ): Boolean {
         val url = request.url
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
             return false
@@ -2510,44 +2869,75 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .take(80).ifBlank { "Streamora download" }
         val moviesDir =
             context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-        var fileName = "$safeTitle.$ext"
-        var suffix = 2
-        while (moviesDir != null &&
-            (java.io.File(moviesDir, fileName).exists() ||
-                java.io.File(moviesDir, "$fileName.part").exists())
-        ) {
-            fileName = "$safeTitle ($suffix).$ext"
-            suffix++
+        var fileName = reuseEntry?.fileName ?: "$safeTitle.$ext"
+        if (reuseEntry == null) {
+            var suffix = 2
+            while (moviesDir != null &&
+                (java.io.File(moviesDir, fileName).exists() ||
+                    java.io.File(moviesDir, "$fileName.part").exists())
+            ) {
+                fileName = "$safeTitle ($suffix).$ext"
+                suffix++
+            }
         }
-        // Fast path: Streamora's own 4-segment parallel downloader in a
-        // foreground service. The system DownloadManager's single
-        // connection started fast then slowed to a crawl under
-        // per-connection server throttling (Mohammed's report), so it
+        // Streamora's own downloader in a foreground service,
+        // serialized through one gate and capped at the account's
+        // max connections (default 1). The system DownloadManager
         // is only the fallback when the service cannot start.
         // Negative id = in-app download; positive = DownloadManager.
-        val ownId = -(System.currentTimeMillis() * 1000L +
-            downloadIdCounter.incrementAndGet() % 1000L)
+        val episode = request.episodes.getOrNull(request.episodeIndex)
+        val ownId = reuseEntry?.downloadId?.takeIf { it < 0 }
+            ?: -(System.currentTimeMillis() * 1000L +
+                downloadIdCounter.incrementAndGet() % 1000L)
         if (MediaDownloadService.start(
                 context, ownId, request.url, request.title, fileName,
                 _state.value.settings.effectiveUserAgent(),
-                request.httpHeaders,
+                headers = request.httpHeaders,
+                fallbackUrl = request.fallbackUrl,
+                maxConnections = downloadMaxConnections(),
             )
         ) {
-            val updated = (listOf(
-                DownloadEntry(
-                    ownId, request.title, fileName,
-                    System.currentTimeMillis(),
-                    poster = request.icon, itemId = request.itemId,
-                    type = request.type,
-                    profileId = _state.value.activeProfileId,
-                    categoryId = request.categoryId,
-                    isAdult = request.isAdult,
-                )
-            ) + _state.value.downloads).take(100)
-            _state.update { it.copy(downloads = updated) }
-            viewModelScope.launch(Dispatchers.IO) { store.saveDownloads(updated) }
+            if (reuseEntry != null &&
+                reuseEntry.downloadId != ownId
+            ) {
+                // Legacy DownloadManager entry retried in-app:
+                // point the entry at the new in-app download id so
+                // progress/status track the retry.
+                val updated = _state.value.downloads.map {
+                    if (it.downloadId == reuseEntry.downloadId) {
+                        it.copy(downloadId = ownId)
+                    } else {
+                        it
+                    }
+                }
+                _state.update { it.copy(downloads = updated) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    store.saveDownloads(updated)
+                }
+            }
+            if (reuseEntry == null) {
+                val updated = (listOf(
+                    DownloadEntry(
+                        ownId, request.title, fileName,
+                        System.currentTimeMillis(),
+                        poster = request.icon, itemId = request.itemId,
+                        type = request.type,
+                        profileId = _state.value.activeProfileId,
+                        categoryId = request.categoryId,
+                        isAdult = request.isAdult,
+                        episodeId = episode?.id ?: "",
+                        season = episode?.season ?: 0,
+                        episodeNum = episode?.episodeNum ?: 0,
+                    )
+                ) + _state.value.downloads).take(100)
+                _state.update { it.copy(downloads = updated) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    store.saveDownloads(updated)
+                }
+            }
             return true
         }
+        if (reuseEntry != null) return false
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val dmRequest = DownloadManager.Request(Uri.parse(request.url))
             .setTitle(request.title)
@@ -2567,6 +2957,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 profileId = _state.value.activeProfileId,
                 categoryId = request.categoryId,
                 isAdult = request.isAdult,
+                episodeId = episode?.id ?: "",
+                season = episode?.season ?: 0,
+                episodeNum = episode?.episodeNum ?: 0,
             )
         ) + _state.value.downloads).take(100)
         _state.update { it.copy(downloads = updated) }
@@ -2625,23 +3018,78 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Play a downloaded title INSIDE the app with our player, offline
      * from the local file. Null when the file is missing.
      */
-    fun downloadPlayRequest(entry: DownloadEntry): PlayRequest? {
+    fun downloadPlayRequest(
+        entry: DownloadEntry,
+        siblings: List<DownloadEntry> = emptyList(),
+    ): PlayRequest? {
         val file = downloadFile(entry) ?: return null
         val resume = entry.resumePositionMs.takeIf { it > 0 }
             ?: _state.value.continueWatching.firstOrNull {
                 it.profileId == _state.value.activeProfileId &&
-                    it.itemId == entry.itemId && entry.itemId.isNotBlank()
+                    it.itemId == entry.itemId && entry.itemId.isNotBlank() &&
+                    (entry.episodeId.isBlank() ||
+                        it.episodeId == entry.episodeId)
             }?.positionMs ?: 0L
+        if (entry.type != ContentType.SERIES) {
+            return PlayRequest(
+                title = entry.title,
+                url = Uri.fromFile(file).toString(),
+                type = ContentType.VOD,
+                itemId = entry.itemId,
+                icon = entry.poster,
+                ext = entry.fileName.substringAfterLast('.', ""),
+                resumePositionMs = resume,
+            )
+        }
+        // Series: build the episode list from the downloaded
+        // siblings (playable files only, S/E order) so next /
+        // previous / auto-next work offline exactly like streaming.
+        val pool = (siblings.ifEmpty { listOf(entry) })
+            .filter { it.type == ContentType.SERIES }
+            .mapNotNull { sibling ->
+                downloadFile(sibling)?.let { sibling to it }
+            }
+            .sortedWith(
+                compareBy<Pair<DownloadEntry, java.io.File>> {
+                    DownloadGroups.seasonEpisode(it.first).first
+                }.thenBy {
+                    DownloadGroups.seasonEpisode(it.first).second
+                }
+            )
+        val episodes = pool.map { (sibling, _) ->
+            val (season, episodeNum) = DownloadGroups.seasonEpisode(sibling)
+            Episode(
+                id = sibling.episodeId.ifBlank {
+                    "dl_${sibling.downloadId}"
+                },
+                title = DownloadGroups.episodeName(sibling),
+                season = season,
+                episodeNum = episodeNum,
+                ext = sibling.fileName.substringAfterLast('.', "mp4"),
+                icon = sibling.poster,
+            )
+        }
+        val localUrls = pool.zip(episodes).associate { (pair, episode) ->
+            episode.id to Uri.fromFile(pair.second).toString()
+        }
+        val index = pool.indexOfFirst {
+            it.first.downloadId == entry.downloadId
+        }
         return PlayRequest(
             title = entry.title,
             url = Uri.fromFile(file).toString(),
-            type = ContentType.VOD,
+            type = ContentType.SERIES,
             itemId = entry.itemId,
             icon = entry.poster,
             ext = entry.fileName.substringAfterLast('.', ""),
             resumePositionMs = resume,
             categoryId = entry.categoryId,
             isAdult = entry.isAdult,
+            episodes = episodes,
+            episodeIndex = index,
+            seriesId = entry.itemId,
+            seriesName = DownloadGroups.baseTitle(entry),
+            localEpisodeUrls = localUrls,
         )
     }
 
