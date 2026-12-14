@@ -146,10 +146,18 @@ class BacklogATest {
             CatalogQuery.recentlyAdded(catalog, false, hiddenKeys = hiddenKeys)
                 .map { it.id },
         )
+        // topRated uses IMDb/TMDB caches only (server rating is
+        // never used), so seed both titles; hidden still excluded.
+        val ratingCache = mapOf(
+            com.neo.novastream.data.ImdbRatings.cacheKey(normal) to "9.0",
+            com.neo.novastream.data.ImdbRatings.cacheKey(hidden) to "10.0",
+        )
         assertEquals(
             listOf("3"),
-            CatalogQuery.topRated(catalog, false, hiddenKeys = hiddenKeys)
-                .map { it.id },
+            CatalogQuery.topRated(
+                catalog, false, imdbCache = ratingCache,
+                hiddenKeys = hiddenKeys,
+            ).map { it.id },
         )
         val derived = CatalogQuery.homeDerived(
             catalog, false, 1, hiddenKeys = hiddenKeys,
