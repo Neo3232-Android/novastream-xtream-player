@@ -26,14 +26,23 @@ class DynamicColorTest {
     }
 
     @Test
-    fun themePackRestoresAccentsAfterDynamic() {
+    fun themePackDoesNotTouchDynamicHighlights() {
+        // Independent axes: pack = surfaces, dynamic = highlights.
         NovaColors.applyDynamic(
             darkColorScheme(primary = Color.Red, tertiary = Color.Green, secondary = Color.Blue),
             dark = false,
         )
-        NovaColors.applyPack("Nova")
+        NovaColors.applyPack("Emerald")
+        assertEquals(Color.Red, NovaColors.Violet)
+        assertEquals(Color.Green, NovaColors.Magenta)
+        assertEquals(Color.Blue, NovaColors.Cyan)
+        assertEquals(Color(0xFF0A2018), NovaColors.InkCard)
+        // Picking an accent replaces dynamic highlights only.
+        NovaColors.applyAccent("indigo")
         assertEquals(Color(0xFF8B5CF6), NovaColors.Violet)
         assertEquals(Color(0xFFEC4899), NovaColors.Magenta)
         assertEquals(Color(0xFF22D3EE), NovaColors.Cyan)
+        assertEquals(Color(0xFF0A2018), NovaColors.InkCard)
+        NovaColors.applyTheme("indigo", "Nova")
     }
 }
