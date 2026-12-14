@@ -306,6 +306,9 @@ class BacklogBTest {
         val meta = SegmentedDownloader.PartMeta(
             total = 123_456L, segments = 4,
             completedSegments = setOf(0, 2),
+            identity = SegmentedDownloader.partIdentity(
+                "https://example.com/movie.mp4"
+            ),
         )
         assertEquals(
             meta,
@@ -316,11 +319,7 @@ class BacklogBTest {
         assertNull(SegmentedDownloader.decodePartMeta(null))
         assertNull(SegmentedDownloader.decodePartMeta("garbage"))
         assertNull(SegmentedDownloader.decodePartMeta("v2 10 1 "))
-        assertEquals(
-            setOf(0),
-            SegmentedDownloader.decodePartMeta("v1 100 2 0,7")!!
-                .completedSegments,
-        )
+        assertNull(SegmentedDownloader.decodePartMeta("v1 100 2 0,7"))
     }
 
     private fun rangeDispatcher(
@@ -411,6 +410,9 @@ class BacklogBTest {
                 SegmentedDownloader.encodePartMeta(
                     SegmentedDownloader.PartMeta(
                         total = body.size.toLong(), segments = 1,
+                        identity = SegmentedDownloader.partIdentity(
+                            server.url("/episode.mp4").toString()
+                        ),
                     )
                 )
             )
@@ -444,6 +446,9 @@ class BacklogBTest {
                 SegmentedDownloader.encodePartMeta(
                     SegmentedDownloader.PartMeta(
                         total = body.size.toLong(), segments = 1,
+                        identity = SegmentedDownloader.partIdentity(
+                            server.url("/movie.mp4").toString()
+                        ),
                     )
                 )
             )
