@@ -132,6 +132,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import com.neo.novastream.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -3128,7 +3129,7 @@ fun SearchScreen(
                         SearchSectionHeader("Live (${live.size})")
                     }
                 }
-                itemsIndexed(
+                gridItemsIndexed(
                     live.take(visibleLive),
                     key = { _, item -> "live_${item.id}" },
                     contentType = { _, _ -> "card" },
@@ -3163,7 +3164,7 @@ fun SearchScreen(
                         SearchSectionHeader("Movies (${vod.size})")
                     }
                 }
-                itemsIndexed(
+                gridItemsIndexed(
                     vod.take(visibleVod),
                     key = { _, item -> "vod_${item.id}" },
                     contentType = { _, _ -> "card" },
@@ -3198,7 +3199,7 @@ fun SearchScreen(
                         SearchSectionHeader("Series (${series.size})")
                     }
                 }
-                itemsIndexed(
+                gridItemsIndexed(
                     series.take(visibleSeries),
                     key = { _, item -> "series_${item.id}" },
                     contentType = { _, _ -> "card" },
