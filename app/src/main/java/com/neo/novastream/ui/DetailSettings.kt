@@ -1868,7 +1868,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         mutableStateOf(settings.userAgentCustom)
     }
     var settingsQuery by remember { mutableStateOf("") }
-    var expandedSettingsGroup by remember { mutableStateOf<String?>("appearance") }
+    // All groups collapsed on entering Settings (v1.2.71): nothing
+    // opens automatically; search or the user's tap expands a group.
+    var expandedSettingsGroup by remember { mutableStateOf<String?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
