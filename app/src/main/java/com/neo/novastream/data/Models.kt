@@ -153,6 +153,12 @@ data class Catalog(
  * even decoded; refreshed in the background once derived data recomputes.
  */
 @Serializable
+data class SmartCollectionSnapshot(
+    val title: String = "",
+    val items: List<StreamItem> = emptyList(),
+)
+
+@Serializable
 data class HomeSnapshot(
     val profileId: String = "",
     val catalogFetchedAt: Long = 0L,
@@ -162,6 +168,8 @@ data class HomeSnapshot(
     val topRated: List<StreamItem> = emptyList(),
     val spotlightTitle: String = "",
     val spotlight: List<StreamItem> = emptyList(),
+    /** Smart rows persisted with Home so they paint instantly (v1.2.68). */
+    val smartCollections: List<SmartCollectionSnapshot> = emptyList(),
     val counts: List<Int> = emptyList(),
     /** Day-of-year the hero Featured selection was made (daily rotation). */
     val featuredDay: Int = -1,

@@ -649,17 +649,13 @@ fun HomeScreen(
             )
         }
     }
-    // Smart collections (v1.2.63): bounded off-main, cached per
-    // catalog version — never computed during scroll.
-    val smartCollections by produceState<List<SmartCollections.Collection>>(
-        initialValue = emptyList(), catalog?.fetchedAt, hideAdultRecs,
-        state.activeProfileId,
-    ) {
-        val cat = catalog
-        value = if (cat == null) emptyList() else withContext(Dispatchers.Default) {
-            SmartCollections.build(cat, hideAdultRecs)
-        }
-    }
+    // Smart collections (v1.2.68): retained in ViewModel state and
+    // persisted in the Home snapshot, precomputed during catalog load.
+    // Reading state here means returning from a title paints the rows
+    // instantly — no produceState reset/recompute/flicker.
+    val smartCollections = state.smartCollections.takeIf {
+        state.smartCollectionsKey.startsWith(state.activeProfileId + "|")
+    } ?: emptyList()
     var showWatchTogetherJoin by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {

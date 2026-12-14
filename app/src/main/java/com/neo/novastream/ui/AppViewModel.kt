@@ -47,6 +47,8 @@ import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.SeriesPlay
 import com.neo.novastream.data.SkipSegments
+import com.neo.novastream.data.SmartCollections
+import com.neo.novastream.data.SmartCollectionSnapshot
 import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.TmdbCast
@@ -122,6 +124,15 @@ data class UiState(
     /** Home category spotlight (name + windowed items), precomputed off-main. */
     val spotlightTitle: String = "",
     val spotlightItems: List<StreamItem> = emptyList(),
+    /**
+     * Smart Home rows retained in ViewModel state (v1.2.68). They used
+     * to live in produceState inside HomeScreen, so opening a title
+     * disposed them and returning recomputed from empty over ~48k
+     * titles — rows vanished, then popped in seconds later.
+     */
+    val smartCollections: List<SmartCollections.Collection> = emptyList(),
+    /** Cache key: profile|catalogFetchedAt|hideAdult for smart rows. */
+    val smartCollectionsKey: String = "",
     /** False while derived home rows are being computed (shimmer shown). */
     val derivedReady: Boolean = false,
     val serverNotice: String? = null,
@@ -253,7 +264,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadCatalog(active)
                 } else if (active == null) {
                     loadedProfileId = ""
-                    _state.update { it.copy(catalog = null, catalogError = null) }
+                    _state.update {
+                        it.copy(
+                            catalog = null, catalogError = null,
+                            smartCollections = emptyList(),
+                            smartCollectionsKey = "",
+                        )
+                    }
                 }
             }
         }
@@ -425,6 +442,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             snapshot, st.activeProfileId, adultHiddenNow(),
         )
         if (st.catalog != null) {
+            val smartKey = smartKey(snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult)
+            if (st.smartCollections.isEmpty() && snapshot.smartCollections.isNotEmpty() &&
+                snapshot.catalogFetchedAt == st.catalog.fetchedAt
+            ) {
+                _state.update {
+                    it.copy(
+                        smartCollections = snapshot.smartCollections.map { row ->
+                            SmartCollections.Collection(row.title, row.items)
+                        },
+                        smartCollectionsKey = smartKey,
+                    )
+                }
+            }
             if (st.heroItems.isEmpty() && cachedHero.isNotEmpty()) {
                 _state.update {
                     it.copy(
@@ -469,6 +499,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 topRated = snapshot.topRated,
                 spotlightTitle = snapshot.spotlightTitle,
                 spotlightItems = snapshot.spotlight,
+                smartCollections = snapshot.smartCollections.map { row ->
+                    SmartCollections.Collection(row.title, row.items)
+                },
+                smartCollectionsKey = smartKey(
+                    snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult,
+                ),
                 visibleCounts = Triple(
                     snapshot.counts.getOrElse(0) { 0 },
                     snapshot.counts.getOrElse(1) { 0 },
@@ -479,6 +515,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+
+    private fun smartKey(profileId: String, fetchedAt: Long, hideAdult: Boolean): String =
+        "$profileId|$fetchedAt|$hideAdult"
 
     private fun snapshotAccount(snapshot: HomeSnapshot): AccountInfo? =
         if (snapshot.accountStatus.isBlank() && snapshot.accountExpDate <= 0L) null
@@ -618,7 +657,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // sat on shimmer for seconds. Nothing heavy gates content now.
         derivedJob = viewModelScope.launch {
             val startNs = System.nanoTime()
-            val (home, itemIndex) = withContext(Dispatchers.Default) {
+            val key = smartKey(profileId, catalog.fetchedAt, hideAdult)
+            val retainedSmart = _state.value.smartCollections
+                .takeIf { _state.value.smartCollectionsKey == key && it.isNotEmpty() }
+                ?: lastHomeSnapshot?.takeIf {
+                    it.profileId == profileId && it.hideAdult == hideAdult &&
+                        it.catalogFetchedAt == catalog.fetchedAt &&
+                        it.smartCollections.isNotEmpty()
+                }?.smartCollections?.map { row ->
+                    SmartCollections.Collection(row.title, row.items)
+                }
+            val (home, itemIndex, smartCollections) =
+                withContext(Dispatchers.Default) {
                 val derived = CatalogQuery.homeDerived(
                     catalog, hideAdult,
                     java.util.Calendar.getInstance()
@@ -626,7 +676,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     imdbCache = ImdbRatings.resolved.toMap(),
                     tmdbCache = TmdbRatings.resolved.toMap(),
                 )
-                derived to CatalogQuery.itemIndex(catalog)
+                Triple(
+                    derived,
+                    CatalogQuery.itemIndex(catalog),
+                    // Precompute with the other Home rows during catalog
+                    // load; reuse retained/disk rows for same catalog.
+                    retainedSmart ?: SmartCollections.build(catalog, hideAdult),
+                )
             }
             Log.d(
                 "StreamoraPerf",
@@ -680,6 +736,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         else home.spotlightTitle,
                     spotlightItems = if (keepRows) it.spotlightItems
                         else home.spotlightItems,
+                    smartCollections = smartCollections,
+                    smartCollectionsKey = key,
                     derivedReady = true,
                 )
             }
@@ -696,6 +754,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 topRated = home.topRated,
                 spotlightTitle = home.spotlightTitle,
                 spotlight = home.spotlightItems,
+                smartCollections = smartCollections.map { row ->
+                    SmartCollectionSnapshot(row.title, row.items)
+                },
                 counts = listOf(
                     home.visibleCounts.first,
                     home.visibleCounts.second,
@@ -715,6 +776,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // would overwrite the cached Featured on disk with
             // nothing and the next open would sit empty (v1.2.10).
             // Rows/hero persist when Featured/fallback resolves below.
+            if (displayedFeatured.isEmpty() && smartCollections.isNotEmpty() &&
+                lastHomeSnapshot != null
+            ) {
+                // Persist smart rows for instant next launch without
+                // touching a cached Featured hero.
+                val prev = lastHomeSnapshot
+                store.saveHomeSnapshot(
+                    snapshotWith(
+                        prev?.hero ?: emptyList(),
+                        prev?.heroIsFeatured ?: false,
+                        prev?.featuredDay ?: -1,
+                    )
+                )
+            }
             if (displayedFeatured.isNotEmpty()) {
                 store.saveHomeSnapshot(
                     snapshotWith(
