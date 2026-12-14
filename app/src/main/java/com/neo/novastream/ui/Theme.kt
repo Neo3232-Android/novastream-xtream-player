@@ -108,13 +108,17 @@ object NovaColors {
     val InkCard = Color(0xFF12121F)
     val InkCardSoft = Color(0xFF1A1A2B)
 
-    // Accent trio: theme-pack colors by default, replaced by the
-    // Material You dynamic scheme when dynamic color is enabled.
-    var Violet = Color(0xFF8B5CF6)
+    // Accent trio: driven by the accent-color choice (v1.2.74),
+    // a non-default theme pack, or the Material You dynamic scheme
+    // — whichever the user picked last. Snapshot state so every
+    // button/chip/border/glow reading these tokens recomposes the
+    // moment the choice changes (plain vars let Compose skip them,
+    // which is why accent taps looked like they did nothing).
+    var Violet by mutableStateOf(Color(0xFF8B5CF6)))
         private set
-    var Magenta = Color(0xFFEC4899)
+    var Magenta by mutableStateOf(Color(0xFFEC4899)))
         private set
-    var Cyan = Color(0xFF22D3EE)
+    var Cyan by mutableStateOf(Color(0xFF22D3EE)))
         private set
     val Gold = Color(0xFFFBBF24)
     val LiveRed = Color(0xFFEF4444)
@@ -124,12 +128,12 @@ object NovaColors {
     val TextSecondary = Color(0xFFC9C9DC)
     val TextTertiary = Color(0xFFA7A7BE)
 
-    /** Signature accent gradient (theme-pack / dynamic dependent). */
-    var accentColors: List<Color> = listOf(Violet, Magenta, Cyan)
+    /** Signature accent gradient (accent / theme-pack / dynamic). */
+    var accentColors: List<Color> by mutableStateOf(listOf(Violet, Magenta, Cyan)))
         private set
-    var accentGradient: Brush = Brush.horizontalGradient(accentColors)
+    var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors)))
         private set
-    var accentGradientDiagonal: Brush = Brush.linearGradient(accentColors)
+    var accentGradientDiagonal: Brush by mutableStateOf(Brush.linearGradient(accentColors)))
         private set
 
     private fun Color.darken(factor: Float): Color =
@@ -180,16 +184,43 @@ object NovaColors {
         )
     }
 
+    /** Gradient trio for an accent-color choice. Indigo is the
+     *  signature violet → magenta → cyan, so the default look is
+     *  unchanged; every other accent visibly recolors buttons,
+     *  chips, selected states, borders and glows in all design
+     *  themes (they all read this trio). */
+    fun accentTrio(accent: String): List<Color> = when (accent) {
+        "teal" -> listOf(Color(0xFF2DD4BF), Color(0xFF22D3EE), Color(0xFF34D399))
+        "violet" -> listOf(Color(0xFF8B5CF6), Color(0xFFA855F7), Color(0xFFEC4899))
+        "amber" -> listOf(Color(0xFFF59E0B), Color(0xFFF97316), Color(0xFFEF4444))
+        "rose" -> listOf(Color(0xFFF43F5E), Color(0xFFEC4899), Color(0xFFA855F7))
+        "green" -> listOf(Color(0xFF22C55E), Color(0xFF10B981), Color(0xFF84CC16))
+        else -> listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
+    }
+
+    fun packTrio(pack: String): List<Color> = when (pack) {
+        "Sunset" -> listOf(Color(0xFFF59E0B), Color(0xFFEF4444), Color(0xFFEC4899))
+        "Ocean" -> listOf(Color(0xFF0EA5E9), Color(0xFF2563EB), Color(0xFF22D3EE))
+        "Emerald" -> listOf(Color(0xFF10B981), Color(0xFF059669), Color(0xFF84CC16))
+        "Royal" -> listOf(Color(0xFF7C3AED), Color(0xFF4F46E5), Color(0xFFF59E0B))
+        "Mono" -> listOf(Color(0xFF9CA3AF), Color(0xFF6B7280), Color(0xFFE5E7EB))
+        else -> listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
+    }
+
+    /** Which trio is live: a non-default theme pack wins over the
+     *  accent choice; picking an accent resets the pack to Nova
+     *  (and picking a pack/dynamic turns the others off), so the
+     *  last thing tapped is always what shows. */
+    fun trioFor(accent: String, pack: String): List<Color> =
+        if (pack != "Nova") packTrio(pack) else accentTrio(accent)
+
+    fun applyAccent(accent: String) {
+        setAccents(accentTrio(accent))
+        backdropGradient = defaultBackdrop
+    }
+
     fun applyPack(pack: String) {
-        val colors = when (pack) {
-            "Sunset" -> listOf(Color(0xFFF59E0B), Color(0xFFEF4444), Color(0xFFEC4899))
-            "Ocean" -> listOf(Color(0xFF0EA5E9), Color(0xFF2563EB), Color(0xFF22D3EE))
-            "Emerald" -> listOf(Color(0xFF10B981), Color(0xFF059669), Color(0xFF84CC16))
-            "Royal" -> listOf(Color(0xFF7C3AED), Color(0xFF4F46E5), Color(0xFFF59E0B))
-            "Mono" -> listOf(Color(0xFF9CA3AF), Color(0xFF6B7280), Color(0xFFE5E7EB))
-            else -> listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
-        }
-        setAccents(colors)
+        setAccents(packTrio(pack))
         backdropGradient = defaultBackdrop
     }
 
@@ -215,7 +246,7 @@ object NovaColors {
     )
 
     /** Ambient backdrop: deep ink with a violet wash at the top. */
-    var backdropGradient: Brush = defaultBackdrop
+    var backdropGradient: Brush by mutableStateOf(defaultBackdrop)
         private set
 
     /** Glass panel fill (translucent white over the backdrop). */
@@ -229,37 +260,37 @@ object NovaColors {
      *  from the selected theme pack in setAccents (v1.2.40) —
      *  defaults below are the Nova pack, replaced on applyPack /
      *  applyDynamic before content composes. */
-    var auroraRim: Brush = Brush.linearGradient(
+    var auroraRim: Brush by mutableStateOf( Brush.linearGradient(
         listOf(Color(0xFF22D3EE), Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
-    )
+    ))
         private set
     // Deep near-black glass, NOT saturated rainbow tints
     // (muddy brown/orange card bodies, v1.2.39).
-    var auroraCardFill: Brush = Brush.verticalGradient(
+    var auroraCardFill: Brush by mutableStateOf( Brush.verticalGradient(
         listOf(Color(0xFF0C1428), Color(0xFF070B18), Color(0xFF04060F))
-    )
+    ))
         private set
-    var auroraGlassFill: Brush = Brush.verticalGradient(
+    var auroraGlassFill: Brush by mutableStateOf( Brush.verticalGradient(
         listOf(Color(0xFF0E2233).copy(alpha = 0.72f), Color(0xFF141033).copy(alpha = 0.72f), Color(0xFF070B18).copy(alpha = 0.78f))
-    )
+    ))
         private set
-    var auroraButtonFill: Brush = Brush.horizontalGradient(
+    var auroraButtonFill: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
             Color(0xFF155E75).copy(alpha = 0.55f),
             Color(0xFF312E81).copy(alpha = 0.50f),
             Color(0xFF134E4A).copy(alpha = 0.55f),
         )
-    )
+    ))
         private set
-    var auroraButtonBorder: Brush = Brush.horizontalGradient(
+    var auroraButtonBorder: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
             Color(0xFF67E8F9).copy(alpha = 0.85f),
             Color(0xFFA78BFA).copy(alpha = 0.55f),
             Color(0xFF67E8F9).copy(alpha = 0.85f),
         )
-    )
+    ))
         private set
-    var auroraGlowColor: Color = Color(0xFF22D3EE)
+    var auroraGlowColor: Color by mutableStateOf( Color(0xFF22D3EE))
         private set
 
     // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
@@ -328,11 +359,14 @@ object NovaColors {
 /** True when the current scheme is dark (glass tokens assume dark). */
 val LocalNovaDark = staticCompositionLocalOf { true }
 
-private fun accentColor(name: String): Color = when (name) {
+/** Single accent color for Material primary (switches, sliders).
+ *  Fixed values — reading NovaColors here was circular, since the
+ *  trio itself is what the accent choice drives. */
+internal fun accentColor(name: String): Color = when (name) {
     "teal" -> Color(0xFF2DD4BF)
-    "violet" -> NovaColors.Violet
+    "violet" -> Color(0xFF8B5CF6)
     "amber" -> Color(0xFFF59E0B)
-    "rose" -> NovaColors.Magenta
+    "rose" -> Color(0xFFEC4899)
     "green" -> Color(0xFF34D399)
     else -> Color(0xFF818CF8) // indigo
 }
@@ -458,9 +492,17 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
     val context = LocalContext.current
-    val accent = accentColor(settings.accent)
+    val dynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // Resolve + apply the live trio BEFORE building the scheme, so
+    // primary/secondary/tertiary and every NovaColors gradient,
+    // border and glow agree in the same frame. Precedence is
+    // last-tapped-wins: accent/pack taps turn dynamic off and an
+    // accent tap resets the pack to Nova (DetailSettings), so a
+    // non-default pack here means the pack was picked last.
+    val trio = NovaColors.trioFor(settings.accent, settings.themePack)
+    val accent = if (settings.themePack != "Nova") trio[0] else accentColor(settings.accent)
     val colorScheme = when {
-        settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        dynamic -> {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         dark -> darkColorScheme(
@@ -468,9 +510,9 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             onPrimary = Color.White,
             primaryContainer = Color(0xFF2A2150),
             onPrimaryContainer = Color(0xFFE6E0FF),
-            secondary = NovaColors.Cyan,
+            secondary = trio[2],
             onSecondary = Color(0xFF04222B),
-            tertiary = NovaColors.Magenta,
+            tertiary = trio[1],
             onTertiary = Color.White,
             background = if (settings.amoledBlack) Color.Black else NovaColors.Ink,
             onBackground = NovaColors.TextPrimary,
@@ -492,8 +534,8 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
         else -> lightColorScheme(
             primary = accent,
             onPrimary = Color.White,
-            secondary = Color(0xFF0891B2),
-            tertiary = NovaColors.Magenta,
+            secondary = trio[2],
+            tertiary = trio[1],
             background = Color(0xFFF6F6FB),
             onBackground = Color(0xFF12121F),
             surface = Color.White,
@@ -511,11 +553,12 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             outlineVariant = Color(0xFFDEDEEE),
         )
     }
-    // Dynamic color wins over theme pack + accent choice when enabled.
-    if (settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (dynamic) {
         NovaColors.applyDynamic(colorScheme, dark)
-    } else {
+    } else if (settings.themePack != "Nova") {
         NovaColors.applyPack(settings.themePack)
+    } else {
+        NovaColors.applyAccent(settings.accent)
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(

@@ -2039,11 +2039,25 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                             .clip(CircleShape)
                             .background(color)
                             .clickable {
-                                vm.updateSettings { it.copy(accent = accent) }
+                                // Last-tapped-wins (v1.2.74): an accent
+                                // pick must visibly recolor the app, so
+                                // it clears the competing theme-pack /
+                                // dynamic overrides instead of being
+                                // silently overridden by them.
+                                vm.updateSettings {
+                                    it.copy(
+                                        accent = accent,
+                                        themePack = "Nova",
+                                        dynamicColor = false,
+                                    )
+                                }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (settings.accent == accent) {
+                        if (settings.accent == accent &&
+                            settings.themePack == "Nova" &&
+                            !settings.dynamicColor
+                        ) {
                             Icon(
                                 Icons.Filled.CheckCircle,
                                 contentDescription = "Selected",
@@ -2104,8 +2118,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     .padding(vertical = 8.dp),
             ) {
                 AppSettings.THEME_PACKS.forEach { pack ->
-                    NovaChip(pack, settings.themePack == pack) {
-                        vm.updateSettings { it.copy(themePack = pack) }
+                    NovaChip(pack, settings.themePack == pack && !settings.dynamicColor) {
+                        vm.updateSettings {
+                            it.copy(themePack = pack, dynamicColor = false)
+                        }
                     }
                 }
             }
