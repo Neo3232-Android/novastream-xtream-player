@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -181,7 +182,7 @@ object StoreRecovery {
             Json.parseToJsonElement(raw) as? JsonArray
         }.getOrNull() ?: return emptyList()
         return array.mapNotNull { element ->
-            runCatching { json.decodeFromJsonElement<T>(element) }
+            runCatching { json.decodeFromJsonElement(serializer<T>(), element) }
                 .getOrNull()
         }
     }
@@ -219,23 +220,27 @@ object StoreRecovery {
         for ((name, value) in obj) {
             val probe = JsonObject(mapOf(name to value))
             val ok = runCatching {
-                json.decodeFromJsonElement<AppSettings>(probe)
+                json.decodeFromJsonElement(serializer<AppSettings>(), probe)
             }.isSuccess
             if (ok) kept[name] = value
         }
         return runCatching {
-            json.decodeFromJsonElement<AppSettings>(JsonObject(kept))
+            json.decodeFromJsonElement(serializer<AppSettings>(), JsonObject(kept))
         }.getOrDefault(AppSettings())
     }
 
     fun salvageStringMap(json: Json, raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()
-        runCatching {
-            return json.decodeFromString<Map<String, String>>(raw)
-        }
         val obj = runCatching {
             Json.parseToJsonElement(raw) as? JsonObject
         }.getOrNull() ?: return emptyMap()
+        // Lenient decoding would coerce numbers/booleans to strings;
+        // only trust the fast path when every value really is one.
+        if (obj.values.all { it is JsonPrimitive && it.isString }) {
+            runCatching {
+                return json.decodeFromString<Map<String, String>>(raw)
+            }
+        }
         return obj.entries.mapNotNull { (name, value) ->
             val prim = value as? JsonPrimitive ?: return@mapNotNull null
             if (!prim.isString) return@mapNotNull null

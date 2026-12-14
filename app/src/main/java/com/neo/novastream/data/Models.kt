@@ -411,7 +411,8 @@ data class EpgReminder(
 object AdultFilter {
     // Strong markers: a whole-token match is enough on its own.
     private val strongTokens = setOf(
-        "adult", "xxx", "porn", "porno", "erotic", "erotica", "playboy",
+        "adult", "xxx", "porn", "porno", "pornhub", "xvideos", "xnxx",
+        "redtube", "youporn", "erotic", "erotica", "playboy",
         "hustler", "brazzers", "nude", "nudity", "hardcore", "nsfw",
         "للكبار", "اباحي", "إباحي", "اباحية", "إباحية",
     )
