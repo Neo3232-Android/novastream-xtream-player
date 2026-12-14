@@ -15,6 +15,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -145,6 +146,10 @@ object NovaColors {
         Color(red * factor, green * factor, blue * factor, alpha)
 
     private fun setAccents(colors: List<Color>) {
+        // Perf (v1.2.76): NovaStreamTheme runs on every UiState tick;
+        // rewriting brushes (no structural equals) invalidated every
+        // NovaColors reader app-wide each time. No-op if unchanged.
+        if (accentColors == colors && auroraGlowColor == colors[2]) return
         accentColors = colors
         Violet = colors[0]
         Magenta = colors[1]
@@ -266,7 +271,10 @@ object NovaColors {
 
     /** Theme pack surfaces/mood only — accent highlights untouched,
      *  so e.g. Emerald surfaces combine with an amber accent. */
+    private var appliedPack: String? = null
     fun applyPack(pack: String) {
+        if (appliedPack == pack) return
+        appliedPack = pack
         val p = packPalette(pack)
         Ink = p.ink
         InkRaised = p.raised
@@ -574,10 +582,12 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     NovaColors.applyPack(settings.themePack)
     val trio = NovaColors.accentTrio(settings.accent)
     val accent = accentColor(settings.accent)
-    val dynamicScheme = if (dynamic) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else null
-    val colorScheme = when {
+    val dynamicScheme = remember(dynamic, dark, context) {
+        if (dynamic) {
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else null
+    }
+    val colorScheme = remember(settings, dark, dynamicScheme) { when {
         dynamicScheme != null && dark -> dynamicScheme.copy(
             background = if (settings.amoledBlack) Color.Black else palette.ink,
             surface = if (settings.amoledBlack) Color.Black else palette.raised,
@@ -649,7 +659,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             outline = NovaColors.packLight(settings.themePack, 0.55f),
             outlineVariant = NovaColors.packLight(settings.themePack, 0.75f),
         )
-    }
+    } }
     if (dynamic) {
         NovaColors.applyDynamic(colorScheme, dark)
     } else {
@@ -658,7 +668,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = scaledTypography(settings.fontScale.coerceIn(0.85f, 1.3f)),
+            typography = remember(settings.fontScale) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.3f)) },
             shapes = NovaShapes,
         ) {
             // Surface sets LocalContentColor from the scheme. Without it,

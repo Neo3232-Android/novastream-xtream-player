@@ -168,10 +168,10 @@ object SmartCollections {
 
         val pool = ArrayList<StreamItem>(catalog.vod.size + catalog.series.size)
         for (item in catalog.vod) {
-            if (!hideAdult || !AdultFilter.isAdult(item.name)) pool.add(item)
+            if (!hideAdult || !AdultFilter.isAdult(item)) pool.add(item)
         }
         for (item in catalog.series) {
-            if (!hideAdult || !AdultFilter.isAdult(item.name)) pool.add(item)
+            if (!hideAdult || !AdultFilter.isAdult(item)) pool.add(item)
         }
         if (pool.size < MIN_ITEMS) return emptyList()
 

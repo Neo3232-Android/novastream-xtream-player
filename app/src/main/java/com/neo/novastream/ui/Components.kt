@@ -237,6 +237,7 @@ fun Modifier.cardMotion(
     animateEntrance: Boolean = true,
 ): Modifier {
     val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
+    var entranceDone by remember { mutableStateOf(!animateEntrance) }
     LaunchedEffect(Unit) {
         if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 34L)
@@ -250,16 +251,24 @@ fun Modifier.cardMotion(
         } else {
             progress.snapTo(1f)
         }
+        entranceDone = true
     }
     val pressed by interaction.collectIsPressedAsState()
     LaunchedEffect(pressed, item.id) {
         if (pressed) DetailPrefetcher.handler?.invoke(item, true)
     }
-    val press = animateFloatAsState(
-        targetValue = if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
-        animationSpec = AnimationPrefs.pressSpec(),
-        label = "cardPress",
-    )
+    val press = remember { Animatable(1f) }
+    var pressSettled by remember { mutableStateOf(true) }
+    LaunchedEffect(pressed) {
+        pressSettled = false
+        press.animateTo(
+            if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
+            AnimationPrefs.pressSpec(),
+        )
+        pressSettled = true
+    }
+    // Perf: drop the hardware layer at rest (bounce identical).
+    if (entranceDone && pressSettled && !pressed) return this
     return this.graphicsLayer {
         val t = progress.value
         val rest = 1f - t
@@ -278,14 +287,17 @@ fun Modifier.cardMotion(
 @Composable
 fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Float = 0.94f): Modifier {
     val pressed by interaction.collectIsPressedAsState()
-    // Deferred read: reading the animated value in composition
-    // recomposed every card on every press-animation frame (v1.2.9
-    // lag hunt). graphicsLayer reads it in the draw phase instead.
-    val scale = animateFloatAsState(
-        targetValue = if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
-        animationSpec = AnimationPrefs.pressSpec(),
-        label = "pressScale",
-    )
+    val scale = remember { Animatable(1f) }
+    var settled by remember { mutableStateOf(true) }
+    LaunchedEffect(pressed) {
+        settled = false
+        scale.animateTo(
+            if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
+            AnimationPrefs.pressSpec(),
+        )
+        settled = true
+    }
+    if (settled && !pressed) return this
     return this.graphicsLayer {
         // Squash-and-stretch: pressed = shorter + wider, release
         // overshoots taller + narrower, then settles. Draw-phase only.

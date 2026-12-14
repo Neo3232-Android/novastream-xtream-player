@@ -155,7 +155,7 @@ object WatchTogether {
             identity.aliases).filter { it.isNotBlank() }.distinct()
         val scored = ArrayList<Candidate>()
         for (item in pool) {
-            if (hideAdult && AdultFilter.isAdult(item.name)) continue
+            if (hideAdult && AdultFilter.isAdult(item)) continue
             var best = 0.0
             for (query in queries) {
                 val score = CatalogQuery.smartMatchScore(query, item.name) ?: 0.0
@@ -226,7 +226,7 @@ object WatchTogether {
         val drift = kotlin.math.abs(guestPositionMs - hostPositionMs)
         return when {
             !guestPlaying -> SyncAction.SCHEDULED_RESUME
-            drift > 1_500L -> SyncAction.HARD_SEEK
+            drift > 500L -> SyncAction.HARD_SEEK
             else -> SyncAction.NONE
         }
     }
@@ -599,6 +599,7 @@ object WatchTogetherSession {
         val hostIdentity: WatchTogether.Identity? = null,
         val lastHostState: WatchTogether.Message? = null,
         val chat: List<String> = emptyList(),
+        val bufferingMembers: Set<String> = emptySet(),
         val roomPausedForBuffering: Boolean = false,
     )
 
@@ -654,16 +655,24 @@ object WatchTogetherSession {
                 members = current.members +
                     (message.memberId to message.memberName.ifBlank { "Host" }),
             )
-            "buffering" -> current.copy(roomPausedForBuffering = true)
-            "ready" -> current.copy(roomPausedForBuffering = false)
+            "buffering" -> (current.bufferingMembers + message.memberId).let {
+                current.copy(bufferingMembers = it, roomPausedForBuffering = it.isNotEmpty())
+            }
+            "ready" -> (current.bufferingMembers - message.memberId).let {
+                current.copy(bufferingMembers = it, roomPausedForBuffering = it.isNotEmpty())
+            }
             "chat", "reaction" -> current.copy(
                 chat = (current.chat +
                     "${message.memberName.ifBlank { "Guest" }}: ${message.text}")
                     .takeLast(50),
             )
-            "leave" -> current.copy(
-                members = current.members - message.memberId,
-            )
+            "leave" -> (current.bufferingMembers - message.memberId).let {
+                current.copy(
+                    members = current.members - message.memberId,
+                    bufferingMembers = it,
+                    roomPausedForBuffering = it.isNotEmpty(),
+                )
+            }
             else -> current
         }
     }

@@ -44,7 +44,24 @@ object Dlna {
         response.lineSequence()
             .firstOrNull { it.startsWith("LOCATION:", ignoreCase = true) }
             ?.substringAfter(':')?.trim()
-            ?.takeIf { it.startsWith("http") }
+            ?.takeIf { isPrivateLanUrl(it) }
+
+    /** DLNA devices are on the LAN: reject public/off-LAN URLs so a
+     *  spoofed advertiser cannot harvest the credential stream URL. */
+    fun isPrivateLanUrl(url: String): Boolean {
+        val host = runCatching { URL(url).host }.getOrNull() ?: return false
+        if (host == "localhost" || host.endsWith(".local")) return true
+        val parts = host.split('.').map { it.toIntOrNull() ?: return false }
+        if (parts.size != 4) return false
+        return parts[0] == 10 || parts[0] == 127 ||
+            (parts[0] == 172 && parts[1] in 16..31) ||
+            (parts[0] == 192 && parts[1] == 168) ||
+            (parts[0] == 169 && parts[1] == 254)
+    }
+
+    private fun sameHost(a: String, b: String): Boolean =
+        runCatching { URL(a).host.equals(URL(b).host, ignoreCase = true) }
+            .getOrDefault(false)
 
     private fun xmlTag(xml: String, tag: String): String {
         val regex = Regex(
@@ -86,6 +103,15 @@ object Dlna {
             }
         }
         if (avTransport.isBlank()) return null
+        // Control URLs must stay on the advertiser's LAN host.
+        if (!isPrivateLanUrl(avTransport) || !sameHost(location, avTransport)) {
+            return null
+        }
+        if (rendering.isNotBlank() &&
+            (!isPrivateLanUrl(rendering) || !sameHost(location, rendering))
+        ) {
+            rendering = ""
+        }
         return Device(name, location, avTransport, rendering, manufacturer)
     }
 
@@ -192,7 +218,7 @@ object Dlna {
                     runCatching {
                         val request = Request.Builder().url(location).build()
                         val xml = PlaybackNetClient.newCall(request)
-                            .execute().use { it.body?.string().orEmpty() }
+                            .execute().use { it.body?.string().orEmpty().take(512_000) }
                         parseDeviceDescription(location, xml)
                     }.getOrNull()
                 }.distinctBy { it.avTransportUrl }
@@ -219,7 +245,9 @@ object Dlna {
             .build()
         PlaybackNetClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
+            if (!response.isSuccessful || text.contains("Fault", ignoreCase = true) &&
+                text.contains("faultstring", ignoreCase = true)
+            ) {
                 throw IllegalStateException(
                     "TV rejected $action (HTTP ${response.code}). " +
                         "Format may be unsupported by this TV."

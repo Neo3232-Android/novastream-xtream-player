@@ -132,13 +132,15 @@ object Updater {
                 (obj[key] as? JsonPrimitive)?.content.orEmpty()
             if (str("draft") == "true" || str("prerelease") == "true") continue
             val tag = str("tag_name")
-            if (tag.isBlank()) continue
+            // Android releases only: vX.Y.Z (Windows/iOS tags rejected
+            // even if not marked prerelease).
+            if (!Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) continue
             val assets = obj["assets"] as? JsonArray ?: continue
             var apk: JsonObject? = null
             for (assetEl in assets) {
                 val asset = assetEl as? JsonObject ?: continue
                 val name = (asset["name"] as? JsonPrimitive)?.content.orEmpty()
-                if (name.endsWith(".apk", ignoreCase = true)) {
+                if (name.equals("Streamora.apk", ignoreCase = true)) {
                     apk = asset
                     break
                 }
@@ -147,7 +149,9 @@ object Updater {
             fun assetStr(key: String): String =
                 (asset[key] as? JsonPrimitive)?.content.orEmpty()
             val url = assetStr("browser_download_url")
-            if (url.isBlank()) continue
+            if (!url.startsWith("https://github.com/") &&
+                !url.contains("githubusercontent.com")
+            ) continue
             out += ReleaseInfo(
                 versionName = tag.removePrefix("v").removePrefix("V"),
                 tag = tag,

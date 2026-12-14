@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -311,10 +314,11 @@ fun ItemDetailScreen(
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    LaunchedEffect(item.id, detail.genre, detail.cast) {
+        // More Like This recomputes once detail enrichment lands.
+        similar = vm.similarFor(detail)
+    }
     LaunchedEffect(item.id) {
-        // More Like This: one cheap bounded pass at open
-        // (v1.2.52), cached; no prefetch/index/network.
-        launch { similar = vm.similarFor(detail) }
         // Description fetch starts immediately (v1.2.34) — no
         // entrance delay. Only cast/preconnect wait for the
         // entrance to settle (v1.2.33 hiccup fix).
@@ -434,6 +438,7 @@ fun ItemDetailScreen(
                                 onPlay(
                                     vm.playRequestForEpisode(
                                         detail, target.episode, sd.episodes,
+                                        target.resumePositionMs,
                                     )
                                 )
                             }
@@ -1885,6 +1890,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     // All groups collapsed on entering Settings (v1.2.71): nothing
     // opens automatically; search or the user's tap expands a group.
     var expandedSettingsGroup by remember { mutableStateOf<String?>(null) }
+    var searchCollapsed by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -1957,7 +1963,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     (state.activeProfile?.name ?: ""),
             )
         ) {
-            item {
+            item(key = "profiles") {
                 SettingsGroupCard(
                     title = "Manage profiles",
                     subtitle = state.activeProfile?.let { "${it.name} • Connected" }
@@ -1969,17 +1975,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver font size grid columns start section")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("appearance"))) {
+            item(key = "appearance") {
                 SettingsGroupCard(
                     title = "Appearance",
                     subtitle = "Theme • accent • animations",
                     icon = "appearance",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "appearance",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "appearance" else "appearance" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "appearance") null else "appearance"
+                        } else {
+                            searchCollapsed = if ("appearance" in searchCollapsed)
+                                searchCollapsed - "appearance" else searchCollapsed + "appearance"
                         }
                     },
                 ) {
@@ -2002,7 +2011,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
             SettingsSwitch(
                 title = "Bouncy animations",
-                subtitle = "",
+                subtitle = if (settings.dataSaver) "Paused while Data saver is on" else "",
                 checked = settings.bouncyAnimations,
                 onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
             )
@@ -2042,10 +2051,17 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(color)
-                            .clickable {
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    NovaColors.accentTrio(accent)
+                                )
+                            )
+                            .selectable(
+                                selected = settings.accent == accent && !settings.dynamicColor,
+                                role = Role.RadioButton,
+                            ) {
                                 // Independent axes (v1.2.75): accent =
                                 // highlights, theme pack = surfaces.
                                 // Picking an accent never resets the
@@ -2069,7 +2085,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
             SettingsSwitch(
                 title = "Dynamic color (Material You)",
-                subtitle = "Wallpaper colors for highlights; theme pack surfaces stay",
+                subtitle = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
+                    "Wallpaper colors for highlights; theme pack surfaces stay"
+                else "Needs Android 12 or newer",
                 checked = settings.dynamicColor,
                 onChecked = { v -> vm.updateSettings { it.copy(dynamicColor = v) } },
             )
@@ -2130,7 +2148,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
             SettingsSwitch(
                 title = "AMOLED pure black",
-                subtitle = "True-black background for OLED screens",
+                subtitle = "True-black background for OLED screens (dark theme)",
                 checked = settings.amoledBlack,
                 onChecked = { v -> vm.updateSettings { it.copy(amoledBlack = v) } },
             )
@@ -2191,17 +2209,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("playback"))) {
+            item(key = "playback") {
                 SettingsGroupCard(
                     title = "Playback",
                     subtitle = "Buffer • format • user agent",
                     icon = "playback",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "playback",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "playback" else "playback" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "playback") null else "playback"
+                        } else {
+                            searchCollapsed = if ("playback" in searchCollapsed)
+                                searchCollapsed - "playback" else searchCollapsed + "playback"
                         }
                     },
                 ) {
@@ -2262,17 +2283,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("catalog"))) {
+            item(key = "catalog") {
                 SettingsGroupCard(
                     title = "Catalog refresh",
                     subtitle = "Auto-refresh • server health",
                     icon = "catalog",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "catalog",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "catalog" else "catalog" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "catalog") null else "catalog"
+                        } else {
+                            searchCollapsed = if ("catalog" in searchCollapsed)
+                                searchCollapsed - "catalog" else searchCollapsed + "catalog"
                         }
                     },
                 ) {
@@ -2346,17 +2370,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel subtitle size color background preferred audio language preferred subtitle language")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("extras"))) {
+            item(key = "extras") {
                 SettingsGroupCard(
                     title = "Player extras",
                     subtitle = "Subtitles • audio • Skip Intro",
                     icon = "extras",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "extras",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "extras" else "extras" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "extras") null else "extras"
+                        } else {
+                            searchCollapsed = if ("extras" in searchCollapsed)
+                                searchCollapsed - "extras" else searchCollapsed + "extras"
                         }
                     },
                 ) {
@@ -2377,14 +2404,18 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 checked = settings.skipSegmentsEnabled,
                 onChecked = { v -> vm.updateSettings { it.copy(skipSegmentsEnabled = v) } },
             )
+            var skipLocal by remember(settings.skipIntroSeconds) {
+                mutableFloatStateOf(settings.skipIntroSeconds.toFloat())
+            }
             Text(
-                "Skip intro: ${settings.skipIntroSeconds}s",
+                "Skip intro fallback: ${skipLocal.toInt()}s (used when no timestamp data)",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Slider(
-                value = settings.skipIntroSeconds.toFloat(),
-                onValueChange = { v ->
-                    vm.updateSettings { it.copy(skipIntroSeconds = v.toInt()) }
+                value = skipLocal,
+                onValueChange = { v -> skipLocal = v },
+                onValueChangeFinished = {
+                    vm.updateSettings { it.copy(skipIntroSeconds = skipLocal.toInt()) }
                 },
                 valueRange = 10f..180f,
             )
@@ -2401,12 +2432,16 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
             )
             Spacer(Modifier.height(8.dp))
-            Text("Subtitle size: ${settings.subtitleSizeSp}sp",
+            var subSizeLocal by remember(settings.subtitleSizeSp) {
+                mutableFloatStateOf(settings.subtitleSizeSp.toFloat())
+            }
+            Text("Subtitle size: ${subSizeLocal.toInt()}sp",
                 style = MaterialTheme.typography.bodyLarge)
             Slider(
-                value = settings.subtitleSizeSp.toFloat(),
-                onValueChange = { v ->
-                    vm.updateSettings { it.copy(subtitleSizeSp = v.toInt()) }
+                value = subSizeLocal,
+                onValueChange = { v -> subSizeLocal = v },
+                onValueChangeFinished = {
+                    vm.updateSettings { it.copy(subtitleSizeSp = subSizeLocal.toInt()) }
                 },
                 valueRange = 12f..32f,
             )
@@ -2462,17 +2497,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("security"))) {
+            item(key = "security") {
                 SettingsGroupCard(
                     title = "Security & kids",
                     subtitle = "PIN • parental • kids mode",
                     icon = "security",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "security",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "security" else "security" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "security") null else "security"
+                        } else {
+                            searchCollapsed = if ("security" in searchCollapsed)
+                                searchCollapsed - "security" else searchCollapsed + "security"
                         }
                     },
                 ) {
@@ -2552,17 +2590,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("data"))) {
+            item(key = "data") {
                 SettingsGroupCard(
                     title = "Data & backup",
                     subtitle = "Cache • history • export / import",
                     icon = "data",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "data",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "data" else "data" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "data") null else "data"
+                        } else {
+                            searchCollapsed = if ("data" in searchCollapsed)
+                                searchCollapsed - "data" else searchCollapsed + "data"
                         }
                     },
                 ) {
@@ -2615,17 +2656,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsGroupVisible(settingsQuery, "About Version • check for updates update available check updates version streamora iptv player xtream m3u")) {
-            item {
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("about"))) {
+            item(key = "about") {
                 SettingsGroupCard(
                     title = "About",
                     subtitle = "Version • check for updates",
                     icon = "about",
-                    expanded = settingsQuery.isNotBlank() || expandedSettingsGroup == "about",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "about" else "about" !in searchCollapsed,
                     onToggle = {
                         if (settingsQuery.isBlank()) {
                             expandedSettingsGroup =
                                 if (expandedSettingsGroup == "about") null else "about"
+                        } else {
+                            searchCollapsed = if ("about" in searchCollapsed)
+                                searchCollapsed - "about" else searchCollapsed + "about"
                         }
                     },
                 ) {
@@ -2647,7 +2691,14 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 onClick = { vm.openUpdateDialog() },
             )
             Spacer(Modifier.height(12.dp))
-            Text("Streamora 1.2.69", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Streamora " + remember {
+                    runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    }.getOrNull() ?: ""
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
             Text(
                 "An IPTV player for your own Xtream Codes account or M3U playlist. " +
                     "Streamora includes no content, playlists, servers or credentials — " +
@@ -2662,7 +2713,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         }
 
         if (settingsQuery.isNotBlank() && !settingsAnyVisible(settingsQuery, state.activeProfile?.name ?: "")) {
-            item {
+            item(key = "none") {
                 SettingsGroupCard(
                     title = "No settings found",
                     subtitle = "Try “buffer”, “theme” or “PIN”",
@@ -2728,6 +2779,16 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     }
 }
 
+private val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
+    "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver font size grid columns start section dark light wallpaper download cast chromecast brightness",
+    "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on cast chromecast brightness volume",
+    "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account",
+    "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel subtitle size color background preferred audio language preferred subtitle language",
+    "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock",
+    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords download downloads",
+    "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u"
+)
+
 private fun settingsGroupVisible(query: String, keywords: String): Boolean {
     val q = query.trim().lowercase()
     if (q.isBlank()) return true
@@ -2736,16 +2797,8 @@ private fun settingsGroupVisible(query: String, keywords: String): Boolean {
 }
 
 private fun settingsAnyVisible(query: String, profileName: String): Boolean =
-    listOf(
-        "Manage profiles profile server account connected $profileName",
-        "Appearance Theme accent animations design nebula silk aurora classic bouncy dynamic refresh amoled data saver font grid start",
-        "Playback Buffer format user agent hls ts pip keep screen",
-        "Catalog refresh Auto-refresh server health manual ping",
-        "Player extras Subtitles audio Skip Intro next episode stats resume language",
-        "Security kids PIN parental app lock fingerprint face adult",
-        "Data backup Cache history export import clear favorites continue",
-        "About Version check updates streamora",
-    ).any { settingsGroupVisible(query, it) }
+    (SETTINGS_KEYWORDS.values + "Manage profiles profile server account connected $profileName")
+        .any { settingsGroupVisible(query, it) }
 
 @Composable
 private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) {
@@ -2756,7 +2809,7 @@ private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) 
             .height(58.dp)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
-            .border(1.dp, NovaColors.accentGradient, shape)
+            .border(1.dp, NovaColors.auroraRim, shape)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2876,15 +2929,22 @@ private fun SettingsGroupCard(
             .fillMaxWidth()
             .clip(shape)
             .background(cardBrush)
-            .background(sheenBrush)
-            .border(1.dp, NovaColors.accentGradient, shape)
-            .padding(horizontal = 16.dp, vertical = 15.dp),
+            .drawBehind {
+                // Anchor sheen to header height so it doesn't migrate
+                // or pool at the bottom of an expanded card.
+                drawRect(
+                    brush = sheenBrush,
+                    size = Size(size.width, minOf(size.height, 110.dp.toPx())),
+                )
+            }
+            .border(1.dp, NovaColors.auroraRim, shape),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .pressBounce(interaction, 0.98f)
-                .clickable(interactionSource = interaction, indication = null, onClick = onToggle),
+                .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -2930,6 +2990,7 @@ private fun SettingsGroupCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     // Animated clipped height, layout-phase only: measure
                     // the content at full height once, report
                     // fraction * height, clip the rest. No per-frame
@@ -2973,10 +3034,10 @@ private fun SettingsGroupIcon(kind: String) {
             .size(46.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.78f))
-            .border(1.dp, NovaColors.accentGradient, CircleShape),
+            .border(1.dp, NovaColors.auroraRim, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(if (kind == "appearance") 42.dp else 27.dp)) {
+        Canvas(Modifier.size(when (kind) { "appearance" -> 42.dp; "profile" -> 34.dp; else -> 27.dp })) {
             val w = size.width
             val h = size.height
             val stroke = Stroke(width = w * 0.075f, cap = StrokeCap.Round)
@@ -3127,7 +3188,7 @@ private fun SettingsGroupIcon(kind: String) {
                     .padding(end = 6.dp, bottom = 6.dp)
                     .size(17.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF12121F))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                     .border(1.dp, NovaColors.Violet, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -3188,6 +3249,7 @@ private fun SettingsSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable { onChecked(!checked) }
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

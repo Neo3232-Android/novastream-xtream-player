@@ -264,7 +264,11 @@ fun PlayerScreen(
     // on/off, or automatic fallback after an audio-chain error).
     var rebuildResumeMs by remember(request.url) { mutableLongStateOf(-1L) }
     val audioDelayProcessor = remember(useDelayProcessor) {
-        AudioDelayProcessor()
+        // Seed from prefs so first enabling from 0 applies the delay
+        // on the NEW processor, not only the discarded old one.
+        AudioDelayProcessor().apply {
+            delayMs = delayPrefsEarly.getLong(delayKeyEarly, 0L)
+        }
     }
     val player = remember(
         settings.bufferProfile, settings.effectiveUserAgent(),
@@ -437,10 +441,21 @@ fun PlayerScreen(
         onBack()
     }
 
-    BackHandler { exitPlayer() }
+    BackHandler(enabled = !locked) { exitPlayer() }
 
     DisposableEffect(player) {
         onDispose { player.release() }
+    }
+    DisposableEffect(Unit) {
+        val window = activity?.window
+        val originalBrightness = window?.attributes?.screenBrightness ?: -1f
+        onDispose {
+            window?.let {
+                val attrs = it.attributes
+                attrs.screenBrightness = originalBrightness
+                it.attributes = attrs
+            }
+        }
     }
 
     DisposableEffect(player, request.url) {
@@ -738,7 +753,7 @@ fun PlayerScreen(
 
     // ---- Watch Together sync (v1.2.63) ----
     // Host-authoritative, scheduled resume, pause-on-buffer, hard
-    // seek only on >1.5s drift. NO playback-speed correction.
+    // seek only on >0.5s drift. NO playback-speed correction.
     val wtIdentity = remember(request.url, durationMs) {
         val episode = request.episodes.getOrNull(request.episodeIndex)
         val baseTitle = request.seriesName.ifBlank {
@@ -765,7 +780,8 @@ fun PlayerScreen(
     fun wtBroadcastState(scheduledResume: Boolean = false) {
         if (!WatchTogetherSession.active || !wtSession.isHost) return
         val now = System.currentTimeMillis()
-        wtSeq += 1
+        // Epoch-based seq: monotonic across episode/player recreation.
+        wtSeq = maxOf(wtSeq + 1, now)
         WatchTogetherSession.send(
             WatchTogether.Message(
                 kind = "state",
@@ -805,6 +821,17 @@ fun PlayerScreen(
         }
         if (host.seq == wtAppliedSeq) return@LaunchedEffect
         wtAppliedSeq = host.seq
+        // Never seek/pause a different title/episode than the host's.
+        val hid = host.identity
+        if (hid != null && (hid.season != wtIdentity.season ||
+                hid.episode != wtIdentity.episode ||
+                (hid.canonicalTitle.isNotBlank() &&
+                    wtIdentity.canonicalTitle.isNotBlank() &&
+                    hid.canonicalTitle != wtIdentity.canonicalTitle))
+        ) {
+            gestureHint = "Host moved to another title/episode"
+            return@LaunchedEffect
+        }
         val nowLocal = System.currentTimeMillis()
         // Shared-clock offset estimate from host send time.
         val offsetMs = host.sentAtHostMs - nowLocal

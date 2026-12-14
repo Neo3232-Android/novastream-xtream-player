@@ -260,7 +260,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 tryApplyHomeSnapshot()
                 val active = q.a.firstOrNull { it.id == q.b }
                 if (active != null && active.id != loadedProfileId) {
+                    val switching = loadedProfileId.isNotEmpty()
                     loadedProfileId = active.id
+                    if (switching) {
+                        // Never show/play previous profile's catalog.
+                        _state.update {
+                            it.copy(
+                                catalog = null, catalogError = null,
+                                heroItems = emptyList(), recentlyAdded = emptyList(),
+                                topRated = emptyList(), spotlightItems = emptyList(), spotlightTitle = "",
+                                smartCollections = emptyList(), smartCollectionsKey = "",
+                                itemIndex = emptyMap(), titleIndex = null,
+                            )
+                        }
+                    }
                     loadCatalog(active)
                 } else if (active == null) {
                     loadedProfileId = ""
@@ -644,7 +657,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * item index), computed on Dispatchers.Default. Doing this work in
      * composition over ~60k items was the main source of UI lag.
      */
-    private fun publishCatalog(catalog: Catalog, profileId: String = catalogProfileId) {
+    private fun publishCatalog(rawCatalog: Catalog, profileId: String = catalogProfileId) {
+        // Parental: items in adult categories are adult even when
+        // their own name/flag is innocuous.
+        val adultCats = (rawCatalog.liveCategories + rawCatalog.vodCategories +
+            rawCatalog.seriesCategories)
+            .filter { AdultFilter.isAdult(it.name) }
+            .map { "${it.type}_${it.id}" }.toSet()
+        fun mark(items: List<StreamItem>) = if (adultCats.isEmpty()) items else
+            items.map {
+                if (!it.isAdult && "${it.type}_${it.categoryId}" in adultCats)
+                    it.copy(isAdult = true) else it
+            }
+        val catalog = if (adultCats.isEmpty()) rawCatalog else rawCatalog.copy(
+            live = mark(rawCatalog.live),
+            vod = mark(rawCatalog.vod),
+            series = mark(rawCatalog.series),
+        )
         catalogProfileId = profileId
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         derivedJob?.cancel()
@@ -1392,7 +1421,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 val fromDb = castDb.titleKeysFor(st.activeProfileId, personName)
                     .mapNotNull { st.itemIndex[it] }
-                    .filter { !hideAdult || !AdultFilter.isAdult(it.name) }
+                    .filter { !hideAdult || !AdultFilter.isAdult(it) }
                 val fromCastIndex = st.castIndex
                     .filter {
                         it.profileId == st.activeProfileId &&
@@ -1692,7 +1721,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun similarKey(item: StreamItem, hideAdult: Boolean): String {
         val catalog = _state.value.catalog
         return "${_state.value.activeProfileId}|${catalog?.fetchedAt ?: 0L}|" +
-            "${item.type}|${item.id}|$hideAdult"
+            "${item.type}|${item.id}|$hideAdult|${item.genre.hashCode()}|${item.cast.hashCode()}"
     }
 
     fun cachedSimilar(item: StreamItem): List<StreamItem>? {
@@ -1857,7 +1886,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (sd != null && target != null) {
-                onPlay(playRequestForEpisode(item, target.episode, sd.episodes))
+                onPlay(playRequestForEpisode(item, target.episode, sd.episodes, target.resumePositionMs))
             } else {
                 onFallback(item)
             }
@@ -1868,12 +1897,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         series: StreamItem,
         episode: Episode,
         episodes: List<Episode>,
+        resumeOverrideMs: Long? = null,
     ): PlayRequest {
         val profile = _state.value.activeProfile
         val url = if (profile != null) {
             XtreamApi.episodeUrl(profile, passwordFor(profile), episode.id, episode.ext)
         } else ""
-        val resume = _state.value.continueWatching.firstOrNull {
+        val resume = resumeOverrideMs ?: _state.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId && it.episodeId == episode.id
         }?.positionMs ?: 0L
         return PlayRequest(
@@ -2326,9 +2356,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Settings / parental ----
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        // Optimistic synchronous apply: rapid taps (accent then pack)
+        // must transform the latest settings, not stale pre-save state.
+        val before = _state.value.settings.parentalEnabled
+        val next = transform(_state.value.settings)
+        _state.update { it.copy(settings = next) }
         viewModelScope.launch {
-            val before = _state.value.settings.parentalEnabled
-            val next = transform(_state.value.settings)
             store.saveSettings(next)
             if (next.parentalEnabled != before) refreshDerived()
         }
@@ -2343,7 +2376,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disableParental() {
-        updateSettings { it.copy(parentalEnabled = false, parentalPinHash = "") }
+        updateSettings { it.copy(parentalEnabled = false, parentalPinHash = "", kidsMode = false) }
         _state.update { it.copy(adultUnlocked = false) }
         // Settings save is async; recompute once it lands via updateSettings hook.
     }
@@ -2591,8 +2624,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Strip credential query params / userinfo from URLs before export. */
     private fun redactUrl(url: String): String {
         if (url.isBlank()) return url
-        var out = url.replace(Regex("(?i)([?&](username|password|token)=)[^&]*"), "$1REDACTED")
-        out = out.replace(Regex("^(https?://)[^/@]+@"), "$1")
+        var out = url.replace(Regex("^(https?://)[^/@]+@"), "$1")
+        // Xtream path credentials: /live/USER/PASS/id.ts etc.
+        out = out.replace(
+            Regex("(?i)(/(?:live|movie|series)/)[^/]+/[^/]+/"), "$1REDACTED/REDACTED/",
+        )
+        // Strip every query value (allowlist-free): tokens hide under
+        // many names (access_token, pass, auth, key, ...).
+        out = out.replace(Regex("([?&][^=&#]+)=[^&#]*"), "$1=REDACTED")
         return out
     }
 
@@ -2611,6 +2650,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBackup(text: String): Result<Int> {
         return try {
+            require("\"profiles\"" in text || "\"settings\"" in text) {
+                "not a backup"
+            }
             val backup = JsonUtil.json.decodeFromString(BackupData.serializer(), text)
             viewModelScope.launch {
                 val existing = _state.value.profiles.toMutableList()
@@ -2627,6 +2669,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 store.saveProfiles(existing)
                 store.saveSettings(
                     backup.settings.copy(
+                        gridColumns = backup.settings.gridColumns.coerceIn(2, 6),
+                        fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.3f),
+                        skipIntroSeconds = backup.settings.skipIntroSeconds.coerceIn(10, 180),
+                        subtitleSizeSp = backup.settings.subtitleSizeSp.coerceIn(12, 32),
+                        themePack = backup.settings.themePack
+                            .takeIf { it in AppSettings.THEME_PACKS } ?: "Nova",
+                        accent = backup.settings.accent
+                            .takeIf { it in AppSettings.ACCENTS } ?: "indigo",
+                        designTheme = backup.settings.designTheme
+                            .takeIf { it in AppSettings.DESIGN_THEMES } ?: "Nebula Silk",
+                        autoRefresh = backup.settings.autoRefresh
+                            .takeIf { it in AppSettings.AUTO_REFRESH_OPTIONS } ?: "Daily",
                         parentalPinHash = _state.value.settings.parentalPinHash,
                         parentalEnabled = _state.value.settings.parentalEnabled,
                         appLockPinHash = _state.value.settings.appLockPinHash,

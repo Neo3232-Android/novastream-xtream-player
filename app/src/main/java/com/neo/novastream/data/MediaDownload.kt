@@ -262,9 +262,15 @@ object SegmentedDownloader {
                                 currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read < 0) break
-                                raf.write(buffer, 0, read)
-                                written += read
-                                done.addAndGet(read.toLong())
+                                // Cap at segment end: over-long body
+                                // must not overwrite the next segment.
+                                val allowed = (range.last - range.first + 1 - written)
+                                    .coerceAtLeast(0L)
+                                val toWrite = minOf(read.toLong(), allowed).toInt()
+                                if (toWrite > 0) raf.write(buffer, 0, toWrite)
+                                written += toWrite
+                                done.addAndGet(toWrite.toLong())
+                                if (written >= range.last - range.first + 1) break
                                 report()
                                 windowBytes += read
                                 val now = System.currentTimeMillis()
@@ -404,6 +410,7 @@ class MediaDownloadService : Service() {
         active.incrementAndGet()
         MediaDownloads.update(id, MediaDownloadProgress())
         val job = scope.launch {
+          try {
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             val dest = dir?.let { File(it, fileName) }
             var lastNotify = 0L
@@ -442,11 +449,18 @@ class MediaDownloadService : Service() {
                     title, if (ok) 100 else 0, ongoing = false, done = ok,
                 ),
             )
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            MediaDownloads.update(
+                id, MediaDownloadProgress(state = "failed"),
+            )
+            throw e
+          } finally {
             MediaDownloads.unregister(id)
             if (active.decrementAndGet() <= 0) {
                 stopForeground(STOP_FOREGROUND_DETACH)
                 stopSelf()
             }
+          }
         }
         MediaDownloads.register(id, job)
         return START_NOT_STICKY

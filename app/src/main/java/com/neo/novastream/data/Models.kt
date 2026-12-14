@@ -104,6 +104,8 @@ data class StreamItem(
     val tvArchive: Boolean = false,
     val archiveDurationDays: Int = 0,
     val epgChannelId: String = "",
+    /** Server is_adult flag (parental filter must not rely on name only). */
+    val isAdult: Boolean = false,
 )
 
 @Serializable
@@ -381,4 +383,6 @@ object AdultFilter {
         val n = name.lowercase()
         return keywords.any { n.contains(it) }
     }
+
+    fun isAdult(item: StreamItem): Boolean = item.isAdult || isAdult(item.name)
 }

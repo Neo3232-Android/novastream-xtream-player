@@ -59,7 +59,7 @@ class UpdaterTest {
                       "browser_download_url":"https://example.com/n.txt"},
                      {"name":"Streamora.apk","size":28658425,
                       "digest":"sha256:bf9b42",
-                      "browser_download_url":"https://example.com/s.apk"}]},
+                      "browser_download_url":"https://github.com/Neo3232-Android/streamora-downloads/releases/download/v1.2.7/Streamora.apk"}]},
           {"tag_name":"v1.2.8","name":"draft","draft":true,
            "prerelease":false,"body":"","assets":[
              {"name":"Streamora.apk","size":1,

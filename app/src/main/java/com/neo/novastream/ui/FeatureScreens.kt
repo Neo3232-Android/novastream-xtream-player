@@ -124,12 +124,12 @@ fun ActorScreen(
     // Instant inverted-index lookup (fuzzy for misspellings); the old
     // per-tap scan of ~48k titles with regex normalization is gone.
     val titles by produceState<List<StreamItem>?>(
-        initialValue = null, person.name, catalog, state.castIndex,
+        initialValue = null, person.name, catalog, state.castIndex, state.itemIndex,
         state.peopleIndex, hideAdult,
     ) {
         value = vm.actorTitlesFor(person.name)
     }
-    LaunchedEffect(person.name) {
+    LaunchedEffect(person.name, state.titleIndex) {
         if (person.photoUrl.isBlank()) vm.resolvePersonPhoto(person.name)
         // Full external filmography matched against the catalog; local
         // index results below show instantly while this fills in.

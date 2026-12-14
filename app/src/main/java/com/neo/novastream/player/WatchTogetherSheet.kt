@@ -149,7 +149,7 @@ fun WatchTogetherSheet(
                     listOf(
                         "Scheduled start",
                         "Pause on buffer",
-                        "Hard seek > 1.5s",
+                        "Hard seek > 0.5s",
                     ).forEach { label ->
                         WtChip(label, Modifier.weight(1f))
                     }

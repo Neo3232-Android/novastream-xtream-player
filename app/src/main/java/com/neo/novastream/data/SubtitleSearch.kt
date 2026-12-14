@@ -131,6 +131,9 @@ object SubtitleSearch {
         cacheDir: File,
         delayMs: Long = 0L,
     ): File = withContext(Dispatchers.IO) {
+        require(result.downloadUrl.startsWith("https://")) {
+            "Subtitle download must be https"
+        }
         val request = Request.Builder()
             .url(result.downloadUrl)
             .header("User-Agent", "Streamora (Android IPTV player)")
@@ -139,11 +142,17 @@ object SubtitleSearch {
             if (!response.isSuccessful) {
                 throw IllegalStateException("Subtitle download HTTP ${response.code}")
             }
-            response.body?.bytes() ?: throw IllegalStateException("Empty subtitle file")
+            response.body?.let { body ->
+                val bytes = body.bytes()
+                require(bytes.size <= 5_000_000) { "Subtitle file too large" }
+                bytes
+            } ?: throw IllegalStateException("Empty subtitle file")
         }
         val dir = File(cacheDir, "subtitles").apply { mkdirs() }
-        val ext = result.format.ifBlank { "srt" }
-        val file = File(dir, "sub_${result.id}_${delayMs}.$ext")
+        val ext = result.format.lowercase()
+            .takeIf { it in setOf("srt", "vtt", "ass", "ssa") } ?: "srt"
+        val safeId = result.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
+        val file = File(dir, "sub_${safeId}_${delayMs}.$ext")
         if (delayMs != 0L && (ext == "srt" || ext == "vtt")) {
             val text = decodeSubtitle(bytes)
             file.writeText(shiftTimestamps(text, delayMs), Charsets.UTF_8)

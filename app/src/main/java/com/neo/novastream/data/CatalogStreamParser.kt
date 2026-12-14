@@ -84,7 +84,8 @@ internal object CatalogStreamParser {
                             ?: 0.0
                     ),
                     added = parseLongLoose(f["added"])
-                        ?: parseLongLoose(f["added_at"]) ?: 0L,
+                        ?: parseLongLoose(f["added_at"])
+                        ?: parseLongLoose(f["last_modified"]) ?: 0L,
                     plot = "",
                     cast = cast.take(MAX_CAST),
                     castMembers = emptyList(),
@@ -100,6 +101,7 @@ internal object CatalogStreamParser {
                     archiveDurationDays = parseLongLoose(f["tv_archive_duration"])
                         ?.toInt() ?: 0,
                     epgChannelId = f["epg_channel_id"].orEmpty(),
+                    isAdult = isTruthy(f["is_adult"]),
                 )
             )
         }
@@ -175,7 +177,7 @@ internal object CatalogStreamParser {
     private val WANTED_FIELDS = setOf(
         "category_id", "category_name", "id", "stream_id", "series_id", "name",
         "title", "stream_icon", "cover", "movie_image", "poster",
-        "container_extension", "rating", "rating_5based", "added", "added_at",
+        "container_extension", "rating", "rating_5based", "added", "added_at", "last_modified",
         "genre", "releaseDate", "release_date", "youtube_trailer",
         "tv_archive", "tv_archive_duration", "epg_channel_id", "is_adult",
         "backdrop_path", "tmdb_id",

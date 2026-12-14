@@ -70,7 +70,7 @@ object Featured {
         val byKey = HashMap<String, MutableList<StreamItem>>()
         fun index(items: List<StreamItem>) {
             for (item in items) {
-                if (hideAdult && AdultFilter.isAdult(item.name)) continue
+                if (hideAdult && AdultFilter.isAdult(item)) continue
                 byKey.getOrPut(CatalogQuery.titleKey(item.name)) { mutableListOf() }
                     .add(item)
             }

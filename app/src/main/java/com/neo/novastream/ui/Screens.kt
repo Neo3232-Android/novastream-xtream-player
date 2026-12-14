@@ -222,6 +222,9 @@ fun NovaApp(vm: AppViewModel) {
     var searchGenre by remember { mutableStateOf("") }
     var appUnlocked by remember { mutableStateOf(false) }
     var kidsUnlocked by remember { mutableStateOf(false) }
+    LaunchedEffect(state.settings.kidsMode) {
+        if (state.settings.kidsMode) kidsUnlocked = false
+    }
     var lastChannel by remember { mutableStateOf<StreamItem?>(null) }
     var resumedLastLive by remember { mutableStateOf(false) }
     val playState = rememberUpdatedState(playRequest)
@@ -245,8 +248,13 @@ fun NovaApp(vm: AppViewModel) {
         if (playRequest == null) vm.onPlayerExited()
     }
     // Resume last live channel on launch (opt-in setting).
-    LaunchedEffect(state.catalog, state.settings.resumeLastLive) {
-        if (!resumedLastLive && state.settings.resumeLastLive &&
+    LaunchedEffect(
+        state.catalog, state.settings.resumeLastLive,
+        appUnlocked, kidsUnlocked,
+    ) {
+        val gated = (state.settings.appLockEnabled && !appUnlocked) ||
+            (state.settings.kidsMode && !kidsUnlocked)
+        if (!resumedLastLive && state.settings.resumeLastLive && !gated &&
             state.catalog != null && playRequest == null
         ) {
             resumedLastLive = true
@@ -1904,7 +1912,7 @@ fun BrowseScreen(
                 ContentType.LIVE -> catalog.liveCategories
                 ContentType.VOD -> catalog.vodCategories
                 ContentType.SERIES -> catalog.seriesCategories
-            }.filterNot { hideAdult && AdultFilter.isAdult(it.name) }
+            }.filterNot { hideAdult && AdultFilter.isAdult(it) }
         }
         val categories = remember(allCategories, hiddenIds) {
             allCategories.filterNot { it.id in hiddenIds }

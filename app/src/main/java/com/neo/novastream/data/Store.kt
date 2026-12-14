@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
@@ -81,60 +82,44 @@ class Store(private val context: Context) {
 
     private val json = JsonUtil.json
 
-    val profiles: Flow<List<Profile>> = context.safeData.map { prefs ->
-        decodeList(prefs[Keys.PROFILES], Profile.serializer())
-    }
-    val activeProfileId: Flow<String> = context.safeData.map { it[Keys.ACTIVE_PROFILE] ?: "" }
-    val settings: Flow<AppSettings> = context.safeData.map { prefs ->
-        prefs[Keys.SETTINGS]?.let {
+    // Perf (v1.2.76): decode only when THIS key changes, off-main.
+    // Before, any DataStore edit re-decoded every JSON blob on Main.
+    private fun <T> keyFlow(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        decode: (String?) -> T,
+    ): Flow<T> = context.safeData.map { it[key] }
+        .distinctUntilChanged()
+        .map(decode)
+        .flowOn(Dispatchers.Default)
+
+    val profiles: Flow<List<Profile>> =
+        keyFlow(Keys.PROFILES) { decodeList(it, Profile.serializer()) }
+    val activeProfileId: Flow<String> = keyFlow(Keys.ACTIVE_PROFILE) { it ?: "" }
+    val settings: Flow<AppSettings> = keyFlow(Keys.SETTINGS) { raw ->
+        raw?.let {
             runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull()
         } ?: AppSettings()
     }
-    val favorites: Flow<List<FavItem>> = context.safeData.map {
-        decodeList(it[Keys.FAVORITES], FavItem.serializer())
-    }
-    val history: Flow<List<HistoryItem>> = context.safeData.map {
-        decodeList(it[Keys.HISTORY], HistoryItem.serializer())
-    }
-    val continueWatching: Flow<List<ContinueItem>> = context.safeData.map {
-        decodeList(it[Keys.CONTINUE], ContinueItem.serializer())
-    }
-    val downloads: Flow<List<DownloadEntry>> = context.safeData.map {
-        decodeList(it[Keys.DOWNLOADS], DownloadEntry.serializer())
-    }
-    val watchlist: Flow<List<FavItem>> = context.safeData.map {
-        decodeList(it[Keys.WATCHLIST], FavItem.serializer())
-    }
-    val favGroups: Flow<List<FavGroup>> = context.safeData.map {
-        decodeList(it[Keys.FAV_GROUPS], FavGroup.serializer())
-    }
-    val hiddenCategories: Flow<List<HiddenCategory>> = context.safeData.map {
-        decodeList(it[Keys.HIDDEN_CATEGORIES], HiddenCategory.serializer())
-    }
-    val searchHistory: Flow<List<String>> = context.safeData.map {
-        decodeList(it[Keys.SEARCH_HISTORY], kotlinx.serialization.serializer<String>())
-    }
-    val watched: Flow<List<FavItem>> = context.safeData.map {
-        decodeList(it[Keys.WATCHED], FavItem.serializer())
-    }
-    val reminders: Flow<List<EpgReminder>> = context.safeData.map {
-        decodeList(it[Keys.REMINDERS], EpgReminder.serializer())
-    }
-    val lastLiveKey: Flow<String> = context.safeData.map { it[Keys.LAST_LIVE] ?: "" }
+    val favorites: Flow<List<FavItem>> = keyFlow(Keys.FAVORITES) { decodeList(it, FavItem.serializer()) }
+    val history: Flow<List<HistoryItem>> = keyFlow(Keys.HISTORY) { decodeList(it, HistoryItem.serializer()) }
+    val continueWatching: Flow<List<ContinueItem>> = keyFlow(Keys.CONTINUE) { decodeList(it, ContinueItem.serializer()) }
+    val downloads: Flow<List<DownloadEntry>> = keyFlow(Keys.DOWNLOADS) { decodeList(it, DownloadEntry.serializer()) }
+    val watchlist: Flow<List<FavItem>> = keyFlow(Keys.WATCHLIST) { decodeList(it, FavItem.serializer()) }
+    val favGroups: Flow<List<FavGroup>> = keyFlow(Keys.FAV_GROUPS) { decodeList(it, FavGroup.serializer()) }
+    val hiddenCategories: Flow<List<HiddenCategory>> = keyFlow(Keys.HIDDEN_CATEGORIES) { decodeList(it, HiddenCategory.serializer()) }
+    val searchHistory: Flow<List<String>> = keyFlow(Keys.SEARCH_HISTORY) { decodeList(it, kotlinx.serialization.serializer<String>()) }
+    val watched: Flow<List<FavItem>> = keyFlow(Keys.WATCHED) { decodeList(it, FavItem.serializer()) }
+    val reminders: Flow<List<EpgReminder>> = keyFlow(Keys.REMINDERS) { decodeList(it, EpgReminder.serializer()) }
+    val lastLiveKey: Flow<String> = keyFlow(Keys.LAST_LIVE) { it ?: "" }
     /** Epoch ms of the last in-app update check (throttled to 6h). */
-    val updateLastCheck: Flow<Long> = context.safeData.map {
-        it[Keys.UPDATE_LAST_CHECK]?.toLongOrNull() ?: 0L
-    }
+    val updateLastCheck: Flow<Long> =
+        keyFlow(Keys.UPDATE_LAST_CHECK) { it?.toLongOrNull() ?: 0L }
     /** "version|epochMs" of the update the user tapped Later on. */
-    val updateDismissed: Flow<String> = context.safeData.map {
-        it[Keys.UPDATE_DISMISSED] ?: ""
-    }
-    val castIndex: Flow<List<CastIndexEntry>> = context.safeData.map {
-        decodeList(it[Keys.CAST_INDEX], CastIndexEntry.serializer())
-    }
+    val updateDismissed: Flow<String> = keyFlow(Keys.UPDATE_DISMISSED) { it ?: "" }
+    val castIndex: Flow<List<CastIndexEntry>> = keyFlow(Keys.CAST_INDEX) { decodeList(it, CastIndexEntry.serializer()) }
     /** personKey -> photo URL; "!epochDay" = genuine miss, "~epochMs" = network error (retry soon). */
-    val personPhotos: Flow<Map<String, String>> = context.safeData.map { prefs ->
-        prefs[Keys.PERSON_PHOTOS]?.let { raw ->
+    val personPhotos: Flow<Map<String, String>> = keyFlow(Keys.PERSON_PHOTOS) { raw0 ->
+        raw0?.let { raw ->
             runCatching {
                 json.decodeFromString(
                     kotlinx.serialization.builtins.MapSerializer(
@@ -148,8 +133,8 @@ class Store(private val context: Context) {
 
     /** personKey -> cached external filmography (Wikidata credits). */
     val filmography: Flow<Map<String, FilmographyCacheEntry>> =
-        context.safeData.map { prefs ->
-            prefs[Keys.FILMOGRAPHY]?.let { raw ->
+        keyFlow(Keys.FILMOGRAPHY) { raw0 ->
+            raw0?.let { raw ->
                 runCatching {
                     json.decodeFromString(
                         kotlinx.serialization.builtins.MapSerializer(
@@ -175,8 +160,8 @@ class Store(private val context: Context) {
     }
 
     /** "titleKey|year" -> "videoId|title|channel" chosen trailer. */
-    val trailerCache: Flow<Map<String, String>> = context.safeData.map { prefs ->
-        prefs[Keys.TRAILER_CACHE]?.let { raw ->
+    val trailerCache: Flow<Map<String, String>> = keyFlow(Keys.TRAILER_CACHE) { raw0 ->
+        raw0?.let { raw ->
             runCatching {
                 json.decodeFromString(
                     kotlinx.serialization.builtins.MapSerializer(
@@ -203,8 +188,8 @@ class Store(private val context: Context) {
 
     private fun stringMapFlow(
         key: androidx.datastore.preferences.core.Preferences.Key<String>,
-    ): Flow<Map<String, String>> = context.safeData.map { prefs ->
-        prefs[key]?.let { raw ->
+    ): Flow<Map<String, String>> = keyFlow(key) { raw0 ->
+        raw0?.let { raw ->
             runCatching {
                 json.decodeFromString(
                     kotlinx.serialization.builtins.MapSerializer(
@@ -266,13 +251,13 @@ class Store(private val context: Context) {
         saveStringMap(Keys.BACKDROP_ART, map, 5000)
 
     /** Last Home rows, for instant first paint on relaunch. */
-    val homeSnapshot: Flow<HomeSnapshot?> = context.safeData.map { prefs ->
-        prefs[Keys.HOME_SNAPSHOT]?.let { raw ->
+    val homeSnapshot: Flow<HomeSnapshot?> = keyFlow(Keys.HOME_SNAPSHOT) { raw0 ->
+        raw0?.let { raw ->
             runCatching {
                 json.decodeFromString(HomeSnapshot.serializer(), raw)
             }.getOrNull()
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     suspend fun saveHomeSnapshot(snapshot: HomeSnapshot) {
         val capped = snapshot.copy(

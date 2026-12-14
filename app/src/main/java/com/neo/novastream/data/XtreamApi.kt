@@ -783,6 +783,9 @@ class XtreamApi(private val userAgent: String) {
                 legacyParse = { root -> parseStreams(legacyArray(root), type) },
                 isEmpty = { it.isEmpty() },
             )
+            if (items.isEmpty() && !fallback.isNullOrEmpty()) {
+                throw ApiException("$label returned empty")
+            }
             onProgress(step, items.size)
             items
         } catch (e: CancellationException) {
