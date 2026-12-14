@@ -68,6 +68,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -973,9 +974,14 @@ fun ItemDetailScreen(
                         )
                     }
                 }
-                items(episodes, key = { it.id }, contentType = { "episode" }) { episode ->
+                itemsIndexed(
+                    episodes,
+                    key = { _, episode -> episode.id },
+                    contentType = { _, _ -> "episode" },
+                ) { index, episode ->
                     EpisodeRow(
                         episode = episode,
+                        index = index,
                         onPlay = {
                             onPlay(vm.playRequestForEpisode(detail, episode, sd.episodes))
                         },
@@ -1269,7 +1275,7 @@ private fun SeasonPicker(
 }
 
 @Composable
-private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
     // Mohammed's current episode design (2026-12-14): thumbnail
     // left, title/meta column, download icon, gradient play
     // circle. Title may use 3 lines so long names fit. The
@@ -1278,9 +1284,17 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
     // ("When an unassuming high s…"); full width it fits.
     GlassCard(
         onClick = onPlay,
+        // Episode cards were the one card type never wired to the
+        // fancy entrance (Mohammed, 2026-12-14): only GlassCard's
+        // subtle press ran, so they appeared static while every
+        // other card bounced in. Same cheap draw-phase entrance as
+        // the rest of animation v2 (stagger capped to first 9,
+        // layer dropped at rest, no alpha) + a firmer press.
+        pressScale = 0.955f,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .bouncyEntrance(index),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {

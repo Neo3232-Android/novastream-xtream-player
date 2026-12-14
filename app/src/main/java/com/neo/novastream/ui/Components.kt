@@ -675,6 +675,7 @@ fun GlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
     onClick: (() -> Unit)? = null,
+    pressScale: Float = 0.98f,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable () -> Unit,
 ) {
@@ -683,7 +684,7 @@ fun GlassCard(
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     Box(
         modifier = modifier
-            .then(if (onClick != null) Modifier.pressBounce(interaction, 0.98f) else Modifier)
+            .then(if (onClick != null) Modifier.pressBounce(interaction, pressScale) else Modifier)
             .clip(shape)
             .background(
                 when {
