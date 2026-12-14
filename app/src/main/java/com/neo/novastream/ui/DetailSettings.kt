@@ -1963,7 +1963,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 112.dp),
+        // Scaffold padding already ends this list above the floating
+        // bottom nav, so bottom only needs the same 18.dp breathing
+        // room as the other edges. The old 112.dp double-counted the
+        // nav height and left a huge blank gap after About (v1.2.78).
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
