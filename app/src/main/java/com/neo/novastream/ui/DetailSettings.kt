@@ -2938,7 +2938,7 @@ private fun SettingsGroupIcon(kind: String) {
             .border(1.dp, NovaColors.accentGradient, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(if (kind == "appearance") 40.dp else 27.dp)) {
+        Canvas(Modifier.size(if (kind == "appearance") 42.dp else 27.dp)) {
             val w = size.width
             val h = size.height
             val stroke = Stroke(width = w * 0.075f, cap = StrokeCap.Round)
@@ -2952,10 +2952,11 @@ private fun SettingsGroupIcon(kind: String) {
                     )
                 }
                 "appearance" -> {
-                    // Approved Option C (v1.2.71): polished colour-wheel
-                    // ring around a sun & moon yin centre — elegant white
-                    // sun with even rays in the cyan lobe, clean ivory
-                    // crescent + star in the violet lobe.
+                    // Option C sun & moon yin (geometry refit v1.2.72):
+                    // larger yin centre and larger, lobe-centred white
+                    // sun/moon so both shapes read cleanly at the real
+                    // 46dp Settings row size. The moon is a thick proper
+                    // crescent (offset cut), not a thin sliver.
                     val cols = listOf(
                         Color(0xFFEC4899), Color(0xFF2DD4BF), Color(0xFF22D3EE),
                         Color(0xFF3B82F6), Color(0xFF8B5CF6), Color(0xFFD946EF),
@@ -2963,48 +2964,51 @@ private fun SettingsGroupIcon(kind: String) {
                     cols.forEachIndexed { i, c ->
                         drawArc(
                             c, -90f + i * 60f + 3f, 54f, false,
-                            topLeft = Offset(w * 0.07f, h * 0.07f),
-                            size = Size(w * 0.86f, h * 0.86f),
-                            style = Stroke(width = w * 0.13f, cap = StrokeCap.Butt),
+                            topLeft = Offset(w * 0.075f, h * 0.075f),
+                            size = Size(w * 0.85f, h * 0.85f),
+                            style = Stroke(width = w * 0.11f, cap = StrokeCap.Butt),
                         )
                     }
                     // Yin centre: violet disc, cyan left lobe.
-                    drawCircle(Color(0xFF9333EA), w * 0.315f, center)
+                    drawCircle(Color(0xFF9333EA), w * 0.35f, center)
                     drawArc(
                         Color(0xFF06B6D4), 90f, 180f, true,
-                        topLeft = Offset(w * 0.185f, h * 0.185f),
-                        size = Size(w * 0.63f, h * 0.63f),
+                        topLeft = Offset(w * 0.15f, h * 0.15f),
+                        size = Size(w * 0.70f, h * 0.70f),
                     )
-                    drawCircle(Color(0xFF06B6D4), w * 0.1575f, Offset(w * 0.5f, h * 0.3425f))
-                    drawCircle(Color(0xFF9333EA), w * 0.1575f, Offset(w * 0.5f, h * 0.6575f))
-                    // White sun, even rays, in the cyan lobe.
-                    val sun = Offset(w * 0.385f, h * 0.36f)
+                    drawCircle(Color(0xFF06B6D4), w * 0.175f, Offset(w * 0.5f, h * 0.325f))
+                    drawCircle(Color(0xFF9333EA), w * 0.175f, Offset(w * 0.5f, h * 0.675f))
+                    // White sun centred in the cyan lobe, even rays
+                    // rotated 22.5° so no ray fights the yin boundary.
+                    val sun = Offset(w * 0.365f, h * 0.365f)
                     for (i in 0 until 8) {
-                        val a = Math.toRadians((i * 45).toDouble())
+                        val a = Math.toRadians((i * 45 + 22.5))
                         val dx = kotlin.math.cos(a).toFloat()
                         val dy = kotlin.math.sin(a).toFloat()
                         drawLine(
-                            Color.White,
-                            Offset(sun.x + dx * w * 0.085f, sun.y + dy * h * 0.085f),
-                            Offset(sun.x + dx * w * 0.125f, sun.y + dy * h * 0.125f),
-                            w * 0.028f, StrokeCap.Round,
+                            Color(0xFFFFFBEB),
+                            Offset(sun.x + dx * w * 0.095f, sun.y + dy * h * 0.095f),
+                            Offset(sun.x + dx * w * 0.132f, sun.y + dy * h * 0.132f),
+                            w * 0.032f, StrokeCap.Round,
                         )
                     }
-                    drawCircle(Color(0xFFFFFBEB), w * 0.058f, sun)
-                    // Ivory crescent + star in the violet lobe.
-                    val moon = Offset(w * 0.615f, h * 0.66f)
-                    drawCircle(Color(0xFFFFFBEB), w * 0.072f, moon)
+                    drawCircle(Color(0xFFFFFBEB), w * 0.070f, sun)
+                    // Thick ivory crescent centred in the violet lobe:
+                    // full disc minus a smaller offset disc gives clean
+                    // horns and a bold belly at row size.
+                    val moon = Offset(w * 0.635f, h * 0.635f)
+                    drawCircle(Color(0xFFFFFBEB), w * 0.105f, moon)
                     drawCircle(
-                        Color(0xFF9333EA), w * 0.062f,
-                        Offset(moon.x + w * 0.038f, moon.y - h * 0.022f),
+                        Color(0xFF9333EA), w * 0.086f,
+                        Offset(moon.x + w * 0.040f, moon.y - h * 0.040f),
                     )
-                    val star = Offset(w * 0.715f, h * 0.575f)
+                    val star = Offset(w * 0.735f, h * 0.54f)
                     val starPath = Path().apply {
-                        moveTo(star.x, star.y - h * 0.045f)
-                        quadraticBezierTo(star.x, star.y, star.x + w * 0.045f, star.y)
-                        quadraticBezierTo(star.x, star.y, star.x, star.y + h * 0.045f)
-                        quadraticBezierTo(star.x, star.y, star.x - w * 0.045f, star.y)
-                        quadraticBezierTo(star.x, star.y, star.x, star.y - h * 0.045f)
+                        moveTo(star.x, star.y - h * 0.038f)
+                        quadraticBezierTo(star.x, star.y, star.x + w * 0.038f, star.y)
+                        quadraticBezierTo(star.x, star.y, star.x, star.y + h * 0.038f)
+                        quadraticBezierTo(star.x, star.y, star.x - w * 0.038f, star.y)
+                        quadraticBezierTo(star.x, star.y, star.x, star.y - h * 0.038f)
                         close()
                     }
                     drawPath(starPath, Color.White)
