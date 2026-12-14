@@ -21,8 +21,10 @@ tracked="$(git ls-files -- 'gradle.lockfile' '*/gradle.lockfile' \
 # NB: bare `dependencies` only resolves the root project; name every
 # subproject so app + baselineprofile configurations are locked too.
 ./gradlew dependencies :app:dependencies :baselineprofile:dependencies --write-locks --stacktrace > /tmp/dependencies.log 2>&1 || {
-  echo "ERROR: dependency resolution failed; see log tail:"
-  tail -n 100 /tmp/dependencies.log
+  echo "ERROR: dependency resolution failed; failure summary:"
+  grep -A 15 "What went wrong" /tmp/dependencies.log | head -n 40 || true
+  grep -E "^e: |error:" /tmp/dependencies.log | head -n 20 || true
+  tail -n 40 /tmp/dependencies.log
   exit 1
 }
 
