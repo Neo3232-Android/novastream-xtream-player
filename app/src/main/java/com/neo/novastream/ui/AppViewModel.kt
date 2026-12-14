@@ -41,6 +41,9 @@ import com.neo.novastream.data.LoginDiagnostics
 import com.neo.novastream.data.MediaDownloadService
 import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.PersonPhoto
+import com.neo.novastream.data.PinSecurity
+import com.neo.novastream.data.ProfileCleanup
+import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
@@ -322,7 +325,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.hiddenCategories.collect { list ->
+                val before = Visibility.hiddenKeys(
+                    _state.value.hiddenCategories, _state.value.activeProfileId,
+                )
                 _state.update { it.copy(hiddenCategories = list) }
+                val after = hiddenKeysNow()
+                if (before != after && _state.value.catalog != null) {
+                    refreshDerived()
+                }
             }
         }
         viewModelScope.launch {
@@ -443,7 +453,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         if (snapshot.profileId.isBlank() ||
             snapshot.profileId != st.activeProfileId ||
-            snapshot.hideAdult != adultHiddenNow()
+            snapshot.hideAdult != adultHiddenNow() ||
+            snapshot.hiddenKey != Visibility.hiddenKey(hiddenKeysNow())
         ) {
             return
         }
@@ -452,7 +463,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // a catalog!=null gate here plus a catalog-gated hero slot in
         // the UI hid the cached Featured for seconds on open).
         val cachedHero = Featured.cachedHero(
-            snapshot, st.activeProfileId, adultHiddenNow(),
+            snapshot, st.activeProfileId, adultHiddenNow(), hiddenKeysNow(),
         )
         if (st.catalog != null) {
             val smartKey = smartKey(snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult)
@@ -462,8 +473,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         smartCollections = snapshot.smartCollections.map { row ->
-                            SmartCollections.Collection(row.title, row.items)
-                        },
+                            SmartCollections.Collection(
+                                row.title,
+                                row.items.filter {
+                                    Visibility.isVisible(
+                                        it, snapshot.hideAdult, hiddenKeysNow(),
+                                    )
+                                },
+                            )
+                        }.filter { it.items.isNotEmpty() },
                         smartCollectionsKey = smartKey,
                     )
                 }
@@ -508,13 +526,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 heroItems = cachedHero,
                 heroIsFeatured = cachedHero.isNotEmpty(),
                 heroProfileId = snapshot.profileId,
-                recentlyAdded = snapshot.recentlyAdded,
-                topRated = snapshot.topRated,
-                spotlightTitle = snapshot.spotlightTitle,
-                spotlightItems = snapshot.spotlight,
-                smartCollections = snapshot.smartCollections.map { row ->
-                    SmartCollections.Collection(row.title, row.items)
+                recentlyAdded = snapshot.recentlyAdded.filter {
+                    Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
                 },
+                topRated = snapshot.topRated.filter {
+                    Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+                },
+                spotlightTitle = snapshot.spotlightTitle,
+                spotlightItems = snapshot.spotlight.filter {
+                    Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+                },
+                smartCollections = snapshot.smartCollections.map { row ->
+                    SmartCollections.Collection(
+                        row.title,
+                        row.items.filter {
+                            Visibility.isVisible(
+                                it, snapshot.hideAdult, hiddenKeysNow(),
+                            )
+                        },
+                    )
+                }.filter { it.items.isNotEmpty() },
                 smartCollectionsKey = smartKey(
                     snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult,
                 ),
@@ -530,7 +561,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun smartKey(profileId: String, fetchedAt: Long, hideAdult: Boolean): String =
-        "$profileId|$fetchedAt|$hideAdult"
+        "$profileId|$fetchedAt|$hideAdult|${Visibility.hiddenKey(hiddenKeysNow())}"
+
+    fun hiddenKeysNow(): Set<String> = Visibility.hiddenKeys(
+        _state.value.hiddenCategories, _state.value.activeProfileId,
+    )
 
     private fun snapshotAccount(snapshot: HomeSnapshot): AccountInfo? =
         if (snapshot.accountStatus.isBlank() && snapshot.accountExpDate <= 0L) null
@@ -636,12 +671,83 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteProfile(id: String) {
         viewModelScope.launch {
-            val remaining = _state.value.profiles.filter { it.id != id }
+            val st = _state.value
+            val remaining = st.profiles.filter { it.id != id }
+            val cleaned = ProfileCleanup.clean(
+                profileId = id,
+                favorites = st.favorites,
+                watchlist = st.watchlist,
+                watched = st.watched,
+                history = st.history,
+                continueWatching = st.continueWatching,
+                groups = st.favGroups,
+                hiddenCategories = st.hiddenCategories,
+                reminders = st.reminders,
+                castIndex = st.castIndex,
+                downloads = st.downloads,
+                lastLiveKey = st.lastLiveKey,
+                homeSnapshotProfileId = lastHomeSnapshot?.profileId ?: "",
+            )
+            // Cancel reminder alarms + delete owned download files.
+            cleaned.removedReminders.forEach { removeReminderAlarm(it) }
+            cleaned.removedDownloads.forEach { deleteDownloadFiles(it) }
             store.saveProfiles(remaining)
+            store.saveFavorites(cleaned.favorites)
+            store.saveWatchlist(cleaned.watchlist)
+            store.saveWatched(cleaned.watched)
+            store.saveHistory(cleaned.history)
+            store.saveContinue(cleaned.continueWatching)
+            store.saveFavGroups(cleaned.groups)
+            store.saveHiddenCategories(cleaned.hiddenCategories)
+            store.saveReminders(cleaned.reminders)
+            store.saveCastIndex(cleaned.castIndex)
+            store.saveDownloads(cleaned.downloads)
+            if (cleaned.lastLiveKey != st.lastLiveKey) {
+                store.setLastLiveKey(cleaned.lastLiveKey)
+            }
+            if (cleaned.clearHomeSnapshot) {
+                lastHomeSnapshot = null
+                store.saveHomeSnapshot(HomeSnapshot())
+            }
             store.deleteCatalogCache(id)
-            if (_state.value.activeProfileId == id) {
+            runCatching { castDb.deleteProfile(id) }
+            _state.update {
+                it.copy(
+                    externalActorTitles = emptyMap(),
+                )
+            }
+            synchronized(similarCache) { similarCache.clear() }
+            if (st.activeProfileId == id) {
                 store.setActiveProfile(remaining.firstOrNull()?.id ?: "")
             }
+        }
+    }
+
+    private fun removeReminderAlarm(reminder: EpgReminder) {
+        val context = getApplication<Application>()
+        val intent = Intent(context, ReminderReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context, reminder.id.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        runCatching { alarm.cancel(pending) }
+    }
+
+    private fun deleteDownloadFiles(entry: DownloadEntry) {
+        val context = getApplication<Application>()
+        if (entry.downloadId < 0) {
+            MediaDownloads.cancel(entry.downloadId)
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            runCatching { java.io.File(dir, entry.fileName).delete() }
+            runCatching {
+                java.io.File(dir, entry.fileName + ".part").delete()
+            }
+        } else {
+            val dm = context.getSystemService(
+                Context.DOWNLOAD_SERVICE
+            ) as DownloadManager
+            runCatching { dm.remove(entry.downloadId) }
         }
     }
 
@@ -675,6 +781,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             series = mark(rawCatalog.series),
         )
         catalogProfileId = profileId
+        val hiddenKeys = hiddenKeysNow()
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         derivedJob?.cancel()
         indexJob?.cancel()
@@ -691,6 +798,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .takeIf { _state.value.smartCollectionsKey == key && it.isNotEmpty() }
                 ?: lastHomeSnapshot?.takeIf {
                     it.profileId == profileId && it.hideAdult == hideAdult &&
+                        it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
                         it.catalogFetchedAt == catalog.fetchedAt &&
                         it.smartCollections.isNotEmpty()
                 }?.smartCollections?.map { row ->
@@ -704,13 +812,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         .get(java.util.Calendar.DAY_OF_YEAR),
                     imdbCache = ImdbRatings.resolved.toMap(),
                     tmdbCache = TmdbRatings.resolved.toMap(),
+                    hiddenKeys = hiddenKeys,
                 )
                 Triple(
                     derived,
                     CatalogQuery.itemIndex(catalog),
                     // Precompute with the other Home rows during catalog
                     // load; reuse retained/disk rows for same catalog.
-                    retainedSmart ?: SmartCollections.build(catalog, hideAdult),
+                    retainedSmart ?: SmartCollections.build(catalog, hideAdult, hiddenKeys),
                 )
             }
             Log.d(
@@ -731,7 +840,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             //    TMDB answers, then swaps in ONCE (crossfade); the
             //    rating hero is only a one-time offline fallback.
             val snapshot = lastHomeSnapshot?.takeIf {
-                it.profileId == profileId && it.hideAdult == hideAdult
+                it.profileId == profileId && it.hideAdult == hideAdult &&
+                    it.hiddenKey == Visibility.hiddenKey(hiddenKeys)
             }
             val st = _state.value
             val keepRows = snapshot != null &&
@@ -740,7 +850,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val displayedFeatured = when {
                 st.heroIsFeatured && st.heroProfileId == profileId &&
                     st.heroItems.isNotEmpty() -> st.heroItems
-                else -> Featured.cachedHero(snapshot, profileId, hideAdult)
+                else -> Featured.cachedHero(snapshot, profileId, hideAdult, hiddenKeys)
             }
             val displayedFeaturedDay = when {
                 displayedFeatured.isEmpty() -> -1
@@ -778,6 +888,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 profileId = profileId,
                 catalogFetchedAt = catalog.fetchedAt,
                 hideAdult = hideAdult,
+                hiddenKey = Visibility.hiddenKey(hiddenKeys),
                 hero = hero,
                 recentlyAdded = home.recentlyAdded,
                 topRated = home.topRated,
@@ -846,7 +957,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (_state.value.catalog !== catalog) return@launch
                 val featured = if (popular.isEmpty()) emptyList()
                     else withContext(Dispatchers.Default) {
-                        Featured.match(popular, catalog, hideAdult, day)
+                        Featured.match(popular, catalog, hideAdult, day, hiddenKeys = hiddenKeys)
                     }
                 if (_state.value.catalog !== catalog) return@launch
                 when {
@@ -882,6 +993,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (lastHomeSnapshot != null &&
                             Featured.cachedHero(
                                 lastHomeSnapshot, profileId, hideAdult,
+                                hiddenKeys,
                             ).isEmpty()
                         ) {
                             store.saveHomeSnapshot(
@@ -948,7 +1060,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Recompute adult-dependent derived data after PIN/settings changes. */
     private fun refreshDerived() {
-        _state.value.catalog?.let { publishCatalog(it) }
+        val catalog = _state.value.catalog ?: return
+        // Clear derived rows first so newly hidden/adult titles
+        // never flash while recomputation runs.
+        _state.update {
+            it.copy(
+                heroItems = emptyList(), heroIsFeatured = false,
+                recentlyAdded = emptyList(), topRated = emptyList(),
+                spotlightItems = emptyList(), spotlightTitle = "",
+                smartCollections = emptyList(), smartCollectionsKey = "",
+                externalActorTitles = emptyMap(),
+            )
+        }
+        synchronized(similarCache) { similarCache.clear() }
+        publishCatalog(catalog)
     }
 
 
@@ -1414,6 +1539,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         val catalog = st.catalog ?: return emptyList()
         val hideAdult = st.settings.parentalEnabled && !st.adultUnlocked
+        val hiddenKeys = hiddenKeysNow()
         return withContext(Dispatchers.Default) {
             if (runCatching {
                     castDb.isBuiltFor(st.activeProfileId, catalog.fetchedAt)
@@ -1421,18 +1547,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 val fromDb = castDb.titleKeysFor(st.activeProfileId, personName)
                     .mapNotNull { st.itemIndex[it] }
-                    .filter { !hideAdult || !AdultFilter.isAdult(it) }
+                    .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
                 val fromCastIndex = st.castIndex
                     .filter {
                         it.profileId == st.activeProfileId &&
                             CatalogQuery.personMatches(personName, it.personName) &&
                             (!hideAdult || !AdultFilter.isAdult(it.itemName))
                     }
-                    .map {
-                        st.itemIndex["${it.itemType}_${it.itemId}"] ?: StreamItem(
-                            id = it.itemId, name = it.itemName,
-                            icon = it.itemIcon, type = it.itemType,
-                        )
+                    .mapNotNull {
+                        val catalogItem =
+                            st.itemIndex["${it.itemType}_${it.itemId}"]
+                        when {
+                            catalogItem == null -> StreamItem(
+                                id = it.itemId, name = it.itemName,
+                                icon = it.itemIcon, type = it.itemType,
+                            )
+                            Visibility.isVisible(
+                                catalogItem, hideAdult, hiddenKeys,
+                            ) -> catalogItem
+                            else -> null
+                        }
                     }
                 CatalogQuery.dedupeActorTitles(fromDb + fromCastIndex)
             } else {
@@ -1444,6 +1578,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         catalogItems = catalog.vod + catalog.series,
                         hideAdult = hideAdult,
                         peopleIndex = st.peopleIndex,
+                        hiddenKeys = hiddenKeys,
                     )
                 )
             }
@@ -1582,7 +1717,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (index != null && entry.entries.isNotEmpty()) {
                     val hideAdult = adultHiddenNow()
                     val matched = withContext(Dispatchers.Default) {
-                        CatalogQuery.matchFilmography(entry.entries, index, hideAdult)
+                        CatalogQuery.matchFilmography(entry.entries, index, hideAdult, hiddenKeysNow())
                     }
                     _state.update {
                         it.copy(
@@ -1721,7 +1856,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun similarKey(item: StreamItem, hideAdult: Boolean): String {
         val catalog = _state.value.catalog
         return "${_state.value.activeProfileId}|${catalog?.fetchedAt ?: 0L}|" +
-            "${item.type}|${item.id}|$hideAdult|${item.genre.hashCode()}|${item.cast.hashCode()}"
+            "${item.type}|${item.id}|$hideAdult|" +
+            "${Visibility.hiddenKey(hiddenKeysNow())}|" +
+            "${item.genre.hashCode()}|${item.cast.hashCode()}"
     }
 
     fun cachedSimilar(item: StreamItem): List<StreamItem>? {
@@ -1742,7 +1879,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ContentType.LIVE -> return emptyList()
         }
         val result = withContext(Dispatchers.Default) {
-            CatalogQuery.similarFast(item, pool, hideAdult = hideAdult)
+            CatalogQuery.similarFast(item, pool, hideAdult = hideAdult, hiddenKeys = hiddenKeysNow())
         }
         // Only cache if this catalog is still current.
         if (_state.value.catalog === catalog) {
@@ -1793,16 +1930,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun fetchShortEpg(streamId: String): List<EpgProgram> {
         val profile = _state.value.activeProfile ?: return emptyList()
-        if (profile.type != ProfileType.XTREAM) return emptyList()
+        if (profile.type == ProfileType.M3U) {
+            val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
+            return fetchM3uEpg(item, limit = 12)
+        }
         return runCatching { api().shortEpg(profile, passwordFor(profile), streamId) }
             .getOrDefault(emptyList())
     }
 
     suspend fun fetchFullEpg(streamId: String): List<EpgProgram> {
         val profile = _state.value.activeProfile ?: return emptyList()
-        if (profile.type != ProfileType.XTREAM) return emptyList()
+        if (profile.type == ProfileType.M3U) {
+            val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
+            return fetchM3uEpg(item, limit = 48)
+        }
         return runCatching { api().fullEpg(profile, passwordFor(profile), streamId) }
             .getOrDefault(emptyList())
+    }
+
+    private suspend fun fetchM3uEpg(
+        item: StreamItem?,
+        limit: Int,
+    ): List<EpgProgram> {
+        val epgUrl = _state.value.catalog?.epgUrl.orEmpty()
+        val channelId = item?.epgChannelId.orEmpty()
+        if (epgUrl.isBlank() || channelId.isBlank()) return emptyList()
+        return api().fetchXmltvEpg(epgUrl, channelId, limit)
     }
 
     // ---- Playback URL building ----
@@ -1833,6 +1986,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.profileId == _state.value.activeProfileId &&
                 it.type == item.type && it.itemId == item.id
         }?.positionMs ?: 0L
+        // Zapping must never land on adult/hidden channels, even
+        // when the caller passed the whole live catalog.
+        val visibleSiblings = if (item.type == ContentType.LIVE) {
+            siblings.filter {
+                Visibility.isVisible(it, adultHiddenNow(), hiddenKeysNow())
+            }
+        } else {
+            emptyList()
+        }
         return PlayRequest(
             title = item.name,
             url = streamUrlFor(item),
@@ -1842,10 +2004,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ext = item.ext,
             directUrl = item.directUrl,
             resumePositionMs = if (item.type == ContentType.VOD) resume else 0L,
-            liveSiblings = if (item.type == ContentType.LIVE) siblings else emptyList(),
+            liveSiblings = visibleSiblings,
             channelNumber = if (item.type == ContentType.LIVE) {
-                siblings.indexOfFirst { it.id == item.id } + 1
+                visibleSiblings.indexOfFirst { it.id == item.id } + 1
             } else 0,
+            categoryId = item.categoryId,
+            isAdult = AdultFilter.isAdult(item),
+            httpHeaders = item.httpHeaders,
         ).also {
             if (item.type == ContentType.LIVE) {
                 viewModelScope.launch {
@@ -1919,6 +2084,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             seriesId = series.id,
             seriesName = series.name,
             seriesReleaseDate = series.releaseDate,
+            categoryId = series.categoryId,
+            isAdult = AdultFilter.isAdult(series),
+            httpHeaders = series.httpHeaders,
         )
     }
 
@@ -1961,6 +2129,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             directUrl = item.directUrl,
             resumePositionMs = item.positionMs,
             seriesId = if (item.type == ContentType.SERIES) item.itemId else "",
+            categoryId = item.categoryId,
+            isAdult = item.isAdult,
+            httpHeaders = _state.value.itemIndex["${item.type}_${item.itemId}"]
+                ?.httpHeaders ?: emptyMap(),
         )
     }
 
@@ -1977,6 +2149,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             itemId = item.id,
             icon = item.icon,
             isCatchup = true,
+            categoryId = item.categoryId,
+            isAdult = AdultFilter.isAdult(item),
+            httpHeaders = item.httpHeaders,
         )
     }
 
@@ -1997,6 +2172,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     profileId = pid, type = item.type, itemId = item.id,
                     name = item.name, icon = item.icon, ext = item.ext,
                     directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
+                    categoryId = item.categoryId,
+                    isAdult = AdultFilter.isAdult(item),
                 )
             )
             store.saveFavorites(current)
@@ -2021,6 +2198,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 finished = if (request.type == ContentType.LIVE) null else false,
                 positionMs = maxOf(existing?.positionMs ?: 0L, request.resumePositionMs),
                 durationMs = existing?.durationMs ?: 0L,
+                categoryId = request.categoryId, isAdult = request.isAdult,
             )
             val updated = (listOf(entry) + _state.value.history.filterNot {
                 it.profileId == pid && it.type == entry.type &&
@@ -2058,6 +2236,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         ext = request.ext, directUrl = request.directUrl,
                         positionMs = positionMs, durationMs = durationMs,
                         updatedAt = System.currentTimeMillis(),
+                        categoryId = request.categoryId,
+                        isAdult = request.isAdult,
                     )
                 )
             }
@@ -2077,6 +2257,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 watchedAt = System.currentTimeMillis(),
                 finished = finished,
                 positionMs = positionMs, durationMs = durationMs,
+                categoryId = request.categoryId, isAdult = request.isAdult,
             )
             if (hIdx >= 0) history[hIdx] = progress else history.add(0, progress)
             val historyList = history.take(100)
@@ -2229,6 +2410,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (MediaDownloadService.start(
                 context, ownId, request.url, request.title, fileName,
                 _state.value.settings.effectiveUserAgent(),
+                request.httpHeaders,
             )
         ) {
             val updated = (listOf(
@@ -2237,6 +2419,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     System.currentTimeMillis(),
                     poster = request.icon, itemId = request.itemId,
                     type = request.type,
+                    profileId = _state.value.activeProfileId,
+                    categoryId = request.categoryId,
+                    isAdult = request.isAdult,
                 )
             ) + _state.value.downloads).take(100)
             _state.update { it.copy(downloads = updated) }
@@ -2250,12 +2435,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName)
             .addRequestHeader("User-Agent", _state.value.settings.effectiveUserAgent())
+        request.httpHeaders.forEach { (name, value) ->
+            if (value.isNotBlank()) dmRequest.addRequestHeader(name, value)
+        }
         val id = runCatching { dm.enqueue(dmRequest) }.getOrElse { return false }
         val updated = (listOf(
             DownloadEntry(
                 id, request.title, fileName, System.currentTimeMillis(),
                 poster = request.icon, itemId = request.itemId,
                 type = request.type,
+                profileId = _state.value.activeProfileId,
+                categoryId = request.categoryId,
+                isAdult = request.isAdult,
             )
         ) + _state.value.downloads).take(100)
         _state.update { it.copy(downloads = updated) }
@@ -2329,25 +2520,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             icon = entry.poster,
             ext = entry.fileName.substringAfterLast('.', ""),
             resumePositionMs = resume,
+            categoryId = entry.categoryId,
+            isAdult = entry.isAdult,
         )
     }
 
     fun removeDownload(entry: DownloadEntry) {
-        val context = getApplication<Application>()
-        if (entry.downloadId < 0) {
-            // In-app segmented download: cancel + delete file and part.
-            MediaDownloads.cancel(entry.downloadId)
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            runCatching { java.io.File(dir, entry.fileName).delete() }
-            runCatching {
-                java.io.File(dir, entry.fileName + ".part").delete()
-            }
-        } else {
-            val dm = context.getSystemService(
-                Context.DOWNLOAD_SERVICE
-            ) as DownloadManager
-            runCatching { dm.remove(entry.downloadId) }
-        }
+        deleteDownloadFiles(entry)
         viewModelScope.launch {
             store.saveDownloads(_state.value.downloads.filterNot { it.downloadId == entry.downloadId })
         }
@@ -2369,23 +2548,83 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setParentalPin(pin: String) {
         updateSettings {
-            it.copy(parentalEnabled = true, parentalPinHash = Crypto.sha256("novastream:$pin"))
+            it.copy(
+                parentalEnabled = true,
+                parentalPinHash = PinSecurity.hashPin(pin),
+                parentalPinFailCount = 0,
+                parentalPinLockUntilMs = 0L,
+            )
         }
         _state.update { it.copy(adultUnlocked = false) }
         refreshDerived()
     }
 
     fun disableParental() {
-        updateSettings { it.copy(parentalEnabled = false, parentalPinHash = "", kidsMode = false) }
+        updateSettings {
+            it.copy(
+                parentalEnabled = false, parentalPinHash = "",
+                kidsMode = false,
+                parentalPinFailCount = 0, parentalPinLockUntilMs = 0L,
+            )
+        }
         _state.update { it.copy(adultUnlocked = false) }
         // Settings save is async; recompute once it lands via updateSettings hook.
     }
 
+    /** Lockout message for the parental PIN dialog ("" = not locked). */
+    fun parentalPinLockMessage(): String {
+        val settings = _state.value.settings
+        return PinSecurity.lockMessage(
+            PinSecurity.AttemptState(
+                settings.parentalPinFailCount, settings.parentalPinLockUntilMs,
+            ),
+            System.currentTimeMillis(),
+        )
+    }
+
+    fun appLockPinLockMessage(): String {
+        val settings = _state.value.settings
+        return PinSecurity.lockMessage(
+            PinSecurity.AttemptState(
+                settings.appLockPinFailCount, settings.appLockPinLockUntilMs,
+            ),
+            System.currentTimeMillis(),
+        )
+    }
+
     fun tryUnlockAdult(pin: String): Boolean {
-        val ok = Crypto.sha256("novastream:$pin") == _state.value.settings.parentalPinHash
+        val settings = _state.value.settings
+        val now = System.currentTimeMillis()
+        val attempts = PinSecurity.AttemptState(
+            settings.parentalPinFailCount, settings.parentalPinLockUntilMs,
+        )
+        if (attempts.isLocked(now)) return false
+        val ok = PinSecurity.verify(pin, settings.parentalPinHash, "novastream")
         if (ok) {
+            // Reset attempts; upgrade a legacy hash to PBKDF2.
+            updateSettings {
+                it.copy(
+                    parentalPinHash = if (
+                        PinSecurity.needsUpgrade(it.parentalPinHash)
+                    ) {
+                        PinSecurity.hashPin(pin)
+                    } else {
+                        it.parentalPinHash
+                    },
+                    parentalPinFailCount = 0,
+                    parentalPinLockUntilMs = 0L,
+                )
+            }
             _state.update { it.copy(adultUnlocked = true) }
             refreshDerived()
+        } else {
+            val next = PinSecurity.onFailure(attempts, now)
+            updateSettings {
+                it.copy(
+                    parentalPinFailCount = next.failCount,
+                    parentalPinLockUntilMs = next.lockUntilMs,
+                )
+            }
         }
         return ok
     }
@@ -2422,6 +2661,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         profileId = _state.value.activeProfileId, type = item.type, itemId = item.id,
         name = item.name, icon = item.icon, ext = item.ext,
         directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
+        categoryId = item.categoryId, isAdult = AdultFilter.isAdult(item),
     )
 
     // Heart = My List (merged v1.2.8): one list, one toggle.
@@ -2549,14 +2789,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeReminder(reminder: EpgReminder) {
-        val context = getApplication<Application>()
-        val intent = Intent(context, ReminderReceiver::class.java)
-        val pending = PendingIntent.getBroadcast(
-            context, reminder.id.hashCode(), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        runCatching { alarm.cancel(pending) }
+        removeReminderAlarm(reminder)
         viewModelScope.launch {
             store.saveReminders(_state.value.reminders.filterNot { it.id == reminder.id })
         }
@@ -2595,28 +2828,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun surprisePick(type: ContentType? = null): StreamItem? {
         val catalog = _state.value.catalog ?: return null
         return CatalogQuery.shufflePick(
-            catalog, adultHiddenNow(), System.nanoTime(), type
+            catalog, adultHiddenNow(), System.nanoTime(), type,
+            hiddenKeys = hiddenKeysNow(),
         )
     }
 
     fun setAppLockPin(pin: String) {
         updateSettings {
-            it.copy(appLockEnabled = true, appLockPinHash = Crypto.sha256("novastream-lock:$pin"))
+            it.copy(
+                appLockEnabled = true,
+                appLockPinHash = PinSecurity.hashPin(pin),
+                appLockPinFailCount = 0,
+                appLockPinLockUntilMs = 0L,
+            )
         }
     }
 
     fun disableAppLock() {
-        updateSettings { it.copy(appLockEnabled = false, appLockPinHash = "") }
+        updateSettings {
+            it.copy(
+                appLockEnabled = false, appLockPinHash = "",
+                appLockPinFailCount = 0, appLockPinLockUntilMs = 0L,
+            )
+        }
     }
 
-    fun tryAppLock(pin: String): Boolean =
-        Crypto.sha256("novastream-lock:$pin") == _state.value.settings.appLockPinHash
+    fun tryAppLock(pin: String): Boolean {
+        val settings = _state.value.settings
+        val now = System.currentTimeMillis()
+        val attempts = PinSecurity.AttemptState(
+            settings.appLockPinFailCount, settings.appLockPinLockUntilMs,
+        )
+        if (attempts.isLocked(now)) return false
+        val ok = PinSecurity.verify(pin, settings.appLockPinHash, "novastream-lock")
+        if (ok) {
+            updateSettings {
+                it.copy(
+                    appLockPinHash = if (
+                        PinSecurity.needsUpgrade(it.appLockPinHash)
+                    ) {
+                        PinSecurity.hashPin(pin)
+                    } else {
+                        it.appLockPinHash
+                    },
+                    appLockPinFailCount = 0,
+                    appLockPinLockUntilMs = 0L,
+                )
+            }
+        } else {
+            val next = PinSecurity.onFailure(attempts, now)
+            updateSettings {
+                it.copy(
+                    appLockPinFailCount = next.failCount,
+                    appLockPinLockUntilMs = next.lockUntilMs,
+                )
+            }
+        }
+        return ok
+    }
 
     fun lastLiveItem(): StreamItem? {
         val key = _state.value.lastLiveKey
         val parts = key.split("|", limit = 2)
         if (parts.size != 2 || parts[0] != _state.value.activeProfileId) return null
-        return _state.value.itemIndex["${ContentType.LIVE}_${parts[1]}"]
+        val item = _state.value.itemIndex["${ContentType.LIVE}_${parts[1]}"]
+            ?: return null
+        return item.takeIf {
+            Visibility.isVisible(it, adultHiddenNow(), hiddenKeysNow())
+        }
     }
 
     // ---- Backup (passwords are NEVER exported) ----
@@ -2641,7 +2920,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             profiles = s.profiles.map {
                 it.copy(passwordEnc = "", m3uUrl = redactUrl(it.m3uUrl))
             },
-            settings = s.settings.copy(parentalPinHash = "", parentalEnabled = false, appLockPinHash = "", appLockEnabled = false, kidsMode = false),
+            settings = s.settings.copy(
+                parentalPinHash = "", parentalEnabled = false,
+                parentalPinFailCount = 0, parentalPinLockUntilMs = 0L,
+                appLockPinHash = "", appLockEnabled = false,
+                appLockPinFailCount = 0, appLockPinLockUntilMs = 0L,
+                kidsMode = false,
+            ),
             favorites = s.favorites.map { it.copy(directUrl = redactUrl(it.directUrl)) },
             history = s.history.map { it.copy(directUrl = redactUrl(it.directUrl)) },
         )
@@ -2683,8 +2968,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             .takeIf { it in AppSettings.AUTO_REFRESH_OPTIONS } ?: "Daily",
                         parentalPinHash = _state.value.settings.parentalPinHash,
                         parentalEnabled = _state.value.settings.parentalEnabled,
+                        parentalPinFailCount =
+                            _state.value.settings.parentalPinFailCount,
+                        parentalPinLockUntilMs =
+                            _state.value.settings.parentalPinLockUntilMs,
                         appLockPinHash = _state.value.settings.appLockPinHash,
                         appLockEnabled = _state.value.settings.appLockEnabled,
+                        appLockPinFailCount =
+                            _state.value.settings.appLockPinFailCount,
+                        appLockPinLockUntilMs =
+                            _state.value.settings.appLockPinLockUntilMs,
                         kidsMode = _state.value.settings.kidsMode,
                     )
                 )

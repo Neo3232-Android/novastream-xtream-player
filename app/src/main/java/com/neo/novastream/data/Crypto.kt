@@ -15,9 +15,16 @@ object Crypto {
     private const val ALIAS = "novastream_profile_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     private fun key(): SecretKey {
+        cachedKey?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            cachedKey = it.secretKey
+            return it.secretKey
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -29,7 +36,7 @@ object Crypto {
                 .setKeySize(256)
                 .build()
         )
-        return generator.generateKey()
+        return generator.generateKey().also { cachedKey = it }
     }
 
     /** Returns null on failure so callers never silently wipe a saved password. */
@@ -59,6 +66,11 @@ object Crypto {
             ""
         }
     }
+
+    /** Encrypt a credential-bearing URL value (see CredentialUrls). */
+    fun encryptValue(plain: String): String = encrypt(plain).orEmpty()
+
+    fun decryptValue(stored: String): String = decrypt(stored)
 
     fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256")
