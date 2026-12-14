@@ -102,9 +102,17 @@ class Store(private val context: Context) {
 
     init {
         DataStoreBackup.dir = context.filesDir
-        // Rolling corruption backup of the raw stored preferences.
+        // Rolling corruption backup of the raw stored preferences,
+        // debounced so rapid edits don't churn disk.
         scope.launch {
-            context.safeData.collect { prefs -> DataStoreBackup.write(prefs) }
+            var pending: kotlinx.coroutines.Job? = null
+            context.safeData.collect { prefs ->
+                pending?.cancel()
+                pending = scope.launch {
+                    kotlinx.coroutines.delay(2_000)
+                    DataStoreBackup.write(prefs)
+                }
+            }
         }
         scope.launch { migrateCredentialUrls() }
     }
