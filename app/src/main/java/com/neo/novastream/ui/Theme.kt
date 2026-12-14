@@ -114,9 +114,9 @@ object NovaColors {
     // button/chip/border/glow reading these tokens recomposes the
     // moment the choice changes (plain vars let Compose skip them,
     // which is why accent taps looked like they did nothing).
-    var Violet by mutableStateOf(Color(0xFF8B5CF6)))
-    var Magenta by mutableStateOf(Color(0xFFEC4899)))
-    var Cyan by mutableStateOf(Color(0xFF22D3EE)))
+    var Violet by mutableStateOf(Color(0xFF8B5CF6))
+    var Magenta by mutableStateOf(Color(0xFFEC4899))
+    var Cyan by mutableStateOf(Color(0xFF22D3EE))
     val Gold = Color(0xFFFBBF24)
     val LiveRed = Color(0xFFEF4444)
     val HeartPink = Color(0xFFF43F5E)
@@ -126,9 +126,9 @@ object NovaColors {
     val TextTertiary = Color(0xFFA7A7BE)
 
     /** Signature accent gradient (accent / theme-pack / dynamic). */
-    var accentColors: List<Color> by mutableStateOf(listOf(Violet, Magenta, Cyan)))
-    var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors)))
-    var accentGradientDiagonal: Brush by mutableStateOf(Brush.linearGradient(accentColors)))
+    var accentColors: List<Color> by mutableStateOf(listOf(Violet, Magenta, Cyan))
+    var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors))
+    var accentGradientDiagonal: Brush by mutableStateOf(Brush.linearGradient(accentColors))
 
     private fun Color.darken(factor: Float): Color =
         Color(red * factor, green * factor, blue * factor, alpha)
