@@ -2517,7 +2517,10 @@ fun SearchScreen(
                     keyboard?.hide()
                 },
                 trailingContent = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.padding(end = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         if (query.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
@@ -2560,7 +2563,7 @@ fun SearchScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .background(
                                         MaterialTheme.colorScheme
@@ -2583,7 +2586,7 @@ fun SearchScreen(
                                     Icons.Filled.Mic,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -2591,7 +2594,7 @@ fun SearchScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp),
+                    .heightIn(min = 68.dp),
             )
             Spacer(Modifier.height(12.dp))
             // Approved fitting: every filter chip fits on one row,
