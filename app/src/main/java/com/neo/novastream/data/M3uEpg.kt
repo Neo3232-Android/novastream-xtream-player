@@ -21,9 +21,9 @@ object M3uEpg {
         lines: Sequence<String>,
         channelId: String,
         limit: Int = 48,
-    ): List<EpgProgramme> {
+    ): List<EpgProgram> {
         if (channelId.isBlank()) return emptyList()
-        val out = mutableListOf<EpgProgramme>()
+        val out = mutableListOf<EpgProgram>()
         var block: StringBuilder? = null
         for (line in lines) {
             val trimmed = line.trim()
@@ -49,12 +49,12 @@ object M3uEpg {
             }
         }
         val nowSec = System.currentTimeMillis() / 1000
-        val sorted = out.sortedBy { it.startEpochSec }
-        val upcoming = sorted.filter { it.endEpochSec > nowSec }
+        val sorted = out.sortedBy { it.start }
+        val upcoming = sorted.filter { it.end > nowSec }
         return (if (upcoming.isNotEmpty()) upcoming else sorted).take(limit)
     }
 
-    private fun finish(block: String, out: MutableList<EpgProgramme>) {
+    private fun finish(block: String, out: MutableList<EpgProgram>) {
         val openTag = block.substringBefore('>')
         val attrs = attrRegex.findAll(openTag)
             .associate { it.groupValues[1] to it.groupValues[2] }
@@ -65,11 +65,11 @@ object M3uEpg {
         if (title.isBlank()) return
         val desc = descRegex.find(block)?.groupValues?.get(1)
             ?.let(::cleanText).orEmpty()
-        out += EpgProgramme(
+        out += EpgProgram(
             title = title,
             description = desc,
-            startEpochSec = start,
-            endEpochSec = stop,
+            start = start,
+            end = stop,
         )
     }
 

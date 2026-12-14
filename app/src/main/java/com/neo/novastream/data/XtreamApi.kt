@@ -1166,42 +1166,111 @@ class XtreamApi(private val userAgent: String) {
 
     fun parseM3u(text: String): Catalog = parseM3uLines(text.lineSequence())
 
+    /** XMLTV guide for an M3U channel (x-tvg-url + tvg-id). */
+    suspend fun fetchXmltvEpg(
+        epgUrl: String,
+        channelId: String,
+        limit: Int = 48,
+    ): List<EpgProgram> {
+        if (epgUrl.isBlank() || channelId.isBlank()) return emptyList()
+        return runCatching {
+            getParsed(epgUrl, label = "EPG") { input ->
+                M3uEpg.parseProgrammes(
+                    BufferedReader(
+                        InputStreamReader(input, Charsets.UTF_8), 64 * 1024,
+                    ).lineSequence(),
+                    channelId,
+                    limit,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     internal fun parseM3uLines(lines: Sequence<String>): Catalog {
         var sawExtinf = false
         val items = mutableListOf<StreamItem>()
         val categoryNames = linkedSetOf<String>()
+        var epgUrl = ""
+        var extGroup = ""
         var pendingName = ""
         var pendingLogo = ""
         var pendingGroup = ""
         var pendingTvgId = ""
+        var pendingCatchupDays = 0
+        var pendingHeaders = linkedMapOf<String, String>()
+        val seenIds = mutableMapOf<String, Int>()
         for (rawLine in lines) {
             val line = rawLine.trim()
             when {
+                line.startsWith("#EXTM3U", ignoreCase = true) -> {
+                    if (epgUrl.isBlank()) {
+                        epgUrl = listOf("x-tvg-url", "url-tvg", "tvg-url")
+                            .firstNotNullOfOrNull { name ->
+                                attr(line, name).takeIf { it.isNotBlank() }
+                            }
+                            ?.substringBefore(' ')
+                            ?.substringBefore(',')
+                            .orEmpty()
+                    }
+                }
+                line.startsWith("#EXTGRP:", ignoreCase = true) -> {
+                    extGroup = line.substringAfter(':').trim()
+                }
+                line.startsWith("#EXTVLCOPT:", ignoreCase = true) ||
+                    line.startsWith("#KODIPROP:", ignoreCase = true) -> {
+                    parseHeaderOption(line.substringAfter(':'))
+                        .forEach { (k, v) -> pendingHeaders[k] = v }
+                }
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     sawExtinf = true
+                    // Headers belong to one channel; a new EXTINF
+                    // starts fresh so they never leak to the next.
+                    pendingHeaders = linkedMapOf()
                     pendingName = extinfName(line)
                     pendingLogo = attr(line, "tvg-logo")
                     pendingGroup = attr(line, "group-title")
                     pendingTvgId = attr(line, "tvg-id")
+                    val catchupDays = attr(line, "catchup-days")
+                        .toIntOrNull() ?: attr(line, "catchup_days")
+                        .toIntOrNull() ?: 0
+                    val catchup = attr(line, "catchup")
+                    pendingCatchupDays = when {
+                        catchupDays > 0 -> catchupDays
+                        catchup.isNotBlank() &&
+                            !catchup.equals("none", ignoreCase = true) -> 1
+                        else -> 0
+                    }
                     if (pendingName.isBlank()) pendingName = attr(line, "tvg-name")
                 }
                 line.isNotEmpty() && !line.startsWith("#") &&
                     (line.startsWith("http://", true) || line.startsWith("https://", true) ||
                         line.startsWith("rtmp://", true) || line.startsWith("rtsp://", true)) -> {
-                    val group = pendingGroup.ifBlank { "Playlist" }
+                    val group = pendingGroup.ifBlank { extGroup }
+                        .ifBlank { "Playlist" }
                     categoryNames.add(group)
+                    val baseId = "m3u_" + Integer.toHexString(line.hashCode())
+                    val dup = seenIds.getOrDefault(baseId, 0)
+                    seenIds[baseId] = dup + 1
                     items.add(
                         StreamItem(
-                            id = "m3u_" + Integer.toHexString(line.hashCode()),
+                            id = if (dup == 0) baseId else "${baseId}_$dup",
                             name = pendingName.ifBlank { "Channel" },
                             icon = pendingLogo,
                             categoryId = group,
                             type = ContentType.LIVE,
                             directUrl = line,
                             epgChannelId = pendingTvgId,
+                            tvArchive = pendingCatchupDays > 0,
+                            archiveDurationDays = pendingCatchupDays,
+                            isAdult = AdultFilter.isAdult(
+                                pendingName.ifBlank { "Channel" },
+                            ) || AdultFilter.isAdultCategory(group),
+                            httpHeaders = pendingHeaders.toMap(),
                         )
                     )
-                    pendingName = ""; pendingLogo = ""; pendingGroup = ""; pendingTvgId = ""
+                    pendingName = ""; pendingLogo = ""; pendingGroup = ""
+                    pendingTvgId = ""; pendingCatchupDays = 0
+                    pendingHeaders = linkedMapOf()
                 }
             }
         }
@@ -1211,16 +1280,59 @@ class XtreamApi(private val userAgent: String) {
             liveCategories = categoryNames.map { Category(it, it, ContentType.LIVE) },
             live = items,
             fetchedAt = System.currentTimeMillis(),
+            epgUrl = epgUrl,
         )
+    }
+
+    /**
+     * #EXTVLCOPT / #KODIPROP header options. Only an allowlist is
+     * kept (User-Agent / Referer / Origin / Cookie); anything else
+     * (license keys, DRM props) is ignored and never stored.
+     */
+    internal fun parseHeaderOption(option: String): Map<String, String> {
+        val key = option.substringBefore('=').trim().lowercase()
+        val value = option.substringAfter('=', "").trim()
+        if (value.isBlank()) return emptyMap()
+        fun clean(v: String): String =
+            v.replace("\r", "").replace("\n", "").take(1024)
+        return when (key) {
+            "http-user-agent", "user-agent" ->
+                mapOf("User-Agent" to clean(value))
+            "http-referrer", "http-referer", "referer", "referrer" ->
+                mapOf("Referer" to clean(value))
+            "http-origin", "origin" -> mapOf("Origin" to clean(value))
+            "http-cookie", "cookie" -> mapOf("Cookie" to clean(value))
+            "inputstream.adaptive.stream_headers" -> {
+                val out = linkedMapOf<String, String>()
+                for (pair in value.split('&')) {
+                    val name = pair.substringBefore('=').trim()
+                    val v = pair.substringAfter('=', "").trim()
+                    if (v.isBlank()) continue
+                    when (name.lowercase()) {
+                        "user-agent" -> out["User-Agent"] = clean(v)
+                        "referer", "referrer" -> out["Referer"] = clean(v)
+                        "origin" -> out["Origin"] = clean(v)
+                        "cookie" -> out["Cookie"] = clean(v)
+                    }
+                }
+                out
+            }
+            else -> emptyMap()
+        }
     }
 
     private val attrRegexes = mutableMapOf<String, Regex>()
 
     private fun attr(line: String, name: String): String {
         val regex = attrRegexes.getOrPut(name) {
-            Regex("""$name="([^"]*)"""", RegexOption.IGNORE_CASE)
+            Regex(
+                """$name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""",
+                RegexOption.IGNORE_CASE,
+            )
         }
-        return regex.find(line)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val match = regex.find(line) ?: return ""
+        return match.groupValues.drop(1)
+            .firstOrNull { it.isNotEmpty() }?.trim().orEmpty()
     }
 
     /** EXTINF display name: text after the first comma outside quotes. */
