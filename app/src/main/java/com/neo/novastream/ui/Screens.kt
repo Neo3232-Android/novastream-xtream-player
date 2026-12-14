@@ -1607,9 +1607,18 @@ private fun WatchTogetherJoinDialog(
                         label = { Text("Room code") },
                         singleLine = true,
                     )
+                    if (code.isNotBlank() &&
+                        !WatchTogether.isJoinableRoomCode(code)
+                    ) {
+                        Text(
+                            "Enter the full room code from the host.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     TextButton(
-                        enabled = WatchTogether.normalizeCode(code).length >= 6,
+                        enabled = WatchTogether.isJoinableRoomCode(code),
                         onClick = {
                             joined = true
                             WatchTogetherSession.start(

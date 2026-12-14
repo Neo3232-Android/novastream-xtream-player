@@ -211,9 +211,20 @@ fun WatchTogetherSheet(
                         .fillMaxWidth()
                         .height(64.dp),
                 )
+                if (joinCode.isNotBlank() &&
+                    !WatchTogether.isJoinableRoomCode(joinCode)
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Enter the full room code from the host.",
+                        fontSize = 13.sp,
+                        color = Color(0xFFF87171),
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
                 val joinEnabled =
-                    WatchTogether.normalizeCode(joinCode).length >= 6
+                    WatchTogether.isJoinableRoomCode(joinCode)
                 WtDarkButton("Join room", enabled = joinEnabled) {
                     WatchTogetherSession.start(
                         code = joinCode.trim(),
@@ -319,7 +330,7 @@ fun WatchTogetherSheet(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         session.code,
-                        fontSize = 40.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 2.sp,
                         color = NovaColors.TextPrimary,
