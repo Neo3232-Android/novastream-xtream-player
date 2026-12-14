@@ -8,6 +8,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.SwitchDefaults
@@ -916,17 +922,14 @@ fun ItemDetailScreen(
             }
             seriesDetail?.let { sd ->
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        sd.seasons.forEach { season ->
-                            NovaChip(label = "Season $season", selected = selectedSeason == season, onClick = { selectedSeason = season })
-                        }
-                    }
+                    // Connected expand/collapse season picker (Mohammed,
+                    // 2026-12-14): header + season list are ONE box.
+                    SeasonPicker(
+                        seasons = sd.seasons,
+                        selectedSeason = selectedSeason,
+                        episodeCounts = sd.episodes.groupingBy { it.season }.eachCount(),
+                        onSelect = { selectedSeason = it },
+                    )
                 }
                 val episodes = sd.episodes.filter { it.season == selectedSeason }
                 if (episodes.isNotEmpty()) {
@@ -1127,7 +1130,151 @@ private fun EpgRow(
 }
 
 @Composable
+private fun SeasonPicker(
+    seasons: List<Int>,
+    selectedSeason: Int?,
+    episodeCounts: Map<Int, Int>,
+    onSelect: (Int) -> Unit,
+) {
+    var expanded by remember(seasons) { mutableStateOf(false) }
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 400f),
+        label = "seasonChevron",
+    )
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(NovaColors.accentGradientDiagonal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "${selectedSeason ?: seasons.firstOrNull() ?: ""}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Season ${selectedSeason ?: seasons.firstOrNull() ?: ""}",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    val count = episodeCounts[selectedSeason] ?: 0
+                    Text(
+                        "$count episodes · tap to ${if (expanded) "collapse" else "expand"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse seasons" else "Expand seasons",
+                    modifier = Modifier.graphicsLayer { rotationZ = chevron },
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) + fadeIn(tween(160)),
+                exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) + fadeOut(tween(120)),
+            ) {
+                Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    )
+                    seasons.forEach { season ->
+                        val selected = season == selectedSeason
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (selected) Modifier.background(NovaColors.accentGradient)
+                                    else Modifier
+                                )
+                                .clickable {
+                                    onSelect(season)
+                                    expanded = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "$season",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                "Season $season",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "Selected season",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(
+                                "${episodeCounts[season] ?: 0} eps",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!selected && season != seasons.lastOrNull()) {
+                            Box(
+                                Modifier.fillMaxWidth().padding(start = 50.dp, end = 10.dp).height(1.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> Unit) {
+    // Mohammed's current episode design, brought back exactly
+    // (2026-12-14): thumbnail left, title/meta/plot column,
+    // download icon, gradient play circle. Only change: the
+    // title may use 3 lines so long names fit instead of
+    // truncating ("A Knight of the Seven Kin…").
     GlassCard(
         onClick = onPlay,
         modifier = Modifier
@@ -1136,81 +1283,62 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
-        // v1.2.89 fitting: thumbnail + download + play in one row
-        // squeezed the text column to ~130dp, so episode names
-        // wrapped/truncated ("A Knight of the Seven Kin…") and
-        // meta/plot broke into narrow lines. Actions now stack in
-        // one 44dp column and the plot runs full-width below, so
-        // the title gets ~220dp and fits on two clean lines.
-        Column {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PosterImage(
-                    url = episode.icon,
-                    type = ContentType.SERIES,
-                    thumb = true,
-                    modifier = Modifier
-                        .size(width = 88.dp, height = 52.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PosterImage(
+                url = episode.icon,
+                type = ContentType.SERIES,
+                thumb = true,
+                modifier = Modifier
+                    .size(width = 96.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "${episode.episodeNum}. ${episode.title}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                val meta = listOf(
+                    formatDuration(episode.durationSecs),
+                    episode.releaseDate.take(10),
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                if (meta.isNotBlank()) {
                     Text(
-                        "${episode.episodeNum}. ${episode.title}",
-                        style = MaterialTheme.typography.titleSmall,
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (episode.plot.isNotBlank()) {
+                    Text(
+                        episode.plot,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val meta = listOf(
-                        formatDuration(episode.durationSecs),
-                        episode.releaseDate.take(10),
-                    ).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(
-                            meta,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(NovaColors.accentGradientDiagonal),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = "Play episode",
-                            tint = Color.White,
-                        )
-                    }
-                    IconButton(
-                        onClick = onDownload,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Download,
-                            contentDescription = "Download episode",
-                        )
-                    }
                 }
             }
-            if (episode.plot.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    episode.plot,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
+            IconButton(onClick = onDownload) {
+                Icon(Icons.Filled.Download, contentDescription = "Download episode")
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradientDiagonal),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = "Play episode",
+                    tint = Color.White,
                 )
             }
         }
