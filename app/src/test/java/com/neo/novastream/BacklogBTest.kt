@@ -319,7 +319,7 @@ class BacklogBTest {
         assertNull(SegmentedDownloader.decodePartMeta(null))
         assertNull(SegmentedDownloader.decodePartMeta("garbage"))
         assertNull(SegmentedDownloader.decodePartMeta("v2 10 1 "))
-        assertNull(SegmentedDownloader.decodePartMeta("v1 100 2 0,7"))
+        assertEquals("", SegmentedDownloader.decodePartMeta("v1 100 2 0,7")!!.identity)
     }
 
     private fun rangeDispatcher(
