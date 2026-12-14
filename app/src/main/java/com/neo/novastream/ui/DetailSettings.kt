@@ -3002,16 +3002,6 @@ private fun SettingsGroupIcon(kind: String) {
                         Color(0xFF9333EA), w * 0.086f,
                         Offset(moon.x + w * 0.040f, moon.y - h * 0.040f),
                     )
-                    val star = Offset(w * 0.735f, h * 0.54f)
-                    val starPath = Path().apply {
-                        moveTo(star.x, star.y - h * 0.038f)
-                        quadraticBezierTo(star.x, star.y, star.x + w * 0.038f, star.y)
-                        quadraticBezierTo(star.x, star.y, star.x, star.y + h * 0.038f)
-                        quadraticBezierTo(star.x, star.y, star.x - w * 0.038f, star.y)
-                        quadraticBezierTo(star.x, star.y, star.x, star.y - h * 0.038f)
-                        close()
-                    }
-                    drawPath(starPath, Color.White)
                 }
                 "playback" -> {
                     drawRoundRect(
