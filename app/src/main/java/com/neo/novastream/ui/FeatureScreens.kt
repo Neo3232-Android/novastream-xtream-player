@@ -76,6 +76,7 @@ import androidx.fragment.app.FragmentActivity
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.StreamItem
 import kotlinx.coroutines.Dispatchers
@@ -147,6 +148,9 @@ fun ActorScreen(
         }?.photoUrl.orEmpty()
     }
     val allTitles = CatalogQuery.mergeActorTitles(titles.orEmpty(), externalTitles)
+        .filter {
+            Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+        }
     val filtered = if (query.isBlank()) allTitles
     else allTitles.filter { it.name.contains(query.trim(), ignoreCase = true) }
 
@@ -306,13 +310,43 @@ fun MyListScreen(
         selectedGroup.itemKeys
     }
     val shown: List<StreamItem> = shownKeys.mapNotNull { key ->
-        state.itemIndex[key] ?: savedByKey[key]?.let { entry ->
+        val catalogItem = state.itemIndex[key]
+        val saved = savedByKey[key]
+        val item = catalogItem ?: saved?.let { entry ->
             StreamItem(
                 id = entry.itemId, name = entry.name, icon = entry.icon,
                 type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
+                categoryId = entry.categoryId, isAdult = entry.isAdult,
             )
         }
+        item?.takeIf {
+            if (catalogItem != null) {
+                Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+            } else if (saved != null) {
+                Visibility.isRowVisible(
+                    saved.type, saved.categoryId, saved.isAdult, saved.name,
+                    adultHidden(state), hiddenKeys(state),
+                )
+            } else {
+                Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+            }
+        }
     }
+    fun visibleGroupCount(group: com.neo.novastream.data.FavGroup): Int =
+        group.itemKeys.count { key ->
+            val catalogItem = state.itemIndex[key]
+            val saved = savedByKey[key]
+            when {
+                catalogItem != null -> Visibility.isVisible(
+                    catalogItem, adultHidden(state), hiddenKeys(state),
+                )
+                saved != null -> Visibility.isRowVisible(
+                    saved.type, saved.categoryId, saved.isAdult, saved.name,
+                    adultHidden(state), hiddenKeys(state),
+                )
+                else -> false
+            }
+        }
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("My List", onBack)
         if (groups.isNotEmpty()) {
@@ -327,7 +361,7 @@ fun MyListScreen(
                 }
                 items(groups, key = { it.id }, contentType = { "group" }) { group ->
                     NovaChip(
-                        "${group.name} (${group.itemKeys.size})",
+                        "${group.name} (${visibleGroupCount(group)})",
                         selectedGroupId == group.id,
                     ) {
                         selectedGroupId =
@@ -376,10 +410,17 @@ fun TvGuideScreen(
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
     val context = LocalContext.current
-    val channels = remember(state.favorites, state.activeProfileId, state.itemIndex) {
+    val channels = remember(
+        state.favorites, state.activeProfileId, state.itemIndex,
+        state.settings.parentalEnabled, state.adultUnlocked,
+        state.hiddenCategories,
+    ) {
         state.favorites
             .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
             .mapNotNull { state.itemIndex["${it.type}_${it.itemId}"] }
+            .filter {
+                Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+            }
             .take(30)
     }
     val guide by produceState<Map<String, List<EpgProgram>>>(
@@ -566,6 +607,7 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
                 }
                 ok
             },
+            lockMessage = { vm.appLockPinLockMessage() },
         )
     }
 }
@@ -671,7 +713,10 @@ fun KidsScreen(
     onExitKids: () -> Unit,
 ) {
     var showPin by remember { mutableStateOf(false) }
-    val favorites = state.favorites.filter { it.profileId == state.activeProfileId }
+    val favorites = Visibility.visibleFavorites(
+        state.favorites, state.activeProfileId, state.itemIndex,
+        hideAdult = true, hiddenKeys = hiddenKeys(state),
+    )
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientBackdrop(modifier = Modifier.fillMaxSize())
         Column(modifier = Modifier.fillMaxSize()) {
@@ -737,6 +782,7 @@ fun KidsScreen(
                 }
                 ok
             },
+            lockMessage = { vm.parentalPinLockMessage() },
         )
     }
 }

@@ -272,7 +272,7 @@ fun PlayerScreen(
     }
     val player = remember(
         settings.bufferProfile, settings.effectiveUserAgent(),
-        useDelayProcessor,
+        useDelayProcessor, request.httpHeaders,
     ) {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
         val loadControl = DefaultLoadControl.Builder()
@@ -290,7 +290,14 @@ fun PlayerScreen(
         val dataSourceFactory = DefaultDataSource.Factory(
             context,
             OkHttpDataSource.Factory(PlaybackNet.client)
-                .setUserAgent(settings.effectiveUserAgent()),
+                .setUserAgent(settings.effectiveUserAgent())
+                // M3U per-stream headers (empty for Xtream: default
+                // playback construction unchanged).
+                .apply {
+                    if (request.httpHeaders.isNotEmpty()) {
+                        setDefaultRequestProperties(request.httpHeaders)
+                    }
+                },
         )
         val builder = if (useDelayProcessor) {
             val renderersFactory =

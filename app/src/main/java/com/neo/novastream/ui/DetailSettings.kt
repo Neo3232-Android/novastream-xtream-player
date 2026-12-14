@@ -131,6 +131,7 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
@@ -1548,12 +1549,16 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
     }
     val prevSamples = remember { mutableMapOf<Long, Pair<Long, Long>>() }
     var pendingDelete by remember { mutableStateOf<DownloadEntry?>(null) }
+    val visibleDownloads = Visibility.visibleDownloads(
+        state.downloads, state.activeProfileId, state.itemIndex,
+        adultHidden(state), hiddenKeys(state),
+    )
 
-    LaunchedEffect(state.downloads) {
+    LaunchedEffect(visibleDownloads) {
         while (true) {
             statuses = withContext(Dispatchers.IO) {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                state.downloads.associate { entry ->
+                visibleDownloads.associate { entry ->
                     if (entry.downloadId < 0) {
                         // In-app segmented download (negative id).
                         val own = MediaDownloads.progress.value[entry.downloadId]
@@ -1649,8 +1654,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
 
     // Grouped by title (v1.2.23): poster cards like Movies/Series;
     // tap opens a title-details style page to pick an episode.
-    val groups = remember(state.downloads, state.itemIndex) {
-        DownloadGroups.group(state.downloads) { entry ->
+    val groups = remember(visibleDownloads, state.itemIndex) {
+        DownloadGroups.group(visibleDownloads) { entry ->
             state.itemIndex["${entry.type}_${entry.itemId}"]?.icon.orEmpty()
         }
     }
@@ -2735,6 +2740,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Toast.makeText(context, "Parental control on", Toast.LENGTH_SHORT).show()
                 true
             },
+            confirmNewPin = true,
         )
     }
     if (showAppLockSetup) {
@@ -2747,6 +2753,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 Toast.makeText(context, "App lock on", Toast.LENGTH_SHORT).show()
                 true
             },
+            confirmNewPin = true,
         )
     }
     if (showAppLockDisable) {
@@ -2761,6 +2768,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 }
                 ok
             },
+            lockMessage = { vm.appLockPinLockMessage() },
         )
     }
     if (showPinDisable) {
@@ -2775,6 +2783,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 }
                 ok
             },
+            lockMessage = { vm.parentalPinLockMessage() },
         )
     }
 }
