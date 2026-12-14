@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -151,8 +154,11 @@ fun ActorScreen(
         .filter {
             Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
         }
+    // Typo-tolerant like the main search (was plain substring).
     val filtered = if (query.isBlank()) allTitles
-    else allTitles.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    else allTitles.filter {
+        CatalogQuery.smartMatchScore(query, it.name) != null
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(CatalogQuery.canonicalPersonName(person.name), onBack)
@@ -307,7 +313,7 @@ fun MyListScreen(
     val shownKeys = if (selectedGroup == null) {
         CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
     } else {
-        selectedGroup.itemKeys
+        selectedGroup.itemKeys.distinct()
     }
     val shown: List<StreamItem> = shownKeys.mapNotNull { key ->
         val catalogItem = state.itemIndex[key]
@@ -333,7 +339,7 @@ fun MyListScreen(
         }
     }
     fun visibleGroupCount(group: com.neo.novastream.data.FavGroup): Int =
-        group.itemKeys.count { key ->
+        group.itemKeys.distinct().count { key ->
             val catalogItem = state.itemIndex[key]
             val saved = savedByKey[key]
             when {
@@ -355,7 +361,9 @@ fun MyListScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
-                    NovaChip("All", selectedGroupId == null) {
+                    // selectedGroup (not the raw id): a deleted group
+                    // falls back to All and the chip must show it.
+                    NovaChip("All", selectedGroup == null) {
                         selectedGroupId = null
                     }
                 }
@@ -628,7 +636,12 @@ fun FavGroupsDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (item != null) "Add to group" else "Favorite groups") },
         text = {
-            Column {
+            // Scrollable: many groups pushed Create/Done off-screen.
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 if (groups.isEmpty()) {
                     Text("No groups yet. Create one below.")
                 }
@@ -649,7 +662,8 @@ fun FavGroupsDialog(
                             val inGroup = item != null &&
                                 "${item.type}_${item.id}" in group.itemKeys
                             Text(
-                                group.name + " (${group.itemKeys.size})" +
+                                group.name +
+                                    " (${group.itemKeys.distinct().size})" +
                                     if (inGroup) "  ✓" else "",
                                 modifier = Modifier
                                     .weight(1f)
