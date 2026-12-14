@@ -1270,11 +1270,12 @@ private fun SeasonPicker(
 
 @Composable
 private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> Unit) {
-    // Mohammed's current episode design, brought back exactly
-    // (2026-12-14): thumbnail left, title/meta/plot column,
-    // download icon, gradient play circle. Only change: the
-    // title may use 3 lines so long names fit instead of
-    // truncating ("A Knight of the Seven Kin…").
+    // Mohammed's current episode design (2026-12-14): thumbnail
+    // left, title/meta column, download icon, gradient play
+    // circle. Title may use 3 lines so long names fit. The
+    // description sits full-width below the row (2026-12-14):
+    // in the narrow column it was cut off mid-sentence
+    // ("When an unassuming high s…"); full width it fits.
     GlassCard(
         onClick = onPlay,
         modifier = Modifier
@@ -1283,6 +1284,7 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
+        Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1315,15 +1317,6 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (episode.plot.isNotBlank()) {
-                    Text(
-                        episode.plot,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
             IconButton(onClick = onDownload) {
                 Icon(Icons.Filled.Download, contentDescription = "Download episode")
@@ -1341,6 +1334,17 @@ private fun EpisodeRow(episode: Episode, onPlay: () -> Unit, onDownload: () -> U
                     tint = Color.White,
                 )
             }
+        }
+        if (episode.plot.isNotBlank()) {
+            Text(
+                episode.plot.trim(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         }
     }
 }
