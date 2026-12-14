@@ -144,25 +144,38 @@ object SegmentedDownloader {
 
     private class SlowSegmentException : IOException("segment throttled")
 
+    /** Per-stream M3U headers override the settings user agent. */
+    internal fun Request.Builder.applyStreamHeaders(
+        userAgent: String,
+        headers: Map<String, String>,
+    ): Request.Builder {
+        if (userAgent.isNotBlank()) header("User-Agent", userAgent)
+        for ((name, value) in headers) {
+            if (value.isNotBlank()) header(name, value)
+        }
+        return this
+    }
+
     suspend fun download(
         url: String,
         dest: File,
         userAgent: String,
+        headers: Map<String, String> = emptyMap(),
         onProgress: (done: Long, total: Long) -> Unit,
     ): Boolean {
         dest.parentFile?.mkdirs()
         val part = File(dest.parentFile, dest.name + ".part")
         return try {
-            val (total, rangeSupported) = probe(url, userAgent)
+            val (total, rangeSupported) = probe(url, userAgent, headers)
             val done = AtomicLong(0)
             val ok = if (rangeSupported && total > 0 &&
                 segmentCount(total) > 1
             ) {
-                downloadParallel(url, part, total, userAgent, done) {
+                downloadParallel(url, part, total, userAgent, headers, done) {
                     onProgress(done.get(), total)
                 }
             } else {
-                downloadSingle(url, part, total, rangeSupported, userAgent, done) {
+                downloadSingle(url, part, total, rangeSupported, userAgent, headers, done) {
                     onProgress(done.get(), total)
                 }
             }
@@ -184,9 +197,13 @@ object SegmentedDownloader {
     }
 
     /** Range probe: (totalBytes or -1, rangeSupported). */
-    private fun probe(url: String, userAgent: String): Pair<Long, Boolean> {
+    private fun probe(
+        url: String,
+        userAgent: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Long, Boolean> {
         val request = Request.Builder().url(url)
-            .header("User-Agent", userAgent)
+            .applyStreamHeaders(userAgent, headers)
             .header("Range", "bytes=0-0")
             .build()
         return runCatching {
@@ -207,6 +224,7 @@ object SegmentedDownloader {
         part: File,
         total: Long,
         userAgent: String,
+        headers: Map<String, String>,
         done: AtomicLong,
         report: () -> Unit,
     ): Boolean {
@@ -216,7 +234,7 @@ object SegmentedDownloader {
             coroutineScope {
                 ranges.map { range ->
                     async(Dispatchers.IO) {
-                        downloadSegment(url, part, range, userAgent, done, report)
+                        downloadSegment(url, part, range, userAgent, headers, done, report)
                     }
                 }.awaitAll()
             }
@@ -234,6 +252,7 @@ object SegmentedDownloader {
         part: File,
         range: LongRange,
         userAgent: String,
+        headers: Map<String, String>,
         done: AtomicLong,
         report: () -> Unit,
     ) {
@@ -244,7 +263,7 @@ object SegmentedDownloader {
             try {
                 val start = range.first + written
                 val request = Request.Builder().url(url)
-                    .header("User-Agent", userAgent)
+                    .applyStreamHeaders(userAgent, headers)
                     .header("Range", "bytes=$start-${range.last}")
                     .build()
                 client.newCall(request).execute().use { response ->
@@ -314,6 +333,7 @@ object SegmentedDownloader {
         total: Long,
         rangeSupported: Boolean,
         userAgent: String,
+        headers: Map<String, String>,
         done: AtomicLong,
         report: () -> Unit,
     ): Boolean {
@@ -328,7 +348,7 @@ object SegmentedDownloader {
                 }
                 done.set(resumeFrom)
                 val request = Request.Builder().url(url)
-                    .header("User-Agent", userAgent)
+                    .applyStreamHeaders(userAgent, headers)
                     .apply {
                         if (resumeFrom > 0) {
                             header("Range", "bytes=$resumeFrom-")
@@ -393,6 +413,7 @@ class MediaDownloadService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
         val fileName = intent?.getStringExtra(EXTRA_FILE_NAME).orEmpty()
         val userAgent = intent?.getStringExtra(EXTRA_UA).orEmpty()
+        val headers = decodeHeaders(intent?.getStringExtra(EXTRA_HEADERS).orEmpty())
         if (id == 0L || url.isBlank() || fileName.isBlank()) {
             if (active.get() == 0) stopSelf()
             return START_NOT_STICKY
@@ -419,6 +440,7 @@ class MediaDownloadService : Service() {
                 url = url,
                 dest = dest,
                 userAgent = userAgent,
+                headers = headers,
             ) { doneBytes, totalBytes ->
                 MediaDownloads.update(
                     id, MediaDownloadProgress(doneBytes, totalBytes, "running"),
@@ -538,6 +560,24 @@ class MediaDownloadService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_FILE_NAME = "fileName"
         private const val EXTRA_UA = "ua"
+        private const val EXTRA_HEADERS = "headers"
+
+        // Headers ride only in the service intent (never persisted
+        // in DownloadEntry, never logged).
+        internal fun encodeHeaders(headers: Map<String, String>): String =
+            headers.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+
+        internal fun decodeHeaders(raw: String): Map<String, String> =
+            if (raw.isBlank()) {
+                emptyMap()
+            } else {
+                raw.lineSequence().mapNotNull { line ->
+                    val name = line.substringBefore('\t', "")
+                    val value = line.substringAfter('\t', "")
+                    if (name.isBlank() || value.isBlank()) null
+                    else name to value
+                }.toMap()
+            }
 
         /** Start a segmented download; false when the service can't start. */
         fun start(
@@ -547,6 +587,7 @@ class MediaDownloadService : Service() {
             title: String,
             fileName: String,
             userAgent: String,
+            headers: Map<String, String> = emptyMap(),
         ): Boolean = runCatching {
             val intent = Intent(context, MediaDownloadService::class.java)
                 .putExtra(EXTRA_ID, id)
@@ -554,6 +595,7 @@ class MediaDownloadService : Service() {
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_FILE_NAME, fileName)
                 .putExtra(EXTRA_UA, userAgent)
+                .putExtra(EXTRA_HEADERS, encodeHeaders(headers))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

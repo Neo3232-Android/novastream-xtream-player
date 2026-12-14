@@ -57,6 +57,22 @@ class CastIndexDb(context: Context) :
         onCreate(db)
     }
 
+    /** Remove every row for a deleted profile (orphan cleanup). */
+    fun deleteProfile(profileId: String) {
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (table in listOf("people", "aliases", "titles", "meta")) {
+                    db.delete(table, "profile_id=?", arrayOf(profileId))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
     fun isBuiltFor(profileId: String, catalogFetchedAt: Long): Boolean =
         runCatching {
             readableDatabase.query(
