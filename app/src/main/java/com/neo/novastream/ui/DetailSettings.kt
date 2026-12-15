@@ -1755,8 +1755,6 @@ private fun ProfileEditorDialog(
                     onClick = { runTest() },
                     enabled = valid && !testing,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = novaFieldColors(),
                 )
                 testResult?.let { result ->
                     Text(
