@@ -2316,166 +2316,174 @@ fun PlayerScreen(
     }
 
     if (showMoreDialog) {
+        // Tidy grouped More sheet (v1.2.94): icon rows in
+        // labelled glass groups, values on the right — was a
+        // flat busy list of text buttons.
         PlayerSheet(
             onDismissRequest = { showMoreDialog = false },
-            title = { Text(stringResource(R.string.player_more_options)) },
-            text = {
+            title = {
                 Column {
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showInfoDialog = true
-                    }) {
-                        Icon(Icons.Filled.Info, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Stream info")
-                    }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(Uri.parse(activePlaybackUrl), "video/*")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        runCatching { context.startActivity(intent) }
-                    }) {
-                        Icon(Icons.Filled.OpenInNew, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("External player")
-                    }
-                    if (!isLive) {
-                        TextButton(onClick = {
+                    Text(
+                        stringResource(R.string.player_more_options),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        request.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    MoreGroup("TV & sharing") {
+                        MoreRow(
+                            Icons.Filled.Cast, "Cast to TV",
+                            "Samsung DLNA · Chromecast",
+                        ) {
                             showMoreDialog = false
-                            onDownload(
-                                request.copy(
-                                    url = activePlaybackUrl,
-                                    fallbackUrl = if (
-                                        activePlaybackUrl == request.url
-                                    ) {
-                                        request.fallbackUrl
-                                    } else {
-                                        request.url
-                                    },
-                                )
-                            )
-                        }) {
-                            Icon(Icons.Filled.Download, null)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Download")
+                            showCastDialog = true
                         }
-                    }
-                    if (request.liveSiblings.size > 1) {
-                        TextButton(onClick = {
-                            showMoreDialog = false
-                            showKeypad = true
-                        }) {
-                            Icon(Icons.Filled.Dialpad, null)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Go to channel number")
-                        }
-                        TextButton(onClick = {
-                            showMoreDialog = false
-                            onLastChannel()
-                        }) {
-                            Icon(Icons.Filled.History, null)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Last channel")
-                        }
-                    }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showSleepDialog = true
-                    }) {
-                        Icon(Icons.Filled.Bedtime, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            if (sleepEndsAt > 0) {
-                                val mins = ((sleepEndsAt - System.currentTimeMillis()) /
-                                    60_000).coerceAtLeast(0)
-                                "Sleep timer (${mins}m left)"
-                            } else "Sleep timer"
-                        )
-                    }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showEqDialog = true
-                    }) {
-                        Icon(Icons.Filled.GraphicEq, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Equalizer: $eqPreset")
-                    }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showControls = false
-                        takeScreenshot()
-                    }) {
-                        Icon(Icons.Filled.PhotoCamera, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Screenshot to gallery")
-                    }
-                    if (!isLive) {
-                        TextButton(onClick = {
-                            showMoreDialog = false
-                            runCatching {
-                                subtitleLauncher.launch(arrayOf("*/*"))
-                            }
-                        }) {
-                            Icon(Icons.Filled.ClosedCaption, null)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Load subtitle file (.srt/.vtt/.ass)")
-                        }
-                    }
-                    if (!isLive) {
-                        TextButton(onClick = {
-                            showMoreDialog = false
-                            showSubtitleSearch = true
-                        }) {
-                            Icon(Icons.Filled.Search, null)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Search subtitles online")
-                        }
-                    }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showAudioDelayDialog = true
-                    }) {
-                        Icon(Icons.Filled.Audiotrack, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "Audio delay: " +
-                                AudioDelayProcessor.label(audioDelayMs)
-                        )
-                    }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showWatchTogether = true
-                    }) {
-                        Icon(Icons.Filled.Groups, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
+                        MoreRow(
+                            Icons.Filled.Groups, "Watch Together",
                             if (WatchTogetherSession.active) {
-                                "Watch Together: room ${wtSession.code}"
-                            } else "Watch Together"
-                        )
+                                "Room ${wtSession.code}"
+                            } else "Watch with friends",
+                        ) {
+                            showMoreDialog = false
+                            showWatchTogether = true
+                        }
+                        MoreRow(
+                            Icons.Filled.OpenInNew, "External player",
+                            "Open in another app",
+                        ) {
+                            showMoreDialog = false
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(
+                                    Uri.parse(activePlaybackUrl), "video/*",
+                                )
+                                addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                            runCatching { context.startActivity(intent) }
+                        }
                     }
-                    TextButton(onClick = {
-                        showMoreDialog = false
-                        showCastDialog = true
-                    }) {
-                        Icon(Icons.Filled.Cast, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Cast to TV (Chromecast / DLNA)")
+                    if (!isLive) {
+                        MoreGroup("Subtitles") {
+                            MoreRow(
+                                Icons.Filled.Search,
+                                "Search subtitles online", "Arabic & more",
+                            ) {
+                                showMoreDialog = false
+                                showSubtitleSearch = true
+                            }
+                            MoreRow(
+                                Icons.Filled.ClosedCaption,
+                                "Load subtitle file", ".srt · .vtt · .ass",
+                            ) {
+                                showMoreDialog = false
+                                runCatching {
+                                    subtitleLauncher.launch(arrayOf("*/*"))
+                                }
+                            }
+                        }
                     }
-                    TextButton(onClick = {
-                        statsOn = !statsOn
-                        showMoreDialog = false
-                    }) {
-                        Icon(Icons.Filled.Info, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Stats overlay: " + if (statsOn) "On" else "Off")
+                    MoreGroup("Playback") {
+                        MoreRow(
+                            Icons.Filled.Bedtime, "Sleep timer",
+                            if (sleepEndsAt > 0) {
+                                val mins = ((sleepEndsAt -
+                                    System.currentTimeMillis()) / 60_000)
+                                    .coerceAtLeast(0)
+                                "${mins}m left"
+                            } else "Off",
+                        ) {
+                            showMoreDialog = false
+                            showSleepDialog = true
+                        }
+                        MoreRow(
+                            Icons.Filled.GraphicEq, "Equalizer", eqPreset,
+                        ) {
+                            showMoreDialog = false
+                            showEqDialog = true
+                        }
+                        MoreRow(
+                            Icons.Filled.Audiotrack, "Audio delay",
+                            AudioDelayProcessor.label(audioDelayMs),
+                        ) {
+                            showMoreDialog = false
+                            showAudioDelayDialog = true
+                        }
+                        MoreRow(
+                            Icons.Filled.PhotoCamera, "Screenshot",
+                            "Save to gallery",
+                        ) {
+                            showMoreDialog = false
+                            showControls = false
+                            takeScreenshot()
+                        }
+                        MoreRow(
+                            Icons.Filled.Info, "Stats overlay",
+                            if (statsOn) "On" else "Off",
+                        ) {
+                            statsOn = !statsOn
+                            showMoreDialog = false
+                        }
+                    }
+                    MoreGroup("Title") {
+                        MoreRow(
+                            Icons.Filled.Info, "Stream info",
+                            "Format · tracks · bitrate",
+                        ) {
+                            showMoreDialog = false
+                            showInfoDialog = true
+                        }
+                        if (!isLive) {
+                            MoreRow(
+                                Icons.Filled.Download, "Download",
+                                "Watch offline",
+                            ) {
+                                showMoreDialog = false
+                                onDownload(
+                                    request.copy(
+                                        url = activePlaybackUrl,
+                                        fallbackUrl = if (
+                                            activePlaybackUrl == request.url
+                                        ) {
+                                            request.fallbackUrl
+                                        } else {
+                                            request.url
+                                        },
+                                    )
+                                )
+                            }
+                        }
+                        if (request.liveSiblings.size > 1) {
+                            MoreRow(
+                                Icons.Filled.Dialpad,
+                                "Go to channel number", "",
+                            ) {
+                                showMoreDialog = false
+                                showKeypad = true
+                            }
+                            MoreRow(
+                                Icons.Filled.History, "Last channel", "",
+                            ) {
+                                showMoreDialog = false
+                                onLastChannel()
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMoreDialog = false }) { Text(stringResource(R.string.action_close)) }
+                TextButton(onClick = { showMoreDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
             },
         )
     }
@@ -3355,6 +3363,78 @@ fun PlayerScreen(
 
 /** Glass bottom sheet used for every player menu. */
 @OptIn(ExperimentalMaterial3Api::class)
+
+
+/** Labelled glass group in the tidy More-options sheet. */
+@Composable
+private fun MoreGroup(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = NovaColors.Cyan,
+        )
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout
+                .PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            Column { content() }
+        }
+    }
+}
+
+/** One fitted icon row: gradient icon disc, label, value right. */
+@Composable
+private fun MoreRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(NovaColors.accentGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon, contentDescription = null,
+                tint = Color.White, modifier = Modifier.size(19.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (value.isNotBlank()) {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
 
 /** Compact connected-TV controls shared by DLNA + Chromecast. */
 @Composable
