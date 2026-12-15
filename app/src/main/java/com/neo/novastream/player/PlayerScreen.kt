@@ -3502,6 +3502,7 @@ private fun CastControls(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerSheet(
     onDismissRequest: () -> Unit,
