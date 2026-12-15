@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -3357,6 +3359,32 @@ fun PlayerScreen(
                                         showCastDialog = false
                                         onEpisodeNav(1)
                                     },
+                                    channelNames = if (isLive) {
+                                        request.liveSiblings
+                                            .map { it.name }
+                                    } else {
+                                        emptyList()
+                                    },
+                                    currentChannelIndex =
+                                        request.liveSiblings
+                                            .indexOfFirst {
+                                                it.id == request.itemId
+                                            },
+                                    onPrevChannel = {
+                                        pendingDlnaEpisodeNav = true
+                                        showCastDialog = false
+                                        onZap(-1)
+                                    },
+                                    onNextChannel = {
+                                        pendingDlnaEpisodeNav = true
+                                        showCastDialog = false
+                                        onZap(1)
+                                    },
+                                    onSelectChannel = { index ->
+                                        pendingDlnaEpisodeNav = true
+                                        showCastDialog = false
+                                        onZapIndex(index + 1)
+                                    },
                                     onStop = {
                                         DlnaRelay.markCastStopping()
                                         playerScope.launch {
@@ -4461,7 +4489,14 @@ private fun CastControls(
     hasNextEpisode: Boolean = false,
     onPrevEpisode: () -> Unit = {},
     onNextEpisode: () -> Unit = {},
+    // Live TV only: channel switching on the TV.
+    channelNames: List<String> = emptyList(),
+    currentChannelIndex: Int = -1,
+    onPrevChannel: () -> Unit = {},
+    onNextChannel: () -> Unit = {},
+    onSelectChannel: (Int) -> Unit = {},
 ) {
+    var showChannelList by remember { mutableStateOf(false) }
     var castScrubbing by remember { mutableStateOf(false) }
     var castScrubFraction by remember { mutableFloatStateOf(0f) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -4592,6 +4627,126 @@ private fun CastControls(
                     modifier = Modifier.weight(1f),
                     enabled = hasNextEpisode,
                 ) { onNextEpisode() }
+            }
+        }
+        if (channelNames.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CastPillButton(
+                    label = "Prev ch",
+                    icon = Icons.Filled.KeyboardArrowDown,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onPrevChannel() }
+                CastPillButton(
+                    label = if (showChannelList) {
+                        "Hide list"
+                    } else {
+                        "Channels"
+                    },
+                    icon = Icons.Filled.List,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { showChannelList = !showChannelList }
+                CastPillButton(
+                    label = "Next ch",
+                    icon = Icons.Filled.KeyboardArrowUp,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onNextChannel() }
+            }
+            if (showChannelList) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(NovaColors.InkCardSoft)
+                        .border(
+                            1.dp,
+                            NovaColors.Violet.copy(alpha = 0.45f),
+                            RoundedCornerShape(18.dp),
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    channelNames.forEachIndexed { index, name ->
+                        val current = index == currentChannelIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (current) {
+                                        NovaColors.accentGradient
+                                    } else {
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                Color.Transparent,
+                                            ),
+                                        )
+                                    },
+                                )
+                                .clickable(enabled = !current) {
+                                    showChannelList = false
+                                    onSelectChannel(index)
+                                }
+                                .padding(
+                                    horizontal = 12.dp,
+                                    vertical = 10.dp,
+                                ),
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${index + 1}",
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (current) {
+                                    Color.White
+                                } else {
+                                    NovaColors.Cyan
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                name,
+                                fontWeight = if (current) {
+                                    FontWeight.ExtraBold
+                                } else {
+                                    FontWeight.SemiBold
+                                },
+                                color = if (current) {
+                                    Color.White
+                                } else {
+                                    NovaColors.TextPrimary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (current) {
+                                Text(
+                                    "On TV",
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
