@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.net.Uri
 import android.util.Rational
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -1106,15 +1108,21 @@ fun PlayerScreen(
     LaunchedEffect(dlnaDevice) {
         val device = dlnaDevice ?: return@LaunchedEffect
         var terminalPolls = 0
+        var tick = 0
         while (true) {
             delay(5_000L)
+            tick++
             // Cast ended outside this screen (quit on the TV,
             // notification Stop): the service cleared the relay.
             // Phone takes over at the exact ended spot — before
             // v1.2.98 the controls stayed routed to the dead TV
             // session and the phone title could not be controlled.
             val endedExternally = DlnaRelay.castDevice == null
-            if (!endedExternally) {
+            // Transport check every 10s here (the foreground
+            // service checks every 5s and is the authority);
+            // position poll stays 5s. Light polling only —
+            // casting must never cost phone smoothness.
+            if (!endedExternally && tick % 2 == 0) {
                 val transport = runCatching {
                     Dlna.transportState(device)
                 }.getOrNull()
@@ -3313,6 +3321,88 @@ fun PlayerScreen(
                                         color = NovaColors.TextSecondary,
                                     )
                                 }
+                                // Battery exemption: without it
+                                // Android/ColorOS can freeze the
+                                // relay in the background and the
+                                // TV loses its stream. One tap,
+                                // only shown while not exempt.
+                                val batteryExempt = remember(
+                                    showCastDialog,
+                                ) {
+                                    runCatching {
+                                        context.getSystemService(
+                                            PowerManager::class.java,
+                                        )?.isIgnoringBatteryOptimizations(
+                                            context.packageName,
+                                        ) == true
+                                    }.getOrDefault(true)
+                                }
+                                if (!batteryExempt) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(
+                                                RoundedCornerShape(16.dp),
+                                            )
+                                            .background(
+                                                NovaColors.InkCardSoft,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                NovaColors.Cyan
+                                                    .copy(alpha = 0.5f),
+                                                RoundedCornerShape(16.dp),
+                                            )
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(
+                                                            Settings
+                                                                .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                            Uri.parse(
+                                                                "package:" +
+                                                                    context
+                                                                        .packageName,
+                                                            ),
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                            .padding(
+                                                horizontal = 14.dp,
+                                                vertical = 12.dp,
+                                            ),
+                                        verticalAlignment =
+                                            Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                "Keep cast stable " +
+                                                    "in background",
+                                                fontWeight =
+                                                    FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                            Text(
+                                                "Allow Streamora to " +
+                                                    "ignore battery " +
+                                                    "limits while casting",
+                                                style = MaterialTheme
+                                                    .typography.bodySmall,
+                                                color = NovaColors
+                                                    .TextSecondary,
+                                            )
+                                        }
+                                        Text(
+                                            "Allow",
+                                            color = NovaColors.Cyan,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -3406,6 +3496,10 @@ fun PlayerScreen(
                                                 DlnaRelay.attachCast(
                                                     device, request.title,
                                                     durationMs,
+                                                    ext = request.ext,
+                                                    posterUrl =
+                                                        request.icon,
+                                                    isLive = isLive,
                                                 )
                                                 DlnaRelay.progressSaver =
                                                     { pos, dur ->

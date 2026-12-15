@@ -416,13 +416,32 @@ object DlnaRelay {
             nowMs - castStartedAtMs > 15_000L &&
             nowMs - lastSeekAtMs > 12_000L
 
+    /** Cast parameters kept for auto-reconnect/resume. */
+    @Volatile
+    var castExt: String = ""
+        private set
+
+    @Volatile
+    var castPosterUrl: String = ""
+        private set
+
+    @Volatile
+    var castIsLive: Boolean = false
+        private set
+
     fun attachCast(
         device: Dlna.Device,
         title: String,
         durationMs: Long = 0L,
+        ext: String = "",
+        posterUrl: String = "",
+        isLive: Boolean = false,
     ) {
         castDevice = device
         castTitle = title
+        castExt = ext
+        castPosterUrl = posterUrl
+        castIsLive = isLive
         castState = CastState.STARTING
         castStartedAtMs = System.currentTimeMillis()
         lastSeekAtMs = 0L
@@ -483,6 +502,33 @@ object DlnaRelay {
     fun noteSeek(event: String) {
         noteSeekActivity()
         log(event)
+    }
+
+    /** Diagnostics event (reconnect, network change…), bounded log. */
+    fun noteEvent(event: String) = log(event)
+
+    /**
+     * After a Wi-Fi reconnect the phone may have a new LAN IP,
+     * so the URL the TV holds is dead. Rebind the relay on the
+     * current LAN address (same token) and report whether the
+     * advertised address changed, so the caller can re-send
+     * playback to the TV at the exact saved position.
+     * Blocking socket work — call off the main thread.
+     */
+    fun refreshLanAddress(): Boolean {
+        if (serverSocket == null || upstream == null) return false
+        val lanIp = lanAddress() ?: return false
+        synchronized(lock) {
+            val currentIp = advertisedHostPort.substringBefore(':')
+            if (currentIp == lanIp) return false
+            serverSocket?.let { runCatching { it.close() } }
+            val socket = ServerSocket(0)
+            serverSocket = socket
+            advertisedHostPort = "$lanIp:${socket.localPort}"
+            log("Network changed: relay moved to $advertisedHostPort")
+            executor.execute { acceptLoop(socket) }
+            return true
+        }
     }
 
     /** Full-stream relay URL (no clip), or "" when not running. */

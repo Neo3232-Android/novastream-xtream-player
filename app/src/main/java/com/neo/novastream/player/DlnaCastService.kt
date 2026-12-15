@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -34,6 +37,123 @@ import kotlinx.coroutines.launch
 class DlnaCastService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Auto-reconnect bookkeeping (bounded: max 3 attempts,
+    // >=20s apart, reset whenever the TV answers live).
+    @Volatile
+    private var reconnectAttempts = 0
+
+    @Volatile
+    private var lastReconnectAtMs = 0L
+
+    @Volatile
+    private var unreachablePolls = 0
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? =
+        null
+
+    /**
+     * Network-change recovery: Wi-Fi drop/reconnect can change
+     * the phone's LAN IP, killing the relay URL the TV holds.
+     * On a new network, rebind the relay if the IP changed and
+     * re-send playback at the exact saved position. All work
+     * runs on the service IO scope — never the main thread.
+     */
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val manager =
+            getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch {
+                    if (DlnaRelay.castState !=
+                        DlnaRelay.CastState.LIVE
+                    ) {
+                        return@launch
+                    }
+                    val moved = runCatching {
+                        DlnaRelay.refreshLanAddress()
+                    }.getOrDefault(false)
+                    DlnaRelay.noteEvent(
+                        if (moved) {
+                            "Network back, relay address changed"
+                        } else {
+                            "Network back"
+                        },
+                    )
+                    if (moved || unreachablePolls >= 2) {
+                        attemptReconnect("network change")
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                DlnaRelay.noteEvent("Network lost; waiting to recover")
+            }
+        }
+        runCatching {
+            manager.registerNetworkCallback(
+                NetworkRequest.Builder().build(), callback,
+            )
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(callback)
+        }
+    }
+
+    /**
+     * Re-send the cast to the TV at the exact saved position
+     * after it became unreachable (Wi-Fi blip, TV sleep/wake).
+     * Capped and backed off so a dead TV is never hammered.
+     */
+    private suspend fun attemptReconnect(reason: String) {
+        val device = DlnaRelay.castDevice ?: return
+        if (DlnaRelay.castState != DlnaRelay.CastState.LIVE) return
+        val now = System.currentTimeMillis()
+        if (reconnectAttempts >= 3 ||
+            now - lastReconnectAtMs < 20_000L
+        ) {
+            return
+        }
+        val relayUrl = DlnaRelay.fullUrl()
+        if (relayUrl.isBlank()) return
+        reconnectAttempts++
+        lastReconnectAtMs = now
+        DlnaRelay.noteEvent(
+            "Auto-reconnect $reconnectAttempts/3 ($reason)",
+        )
+        DlnaRelay.clearClip()
+        val ok = runCatching {
+            Dlna.playOn(
+                device = device,
+                url = "",
+                relayUrl = relayUrl,
+                ext = DlnaRelay.castExt,
+                title = DlnaRelay.castTitle,
+                posterUrl = DlnaRelay.castPosterUrl,
+                startMs = DlnaRelay.lastPositionMs,
+                isLive = DlnaRelay.castIsLive,
+                durationMs = DlnaRelay.lastDurationMs
+                    .coerceAtLeast(DlnaRelay.castDurationMs),
+            )
+        }.isSuccess
+        DlnaRelay.noteEvent(
+            if (ok) "Auto-reconnect OK, resumed on TV"
+            else "Auto-reconnect failed",
+        )
+        if (ok) {
+            reconnectAttempts = 0
+            unreachablePolls = 0
+            DlnaRelay.markCastLive()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,6 +193,7 @@ class DlnaCastService : Service() {
         val deviceName = intent?.getStringExtra(EXTRA_DEVICE).orEmpty()
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
         startForegroundCompat(buildNotification(deviceName, title))
+        registerNetworkCallback()
         startProgressPoll()
         return START_NOT_STICKY
     }
@@ -109,9 +230,17 @@ class DlnaCastService : Service() {
                 val transport = runCatching {
                     Dlna.transportState(device)
                 }.getOrNull()
-                if (transport != null &&
-                    DlnaRelay.isTerminalTransport(transport)
-                ) {
+                if (transport == null) {
+                    // TV unreachable (Wi-Fi blip / TV sleep):
+                    // after ~15s, try to resume it in place.
+                    unreachablePolls++
+                    if (unreachablePolls >= 3) {
+                        attemptReconnect("TV unreachable")
+                    }
+                    continue
+                }
+                unreachablePolls = 0
+                if (DlnaRelay.isTerminalTransport(transport)) {
                     terminalPolls++
                     if (DlnaRelay.externalStopConfirmed(
                             transport, terminalPolls,
@@ -129,10 +258,9 @@ class DlnaCastService : Service() {
                     }
                     continue
                 }
-                if (transport != null &&
-                    DlnaRelay.isLiveTransport(transport)
-                ) {
+                if (DlnaRelay.isLiveTransport(transport)) {
                     terminalPolls = 0
+                    reconnectAttempts = 0
                     DlnaRelay.markCastLive()
                 }
                 val (pos, dur) = runCatching {
@@ -150,6 +278,7 @@ class DlnaCastService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkCallback()
         scope.cancel()
         super.onDestroy()
     }
