@@ -161,7 +161,7 @@ class TrailerSortTest {
     }
 
     @Test
-    fun `innertube adaptive avc merged best heights first`() {
+    fun `innertube adaptive avc merged 720p first for fast start`() {
         // Shape of a REAL ANDROID_VR/IOS player response (trimmed).
         val body = """{"playabilityStatus":{"status":"OK"},
           "streamingData":{
@@ -189,10 +189,12 @@ class TrailerSortTest {
                "mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":50000}]}}"""
         val attempts = TrailerSearch.parseInnerTubeStream(body)
         assertEquals(3, attempts.size)
-        assertTrue(attempts[0].videoUrl.endsWith("v1080"))
+        // v1.2.102: 720p first (fast start / less buffering),
+        // 1080p next.
+        assertTrue(attempts[0].videoUrl.endsWith("v720"))
         assertTrue(attempts[0].audioUrl!!.endsWith("a140"))
-        assertEquals("1080p", attempts[0].qualityLabel)
-        assertTrue(attempts[1].videoUrl.endsWith("v720"))
+        assertEquals("720p", attempts[0].qualityLabel)
+        assertTrue(attempts[1].videoUrl.endsWith("v1080"))
         // Muxed last (observed 403s on itag 18); webm/2160p never used.
         assertTrue(attempts[2].videoUrl.endsWith("mux360"))
         assertEquals(null, attempts[2].audioUrl)
