@@ -161,8 +161,10 @@ object TrailerMediaCache {
             ).also { cache = it }
         }
 
+    // Stable by height only: qualityLabel varies between resolves
+    // ("720p" vs "hd720"), which orphaned the preloaded cache.
     fun key(videoId: String, stream: TrailerStream, audio: Boolean): String =
-        "trailer-$videoId-${stream.qualityLabel.ifBlank { stream.height.toString() }}" +
+        "trailer-$videoId-${stream.height}" +
             if (audio) "-audio" else "-video"
 
     /** Cache -> chunked-range -> OkHttp data source factory. */

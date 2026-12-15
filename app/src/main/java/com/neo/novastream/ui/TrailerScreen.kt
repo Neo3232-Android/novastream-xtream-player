@@ -128,6 +128,15 @@ fun TrailerScreen(
         if (currentVideoId != null) {
             val attempts = TrailerSearch.resolveStream(currentVideoId)
             streamAttempts = attempts
+            // v1.2.105: start directly at the best height in the
+            // 480..720 ladder in ONE player. The old 480->720
+            // mid-play ramp recreated the player (black screen)
+            // and threw away the preloaded buffer (720p cache key
+            // differed, mid-trailer bytes uncached), then the 6s
+            // stall watchdog kept reloading fallbacks.
+            attemptIndex = attempts.indices
+                .filter { attempts[it].height in 480..720 }
+                .maxByOrNull { attempts[it].height } ?: 0
             if (attempts.isEmpty()) useWebView = true
         }
     }
@@ -315,10 +324,10 @@ fun TrailerScreen(
                             stream = stream,
                             videoId = current.videoId,
                             startPositionMs = startPositionMs,
-                            canRamp = streamAttempts.orEmpty().any {
-                                it.height > stream.height &&
-                                    it.height in 481..720
-                            },
+                            // No mid-play quality ramp: it
+                            // recreated the player, blacked the
+                            // screen and discarded the buffer.
+                            canRamp = false,
                             modifier = Modifier.fillMaxSize(),
                             onRamp = { positionMs ->
                                 // Buffer healthy at 480p: step up
@@ -339,11 +348,22 @@ fun TrailerScreen(
                                 // muxed / same-or-lower), position
                                 // preserved; then WebView fallback.
                                 val attempts = streamAttempts.orEmpty()
-                                val next = (attemptIndex + 1 until
-                                    attempts.size).firstOrNull { i ->
-                                    attempts[i].height == 0 ||
-                                        attempts[i].height <= stream.height
-                                }
+                                // Playback starts at 720p (index may
+                                // not be 0): fallback must search
+                                // every other attempt, preferring
+                                // the highest lower height, then
+                                // HLS/muxed. Never step up.
+                                val next = attempts.indices
+                                    .filter { it != attemptIndex }
+                                    .filter {
+                                        attempts[it].height in 480 until
+                                            stream.height
+                                    }
+                                    .maxByOrNull { attempts[it].height }
+                                    ?: attempts.indices.firstOrNull {
+                                        it != attemptIndex &&
+                                            attempts[it].height == 0
+                                    }
                                 if (next != null) {
                                     startPositionMs = positionMs
                                     attemptIndex = next
@@ -624,7 +644,7 @@ private fun TrailerMedia3Player(
             if (errorReported) break
             val state = player.playbackState
             if (state == Player.STATE_BUFFERING) {
-                val limit = if (ready) 6_000L else 8_000L
+                val limit = if (ready) 20_000L else 12_000L
                 if (System.currentTimeMillis() - bufferingSince > limit) {
                     errorReported = true
                     currentOnError(player.currentPosition)
@@ -674,6 +694,9 @@ private fun TrailerMedia3Player(
                 setShowNextButton(false)
                 setShowPreviousButton(false)
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                // Never black on a source swap (fallback): keep
+                // the last frame until the new source renders.
+                setKeepContentOnPlayerReset(true)
                 setKeepScreenOn(true)
                 setBackgroundColor(android.graphics.Color.BLACK)
             }

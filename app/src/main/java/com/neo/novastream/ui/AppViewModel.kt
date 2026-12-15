@@ -2002,25 +2002,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // warm-ups left the cache half-ready when the
                     // user tapped Trailer quickly.
                     kotlinx.coroutines.supervisorScope {
-                        attempts.firstOrNull()?.let { first ->
+                        // Warm the stream playback actually starts
+                        // with (best 480..720, v1.2.105) deep:
+                        // 3 MiB video + 1 MiB audio from disk.
+                        val chosen = attempts
+                            .filter { it.height in 480..720 }
+                            .maxByOrNull { it.height }
+                            ?: attempts.firstOrNull()
+                        chosen?.let { first ->
                             launch(Dispatchers.IO) {
                                 com.neo.novastream.data.TrailerMediaCache.warm(
                                     app, candidate.videoId, first,
-                                    audio = false, bytes = 1024L * 1024,
+                                    audio = false, bytes = 3L * 1024 * 1024,
                                 )
                             }
                             launch(Dispatchers.IO) {
                                 com.neo.novastream.data.TrailerMediaCache.warm(
                                     app, candidate.videoId, first,
-                                    audio = true, bytes = 512L * 1024,
-                                )
-                            }
-                        }
-                        attempts.firstOrNull { it.height == 720 }?.let {
-                            launch(Dispatchers.IO) {
-                                com.neo.novastream.data.TrailerMediaCache.warm(
-                                    app, candidate.videoId, it,
-                                    audio = false, bytes = 1024L * 1024,
+                                    audio = true, bytes = 1024L * 1024,
                                 )
                             }
                         }
