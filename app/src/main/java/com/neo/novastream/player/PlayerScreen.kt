@@ -490,6 +490,8 @@ fun PlayerScreen(
             // the new episode to the same TV at its resume spot;
             // phone stays stopped (single owner).
             pendingDlnaEpisodeNav = false
+            val liveNow = request.type == ContentType.LIVE &&
+                !request.isCatchup
             val device = DlnaRelay.castDevice
             if (device != null) {
                 player.pause()
@@ -500,15 +502,15 @@ fun PlayerScreen(
                     ext = request.ext,
                     userAgent = settings.effectiveUserAgent(),
                     headers = request.httpHeaders,
-                    isLive = isLive,
+                    isLive = liveNow,
                 )
                 DlnaRelay.attachCast(
                     device, request.title, durationMs,
                     ext = request.ext, posterUrl = request.icon,
-                    isLive = isLive,
+                    isLive = liveNow,
                 )
                 DlnaRelay.progressSaver = { pos, dur ->
-                    saveContinueState.value(pos, dur)
+                    onSaveContinue(pos, dur)
                 }
                 DlnaCastService.start(
                     context, device.name, request.title,
@@ -523,7 +525,7 @@ fun PlayerScreen(
                         title = request.title,
                         posterUrl = request.icon,
                         startMs = request.resumePositionMs,
-                        isLive = isLive,
+                        isLive = liveNow,
                         durationMs = durationMs,
                     )
                 }.onSuccess {
