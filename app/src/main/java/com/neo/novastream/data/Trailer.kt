@@ -3,6 +3,7 @@ package com.neo.novastream.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -69,8 +70,9 @@ data class TrailerStream(
 object TrailerSearch {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(7, TimeUnit.SECONDS)
         .build()
 
     private const val UA =
@@ -135,37 +137,58 @@ object TrailerSearch {
             append(" official trailer")
         }
         val found = LinkedHashMap<String, TrailerCandidate>()
-        // 1) Invidious search instances (first that answers wins).
-        for (host in invidiousInstances) {
-            val body = getText(
-                "https://$host/api/v1/search?q=" + enc(query) + "&type=video"
-            ) ?: continue
-            val parsed = parseInvidious(body)
-            if (parsed.isNotEmpty()) {
-                parsed.forEach { found.putIfAbsent(it.videoId, it) }
-                break
-            }
-        }
-        // 2) YouTube search HTML (works on-device even when instances die).
-        if (found.isEmpty()) {
-            getText(
-                "https://www.youtube.com/results?search_query=" + enc(query)
-            )?.let { html ->
-                parseYouTubeHtml(html).forEach { found.putIfAbsent(it.videoId, it) }
-            }
-        }
-        // 3) Server-provided id, verified/ranked like the rest.
+        // v1.2.102: race every source in parallel with a hard cap.
+        // Sequential instance probing (dead hosts eating full
+        // timeouts) was why "Finding trailer" took so long.
         val serverId = extractVideoId(serverTrailer)
-        if (serverId.isNotBlank() && serverId !in found) {
-            val meta = oEmbed(serverId)
-            found[serverId] = TrailerCandidate(
-                videoId = serverId,
-                title = meta?.first.orEmpty(),
-                channel = meta?.second.orEmpty(),
-                fromServer = true,
-            )
-        } else if (serverId.isNotBlank()) {
-            found[serverId] = found.getValue(serverId).copy(fromServer = true)
+        supervisorScope {
+            val searches = invidiousInstances.map { host ->
+                async(Dispatchers.IO) {
+                    getText(
+                        "https://$host/api/v1/search?q=" + enc(query) +
+                            "&type=video"
+                    )?.let { parseInvidious(it) }.orEmpty()
+                }
+            } + async(Dispatchers.IO) {
+                getText(
+                    "https://www.youtube.com/results?search_query=" +
+                        enc(query)
+                )?.let { parseYouTubeHtml(it) }.orEmpty()
+            }
+            val serverMeta = async(Dispatchers.IO) {
+                if (serverId.isNotBlank()) oEmbed(serverId) else null
+            }
+            // First non-empty source wins; stragglers cancelled
+            // (awaitAll would let one dead host eat the whole cap
+            // and discard results that already landed).
+            val channel = Channel<List<TrailerCandidate>>(Channel.UNLIMITED)
+            searches.forEach { deferred ->
+                launch {
+                    val parsed = runCatching { deferred.await() }
+                        .getOrNull().orEmpty()
+                    channel.trySend(parsed)
+                }
+            }
+            var received = 0
+            withTimeoutOrNull(6_000L) {
+                while (received < searches.size && found.isEmpty()) {
+                    val parsed = channel.receive()
+                    received++
+                    parsed.forEach { found.putIfAbsent(it.videoId, it) }
+                }
+            }
+            searches.forEach { it.cancel() }
+            if (serverId.isNotBlank()) {
+                val meta = withTimeoutOrNull(2_000L) { serverMeta.await() }
+                val existing = found[serverId]
+                found[serverId] = existing?.copy(fromServer = true)
+                    ?: TrailerCandidate(
+                        videoId = serverId,
+                        title = meta?.first.orEmpty(),
+                        channel = meta?.second.orEmpty(),
+                        fromServer = true,
+                    )
+            }
         }
         rankTrailers(found.values.toList(), title, year)
     }
@@ -207,18 +230,58 @@ object TrailerSearch {
      * embed WebView. Never throws; bounded so fallback is prompt.
      * Stream URLs are never logged.
      */
+    // Resolved-stream cache (googlevideo URLs live for hours;
+    // 30 min TTL is safely inside that). Detail-page preload fills
+    // it, so tapping Trailer usually starts instantly.
+    private val streamCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<TrailerStream>>>()
+
+    fun cachedStream(videoId: String): List<TrailerStream>? {
+        val (at, attempts) = streamCache[videoId] ?: return null
+        if (System.currentTimeMillis() - at > 30 * 60_000L) {
+            streamCache.remove(videoId)
+            return null
+        }
+        return attempts
+    }
+
     suspend fun resolveStream(videoId: String): List<TrailerStream> =
         withContext(Dispatchers.IO) {
             if (!videoId.matches(videoIdRegex)) return@withContext emptyList()
+            cachedStream(videoId)?.let { return@withContext it }
 
-            for (clientSpec in innerTubeClients) {
-                val attempts = runCatching {
-                    fetchInnerTube(clientSpec, videoId)
-                }.getOrNull().orEmpty()
-                // Probe each attempt (open-ended range, client UA);
-                // return from the first that really serves bytes.
-                val start = attempts.indexOfFirst { probeAttempt(it) }
-                if (start >= 0) return@withContext attempts.drop(start)
+            // v1.2.102: race InnerTube clients in parallel; first
+            // probed-working stream wins (sequential clients each
+            // eating timeouts was the long "Loading trailer").
+            val raced = withTimeoutOrNull(9_000L) {
+                supervisorScope {
+                    val channel = Channel<List<TrailerStream>>(Channel.UNLIMITED)
+                    val jobs = innerTubeClients.map { spec ->
+                        launch(Dispatchers.IO) {
+                            val attempts = runCatching {
+                                fetchInnerTube(spec, videoId)
+                            }.getOrNull().orEmpty()
+                            if (attempts.isNotEmpty()) {
+                                val start = attempts.indexOfFirst {
+                                    probeAttempt(it)
+                                }
+                                if (start >= 0) {
+                                    channel.trySend(attempts.drop(start))
+                                }
+                            }
+                        }
+                    }
+                    val winner = withTimeoutOrNull(8_500L) {
+                        channel.receive()
+                    }
+                    jobs.forEach { it.cancel() }
+                    winner
+                }
+            }
+            if (!raced.isNullOrEmpty()) {
+                streamCache[videoId] =
+                    System.currentTimeMillis() to raced
+                return@withContext raced
             }
 
             val endpoints: List<Pair<String, (String) -> List<TrailerStream>>> =
@@ -229,7 +292,7 @@ object TrailerSearch {
                     "https://$host/streams/$videoId" to
                         { body: String -> parsePipedStream(body) }
                 }
-            withTimeoutOrNull(15_000L) {
+            val fallbackResult = withTimeoutOrNull(10_000L) {
                 supervisorScope {
                     val results = Channel<List<TrailerStream>>(Channel.UNLIMITED)
                     val jobs = endpoints.map { (url, parse) ->
@@ -266,6 +329,11 @@ object TrailerSearch {
                     winner.ifEmpty { fallback }
                 }
             } ?: emptyList()
+            if (fallbackResult.isNotEmpty()) {
+                streamCache[videoId] =
+                    System.currentTimeMillis() to fallbackResult
+            }
+            fallbackResult
         }
 
     // ---- On-device InnerTube extraction (primary trailer path) ----
@@ -484,7 +552,12 @@ object TrailerSearch {
                 mime.startsWith("video/mp4") && "avc1" in mime &&
                     validStreamUrl(strField(it, "url")) &&
                     height(it) in 360..1080
-            }.sortedByDescending { height(it) }
+            }.sortedWith(
+                // 720p first: starts fast, buffers far less on
+                // mobile data; 1080p next, then lower fallbacks.
+                compareBy({ kotlin.math.abs(height(it) - 720) },
+                    { -height(it) })
+            )
             // Best height first, then lower fallbacks for the player.
             val seenHeights = mutableSetOf<Int>()
             for (video in videos) {
@@ -495,7 +568,7 @@ object TrailerSearch {
                     qualityLabel = strField(video, "qualityLabel")
                         .ifBlank { "${height(video)}p" },
                 )
-                if (attempts.size >= 3) break
+                if (attempts.size >= 4) break
             }
         }
 

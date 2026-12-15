@@ -372,6 +372,16 @@ fun PlayerScreen(
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var showControls by remember { mutableStateOf(true) }
+    // v1.2.102: when controls last appeared. The center play/pause
+    // button sits exactly where a tap-to-show/hide-controls lands,
+    // and AnimatedVisibility keeps it hit-testable while fading
+    // out — so a middle tap meant to toggle controls randomly
+    // paused playback. Transport clicks are ignored for a short
+    // window after controls appear and whenever they are hiding.
+    var controlsShownAtMs by remember { mutableLongStateOf(0L) }
+    fun transportClickAllowed(): Boolean =
+        showControls &&
+            android.os.SystemClock.uptimeMillis() - controlsShownAtMs > 450L
     var locked by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     var resizeMode by remember { mutableIntStateOf(session.resizeMode) }
@@ -1712,9 +1722,28 @@ fun PlayerScreen(
                     .fillMaxSize()
                     .pointerInput(locked) {
                         detectTapGestures(
-                            onTap = { if (!locked) showControls = !showControls },
+                            onTap = {
+                                if (!locked) {
+                                    showControls = !showControls
+                                    if (showControls) {
+                                        controlsShownAtMs =
+                                            android.os.SystemClock.uptimeMillis()
+                                    }
+                                }
+                            },
                             onDoubleTap = { offset ->
                                 if (locked || isLive) return@detectTapGestures
+                                // Middle dead-zone: double-tapping the
+                                // center (where play/pause lives) only
+                                // shows controls, never seeks/pauses.
+                                if (offset.x > size.width * 0.35f &&
+                                    offset.x < size.width * 0.65f
+                                ) {
+                                    showControls = true
+                                    controlsShownAtMs =
+                                        android.os.SystemClock.uptimeMillis()
+                                    return@detectTapGestures
+                                }
                                 if (dlnaDevice != null) {
                                     if (offset.x < size.width / 2) {
                                         requestDlnaSeekBy(-10_000L)
@@ -2276,7 +2305,8 @@ fun PlayerScreen(
                         icon = Icons.Filled.Replay10,
                         contentDescription = "Back 10 seconds",
                         onClick = {
-                            if (dlnaDevice != null) {
+                            if (!transportClickAllowed()) {
+                            } else if (dlnaDevice != null) {
                                 requestDlnaSeekBy(-10_000L)
                             } else {
                                 player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
@@ -2302,7 +2332,10 @@ fun PlayerScreen(
                         .border(2.dp, NovaColors.accentGradient, CircleShape)
                         .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                         .clickable(interactionSource = playInteraction, indication = null) {
-                            if (dlnaDevice != null) {
+                            if (!transportClickAllowed()) {
+                                // Tap that showed/hid controls landing
+                                // on the fading center button: ignore.
+                            } else if (dlnaDevice != null) {
                                 toggleDlnaPlayPause()
                             } else if (player.isPlaying) {
                                 player.pause()
@@ -2336,7 +2369,8 @@ fun PlayerScreen(
                         icon = Icons.Filled.Forward10,
                         contentDescription = "Forward 10 seconds",
                         onClick = {
-                            if (dlnaDevice != null) {
+                            if (!transportClickAllowed()) {
+                            } else if (dlnaDevice != null) {
                                 requestDlnaSeekBy(10_000L)
                             } else {
                                 player.seekTo(player.currentPosition + 10_000)

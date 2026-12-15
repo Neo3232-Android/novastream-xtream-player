@@ -56,6 +56,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -335,7 +336,7 @@ fun TrailerScreen(
  * Trailer playback in Streamora's own Media3 player (not the YouTube
  * WebView player): direct extracted stream, adaptive video+audio
  * merged when separate. Any playback error — or buffering that never
- * reaches READY within 15s — reports via [onError] so the caller can
+ * reaches READY within 8s — reports via [onError] so the caller can
  * try the next attempt / WebView instead of spinning forever.
  */
 @androidx.media3.common.util.UnstableApi
@@ -357,7 +358,15 @@ private fun TrailerMedia3Player(
                     "AppleWebKit/537.36 (KHTML, like Gecko) " +
                     "Chrome/124.0 Mobile Safari/537.36"
             )
-        val exoPlayer = ExoPlayer.Builder(context).build()
+        // Fast-start buffering: play after ~0.8s buffered instead
+        // of ExoPlayer's conservative defaults (trailer buffering).
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(5_000, 30_000, 800, 1_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        val exoPlayer = ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .build()
         val mediaSource = if (stream.audioUrl != null) {
             val progressive = ProgressiveMediaSource.Factory(dataSourceFactory)
             MergingMediaSource(
@@ -390,7 +399,7 @@ private fun TrailerMedia3Player(
     var errorReported by remember(player) { mutableStateOf(false) }
     val currentOnError by androidx.compose.runtime.rememberUpdatedState(onError)
     LaunchedEffect(player) {
-        kotlinx.coroutines.delay(15_000L)
+        kotlinx.coroutines.delay(8_000L)
         if (!ready && !errorReported) {
             errorReported = true
             currentOnError()

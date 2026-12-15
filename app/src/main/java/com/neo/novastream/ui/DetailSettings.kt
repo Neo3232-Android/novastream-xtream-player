@@ -358,6 +358,8 @@ fun ItemDetailScreen(
         // entrance delay. Only cast/preconnect wait for the
         // entrance to settle (v1.2.33 hiccup fix).
         launch { delay(420); vm.preconnectPlayback(item); vm.loadTmdbCast(item) }
+        // Warm official trailer in background (v1.2.102).
+        launch { delay(900); vm.preloadTrailer(item) }
         when (item.type) {
             ContentType.VOD -> {
                 detail = vm.fetchVodDetail(item)

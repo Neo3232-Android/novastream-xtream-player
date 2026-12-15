@@ -1974,7 +1974,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Ranked official-trailer candidates for a title, cached choice
      * first. Search/ranking in TrailerSearch; never leaves the app.
      */
+    private val trailerPreloadInFlight = mutableSetOf<String>()
+
+    /**
+     * v1.2.102: warm the trailer (search + stream resolve) in the
+     * background while the detail page is open, so tapping Trailer
+     * starts instantly instead of searching/extracting then.
+     */
+    fun preloadTrailer(item: StreamItem) {
+        if (item.type == ContentType.LIVE) return
+        val key = trailerCacheKey(item)
+        synchronized(trailerPreloadInFlight) {
+            if (!trailerPreloadInFlight.add(key)) return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val candidates = fetchTrailers(item)
+                candidates.firstOrNull()?.let {
+                    TrailerSearch.resolveStream(it.videoId)
+                }
+            }
+            synchronized(trailerPreloadInFlight) {
+                trailerPreloadInFlight.remove(key)
+            }
+        }
+    }
+
     suspend fun fetchTrailers(item: StreamItem): List<TrailerCandidate> {
+        // Cache-first: a previously chosen official trailer starts
+        // resolving immediately; no search round-trip on tap.
+        val cachedRaw = _state.value.trailerCache[trailerCacheKey(item)]
+        val cachedParts = cachedRaw?.split('|', limit = 3)
+        if (cachedParts != null && cachedParts.size == 3 &&
+            cachedParts[0].isNotBlank()
+        ) {
+            return listOf(
+                TrailerCandidate(cachedParts[0], cachedParts[1], cachedParts[2])
+            )
+        }
         val ranked = TrailerSearch.findTrailers(
             title = item.name,
             year = CatalogQuery.yearOf(item),
