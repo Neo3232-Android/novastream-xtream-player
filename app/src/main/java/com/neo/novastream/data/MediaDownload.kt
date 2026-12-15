@@ -25,8 +25,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
@@ -45,7 +47,7 @@ import java.util.concurrent.atomic.AtomicLong
 data class MediaDownloadProgress(
     val doneBytes: Long = 0L,
     val totalBytes: Long = 0L,
-    /** "queued" | "running" | "done" | "failed" */
+    /** "queued" | "running" | "done" | "failed" | "stopped" */
     val state: String = "running",
     /** Friendly failure detail (never a raw exception / URL). */
     val message: String = "",
@@ -114,15 +116,52 @@ object MediaDownloads {
      */
     internal fun failIfPresent(id: Long) {
         _progress.update { current ->
-            if (id in current) {
-                current + (id to MediaDownloadProgress(
+            val existing = current[id]
+            if (existing != null &&
+                (existing.state == "queued" || existing.state == "running")
+            ) {
+                current + (id to existing.copy(
                     state = "failed",
                     message = "Tap Retry to resume this download.",
                 ))
             } else {
+                // Preserve done/failed and, importantly, a user
+                // "stopped" state written by stopAll before the
+                // cancelled job's handler runs.
                 current
             }
         }
+    }
+
+    /** True while [id] is queued or actively downloading. */
+    fun isActive(id: Long): Boolean {
+        val state = _progress.value[id]?.state
+        return state == "queued" || state == "running" ||
+            jobs[id]?.isActive == true
+    }
+
+    /**
+     * Stop every queued/active download in [ids] in one pass.
+     * Completed downloads are untouched. Partial .part files are
+     * kept, and each stopped entry stays visible with Retry so it
+     * can resume later instead of starting over.
+     */
+    fun stopAll(ids: Collection<Long>): Int {
+        val activeIds = ids.distinct().filter { isActive(it) }
+        // Mark stopped BEFORE cancelling: failIfPresent preserves
+        // this state when each job's cancellation handler runs.
+        activeIds.forEach { id ->
+            val existing = _progress.value[id]
+            update(
+                id,
+                (existing ?: MediaDownloadProgress()).copy(
+                    state = "stopped",
+                    message = "Stopped — tap Retry to resume.",
+                ),
+            )
+        }
+        activeIds.forEach { jobs[it]?.cancel() }
+        return activeIds.size
     }
 
     fun cancel(id: Long) {
@@ -130,6 +169,20 @@ object MediaDownloads {
         // cancellation handler (failIfPresent) leaves it absent.
         clearProgress(id)
         jobs[id]?.cancel()
+    }
+
+    /**
+     * Cancel [ids] and wait briefly for writers to unwind, so a
+     * following file delete cannot race a segment recreating its
+     * .part file. Bounded: a stuck job must not hang deletion.
+     */
+    suspend fun cancelAndAwait(ids: Collection<Long>) {
+        val activeJobs = ids.distinct().mapNotNull { id ->
+            clearProgress(id)
+            jobs[id]?.takeIf { it.isActive }
+        }
+        activeJobs.forEach { it.cancel() }
+        withTimeoutOrNull(5_000L) { activeJobs.joinAll() }
     }
 }
 

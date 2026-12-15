@@ -3330,6 +3330,79 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Stop all queued/active downloads in [entries] at once
+     * (season episode queues especially). Completed downloads
+     * are preserved; stopped in-app downloads keep their entry
+     * and .part file so Retry resumes where they left off.
+     * Returns how many were actually stopped.
+     */
+    fun stopDownloads(entries: List<DownloadEntry>): Int {
+        val distinct = entries.distinctBy { it.downloadId }
+        var stopped = MediaDownloads.stopAll(
+            distinct.filter { it.downloadId < 0 }.map { it.downloadId },
+        )
+        // Legacy system-DownloadManager downloads: remove only
+        // pending/running/paused ones. dm.remove deletes the
+        // partial file, so its entry goes too; a successful
+        // legacy download is never touched.
+        val legacyStoppedIds = mutableSetOf<Long>()
+        val dm = getApplication<Application>().getSystemService(
+            Context.DOWNLOAD_SERVICE,
+        ) as DownloadManager
+        distinct.filter { it.downloadId > 0 }.forEach { entry ->
+            val cursor = runCatching {
+                dm.query(DownloadManager.Query().setFilterById(entry.downloadId))
+            }.getOrNull()
+            val status = cursor?.use {
+                if (it.moveToFirst()) {
+                    it.getInt(
+                        it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS),
+                    )
+                } else {
+                    -1
+                }
+            } ?: -1
+            if (status == DownloadManager.STATUS_PENDING ||
+                status == DownloadManager.STATUS_RUNNING ||
+                status == DownloadManager.STATUS_PAUSED
+            ) {
+                runCatching { dm.remove(entry.downloadId) }
+                legacyStoppedIds += entry.downloadId
+                stopped++
+            }
+        }
+        if (legacyStoppedIds.isNotEmpty()) {
+            updateDownloads { downloads ->
+                downloads.filterNot { it.downloadId in legacyStoppedIds }
+            }
+        }
+        return stopped
+    }
+
+    /**
+     * Delete every download in [entries] — completed, queued
+     * and active alike. Active writers are cancelled and given
+     * a moment to unwind before files are removed, so a segment
+     * cannot recreate a .part after deletion. Returns the count
+     * queued for deletion; the list updates immediately.
+     */
+    fun deleteDownloads(entries: List<DownloadEntry>): Int {
+        val distinct = entries.distinctBy { it.downloadId }
+        if (distinct.isEmpty()) return 0
+        val ids = distinct.map { it.downloadId }.toSet()
+        updateDownloads { downloads ->
+            downloads.filterNot { it.downloadId in ids }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            MediaDownloads.cancelAndAwait(
+                distinct.filter { it.downloadId < 0 }.map { it.downloadId },
+            )
+            distinct.forEach { deleteDownloadFiles(it) }
+        }
+        return distinct.size
+    }
+
     // ---- Settings / parental ----
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {

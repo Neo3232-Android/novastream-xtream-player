@@ -93,6 +93,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -1802,6 +1803,91 @@ private fun ProfileEditorDialog(
 
 // ---------------------------------------------------------------- Downloads
 
+/**
+ * Stylish bulk download actions (v1.2.100): gradient Stop-all
+ * pill beside a destructive magenta Delete-all pill. Either can
+ * be hidden by passing a null label (e.g. nothing downloading).
+ */
+@Composable
+private fun DownloadBulkActions(
+    stopLabel: String?,
+    deleteLabel: String?,
+    onStopAll: () -> Unit,
+    onDeleteAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (stopLabel == null && deleteLabel == null) return
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (stopLabel != null) {
+            GradientButton(
+                text = stopLabel,
+                onClick = onStopAll,
+                icon = Icons.Filled.Stop,
+                fitText = true,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (deleteLabel != null) {
+            val interaction = remember { MutableInteractionSource() }
+            val shape = RoundedCornerShape(50)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .pressBounce(interaction, 0.96f)
+                    .clip(shape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF8E2DE2), Color(0xFFFF416C)),
+                        ),
+                    )
+                    .border(
+                        0.75.dp,
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFFFFB3C7).copy(alpha = 0.8f),
+                                Color(0xFFFF416C).copy(alpha = 0.45f),
+                                Color(0xFFFFB3C7).copy(alpha = 0.8f),
+                            ),
+                        ),
+                        shape,
+                    )
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                    ) { onDeleteAll() }
+                    .heightIn(min = 50.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        deleteLabel,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
@@ -1811,6 +1897,13 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
     }
     val prevSamples = remember { mutableMapOf<Long, Pair<Long, Long>>() }
     var pendingDelete by remember { mutableStateOf<DownloadEntry?>(null) }
+    // Bulk actions awaiting confirmation: entries + scope label.
+    var pendingStopAll by remember {
+        mutableStateOf<Pair<List<DownloadEntry>, String>?>(null)
+    }
+    var pendingDeleteAll by remember {
+        mutableStateOf<Pair<List<DownloadEntry>, String>?>(null)
+    }
     val visibleDownloads = Visibility.visibleDownloads(
         state.downloads, state.activeProfileId, state.itemIndex,
         adultHidden(state), hiddenKeys(state),
@@ -1832,6 +1925,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                 DownloadManager.STATUS_RUNNING
                             own?.state == "done" || file != null ->
                                 DownloadManager.STATUS_SUCCESSFUL
+                            // "stopped" (Stop all) and "failed" both
+                            // surface as failed so Retry shows.
                             else -> DownloadManager.STATUS_FAILED
                         }
                         val total = own?.totalBytes ?: file?.length() ?: 0L
@@ -1950,6 +2045,22 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         }
     }
 
+    // Queued/active entries in a scope, for Stop-all counts.
+    // MediaDownloads is checked directly so the button is right
+    // even before the first status poll lands.
+    fun activeEntries(entries: List<DownloadEntry>): List<DownloadEntry> =
+        entries.filter { entry ->
+            if (entry.downloadId < 0) {
+                MediaDownloads.isActive(entry.downloadId)
+            } else {
+                statuses[entry.downloadId]?.first in setOf(
+                    DownloadManager.STATUS_PENDING,
+                    DownloadManager.STATUS_RUNNING,
+                    DownloadManager.STATUS_PAUSED,
+                )
+            }
+        }
+
     if (selected != null) {
         val catalogItem = state.itemIndex["${selected.type}_${selected.itemId}"]
         val heroItem = catalogItem ?: StreamItem(
@@ -1971,6 +2082,52 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
+                )
+            }
+            item {
+                val active = activeEntries(selected.entries)
+                val isSeries = selected.type == ContentType.SERIES
+                DownloadBulkActions(
+                    stopLabel = if (active.isNotEmpty()) {
+                        if (isSeries) {
+                            "Stop all eps (${active.size})"
+                        } else {
+                            "Stop download"
+                        }
+                    } else {
+                        null
+                    },
+                    deleteLabel = if (selected.entries.isNotEmpty()) {
+                        if (isSeries) {
+                            "Delete all eps (${selected.entries.size})"
+                        } else {
+                            "Delete download"
+                        }
+                    } else {
+                        null
+                    },
+                    onStopAll = {
+                        pendingStopAll = active to
+                            if (isSeries) {
+                                "${active.size} episode download" +
+                                    if (active.size == 1) "" else "s"
+                            } else {
+                                "this download"
+                            }
+                    },
+                    onDeleteAll = {
+                        pendingDeleteAll = selected.entries to
+                            if (isSeries) {
+                                "all ${selected.entries.size} downloaded " +
+                                    "episode" +
+                                    if (selected.entries.size == 1) "" else "s"
+                            } else {
+                                "this downloaded movie"
+                            }
+                    },
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 8.dp,
+                    ),
                 )
             }
             items(selected.entries, key = { it.downloadId }, contentType = { "download" }) { entry ->
@@ -2069,6 +2226,30 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
             )
+            if (visibleDownloads.isNotEmpty()) {
+                val active = activeEntries(visibleDownloads)
+                DownloadBulkActions(
+                    stopLabel = if (active.isNotEmpty()) {
+                        "Stop all (${active.size})"
+                    } else {
+                        null
+                    },
+                    deleteLabel = "Delete all (${visibleDownloads.size})",
+                    onStopAll = {
+                        pendingStopAll = active to
+                            "${active.size} download" +
+                            if (active.size == 1) "" else "s"
+                    },
+                    onDeleteAll = {
+                        pendingDeleteAll = visibleDownloads to
+                            "all ${visibleDownloads.size} download" +
+                            if (visibleDownloads.size == 1) "" else "s"
+                    },
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 4.dp,
+                    ),
+                )
+            }
             if (groups.isEmpty()) {
                 EmptyState(
                     "No downloads yet. Use the download button on a movie or episode."
@@ -2157,6 +2338,104 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                 androidx.compose.material3.TextButton(
                     onClick = { pendingDelete = null },
                 ) { Text("Cancel") }
+            },
+        )
+    }
+    pendingStopAll?.let { (entries, scopeLabel) ->
+        AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            onDismissRequest = { pendingStopAll = null },
+            icon = {
+                Icon(
+                    Icons.Filled.Stop,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = { Text("Stop all downloads?") },
+            text = {
+                Text(
+                    "This stops $scopeLabel, including episodes " +
+                        "still waiting in the queue. Completed " +
+                        "downloads stay, and stopped ones keep " +
+                        "their progress — tap Retry to resume."
+                )
+            },
+            confirmButton = {
+                GradientButton(
+                    text = "Stop all",
+                    icon = Icons.Filled.Stop,
+                    fitText = true,
+                    onClick = {
+                        val stopped = vm.stopDownloads(entries)
+                        pendingStopAll = null
+                        Toast.makeText(
+                            context,
+                            if (stopped > 0) {
+                                "Stopped $stopped download" +
+                                    if (stopped == 1) "" else "s"
+                            } else {
+                                "Nothing was downloading"
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingStopAll = null }) {
+                    Text("Keep downloading")
+                }
+            },
+        )
+    }
+    pendingDeleteAll?.let { (entries, scopeLabel) ->
+        AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            onDismissRequest = { pendingDeleteAll = null },
+            icon = {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = null,
+                    tint = Color(0xFFFF416C),
+                )
+            },
+            title = { Text("Delete all downloads?") },
+            text = {
+                Text(
+                    "This permanently deletes $scopeLabel from " +
+                        "this device and frees the space. Active " +
+                        "downloads are stopped first. This can't " +
+                        "be undone."
+                )
+            },
+            confirmButton = {
+                GradientButton(
+                    text = "Delete all",
+                    icon = Icons.Filled.Delete,
+                    fitText = true,
+                    onClick = {
+                        val deleted = vm.deleteDownloads(entries)
+                        pendingDeleteAll = null
+                        Toast.makeText(
+                            context,
+                            "Deleted $deleted download" +
+                                if (deleted == 1) "" else "s",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteAll = null }) {
+                    Text("Cancel")
+                }
             },
         )
     }

@@ -307,4 +307,65 @@ class MediaDownloadTest {
             MediaDownloads.clearProgress(id)
         }
     }
+
+    @Test
+    fun `stopAll stops queued and running, preserves done`() {
+        val queuedId = -9_100_003L
+        val runningId = -9_100_004L
+        val doneId = -9_100_005L
+        val queuedJob = Job()
+        val runningJob = Job()
+        try {
+            assertTrue(MediaDownloads.tryRegister(queuedId, queuedJob))
+            assertTrue(MediaDownloads.tryRegister(runningId, runningJob))
+            MediaDownloads.update(
+                queuedId, MediaDownloadProgress(state = "queued"),
+            )
+            MediaDownloads.update(
+                runningId,
+                MediaDownloadProgress(
+                    doneBytes = 500L, totalBytes = 1000L,
+                    state = "running",
+                ),
+            )
+            MediaDownloads.update(
+                doneId,
+                MediaDownloadProgress(
+                    doneBytes = 1000L, totalBytes = 1000L,
+                    state = "done",
+                ),
+            )
+            assertEquals(
+                2,
+                MediaDownloads.stopAll(
+                    listOf(queuedId, runningId, doneId, runningId),
+                ),
+            )
+            assertTrue(queuedJob.isCancelled)
+            assertTrue(runningJob.isCancelled)
+            // Stopped entries keep progress for Retry resume and
+            // are not overwritten by the cancellation handler.
+            MediaDownloads.failIfPresent(runningId)
+            val stopped = MediaDownloads.progress.value[runningId]
+            assertEquals("stopped", stopped?.state)
+            assertEquals(500L, stopped?.doneBytes)
+            assertEquals(
+                "stopped",
+                MediaDownloads.progress.value[queuedId]?.state,
+            )
+            // Completed download untouched.
+            assertEquals(
+                "done", MediaDownloads.progress.value[doneId]?.state,
+            )
+            assertFalse(MediaDownloads.isActive(doneId))
+        } finally {
+            queuedJob.cancel()
+            runningJob.cancel()
+            MediaDownloads.unregister(queuedId, queuedJob)
+            MediaDownloads.unregister(runningId, runningJob)
+            MediaDownloads.clearProgress(queuedId)
+            MediaDownloads.clearProgress(runningId)
+            MediaDownloads.clearProgress(doneId)
+        }
+    }
 }
