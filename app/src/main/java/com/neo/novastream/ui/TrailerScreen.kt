@@ -32,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,7 +56,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -63,9 +63,9 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
+import com.neo.novastream.data.TrailerMediaCache
 import com.neo.novastream.data.TrailerSearch
 import com.neo.novastream.data.TrailerStream
 
@@ -96,6 +96,8 @@ fun TrailerScreen(
     }
     var attemptIndex by remember(item.id) { mutableIntStateOf(0) }
     var useWebView by remember(item.id) { mutableStateOf(false) }
+    // Position preserved across quality ramp / stall fallback.
+    var startPositionMs by remember(item.id) { mutableLongStateOf(0L) }
 
     LaunchedEffect(item.id, item.trailer) {
         candidates = vm.fetchTrailers(item)
@@ -107,6 +109,7 @@ fun TrailerScreen(
         streamAttempts = null
         attemptIndex = 0
         useWebView = false
+        startPositionMs = 0L
         if (currentVideoId != null) {
             val attempts = TrailerSearch.resolveStream(currentVideoId)
             streamAttempts = attempts
@@ -311,13 +314,40 @@ fun TrailerScreen(
                     } else {
                         TrailerMedia3Player(
                             stream = stream,
+                            videoId = current.videoId,
+                            startPositionMs = startPositionMs,
+                            canRamp = streamAttempts.orEmpty().any {
+                                it.height > stream.height &&
+                                    it.height in 481..720
+                            },
                             modifier = Modifier.fillMaxSize(),
-                            onError = {
-                                // Next attempt, then WebView fallback.
-                                if (attemptIndex + 1 <
-                                    streamAttempts.orEmpty().size
-                                ) {
-                                    attemptIndex += 1
+                            onRamp = { positionMs ->
+                                // Buffer healthy at 480p: step up
+                                // to 720p at the exact position.
+                                val target = streamAttempts.orEmpty()
+                                    .indexOfFirst {
+                                        it.height > stream.height &&
+                                            it.height in 481..720
+                                    }
+                                if (target >= 0) {
+                                    startPositionMs = positionMs
+                                    attemptIndex = target
+                                }
+                            },
+                            onError = { positionMs ->
+                                // Stall/error: next attempt that is
+                                // not a step UP in quality (HLS /
+                                // muxed / same-or-lower), position
+                                // preserved; then WebView fallback.
+                                val attempts = streamAttempts.orEmpty()
+                                val next = (attemptIndex + 1 until
+                                    attempts.size).firstOrNull { i ->
+                                    attempts[i].height == 0 ||
+                                        attempts[i].height <= stream.height
+                                }
+                                if (next != null) {
+                                    startPositionMs = positionMs
+                                    attemptIndex = next
                                 } else {
                                     useWebView = true
                                 }
@@ -343,26 +373,31 @@ fun TrailerScreen(
 @Composable
 private fun TrailerMedia3Player(
     stream: TrailerStream,
+    videoId: String,
+    startPositionMs: Long,
+    canRamp: Boolean,
     modifier: Modifier = Modifier,
-    onError: () -> Unit,
+    onRamp: (Long) -> Unit,
+    onError: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val player = remember(stream.videoUrl, stream.audioUrl) {
-        val dataSourceFactory = OkHttpDataSource.Factory(PlaybackNet.client)
-            .setUserAgent(
-                // googlevideo URLs are bound to the issuing InnerTube
-                // client's UA; a browser UA here 403s (real cause of
-                // trailer failing in our player).
-                stream.userAgent
-                    ?: "Mozilla/5.0 (Linux; Android 14; Mobile) " +
-                    "AppleWebKit/537.36 (KHTML, like Gecko) " +
-                    "Chrome/124.0 Mobile Safari/537.36"
-            )
-        // Fast-start buffering: play after ~0.8s buffered instead
-        // of ExoPlayer's conservative defaults (trailer buffering).
+        // Disk segment cache -> 1 MiB chunked ranges -> OkHttp.
+        // googlevideo throttles/403s open-ended reads (the
+        // mid-trailer rebuffering); chunked bounded ranges serve
+        // at full speed and cached segments replay instantly.
+        // UA must match the issuing InnerTube client.
+        val dataSourceFactory = TrailerMediaCache.factory(
+            context,
+            stream.userAgent ?: TrailerSearch.FALLBACK_UA,
+        )
+        // Buffer health: start after 0.5s, then race ahead up to
+        // 2 minutes (a whole trailer) so CDN dips never stall;
+        // keep 15s behind for instant scrub-back.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(5_000, 30_000, 800, 1_500)
+            .setBufferDurationsMs(30_000, 120_000, 500, 1_200)
             .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(15_000, true)
             .build()
         val exoPlayer = ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
@@ -372,10 +407,20 @@ private fun TrailerMedia3Player(
             MergingMediaSource(
                 true,
                 progressive.createMediaSource(
-                    MediaItem.fromUri(stream.videoUrl)
+                    MediaItem.Builder()
+                        .setUri(stream.videoUrl)
+                        .setCustomCacheKey(
+                            TrailerMediaCache.key(videoId, stream, false)
+                        )
+                        .build()
                 ),
                 progressive.createMediaSource(
-                    MediaItem.fromUri(stream.audioUrl)
+                    MediaItem.Builder()
+                        .setUri(stream.audioUrl)
+                        .setCustomCacheKey(
+                            TrailerMediaCache.key(videoId, stream, true)
+                        )
+                        .build()
                 ),
             )
         } else {
@@ -384,6 +429,9 @@ private fun TrailerMedia3Player(
                 .createMediaSource(
                     MediaItem.Builder()
                         .setUri(stream.videoUrl)
+                        .setCustomCacheKey(
+                            TrailerMediaCache.key(videoId, stream, false)
+                        )
                         .apply {
                             stream.mimeType?.let { setMimeType(it) }
                         }
@@ -391,6 +439,7 @@ private fun TrailerMedia3Player(
                 )
         }
         exoPlayer.setMediaSource(mediaSource)
+        if (startPositionMs > 0) exoPlayer.seekTo(startPositionMs)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         exoPlayer
@@ -398,11 +447,35 @@ private fun TrailerMedia3Player(
     var ready by remember(player) { mutableStateOf(false) }
     var errorReported by remember(player) { mutableStateOf(false) }
     val currentOnError by androidx.compose.runtime.rememberUpdatedState(onError)
+    val currentOnRamp by androidx.compose.runtime.rememberUpdatedState(onRamp)
+    // Initial-load watchdog + mid-play stall watchdog + 480->720
+    // ramp when the buffer is provably healthy.
     LaunchedEffect(player) {
-        kotlinx.coroutines.delay(8_000L)
-        if (!ready && !errorReported) {
-            errorReported = true
-            currentOnError()
+        var bufferingSince = System.currentTimeMillis()
+        var ramped = false
+        while (true) {
+            kotlinx.coroutines.delay(1_000L)
+            if (errorReported) break
+            val state = player.playbackState
+            if (state == Player.STATE_BUFFERING) {
+                val limit = if (ready) 6_000L else 8_000L
+                if (System.currentTimeMillis() - bufferingSince > limit) {
+                    errorReported = true
+                    currentOnError(player.currentPosition)
+                    break
+                }
+            } else {
+                bufferingSince = System.currentTimeMillis()
+            }
+            if (!ramped && canRamp && ready &&
+                state == Player.STATE_READY && player.isPlaying &&
+                player.currentPosition > 6_000L &&
+                player.bufferedPosition - player.currentPosition > 25_000L
+            ) {
+                ramped = true
+                currentOnRamp(player.currentPosition)
+                break
+            }
         }
     }
     DisposableEffect(player) {
@@ -410,7 +483,7 @@ private fun TrailerMedia3Player(
             override fun onPlayerError(error: PlaybackException) {
                 if (!errorReported) {
                     errorReported = true
-                    currentOnError()
+                    currentOnError(player.currentPosition)
                 }
             }
 

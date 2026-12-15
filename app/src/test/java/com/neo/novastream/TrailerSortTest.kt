@@ -111,6 +111,9 @@ class TrailerSortTest {
             {"itag":"137","type":"video/mp4; codecs=\"avc1.640028\"",
              "qualityLabel":"1080p","resolution":"1920x1080","bitrate":"4500000",
              "url":"https://rr1---sn.example.googlevideo.com/videoplayback?v1080"},
+            {"itag":"135","type":"video/mp4; codecs=\"avc1.4d401e\"",
+             "qualityLabel":"480p","resolution":"854x480","bitrate":"800000",
+             "url":"https://rr1---sn.example.googlevideo.com/videoplayback?v480"},
             {"itag":"136","type":"video/mp4; codecs=\"avc1.4d401f\"",
              "qualityLabel":"720p","resolution":"1280x720","bitrate":"2200000",
              "url":"https://rr1---sn.example.googlevideo.com/videoplayback?v720"},
@@ -129,8 +132,8 @@ class TrailerSortTest {
              "url":"http://insecure.example/mux360"}]}"""
         val attempts = TrailerSearch.parseInvidiousStream(body)
         assertEquals(3, attempts.size)
-        // Merged adaptive 1080p mp4 + audio first (never webm).
-        assertTrue(attempts[0].videoUrl.endsWith("v1080"))
+        // 480p start (720 cap, never 1080/webm), merged + audio.
+        assertTrue(attempts[0].videoUrl.endsWith("v480"))
         assertTrue(attempts[0].audioUrl!!.endsWith("a140"))
         // Muxed 720p second; insecure http muxed rejected.
         assertTrue(attempts[1].videoUrl.endsWith("mux720"))
@@ -143,33 +146,33 @@ class TrailerSortTest {
     fun `piped stream prefers merged HD then muxed`() {
         val body = """{"title":"Official Trailer","dash":null,
           "videoStreams":[
-            {"url":"https://pipedproxy.example/videoplayback?v1080",
-             "format":"MPEG_4","quality":"1080p","videoOnly":true,
-             "codec":"avc1.640028","width":1920,"height":1080,"bitrate":4500000},
-            {"url":"https://pipedproxy.example/videoplayback?mux360",
-             "format":"MPEG_4","quality":"360p","videoOnly":false,
-             "codec":"avc1.42001E","width":640,"height":360,"bitrate":500000}],
+            {"url":"https://pipedproxy.example/videoplayback?v720",
+             "format":"MPEG_4","quality":"720p","videoOnly":true,
+             "codec":"avc1.64001F","width":1280,"height":720,"bitrate":2200000},
+            {"url":"https://pipedproxy.example/videoplayback?mux720",
+             "format":"MPEG_4","quality":"720p","videoOnly":false,
+             "codec":"avc1.64001F","width":1280,"height":720,"bitrate":2000000}],
           "audioStreams":[
             {"url":"https://pipedproxy.example/videoplayback?a128",
              "format":"M4A","quality":"128 kbps","codec":"mp4a.40.2",
              "bitrate":130000}]}"""
         val attempts = TrailerSearch.parsePipedStream(body)
         assertEquals(2, attempts.size)
-        assertTrue(attempts[0].videoUrl.endsWith("v1080"))
+        assertTrue(attempts[0].videoUrl.endsWith("v720"))
         assertTrue(attempts[0].audioUrl!!.endsWith("a128"))
-        assertTrue(attempts[1].videoUrl.endsWith("mux360"))
+        assertTrue(attempts[1].videoUrl.endsWith("mux720"))
     }
 
     @Test
-    fun `innertube adaptive avc merged 720p first for fast start`() {
+    fun `innertube ladder starts 480 ramps 720 never 1080 or 360`() {
         // Shape of a REAL ANDROID_VR/IOS player response (trimmed).
         val body = """{"playabilityStatus":{"status":"OK"},
           "streamingData":{
             "expiresInSeconds":"21540",
             "formats":[
-              {"itag":18,"url":"https://rr.example.googlevideo.com/videoplayback?mux360",
-               "mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
-               "qualityLabel":"360p","height":360}],
+              {"itag":18,"url":"https://rr.example.googlevideo.com/videoplayback?mux720",
+               "mimeType":"video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"",
+               "qualityLabel":"720p","height":720}],
             "adaptiveFormats":[
               {"itag":137,"url":"https://rr.example.googlevideo.com/videoplayback?v1080",
                "mimeType":"video/mp4; codecs=\"avc1.640028\"",
@@ -177,6 +180,9 @@ class TrailerSortTest {
               {"itag":248,"url":"https://rr.example.googlevideo.com/videoplayback?vwebm",
                "mimeType":"video/webm; codecs=\"vp09.00.40.08\"",
                "qualityLabel":"1080p","height":1080,"bitrate":2600000},
+              {"itag":135,"url":"https://rr.example.googlevideo.com/videoplayback?v480",
+               "mimeType":"video/mp4; codecs=\"avc1.4D401E\"",
+               "qualityLabel":"480p","height":480,"bitrate":800000},
               {"itag":136,"url":"https://rr.example.googlevideo.com/videoplayback?v720",
                "mimeType":"video/mp4; codecs=\"avc1.4D401F\"",
                "qualityLabel":"720p","height":720,"bitrate":2200000},
@@ -189,14 +195,15 @@ class TrailerSortTest {
                "mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":50000}]}}"""
         val attempts = TrailerSearch.parseInnerTubeStream(body)
         assertEquals(3, attempts.size)
-        // v1.2.102: 720p first (fast start / less buffering),
-        // 1080p next.
-        assertTrue(attempts[0].videoUrl.endsWith("v720"))
+        // 480p start, 720p ramp target; 1080p/360p never used.
+        assertTrue(attempts[0].videoUrl.endsWith("v480"))
         assertTrue(attempts[0].audioUrl!!.endsWith("a140"))
-        assertEquals("720p", attempts[0].qualityLabel)
-        assertTrue(attempts[1].videoUrl.endsWith("v1080"))
-        // Muxed last (observed 403s on itag 18); webm/2160p never used.
-        assertTrue(attempts[2].videoUrl.endsWith("mux360"))
+        assertEquals("480p", attempts[0].qualityLabel)
+        assertEquals(480, attempts[0].height)
+        assertTrue(attempts[1].videoUrl.endsWith("v720"))
+        assertEquals(720, attempts[1].height)
+        // Muxed 720p last; webm/2160p never used.
+        assertTrue(attempts[2].videoUrl.endsWith("mux720"))
         assertEquals(null, attempts[2].audioUrl)
     }
 

@@ -38,6 +38,8 @@ data class TrailerStream(
     val audioUrl: String? = null,
     val mimeType: String? = null,
     val qualityLabel: String = "",
+    /** Video height (480/720 ladder); 0 when unknown (HLS/DASH). */
+    val height: Int = 0,
     /**
      * User-Agent of the InnerTube client that issued these URLs.
      * googlevideo binds URLs to that client (c= param): fetching with
@@ -74,6 +76,10 @@ object TrailerSearch {
         .readTimeout(6, TimeUnit.SECONDS)
         .callTimeout(7, TimeUnit.SECONDS)
         .build()
+
+    const val FALLBACK_UA =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     private const val UA =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 " +
@@ -250,9 +256,11 @@ object TrailerSearch {
             if (!videoId.matches(videoIdRegex)) return@withContext emptyList()
             cachedStream(videoId)?.let { return@withContext it }
 
-            // v1.2.102: race InnerTube clients in parallel; first
-            // probed-working stream wins (sequential clients each
-            // eating timeouts was the long "Loading trailer").
+            // Race InnerTube clients in parallel, then speed-probe
+            // the answers and keep the fastest CDN node (a slow
+            // googlevideo host was rebuffering trailers mid-play
+            // even at 720p). Bounded-range probes only: open-ended
+            // ranges 403 on gated clients.
             val raced = withTimeoutOrNull(9_000L) {
                 supervisorScope {
                     val channel = Channel<List<TrailerStream>>(Channel.UNLIMITED)
@@ -262,20 +270,35 @@ object TrailerSearch {
                                 fetchInnerTube(spec, videoId)
                             }.getOrNull().orEmpty()
                             if (attempts.isNotEmpty()) {
-                                val start = attempts.indexOfFirst {
-                                    probeAttempt(it)
-                                }
-                                if (start >= 0) {
-                                    channel.trySend(attempts.drop(start))
-                                }
+                                channel.trySend(attempts)
                             }
                         }
                     }
-                    val winner = withTimeoutOrNull(8_500L) {
-                        channel.receive()
+                    val answers = mutableListOf<List<TrailerStream>>()
+                    withTimeoutOrNull(8_500L) {
+                        answers += channel.receive()
+                        // Brief window for rival clients/CDNs.
+                        withTimeoutOrNull(1_200L) {
+                            while (answers.size < jobs.size) {
+                                answers += channel.receive()
+                            }
+                        }
                     }
                     jobs.forEach { it.cancel() }
-                    winner
+                    answers
+                        .map { attempts ->
+                            async(Dispatchers.IO) {
+                                val start = attempts.indexOfFirst {
+                                    probeAttempt(it)
+                                }
+                                if (start < 0) null
+                                else attempts.drop(start) to
+                                    probeSpeed(attempts[start])
+                            }
+                        }
+                        .mapNotNull { it.await() }
+                        .maxByOrNull { it.second }
+                        ?.first
                 }
             }
             if (!raced.isNullOrEmpty()) {
@@ -492,12 +515,13 @@ object TrailerSearch {
      */
     private fun probeAttempt(attempt: TrailerStream): Boolean {
         fun probe(url: String): Boolean = runCatching {
-            // Open-ended range + issuing client's UA: exactly how
-            // Media3 will fetch. A bounded 1KB probe passed URLs
-            // (ANDROID_VR adaptive) that then 403'd in the player.
+            // Bounded 1 MiB range + issuing client's UA: exactly
+            // how the chunked player source fetches. Open-ended
+            // ranges 403 on PO-token-gated clients (verified live
+            // on the Hershey trailer), so never probe open-ended.
             val request = Request.Builder().url(url)
                 .header("User-Agent", attempt.userAgent ?: UA)
-                .header("Range", "bytes=0-")
+                .header("Range", "bytes=0-1048575")
                 .build()
             probeClient.newCall(request).execute().use { response ->
                 if (response.code != 200 && response.code != 206) {
@@ -512,6 +536,33 @@ object TrailerSearch {
         if (!probe(attempt.videoUrl)) return false
         val audio = attempt.audioUrl ?: return true
         return probe(audio)
+    }
+
+    /** Bytes/sec of a bounded-range read; 0 when it fails. */
+    private fun probeSpeed(attempt: TrailerStream): Long {
+        val started = System.nanoTime()
+        var total = 0L
+        runCatching {
+            val request = Request.Builder().url(attempt.videoUrl)
+                .header("User-Agent", attempt.userAgent ?: UA)
+                .header("Range", "bytes=0-1048575")
+                .build()
+            probeClient.newCall(request).execute().use { response ->
+                if (response.code != 200 && response.code != 206) {
+                    return 0L
+                }
+                val stream = response.body?.byteStream() ?: return 0L
+                val buffer = ByteArray(64 * 1024)
+                while (total < 384 * 1024) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                }
+            }
+        }.getOrNull() ?: return 0L
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        if (total == 0L || elapsedMs <= 0) return 0L
+        return total * 1000 / elapsedMs
     }
 
     /**
@@ -539,36 +590,59 @@ object TrailerSearch {
             longField(obj, "height").toInt().takeIf { it > 0 }
                 ?: heightOf(strField(obj, "qualityLabel"))
 
+        // ~110 kbps audio is plenty for a trailer and leaves the
+        // pipe to video (max-bitrate audio competed with it).
         val audio = adaptive.filter {
             val mime = strField(it, "mimeType")
             mime.startsWith("audio/mp4") && "mp4a" in mime &&
                 validStreamUrl(strField(it, "url"))
-        }.maxByOrNull { longField(it, "bitrate") }
+        }.minByOrNull {
+            kotlin.math.abs(longField(it, "bitrate") - 110_000L)
+        }
 
         val attempts = mutableListOf<TrailerStream>()
         if (audio != null) {
-            val videos = adaptive.filter {
+            // Ladder 480p -> 720p only (Mohammed: 480 min, 720
+            // max). Start at 480 for an instant, stall-free first
+            // frame; the player ramps to 720 once the buffer is
+            // healthy. Per height keep the lightest encode
+            // (<=30fps, lowest bitrate) so the CDN pipe is never
+            // asked for more than the picture needs.
+            val byHeight = adaptive.filter {
                 val mime = strField(it, "mimeType")
                 mime.startsWith("video/mp4") && "avc1" in mime &&
                     validStreamUrl(strField(it, "url")) &&
-                    height(it) in 360..1080
-            }.sortedWith(
-                // 720p first: starts fast, buffers far less on
-                // mobile data; 1080p next, then lower fallbacks.
-                compareBy({ kotlin.math.abs(height(it) - 720) },
-                    { -height(it) })
-            )
-            // Best height first, then lower fallbacks for the player.
-            val seenHeights = mutableSetOf<Int>()
-            for (video in videos) {
-                if (!seenHeights.add(height(video))) continue
+                    height(it) in 480..720
+            }.groupBy { height(it) }
+                .mapValues { (_, group) ->
+                    group.minWithOrNull(
+                        compareBy(
+                            { if (longField(it, "fps") > 30) 1 else 0 },
+                            { longField(it, "bitrate") },
+                        )
+                    )!!
+                }
+            for (target in listOf(480, 720)) {
+                val video = byHeight[target] ?: continue
                 attempts += TrailerStream(
                     videoUrl = strField(video, "url"),
                     audioUrl = strField(audio, "url"),
                     qualityLabel = strField(video, "qualityLabel")
-                        .ifBlank { "${height(video)}p" },
+                        .ifBlank { "${target}p" },
+                    height = target,
                 )
-                if (attempts.size >= 4) break
+            }
+            // A lone in-between height (e.g. 540p) still plays.
+            if (attempts.isEmpty()) {
+                byHeight.entries.minByOrNull { it.key }?.let { (h, video) ->
+                    attempts += TrailerStream(
+                        videoUrl = strField(video, "url"),
+                        audioUrl = strField(audio, "url"),
+                        qualityLabel = strField(video, "qualityLabel")
+                            .ifBlank { "${h}p" },
+                        height = h,
+                    )
+                }
             }
         }
 
@@ -584,12 +658,14 @@ object TrailerSearch {
         val muxed = muxedFormats.filter {
             val mime = strField(it, "mimeType")
             mime.startsWith("video/mp4") && "avc1" in mime && "mp4a" in mime &&
-                validStreamUrl(strField(it, "url"))
-        }.maxByOrNull { height(it) }
+                validStreamUrl(strField(it, "url")) &&
+                height(it) in 480..720
+        }.minByOrNull { kotlin.math.abs(height(it) - 480) }
         if (muxed != null) {
             attempts += TrailerStream(
                 videoUrl = strField(muxed, "url"),
                 qualityLabel = strField(muxed, "qualityLabel"),
+                height = height(muxed),
             )
         }
         return attempts.distinctBy { it.videoUrl }
@@ -635,7 +711,7 @@ object TrailerSearch {
                 strField(it, "qualityLabel"), strField(it, "resolution"),
             )
             // Best at or below 1080p; anything taller ranks last.
-            if (height in 1..1080) height else 0
+            if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
         }
         val audio = adaptive.filter {
             strField(it, "type").startsWith("audio/mp4") &&
@@ -644,11 +720,12 @@ object TrailerSearch {
         val videoHeight = video?.let {
             heightOf(strField(it, "qualityLabel"), strField(it, "resolution"))
         } ?: 0
-        if (video != null && audio != null && videoHeight in 360..1080) {
+        if (video != null && audio != null && videoHeight in 480..720) {
             attempts += TrailerStream(
                 videoUrl = strField(video, "url"),
                 audioUrl = strField(audio, "url"),
                 qualityLabel = strField(video, "qualityLabel"),
+                height = videoHeight,
             )
         }
 
@@ -662,7 +739,7 @@ object TrailerSearch {
                 val height = heightOf(
                     strField(it, "qualityLabel"), strField(it, "resolution"),
                 )
-                if (height in 1..1080) height else 0
+                if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
             }
         if (muxed != null) {
             attempts += TrailerStream(
@@ -714,18 +791,19 @@ object TrailerSearch {
             strField(it, "videoOnly") == "true" && isMp4(it)
         }.maxByOrNull {
             val height = pipedHeight(it)
-            if (height in 1..1080) height else 0
+            if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
         }
         val audio = audios.filter { isMp4(it) }
             .maxByOrNull { longField(it, "bitrate") }
         val adaptiveHeight = adaptiveVideo?.let { pipedHeight(it) } ?: 0
         if (adaptiveVideo != null && audio != null &&
-            adaptiveHeight in 360..1080
+            adaptiveHeight in 480..720
         ) {
             attempts += TrailerStream(
                 videoUrl = strField(adaptiveVideo, "url"),
                 audioUrl = strField(audio, "url"),
                 qualityLabel = strField(adaptiveVideo, "quality"),
+                height = adaptiveHeight,
             )
         }
 
@@ -733,7 +811,7 @@ object TrailerSearch {
             strField(it, "videoOnly") != "true" && isMp4(it)
         }.maxByOrNull {
             val height = pipedHeight(it)
-            if (height in 1..1080) height else 0
+            if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
         }
         if (muxed != null) {
             attempts += TrailerStream(
