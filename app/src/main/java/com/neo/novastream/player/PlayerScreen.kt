@@ -532,6 +532,7 @@ fun PlayerScreen(
             target = target.coerceAtMost((dur - 2_000L).coerceAtLeast(0L))
         }
         dlnaSeekTargetMs = target
+        DlnaRelay.noteSeekActivity()
         dlnaPositionMs = target
         positionMs = target
         if (dlnaSeekBusy) return
@@ -598,22 +599,62 @@ fun PlayerScreen(
         }
     }
 
-    // Re-entering this title while its cast is still live on
-    // the TV (quit player, replay): reconnect the controls to
-    // the running cast instead of pretending nothing is casting
-    // and restarting the title from the beginning.
+    // Re-entering this title while its cast may still be live
+    // on the TV (quit player, replay): VERIFY with the TV
+    // before adopting (v1.2.98). Adopting blindly re-attached
+    // the controls to a cast the user had already quit on the
+    // TV while the phone player autoplayed too — both playing
+    // unsynced, phone controls dead. One owner only: TV live
+    // -> controls to TV, phone stopped; TV terminal -> clear
+    // the cast, phone resumes exactly where the TV left off.
     LaunchedEffect(Unit) {
         val device = DlnaRelay.castDevice
         if (device != null && DlnaRelay.castTitle == request.title &&
-            dlnaDevice == null
+            dlnaDevice == null &&
+            DlnaRelay.castState != DlnaRelay.CastState.IDLE &&
+            DlnaRelay.castState != DlnaRelay.CastState.STOPPING
         ) {
-            dlnaDevice = device
-            dlnaPlaying = true
-            dlnaPositionMs = DlnaRelay.lastPositionMs
-            dlnaDurationMs = DlnaRelay.lastDurationMs
-            if (dlnaPositionMs > 0L) positionMs = dlnaPositionMs
-            DlnaRelay.progressSaver = { pos, dur ->
-                saveContinueState.value(pos, dur)
+            val starting = DlnaRelay.castState ==
+                DlnaRelay.CastState.STARTING &&
+                System.currentTimeMillis() -
+                DlnaRelay.castStartedAtMs < 20_000L
+            val transport = if (starting) {
+                null
+            } else {
+                runCatching { Dlna.transportState(device) }
+                    .getOrNull()
+            }
+            if (transport != null &&
+                DlnaRelay.isTerminalTransport(transport)
+            ) {
+                // Quit on the TV: clear everything, phone owns
+                // playback again at the exact saved spot.
+                val pos = DlnaRelay.lastPositionMs
+                    .takeIf { it > 0L } ?: request.resumePositionMs
+                val dur = DlnaRelay.lastDurationMs
+                DlnaRelay.stop(preserveEnded = true)
+                DlnaCastService.stop(context)
+                if (!isLive && pos > 0L) {
+                    saveContinueState.value(pos, dur)
+                }
+                player.prepare()
+                if (!isLive && pos > 0L) player.seekTo(pos)
+                player.play()
+                dlnaStatus = "Casting ended — back on your phone"
+            } else {
+                // Live (or unreachable: benefit of the doubt,
+                // the service poll clears it if it is dead).
+                if (transport != null) DlnaRelay.markCastLive()
+                player.pause()
+                player.stop()
+                dlnaDevice = device
+                dlnaPlaying = transport != "PAUSED_PLAYBACK"
+                dlnaPositionMs = DlnaRelay.lastPositionMs
+                dlnaDurationMs = DlnaRelay.lastDurationMs
+                if (dlnaPositionMs > 0L) positionMs = dlnaPositionMs
+                DlnaRelay.progressSaver = { pos, dur ->
+                    saveContinueState.value(pos, dur)
+                }
             }
         }
     }
@@ -663,10 +704,17 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            // A live cast is owned by DlnaCastService (foreground
-            // service) so minimizing/leaving keeps the TV playing;
-            // only tear the relay down when nothing is casting.
-            if (!dlnaActiveState.value) {
+            // A live/starting cast is owned by DlnaCastService
+            // (foreground service) so minimizing/leaving keeps
+            // the TV playing; only tear the relay down when no
+            // cast owns playback. Checking dlnaDevice alone
+            // killed a cast whose adoption was still verifying.
+            val castOwns = DlnaRelay.castDevice != null &&
+                (DlnaRelay.castState ==
+                    DlnaRelay.CastState.LIVE ||
+                    DlnaRelay.castState ==
+                    DlnaRelay.CastState.STARTING)
+            if (!dlnaActiveState.value && !castOwns) {
                 DlnaRelay.stop()
                 DlnaCastService.stop(context)
             }
@@ -868,7 +916,16 @@ fun PlayerScreen(
             player.trackSelectionParameters = builder.build()
         }
         player.setMediaItem(mediaItem)
-        player.prepare()
+        // Single playback owner (v1.2.98): if this title is
+        // casting (or adoption is being verified), the phone
+        // player must not prepare/autoplay — that consumed the
+        // max-1 connection and played unsynced alongside the
+        // TV. It prepares when the cast ends (poll/stop paths).
+        val castOwnsPlayback = DlnaRelay.castDevice != null &&
+            DlnaRelay.castTitle == request.title &&
+            DlnaRelay.castState != DlnaRelay.CastState.IDLE &&
+            DlnaRelay.castState != DlnaRelay.CastState.STOPPING
+        if (!castOwnsPlayback) player.prepare()
         // Preserve chosen speed across episodes (1f default is a
         // no-op, so default playback is untouched).
         if (speed != 1f) player.setPlaybackSpeed(speed)
@@ -884,7 +941,9 @@ fun PlayerScreen(
         )
         rebuildResumeMs = -1L
         if (startMs > 0) player.seekTo(startMs)
-        player.playWhenReady = lastPlayWhenReady ?: true
+        player.playWhenReady =
+            if (castOwnsPlayback) false
+            else lastPlayWhenReady ?: true
         onRecordHistory()
         onDispose {
             val (pos, dur) = currentPersistProgress()
@@ -1046,12 +1105,56 @@ fun PlayerScreen(
     // or the app dying mid-cast keeps the real resume spot.
     LaunchedEffect(dlnaDevice) {
         val device = dlnaDevice ?: return@LaunchedEffect
+        var terminalPolls = 0
         while (true) {
             delay(5_000L)
+            // Cast ended outside this screen (quit on the TV,
+            // notification Stop): the service cleared the relay.
+            // Phone takes over at the exact ended spot — before
+            // v1.2.98 the controls stayed routed to the dead TV
+            // session and the phone title could not be controlled.
+            val endedExternally = DlnaRelay.castDevice == null
+            if (!endedExternally) {
+                val transport = runCatching {
+                    Dlna.transportState(device)
+                }.getOrNull()
+                if (transport != null &&
+                    DlnaRelay.isTerminalTransport(transport)
+                ) {
+                    terminalPolls++
+                } else if (transport != null) {
+                    terminalPolls = 0
+                    if (DlnaRelay.isLiveTransport(transport)) {
+                        DlnaRelay.markCastLive()
+                    }
+                }
+                if (transport == null ||
+                    !DlnaRelay.externalStopConfirmed(
+                        transport, terminalPolls,
+                    )
+                ) {
+                    // still casting; fall through to progress poll
+                } else {
+                    DlnaRelay.stop(preserveEnded = true)
+                    DlnaCastService.stop(context)
+                }
+            }
             if (DlnaRelay.castDevice == null) {
-                // Stopped from the notification while minimized.
+                val pos = DlnaRelay.endedPositionMs
+                    .takeIf {
+                        it > 0L &&
+                            DlnaRelay.endedTitle == request.title
+                    } ?: dlnaPositionMs
+                val dur = DlnaRelay.endedDurationMs
+                    .coerceAtLeast(dlnaDurationMs)
                 dlnaDevice = null
-                dlnaStatus = "Casting stopped"
+                dlnaStatus = "Casting ended — back on your phone"
+                if (!isLive && pos > 0L) {
+                    saveContinueState.value(pos, dur)
+                }
+                player.prepare()
+                if (!isLive && pos > 0L) player.seekTo(pos)
+                player.play()
                 break
             }
             val (pos, dur) = runCatching {
@@ -3160,6 +3263,7 @@ fun PlayerScreen(
                                         requestDlnaSeek(target)
                                     },
                                     onStop = {
+                                        DlnaRelay.markCastStopping()
                                         playerScope.launch {
                                             val (pos, dur) = runCatching {
                                                 Dlna.effectivePositionInfo(
@@ -3172,7 +3276,14 @@ fun PlayerScreen(
                                             runCatching {
                                                 Dlna.stop(connected)
                                             }
-                                            DlnaRelay.stop()
+                                            // Clear the UI owner
+                                            // first so the progress
+                                            // poll cannot also try
+                                            // to resume the phone.
+                                            dlnaDevice = null
+                                            DlnaRelay.stop(
+                                                preserveEnded = true,
+                                            )
                                             DlnaCastService.stop(context)
                                             if (!isLive && pos > 0) {
                                                 saveContinueState.value(
@@ -3187,7 +3298,6 @@ fun PlayerScreen(
                                                 player.seekTo(pos)
                                             }
                                             player.play()
-                                            dlnaDevice = null
                                             dlnaPositionMs = 0L
                                             dlnaDurationMs = 0L
                                             dlnaStatus =
@@ -3327,6 +3437,8 @@ fun PlayerScreen(
                                                                 durationMs,
                                                         )
                                                     }.onSuccess { resumed ->
+                                                        DlnaRelay
+                                                            .markCastLive()
                                                         dlnaDiagnostics =
                                                             DlnaRelay
                                                                 .diagnostics()

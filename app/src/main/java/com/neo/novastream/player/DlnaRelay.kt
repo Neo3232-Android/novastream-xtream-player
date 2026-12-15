@@ -336,6 +336,86 @@ object DlnaRelay {
     var castTitle: String = ""
         private set
 
+    /**
+     * Cast lifecycle (v1.2.98). Exactly one playback owner:
+     * IDLE = phone, STARTING/LIVE = TV, STOPPING = ending.
+     * Before this, quitting the cast ON the TV was never
+     * detected: castDevice stayed set forever, so replaying
+     * the title re-adopted the dead cast for the controls
+     * while the phone player also autoplayed — both playing
+     * unsynced, phone controls routed to the dead TV session.
+     */
+    enum class CastState { IDLE, STARTING, LIVE, STOPPING }
+
+    @Volatile
+    var castState: CastState = CastState.IDLE
+        private set
+
+    @Volatile
+    var castStartedAtMs: Long = 0L
+        private set
+
+    @Volatile
+    var lastSeekAtMs: Long = 0L
+        private set
+
+    /** Where the last cast ended (preserved across stop()). */
+    @Volatile
+    var endedTitle: String = ""
+        private set
+
+    @Volatile
+    var endedPositionMs: Long = 0L
+        private set
+
+    @Volatile
+    var endedDurationMs: Long = 0L
+        private set
+
+    fun markCastLive() {
+        if (castDevice != null &&
+            castState == CastState.STARTING
+        ) {
+            castState = CastState.LIVE
+        }
+    }
+
+    fun markCastStopping() {
+        if (castState != CastState.IDLE) {
+            castState = CastState.STOPPING
+        }
+    }
+
+    fun noteSeekActivity() {
+        lastSeekAtMs = System.currentTimeMillis()
+    }
+
+    /** TV transport states that mean "nothing is playing". */
+    fun isTerminalTransport(state: String): Boolean =
+        state == "STOPPED" || state == "NO_MEDIA_PRESENT"
+
+    fun isLiveTransport(state: String): Boolean =
+        state == "PLAYING" || state == "PAUSED_PLAYBACK" ||
+            state == "TRANSITIONING"
+
+    /**
+     * True when the TV itself ended the cast (user quit on
+     * the TV / title finished). Requires a LIVE cast, two
+     * consecutive terminal polls, and guards so a starting
+     * cast or a seek/clip-restart (TV briefly STOPPED while
+     * it rebuffers) is never mistaken for a quit.
+     */
+    fun externalStopConfirmed(
+        state: String,
+        consecutiveTerminalPolls: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean =
+        castState == CastState.LIVE &&
+            isTerminalTransport(state) &&
+            consecutiveTerminalPolls >= 2 &&
+            nowMs - castStartedAtMs > 15_000L &&
+            nowMs - lastSeekAtMs > 12_000L
+
     fun attachCast(
         device: Dlna.Device,
         title: String,
@@ -343,6 +423,12 @@ object DlnaRelay {
     ) {
         castDevice = device
         castTitle = title
+        castState = CastState.STARTING
+        castStartedAtMs = System.currentTimeMillis()
+        lastSeekAtMs = 0L
+        endedTitle = ""
+        endedPositionMs = 0L
+        endedDurationMs = 0L
         if (durationMs > 0L) castDurationMs = durationMs
     }
 
@@ -394,7 +480,10 @@ object DlnaRelay {
             clipHeader.size + (probedLength - clipByteOffset)
         } else 0L
 
-    fun noteSeek(event: String) = log(event)
+    fun noteSeek(event: String) {
+        noteSeekActivity()
+        log(event)
+    }
 
     /** Full-stream relay URL (no clip), or "" when not running. */
     fun fullUrl(): String {
@@ -518,8 +607,17 @@ object DlnaRelay {
         }
     }
 
-    fun stop() {
+    fun stop(preserveEnded: Boolean = false) {
         synchronized(lock) {
+            if (preserveEnded && castTitle.isNotBlank()) {
+                endedTitle = castTitle
+                endedPositionMs = lastPositionMs
+                endedDurationMs =
+                    lastDurationMs.coerceAtLeast(castDurationMs)
+            }
+            castState = CastState.IDLE
+            castStartedAtMs = 0L
+            lastSeekAtMs = 0L
             activeCall.getAndSet(null)?.let {
                 runCatching { it.cancel() }
             }

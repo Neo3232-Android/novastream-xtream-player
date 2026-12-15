@@ -47,6 +47,7 @@ class DlnaCastService : Service() {
             // startForeground first — a startForegroundService that
             // stops without it crashes the app on Android 12+.
             startForegroundCompat(buildNotification("", ""))
+            DlnaRelay.markCastStopping()
             val device = DlnaRelay.castDevice
             scope.launch {
                 // Save the exact TV spot before stopping so
@@ -63,7 +64,7 @@ class DlnaCastService : Service() {
                     }
                     runCatching { Dlna.stop(device) }
                 }
-                DlnaRelay.stop()
+                DlnaRelay.stop(preserveEnded = true)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -89,9 +90,51 @@ class DlnaCastService : Service() {
         if (pollStarted) return
         pollStarted = true
         scope.launch {
+            var terminalPolls = 0
             while (isActive) {
                 delay(5_000L)
                 val device = DlnaRelay.castDevice ?: continue
+                if (DlnaRelay.castState ==
+                    DlnaRelay.CastState.STOPPING ||
+                    DlnaRelay.castState == DlnaRelay.CastState.IDLE
+                ) {
+                    continue
+                }
+                // TV-side quit detection (v1.2.98): if the user
+                // stops the cast on the TV itself, the transport
+                // goes terminal. Without this the dead cast was
+                // adopted forever on replay while the phone also
+                // autoplayed. Guards inside externalStopConfirmed
+                // keep start/seek rebuffering from false-firing.
+                val transport = runCatching {
+                    Dlna.transportState(device)
+                }.getOrNull()
+                if (transport != null &&
+                    DlnaRelay.isTerminalTransport(transport)
+                ) {
+                    terminalPolls++
+                    if (DlnaRelay.externalStopConfirmed(
+                            transport, terminalPolls,
+                        )
+                    ) {
+                        val pos = DlnaRelay.lastPositionMs
+                        val dur = DlnaRelay.lastDurationMs
+                        if (pos > 0L) {
+                            DlnaRelay.progressSaver?.invoke(pos, dur)
+                        }
+                        DlnaRelay.stop(preserveEnded = true)
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        break
+                    }
+                    continue
+                }
+                if (transport != null &&
+                    DlnaRelay.isLiveTransport(transport)
+                ) {
+                    terminalPolls = 0
+                    DlnaRelay.markCastLive()
+                }
                 val (pos, dur) = runCatching {
                     Dlna.effectivePositionInfo(device)
                 }.getOrNull() ?: continue

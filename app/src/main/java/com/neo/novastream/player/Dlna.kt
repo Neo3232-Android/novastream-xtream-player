@@ -868,6 +868,16 @@ object Dlna {
         }
     }
 
+    /** CurrentTransportState (PLAYING / PAUSED_PLAYBACK /
+     *  TRANSITIONING / STOPPED / NO_MEDIA_PRESENT …). */
+    suspend fun transportState(device: Device): String {
+        val xml = soap(
+            device.avTransportUrl, AV_TRANSPORT,
+            "GetTransportInfo", "<InstanceID>0</InstanceID>",
+        )
+        return parseTransportState(xml)
+    }
+
     suspend fun positionMs(device: Device): Long =
         positionInfo(device).first
 

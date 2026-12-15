@@ -134,6 +134,61 @@ class DlnaRelayTest {
         assertTrue(didl.contains("bitrate=\""))
     }
 
+    @Test fun castLifecycleExternalStopGuards() {
+        // Terminal vs live transport classification.
+        assertTrue(DlnaRelay.isTerminalTransport("STOPPED"))
+        assertTrue(DlnaRelay.isTerminalTransport("NO_MEDIA_PRESENT"))
+        assertTrue(DlnaRelay.isLiveTransport("PLAYING"))
+        assertTrue(DlnaRelay.isLiveTransport("PAUSED_PLAYBACK"))
+        assertTrue(DlnaRelay.isLiveTransport("TRANSITIONING"))
+        // IDLE (no cast): never an external stop.
+        assertTrue(
+            !DlnaRelay.externalStopConfirmed("STOPPED", 5),
+        )
+        // STARTING cast: TV may report STOPPED while it loads;
+        // must not be mistaken for a quit on the TV.
+        DlnaRelay.attachCast(
+            Dlna.Device("TV", "http://192.168.1.13/d.xml", "", ""),
+            "Hershey",
+        )
+        assertTrue(
+            DlnaRelay.castState == DlnaRelay.CastState.STARTING,
+        )
+        assertTrue(
+            !DlnaRelay.externalStopConfirmed(
+                "STOPPED", 5,
+                DlnaRelay.castStartedAtMs + 60_000L,
+            ),
+        )
+        // LIVE + two terminal polls + guards passed = quit.
+        DlnaRelay.markCastLive()
+        val later = DlnaRelay.castStartedAtMs + 60_000L
+        assertTrue(
+            !DlnaRelay.externalStopConfirmed("STOPPED", 1, later),
+        )
+        assertTrue(
+            DlnaRelay.externalStopConfirmed("STOPPED", 2, later),
+        )
+        assertTrue(
+            !DlnaRelay.externalStopConfirmed("PLAYING", 2, later),
+        )
+        // A recent seek (clip restart rebuffer) blocks it.
+        DlnaRelay.noteSeekActivity()
+        assertTrue(
+            !DlnaRelay.externalStopConfirmed(
+                "STOPPED", 2, System.currentTimeMillis(),
+            ),
+        )
+        // Ended spot preserved across stop for phone resume.
+        DlnaRelay.lastPositionMs = 123_456L
+        DlnaRelay.lastDurationMs = 6_474_000L
+        DlnaRelay.stop(preserveEnded = true)
+        assertTrue(DlnaRelay.castState == DlnaRelay.CastState.IDLE)
+        assertTrue(DlnaRelay.castDevice == null)
+        assertTrue(DlnaRelay.endedTitle == "Hershey")
+        assertTrue(DlnaRelay.endedPositionMs == 123_456L)
+    }
+
     @Test fun mkvClusterTimestampParsing() {
         // Cluster ID + size vint(0x84 = 4) + Timestamp E7 82 0E10
         // (3600ms at default 1ms scale).
