@@ -81,6 +81,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -482,6 +483,69 @@ fun PlayerScreen(
 
     LaunchedEffect(request.url) {
         audioDelayProcessor.delayMs = audioDelayMs
+        if (pendingDlnaEpisodeNav) {
+            // Series Next/Prev from the cast controls: re-cast
+            // the new episode to the same TV at its resume spot;
+            // phone stays stopped (single owner).
+            pendingDlnaEpisodeNav = false
+            val device = DlnaRelay.castDevice
+            if (device != null) {
+                player.pause()
+                player.stop()
+                val relay = DlnaRelay.start(
+                    context = context,
+                    upstreamUrl = activePlaybackUrl,
+                    ext = request.ext,
+                    userAgent = settings.effectiveUserAgent(),
+                    headers = request.httpHeaders,
+                    isLive = isLive,
+                )
+                DlnaRelay.attachCast(
+                    device, request.title, durationMs,
+                    ext = request.ext, posterUrl = request.icon,
+                    isLive = isLive,
+                )
+                DlnaRelay.progressSaver = { pos, dur ->
+                    saveContinueState.value(pos, dur)
+                }
+                DlnaCastService.start(
+                    context, device.name, request.title,
+                )
+                dlnaBusy = true
+                runCatching {
+                    Dlna.playOn(
+                        device = device,
+                        url = activePlaybackUrl,
+                        relayUrl = relay?.url.orEmpty(),
+                        ext = request.ext,
+                        title = request.title,
+                        posterUrl = request.icon,
+                        startMs = request.resumePositionMs,
+                        isLive = isLive,
+                        durationMs = durationMs,
+                    )
+                }.onSuccess {
+                    DlnaRelay.markCastLive()
+                    dlnaDevice = device
+                    dlnaPlaying = true
+                    dlnaPositionMs = request.resumePositionMs
+                    DlnaRelay.lastPositionMs =
+                        request.resumePositionMs
+                    dlnaStatus = ""
+                }.onFailure { error ->
+                    DlnaRelay.stop(preserveEnded = true)
+                    DlnaCastService.stop(context)
+                    dlnaStatus = error.message
+                        ?: "TV rejected the episode"
+                    player.prepare()
+                    if (request.resumePositionMs > 0L) {
+                        player.seekTo(request.resumePositionMs)
+                    }
+                    player.play()
+                }
+                dlnaBusy = false
+            }
+        }
         if (pendingCastNextEpisode) {
             pendingCastNextEpisode = false
             delay(800)
@@ -695,6 +759,7 @@ fun PlayerScreen(
     // Save resume position while the player is still alive, then leave.
     val exitPlayer: () -> Unit = {
         pendingCastNextEpisode = false
+        pendingDlnaEpisodeNav = false
         val (pos, dur) = currentPersistProgress()
         saveContinueState.value(pos, dur)
         onBack()
@@ -924,7 +989,8 @@ fun PlayerScreen(
         // max-1 connection and played unsynced alongside the
         // TV. It prepares when the cast ends (poll/stop paths).
         val castOwnsPlayback = DlnaRelay.castDevice != null &&
-            DlnaRelay.castTitle == request.title &&
+            (DlnaRelay.castTitle == request.title ||
+                pendingDlnaEpisodeNav) &&
             DlnaRelay.castState != DlnaRelay.CastState.IDLE &&
             DlnaRelay.castState != DlnaRelay.CastState.STOPPING
         if (!castOwnsPlayback) player.prepare()
@@ -3270,6 +3336,27 @@ fun PlayerScreen(
                                     onSeekTo = { target ->
                                         requestDlnaSeek(target)
                                     },
+                                    hasPrevEpisode =
+                                        request.type ==
+                                            ContentType.SERIES &&
+                                            request.episodeIndex > 0,
+                                    hasNextEpisode =
+                                        request.type ==
+                                            ContentType.SERIES &&
+                                            request.episodeIndex in
+                                            0 until
+                                            request.episodes
+                                                .lastIndex,
+                                    onPrevEpisode = {
+                                        pendingDlnaEpisodeNav = true
+                                        showCastDialog = false
+                                        onEpisodeNav(-1)
+                                    },
+                                    onNextEpisode = {
+                                        pendingDlnaEpisodeNav = true
+                                        showCastDialog = false
+                                        onEpisodeNav(1)
+                                    },
                                     onStop = {
                                         DlnaRelay.markCastStopping()
                                         playerScope.launch {
@@ -3375,6 +3462,26 @@ fun PlayerScreen(
                                         verticalAlignment =
                                             Alignment.CenterVertically,
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    NovaColors
+                                                        .accentGradient,
+                                                ),
+                                            contentAlignment =
+                                                Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Bolt,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier =
+                                                    Modifier.size(22.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 "Keep cast stable " +
@@ -3394,13 +3501,31 @@ fun PlayerScreen(
                                                     .TextSecondary,
                                             )
                                         }
-                                        Text(
-                                            "Allow",
-                                            color = NovaColors.Cyan,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(
+                                                    RoundedCornerShape(50),
+                                                )
+                                                .background(
+                                                    NovaColors
+                                                        .accentGradient,
+                                                )
+                                                .padding(
+                                                    horizontal = 16.dp,
+                                                    vertical = 8.dp,
+                                                ),
+                                            contentAlignment =
+                                                Alignment.Center,
+                                        ) {
+                                            Text(
+                                                "Allow",
+                                                color = Color.White,
+                                                fontWeight =
+                                                    FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -4331,6 +4456,11 @@ private fun CastControls(
     onSeekBy: (Long) -> Unit,
     onSeekTo: (Long) -> Unit = {},
     onStop: () -> Unit,
+    // Series only: episode navigation on the TV.
+    hasPrevEpisode: Boolean = false,
+    hasNextEpisode: Boolean = false,
+    onPrevEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
 ) {
     var castScrubbing by remember { mutableStateOf(false) }
     var castScrubFraction by remember { mutableFloatStateOf(0f) }
@@ -4444,6 +4574,26 @@ private fun CastControls(
                 )
             }
         }
+        if (hasPrevEpisode || hasNextEpisode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CastPillButton(
+                    label = "Prev ep",
+                    icon = Icons.Filled.SkipPrevious,
+                    modifier = Modifier.weight(1f),
+                    enabled = hasPrevEpisode,
+                ) { onPrevEpisode() }
+                CastPillButton(
+                    label = "Next ep",
+                    icon = Icons.Filled.SkipNext,
+                    modifier = Modifier.weight(1f),
+                    enabled = hasNextEpisode,
+                ) { onNextEpisode() }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Filled.VolumeUp,
@@ -4514,14 +4664,22 @@ private fun CastPillButton(
         Icon(
             icon,
             contentDescription = null,
-            tint = NovaColors.Cyan,
+            tint = if (enabled) {
+                NovaColors.Cyan
+            } else {
+                NovaColors.TextSecondary.copy(alpha = 0.4f)
+            },
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(6.dp))
         Text(
             label,
             fontWeight = FontWeight.ExtraBold,
-            color = NovaColors.TextPrimary,
+            color = if (enabled) {
+                NovaColors.TextPrimary
+            } else {
+                NovaColors.TextSecondary.copy(alpha = 0.4f)
+            },
             maxLines = 1,
             softWrap = false,
         )

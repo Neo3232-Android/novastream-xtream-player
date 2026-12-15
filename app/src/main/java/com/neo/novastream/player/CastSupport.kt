@@ -47,6 +47,11 @@ class CastOptionsProvider : OptionsProvider {
 /** Survives episode change so "cast next episode" can auto-load. */
 var pendingCastNextEpisode: Boolean = false
 
+/** DLNA cast episode change in flight: the next player screen
+ *  re-casts the new episode to the same TV instead of letting
+ *  the phone autoplay while the TV keeps the old episode. */
+var pendingDlnaEpisodeNav: Boolean = false
+
 object CastSupport {
 
     fun contentTypeFor(url: String, ext: String): String {
