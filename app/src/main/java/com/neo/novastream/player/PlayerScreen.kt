@@ -375,6 +375,8 @@ fun PlayerScreen(
     var locked by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     var resizeMode by remember { mutableIntStateOf(session.resizeMode) }
+    // Held so Screenshot can capture the video surface alone (v1.2.99).
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var speed by remember { mutableFloatStateOf(session.speed) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
@@ -1578,50 +1580,83 @@ fun PlayerScreen(
         }
     }
 
-    fun takeScreenshot() {
-        val window = activity?.window ?: return
-        val view = window.decorView
-        if (view.width <= 0 || view.height <= 0) return
-        val bitmap = android.graphics.Bitmap.createBitmap(
-            view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888,
-        )
-        runCatching {
-            android.view.PixelCopy.request(
-                window, bitmap,
-                { result ->
-                    if (result == android.view.PixelCopy.SUCCESS) {
-                        val name = "Streamora_${System.currentTimeMillis()}.png"
-                        val values = android.content.ContentValues().apply {
-                            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
-                            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                put(
-                                    android.provider.MediaStore.Images.Media.RELATIVE_PATH,
-                                    "Pictures/Streamora",
-                                )
-                            }
-                        }
-                        val uri = context.contentResolver.insert(
-                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                            values,
+    fun saveScreenshotBitmap(bitmap: android.graphics.Bitmap) {
+        // PNG encode + MediaStore write off the main thread so the
+        // player/UI never stutters for a screenshot.
+        Thread {
+            val saved = runCatching {
+                val name = "Streamora_${System.currentTimeMillis()}.png"
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(
+                            android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                            "Pictures/Streamora",
                         )
-                        if (uri != null) {
-                            context.contentResolver.openOutputStream(uri)?.use { out ->
-                                bitmap.compress(
-                                    android.graphics.Bitmap.CompressFormat.PNG, 100, out,
-                                )
-                            }
-                            gestureHint = "Screenshot saved"
-                        } else {
-                            gestureHint = "Screenshot failed"
-                        }
-                    } else {
-                        gestureHint = "Screenshot failed"
                     }
-                },
-                android.os.Handler(android.os.Looper.getMainLooper()),
-            )
-        }.onFailure { gestureHint = "Screenshot failed" }
+                }
+                val uri = context.contentResolver.insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    values,
+                ) ?: return@runCatching false
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(
+                        android.graphics.Bitmap.CompressFormat.PNG, 100, out,
+                    )
+                } ?: return@runCatching false
+                true
+            }.getOrDefault(false)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                gestureHint = if (saved) "Screenshot saved" else "Screenshot failed"
+            }
+        }.start()
+    }
+
+    fun takeScreenshot() {
+        // Capture the VIDEO SURFACE alone, never the window (v1.2.99):
+        // the old whole-window PixelCopy ran before the just-hidden
+        // controls had redrawn, so it saved the controls plus the
+        // letterbox band around the video. The surface is sized to
+        // the video's own aspect, so the saved frame is exactly the
+        // picture — no controls, no bars, correct aspect.
+        val surfaceView = playerViewRef?.videoSurfaceView
+        when (surfaceView) {
+            is android.view.TextureView -> {
+                val bitmap = surfaceView.bitmap
+                if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                    saveScreenshotBitmap(bitmap)
+                } else {
+                    gestureHint = "Screenshot failed"
+                }
+            }
+            is android.view.SurfaceView -> {
+                if (surfaceView.width <= 0 || surfaceView.height <= 0 ||
+                    !surfaceView.holder.surface.isValid
+                ) {
+                    gestureHint = "Screenshot failed"
+                    return
+                }
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    surfaceView.width, surfaceView.height,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                runCatching {
+                    android.view.PixelCopy.request(
+                        surfaceView, bitmap,
+                        { result ->
+                            if (result == android.view.PixelCopy.SUCCESS) {
+                                saveScreenshotBitmap(bitmap)
+                            } else {
+                                gestureHint = "Screenshot failed"
+                            }
+                        },
+                        android.os.Handler(android.os.Looper.getMainLooper()),
+                    )
+                }.onFailure { gestureHint = "Screenshot failed" }
+            }
+            else -> gestureHint = "Screenshot failed"
+        }
     }
 
     Box(
@@ -1635,9 +1670,11 @@ fun PlayerScreen(
                     this.player = player
                     useController = false
                     setKeepScreenOn(settings.keepScreenOn)
+                    playerViewRef = this
                 }
             },
             update = { view ->
+                playerViewRef = view
                 view.player = player
                 view.resizeMode = resizeMode
                 runCatching {
