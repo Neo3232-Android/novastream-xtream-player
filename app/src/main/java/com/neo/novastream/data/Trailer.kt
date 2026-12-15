@@ -1,6 +1,9 @@
 package com.neo.novastream.data
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
@@ -129,7 +132,47 @@ object TrailerSearch {
      * plausible is found (caller shows an in-app message, never leaves
      * the app). Never throws.
      */
+    // Candidate search cache + in-flight sharing (v1.2.104): the
+    // detail-page preload and a Trailer tap used to run the SAME
+    // search twice in parallel; now the tap joins the preload.
+    private val searchScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val searchCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<TrailerCandidate>>>()
+    private val searchInFlight =
+        java.util.concurrent.ConcurrentHashMap<String, Deferred<List<TrailerCandidate>>>()
+
     suspend fun findTrailers(
+        title: String,
+        year: Int?,
+        serverTrailer: String,
+    ): List<TrailerCandidate> {
+        val cacheKey = title.lowercase() + "|" + (year ?: "") + "|" +
+            extractVideoId(serverTrailer)
+        searchCache[cacheKey]?.let { (at, cached) ->
+            if (System.currentTimeMillis() - at < 30 * 60_000L) {
+                return cached
+            }
+            searchCache.remove(cacheKey)
+        }
+        val deferred = searchInFlight.computeIfAbsent(cacheKey) {
+            searchScope.async {
+                findTrailersInternal(title, year, serverTrailer)
+            }
+        }
+        try {
+            val result = deferred.await()
+            if (result.isNotEmpty()) {
+                searchCache[cacheKey] =
+                    System.currentTimeMillis() to result
+            }
+            return result
+        } finally {
+            searchInFlight.remove(cacheKey, deferred)
+        }
+    }
+
+    private suspend fun findTrailersInternal(
         title: String,
         year: Int?,
         serverTrailer: String,
@@ -176,7 +219,10 @@ object TrailerSearch {
                 }
             }
             var received = 0
-            withTimeoutOrNull(6_000L) {
+            // Server-provided id is already a playable candidate:
+            // don't hold the loading screen for a full search.
+            val searchCapMs = if (serverId.isNotBlank()) 1_800L else 4_000L
+            withTimeoutOrNull(searchCapMs) {
                 while (received < searches.size && found.isEmpty()) {
                     val parsed = channel.receive()
                     received++
@@ -251,54 +297,82 @@ object TrailerSearch {
         return attempts
     }
 
-    suspend fun resolveStream(videoId: String): List<TrailerStream> =
+    private val resolveInFlight =
+        java.util.concurrent.ConcurrentHashMap<String, Deferred<List<TrailerStream>>>()
+
+    suspend fun resolveStream(videoId: String): List<TrailerStream> {
+        if (!videoId.matches(videoIdRegex)) return emptyList()
+        cachedStream(videoId)?.let { return it }
+        // Join the detail-page preload's resolve instead of starting
+        // a second identical extraction on tap (v1.2.104).
+        val deferred = resolveInFlight.computeIfAbsent(videoId) {
+            searchScope.async { resolveStreamInternal(it) }
+        }
+        try {
+            return deferred.await()
+        } finally {
+            resolveInFlight.remove(videoId, deferred)
+        }
+    }
+
+    private suspend fun resolveStreamInternal(
+        videoId: String,
+    ): List<TrailerStream> =
         withContext(Dispatchers.IO) {
-            if (!videoId.matches(videoIdRegex)) return@withContext emptyList()
             cachedStream(videoId)?.let { return@withContext it }
 
-            // Race InnerTube clients in parallel, then speed-probe
-            // the answers and keep the fastest CDN node (a slow
-            // googlevideo host was rebuffering trailers mid-play
-            // even at 720p). Bounded-range probes only: open-ended
-            // ranges 403 on gated clients.
+            // Race InnerTube clients in parallel. v1.2.104: the
+            // old code ALWAYS waited a 1.2s rival window after the
+            // first answer, then probed with 1 MiB ranges and
+            // downloaded 384 KB per answer for a speed contest —
+            // seconds of "Loading trailer…" before the player even
+            // started. Now: primary client (VISIONOS) wins the
+            // moment it answers; a lesser client gets only a 500ms
+            // grace window; probes are tiny parallel range checks.
             val raced = withTimeoutOrNull(9_000L) {
                 supervisorScope {
-                    val channel = Channel<List<TrailerStream>>(Channel.UNLIMITED)
-                    val jobs = innerTubeClients.map { spec ->
+                    val channel =
+                        Channel<Pair<Int, List<TrailerStream>>>(Channel.UNLIMITED)
+                    val jobs = innerTubeClients.mapIndexed { priority, spec ->
                         launch(Dispatchers.IO) {
                             val attempts = runCatching {
                                 fetchInnerTube(spec, videoId)
                             }.getOrNull().orEmpty()
                             if (attempts.isNotEmpty()) {
-                                channel.trySend(attempts)
+                                channel.trySend(priority to attempts)
                             }
                         }
                     }
-                    val answers = mutableListOf<List<TrailerStream>>()
+                    val answers = mutableListOf<Pair<Int, List<TrailerStream>>>()
                     withTimeoutOrNull(8_500L) {
                         answers += channel.receive()
-                        // Brief window for rival clients/CDNs.
-                        withTimeoutOrNull(1_200L) {
-                            while (answers.size < jobs.size) {
-                                answers += channel.receive()
+                        if (answers.none { it.first == 0 }) {
+                            withTimeoutOrNull(500L) {
+                                while (answers.size < jobs.size &&
+                                    answers.none { it.first == 0 }
+                                ) {
+                                    answers += channel.receive()
+                                }
                             }
                         }
                     }
                     jobs.forEach { it.cancel() }
-                    answers
-                        .map { attempts ->
+                    // Probe answers in parallel; highest-priority
+                    // client whose first playable attempt serves
+                    // bytes wins.
+                    answers.sortedBy { it.first }
+                        .map { (priority, attempts) ->
                             async(Dispatchers.IO) {
                                 val start = attempts.indexOfFirst {
                                     probeAttempt(it)
                                 }
                                 if (start < 0) null
-                                else attempts.drop(start) to
-                                    probeSpeed(attempts[start])
+                                else priority to attempts.drop(start)
                             }
                         }
                         .mapNotNull { it.await() }
-                        .maxByOrNull { it.second }
-                        ?.first
+                        .minByOrNull { it.first }
+                        ?.second
                 }
             }
             if (!raced.isNullOrEmpty()) {
@@ -315,7 +389,7 @@ object TrailerSearch {
                     "https://$host/streams/$videoId" to
                         { body: String -> parsePipedStream(body) }
                 }
-            val fallbackResult = withTimeoutOrNull(10_000L) {
+            val fallbackResult = withTimeoutOrNull(6_000L) {
                 supervisorScope {
                     val results = Channel<List<TrailerStream>>(Channel.UNLIMITED)
                     val jobs = endpoints.map { (url, parse) ->
@@ -502,9 +576,9 @@ object TrailerSearch {
     }
 
     private val probeClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .build()
 
     /**
@@ -513,15 +587,16 @@ object TrailerSearch {
      * against dead instances and PO-token/bot-blocked googlevideo
      * URLs (403) reaching the player. Never logs URLs.
      */
-    private fun probeAttempt(attempt: TrailerStream): Boolean {
+    private suspend fun probeAttempt(attempt: TrailerStream): Boolean {
         fun probe(url: String): Boolean = runCatching {
-            // Bounded 1 MiB range + issuing client's UA: exactly
-            // how the chunked player source fetches. Open-ended
-            // ranges 403 on PO-token-gated clients (verified live
-            // on the Hershey trailer), so never probe open-ended.
+            // Tiny bounded range + issuing client's UA: exactly
+            // how the chunked player source fetches, without
+            // pulling a megabyte just to say yes (v1.2.104).
+            // Open-ended ranges 403 on PO-token-gated clients
+            // (verified live on the Hershey trailer).
             val request = Request.Builder().url(url)
                 .header("User-Agent", attempt.userAgent ?: UA)
-                .header("Range", "bytes=0-1048575")
+                .header("Range", "bytes=0-65535")
                 .build()
             probeClient.newCall(request).execute().use { response ->
                 if (response.code != 200 && response.code != 206) {
@@ -533,36 +608,14 @@ object TrailerSearch {
                 }
             }
         }.getOrDefault(false)
-        if (!probe(attempt.videoUrl)) return false
-        val audio = attempt.audioUrl ?: return true
-        return probe(audio)
-    }
-
-    /** Bytes/sec of a bounded-range read; 0 when it fails. */
-    private fun probeSpeed(attempt: TrailerStream): Long {
-        val started = System.nanoTime()
-        var total = 0L
-        runCatching {
-            val request = Request.Builder().url(attempt.videoUrl)
-                .header("User-Agent", attempt.userAgent ?: UA)
-                .header("Range", "bytes=0-1048575")
-                .build()
-            probeClient.newCall(request).execute().use { response ->
-                if (response.code != 200 && response.code != 206) {
-                    return 0L
-                }
-                val stream = response.body?.byteStream() ?: return 0L
-                val buffer = ByteArray(64 * 1024)
-                while (total < 384 * 1024) {
-                    val read = stream.read(buffer)
-                    if (read < 0) break
-                    total += read
-                }
-            }
-        }.getOrNull() ?: return 0L
-        val elapsedMs = (System.nanoTime() - started) / 1_000_000
-        if (total == 0L || elapsedMs <= 0) return 0L
-        return total * 1000 / elapsedMs
+        // Video and audio probed in parallel, not one after another.
+        return supervisorScope {
+            val video = async(Dispatchers.IO) { probe(attempt.videoUrl) }
+            val audioUrl = attempt.audioUrl
+            val audio = if (audioUrl == null) null
+            else async(Dispatchers.IO) { probe(audioUrl) }
+            video.await() && (audio?.await() ?: true)
+        }
     }
 
     /**

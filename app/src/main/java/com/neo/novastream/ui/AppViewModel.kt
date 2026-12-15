@@ -1998,21 +1998,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // tapping Trailer starts from disk: 480p
                     // video+audio, plus the 720p ramp head.
                     val app = getApplication<Application>()
-                    attempts.firstOrNull()?.let { first ->
-                        com.neo.novastream.data.TrailerMediaCache.warm(
-                            app, candidate.videoId, first,
-                            audio = false, bytes = 1024L * 1024,
-                        )
-                        com.neo.novastream.data.TrailerMediaCache.warm(
-                            app, candidate.videoId, first,
-                            audio = true, bytes = 512L * 1024,
-                        )
-                    }
-                    attempts.firstOrNull { it.height == 720 }?.let {
-                        com.neo.novastream.data.TrailerMediaCache.warm(
-                            app, candidate.videoId, it,
-                            audio = false, bytes = 1024L * 1024,
-                        )
+                    // Warm segments in parallel (v1.2.104): sequential
+                    // warm-ups left the cache half-ready when the
+                    // user tapped Trailer quickly.
+                    kotlinx.coroutines.supervisorScope {
+                        attempts.firstOrNull()?.let { first ->
+                            launch(Dispatchers.IO) {
+                                com.neo.novastream.data.TrailerMediaCache.warm(
+                                    app, candidate.videoId, first,
+                                    audio = false, bytes = 1024L * 1024,
+                                )
+                            }
+                            launch(Dispatchers.IO) {
+                                com.neo.novastream.data.TrailerMediaCache.warm(
+                                    app, candidate.videoId, first,
+                                    audio = true, bytes = 512L * 1024,
+                                )
+                            }
+                        }
+                        attempts.firstOrNull { it.height == 720 }?.let {
+                            launch(Dispatchers.IO) {
+                                com.neo.novastream.data.TrailerMediaCache.warm(
+                                    app, candidate.videoId, it,
+                                    audio = false, bytes = 1024L * 1024,
+                                )
+                            }
+                        }
                     }
                 }
             }
