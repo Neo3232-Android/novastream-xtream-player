@@ -465,11 +465,22 @@ object Dlna {
                 )
                 if (awaitPlaying(device)) {
                     if (isLive || startMs <= 5_000L) return true
-                    if (runCatching { seek(device, startMs) }.isSuccess) {
+                    if (runCatching {
+                            seekRobust(
+                                device, startMs, durationMs,
+                                DlnaRelay.probedTotalBytes,
+                            )
+                        }.isSuccess
+                    ) {
                         return true
                     }
                     delay(1_500L)
-                    return runCatching { seek(device, startMs) }.isSuccess
+                    return runCatching {
+                        seekRobust(
+                            device, startMs, durationMs,
+                            DlnaRelay.probedTotalBytes,
+                        )
+                    }.isSuccess
                 }
                 lastError = IllegalStateException(
                     "TV couldn't play this format over DLNA."
@@ -545,6 +556,101 @@ object Dlna {
             "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit>" +
                 "<Target>${formatSeekTime(positionMs)}</Target>",
         )
+    }
+
+    /** "HH:MM:SS" — some Samsung renderers reject "H:MM:SS". */
+    fun formatSeekTimePadded(positionMs: Long): String {
+        val totalSec = (positionMs / 1000L).coerceAtLeast(0L)
+        return "%02d:%02d:%02d".format(
+            totalSec / 3600, (totalSec / 60) % 60, totalSec % 60,
+        )
+    }
+
+    /**
+     * Seek that actually works on picky TVs (v1.2.96).
+     * Mohammed's Samsung 7 Series answered the plain REL_TIME
+     * Seek with HTTP 500, so ±10s did nothing. Renderers differ
+     * in what they accept, so try the known dialects in order —
+     * padded REL_TIME, fractional REL_TIME, ABS_TIME, DLNA byte
+     * seek (X_DLNA_REL_BYTE, offset from duration/size), then
+     * pause→seek→play — and verify via GetPositionInfo that the
+     * position really moved near the target before claiming
+     * success. Throws only when every dialect failed.
+     */
+    suspend fun seekRobust(
+        device: Device,
+        targetMs: Long,
+        durationMs: Long = 0L,
+        totalBytes: Long = 0L,
+    ) {
+        val target = targetMs.coerceAtLeast(0L)
+        val attempts = mutableListOf<Pair<String, String>>()
+        attempts += "REL_TIME" to formatSeekTimePadded(target)
+        attempts += "REL_TIME" to "${formatSeekTime(target)}.000"
+        attempts += "ABS_TIME" to formatSeekTimePadded(target)
+        if (durationMs > 0L && totalBytes > 0L) {
+            val byteOffset = (totalBytes.toDouble() *
+                target.toDouble() / durationMs.toDouble()).toLong()
+                .coerceIn(0L, totalBytes - 1)
+            attempts += "X_DLNA_REL_BYTE" to byteOffset.toString()
+        }
+        var lastError: Exception? = null
+        for ((unit, value) in attempts) {
+            try {
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT, "Seek",
+                    "<InstanceID>0</InstanceID><Unit>$unit</Unit>" +
+                        "<Target>$value</Target>",
+                )
+                if (awaitPositionNear(device, target)) return
+                // Accepted but didn't move: try the next dialect.
+                lastError = IllegalStateException(
+                    "TV accepted $unit seek but did not move",
+                )
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+            }
+        }
+        // Last resort: some renderers only seek while paused.
+        try {
+            runCatching { pause(device) }
+            delay(300L)
+            soap(
+                device.avTransportUrl, AV_TRANSPORT, "Seek",
+                "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit>" +
+                    "<Target>${formatSeekTimePadded(target)}</Target>",
+            )
+            runCatching { resume(device) }
+            if (awaitPositionNear(device, target)) return
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            runCatching { resume(device) }
+            lastError = e
+        }
+        throw IllegalStateException(
+            "The TV couldn't seek this title. " +
+                "It is still playing — try again in a moment.",
+            lastError,
+        )
+    }
+
+    /** True when the TV's reported position lands near [targetMs]. */
+    private suspend fun awaitPositionNear(
+        device: Device,
+        targetMs: Long,
+    ): Boolean {
+        repeat(4) {
+            delay(600L)
+            val pos = runCatching { positionMs(device) }
+                .getOrDefault(-1L)
+            if (pos >= 0L &&
+                kotlin.math.abs(pos - targetMs) <= 20_000L
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     suspend fun positionMs(device: Device): Long =

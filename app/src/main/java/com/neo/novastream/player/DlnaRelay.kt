@@ -229,6 +229,24 @@ object DlnaRelay {
 
     val isRunning: Boolean get() = serverSocket != null
 
+    /** Upstream file size once probed (for DLNA byte seek). */
+    val probedTotalBytes: Long get() = probedLength
+
+    /** Device/title of the live cast, for the foreground
+     *  service's notification Stop action. */
+    @Volatile
+    var castDevice: Dlna.Device? = null
+        private set
+
+    @Volatile
+    var castTitle: String = ""
+        private set
+
+    fun attachCast(device: Dlna.Device, title: String) {
+        castDevice = device
+        castTitle = title
+    }
+
     private val relayClient: OkHttpClient by lazy {
         PlaybackNet.client.newBuilder()
             .readTimeout(60, TimeUnit.SECONDS)
@@ -313,6 +331,8 @@ object DlnaRelay {
             serverSocket?.let { runCatching { it.close() } }
             serverSocket = null
             upstream = null
+            castDevice = null
+            castTitle = ""
             token = ""
             advertisedHostPort = ""
             releaseLocks()
@@ -361,6 +381,8 @@ object DlnaRelay {
         client.use { socket ->
             runCatching {
                 socket.soTimeout = 30_000
+                runCatching { socket.tcpNoDelay = true }
+                runCatching { socket.sendBufferSize = 1024 * 1024 }
                 val remote = socket.inetAddress?.hostAddress.orEmpty()
                 if (!Dlna.isPrivateLanUrl("http://$remote/")) {
                     log("Rejected non-LAN client")
@@ -594,7 +616,7 @@ object DlnaRelay {
         chunked: Boolean = false,
     ): Long {
         var remainingSkip = skipBytes
-        val buffer = ByteArray(64 * 1024)
+        val buffer = ByteArray(256 * 1024)
         while (remainingSkip > 0L) {
             val read = input.read(
                 buffer, 0,
@@ -624,7 +646,7 @@ object DlnaRelay {
             served += read
             // Flush periodically so the TV starts decoding
             // instead of waiting for a full buffer.
-            if (served % (512 * 1024L) < buffer.size) output.flush()
+            if (served % (1024 * 1024L) < buffer.size) output.flush()
         }
         if (chunked) {
             output.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))

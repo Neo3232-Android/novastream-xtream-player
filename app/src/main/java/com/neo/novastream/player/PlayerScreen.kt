@@ -90,6 +90,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.CircularProgressIndicator
@@ -441,6 +442,7 @@ fun PlayerScreen(
     var showCastDialog by remember { mutableStateOf(false) }
     var castStatus by remember { mutableStateOf("") }
     var castVolume by remember { mutableFloatStateOf(0.5f) }
+    var castPlaying by remember { mutableStateOf(true) }
     var dlnaDevices by remember { mutableStateOf<List<Dlna.Device>>(emptyList()) }
     var dlnaDevice by remember { mutableStateOf<Dlna.Device?>(null) }
     // Last polled TV position/duration while DLNA casting: the
@@ -458,6 +460,10 @@ fun PlayerScreen(
     var dlnaDiagnostics by remember { mutableStateOf("") }
     var dlnaBusy by remember { mutableStateOf(false) }
     var dlnaVolume by remember { mutableFloatStateOf(30f) }
+    var dlnaPlaying by remember { mutableStateOf(true) }
+    var dlnaSeekBusy by remember { mutableStateOf(false) }
+    var dlnaPendingSeekMs by remember { mutableLongStateOf(0L) }
+    var showDlnaDiagnostics by remember { mutableStateOf(false) }
     var lastSubtitleUrl by remember { mutableStateOf("") }
     var lastSubtitleLanguage by remember {
         mutableStateOf(session.subtitleLanguage)
@@ -552,7 +558,15 @@ fun PlayerScreen(
     BackHandler { if (!locked) exitPlayer() }
 
     DisposableEffect(Unit) {
-        onDispose { DlnaRelay.stop() }
+        onDispose {
+            // A live cast is owned by DlnaCastService (foreground
+            // service) so minimizing/leaving keeps the TV playing;
+            // only tear the relay down when nothing is casting.
+            if (!dlnaActiveState.value) {
+                DlnaRelay.stop()
+                DlnaCastService.stop(context)
+            }
+        }
     }
     DisposableEffect(player) {
         onDispose { player.release() }
@@ -930,6 +944,12 @@ fun PlayerScreen(
         val device = dlnaDevice ?: return@LaunchedEffect
         while (true) {
             delay(5_000L)
+            if (DlnaRelay.castDevice == null) {
+                // Stopped from the notification while minimized.
+                dlnaDevice = null
+                dlnaStatus = "Casting stopped"
+                break
+            }
             val (pos, dur) = runCatching { Dlna.positionInfo(device) }
                 .getOrNull() ?: continue
             if (pos > 0L) {
@@ -2864,10 +2884,10 @@ fun PlayerScreen(
     }
 
     if (showCastDialog) {
-        // Clean cast sheet (v1.2.94): DLNA first for Samsung,
-        // one line per option, controls only when connected.
-        // The old sheet was a wall of text with every control
-        // always visible.
+        // Simple cast sheet (v1.2.96): when connected, ONLY the
+        // TV + controls; device search and Chromecast appear only
+        // before connecting. Diagnostics collapsed behind Details.
+        // The v1.2.95 sheet showed everything at once — busy.
         LaunchedEffect(showCastDialog) {
             if (dlnaDevices.isEmpty() && dlnaDevice == null && !dlnaBusy) {
                 dlnaBusy = true
@@ -2876,11 +2896,11 @@ fun PlayerScreen(
                     .onSuccess { devices ->
                         dlnaDevices = devices
                         dlnaStatus = if (devices.isEmpty()) {
-                            "No DLNA TV found — same Wi-Fi as the TV?"
+                            "No TV found — same Wi-Fi as the TV?"
                         } else ""
                     }
                     .onFailure {
-                        dlnaStatus = "Search failed — tap Find TVs to retry."
+                        dlnaStatus = "Search failed — tap Find TVs."
                     }
                 dlnaBusy = false
             }
@@ -2904,305 +2924,187 @@ fun PlayerScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // ---- DLNA (Samsung) ----
-                    GlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "Samsung TV · DLNA",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                            Text(
-                                "Best for Samsung TVs on your Wi-Fi. " +
-                                    "Your phone relays the stream to " +
-                                    "the TV, so keep this screen open " +
-                                    "while casting.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NovaColors.TextSecondary,
-                            )
-                            Dlna.formatWarning(request.url, request.ext)
-                                ?.let {
-                                    Text(
-                                        it,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.Gold,
-                                    )
-                                }
-                            dlnaDevices.forEach { device ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val connected = dlnaDevice
+                    if (connected != null) {
+                        // ---- Connected: TV + controls only ----
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                verticalArrangement =
+                                    Arrangement.spacedBy(10.dp),
+                            ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(
-                                            NovaColors.InkCardSoft
-                                        )
-                                        .border(
-                                            1.dp,
-                                            NovaColors.Magenta
-                                                .copy(alpha = 0.55f),
-                                            RoundedCornerShape(18.dp),
-                                        )
-                                        .clickable(enabled = !dlnaBusy) {
-                                            dlnaBusy = true
-                                            dlnaStatus =
-                                                "Sending to ${device.name}…"
-                                            val startPos = player
-                                                .currentPosition
-                                                .coerceAtLeast(0L)
-                                            // Free the server connection
-                                            // BEFORE the TV fetches:
-                                            // max-1 accounts rejected
-                                            // the TV while the phone
-                                            // kept streaming (v1.2.94).
-                                            player.pause()
-                                            player.stop()
-                                            // Phone relay (v1.2.95):
-                                            // TV fetches from the
-                                            // phone, phone fetches
-                                            // like playback — the
-                                            // direct Xtream fetch
-                                            // kept erroring on
-                                            // Samsung.
-                                            val relay = DlnaRelay.start(
-                                                context = context,
-                                                upstreamUrl =
-                                                    activePlaybackUrl,
-                                                ext = request.ext,
-                                                userAgent = settings
-                                                    .effectiveUserAgent(),
-                                                headers =
-                                                    request.httpHeaders,
-                                                isLive = isLive,
-                                            )
-                                            dlnaDiagnostics = ""
-                                            playerScope.launch {
-                                                runCatching {
-                                                    Dlna.playOn(
-                                                        device = device,
-                                                        url =
-                                                            activePlaybackUrl,
-                                                        relayUrl = relay
-                                                            ?.url.orEmpty(),
-                                                        ext = request.ext,
-                                                        title =
-                                                            request.title,
-                                                        posterUrl =
-                                                            request.icon,
-                                                        startMs = startPos,
-                                                        isLive = isLive,
-                                                        durationMs =
-                                                            durationMs,
-                                                    )
-                                                }.onSuccess { resumed ->
-                                                    dlnaDiagnostics =
-                                                        DlnaRelay
-                                                            .diagnostics()
-                                                    dlnaDevice = device
-                                                    dlnaPositionMs = startPos
-                                                    dlnaStatus = if (resumed) {
-                                                        "Playing on " +
-                                                            device.name
-                                                    } else {
-                                                        "Playing on " +
-                                                            device.name +
-                                                            " (started over)"
-                                                    }
-                                                }.onFailure { error ->
-                                                    dlnaDiagnostics =
-                                                        DlnaRelay
-                                                            .diagnostics()
-                                                    DlnaRelay.stop()
-                                                    dlnaStatus =
-                                                        error.message
-                                                            ?: "TV rejected " +
-                                                            "the stream"
-                                                    // Resume on phone.
-                                                    player.prepare()
-                                                    if (startPos > 0) {
-                                                        player.seekTo(
-                                                            startPos
-                                                        )
-                                                    }
-                                                    player.play()
-                                                }
-                                                dlnaBusy = false
-                                            }
-                                        }
-                                        .padding(
-                                            horizontal = 16.dp,
-                                            vertical = 14.dp,
-                                        ),
                                     verticalAlignment =
                                         Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        Icons.Filled.Cast,
-                                        contentDescription = null,
-                                        tint = NovaColors.Cyan,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                NovaColors.accentGradient,
+                                            ),
+                                        contentAlignment =
+                                            Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Cast,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
                                     Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        device.name,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        "Tap to play",
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.Cyan,
-                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            connected.name,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            if (dlnaPlaying) {
+                                                "Playing on TV · you can " +
+                                                    "minimize the app"
+                                            } else {
+                                                "Paused on TV"
+                                            },
+                                            style = MaterialTheme
+                                                .typography.bodySmall,
+                                            color =
+                                                NovaColors.TextSecondary,
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                            }
-                            Row(
-                                verticalAlignment =
-                                    Alignment.CenterVertically,
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (dlnaBusy) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = NovaColors.Cyan,
-                                    )
-                                }
-                                TextButton(
-                                    enabled = !dlnaBusy,
-                                    onClick = {
-                                        dlnaBusy = true
-                                        dlnaStatus = "Searching for TVs…"
-                                        playerScope.launch {
-                                            runCatching {
-                                                Dlna.discover(context)
-                                            }.onSuccess { devices ->
-                                                dlnaDevices = devices
-                                                dlnaStatus =
-                                                    if (devices.isEmpty()) {
-                                                        "No DLNA TV found — " +
-                                                            "same Wi-Fi?"
-                                                    } else ""
-                                            }.onFailure {
-                                                dlnaStatus =
-                                                    "Search failed — retry."
-                                            }
-                                            dlnaBusy = false
-                                        }
-                                    },
-                                ) {
-                                    Text(
-                                        if (dlnaDevices.isEmpty()) {
-                                            "Find TVs"
-                                        } else "Search again"
-                                    )
-                                }
-                                if (dlnaStatus.isNotBlank()) {
-                                    Text(
-                                        dlnaStatus,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.TextSecondary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            if (dlnaDiagnostics.isNotBlank()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(NovaColors.InkCardSoft)
-                                        .padding(12.dp),
-                                ) {
-                                    Text(
-                                        "Relay diagnostics",
-                                        style = MaterialTheme.typography
-                                            .labelMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = NovaColors.Cyan,
-                                    )
-                                    Text(
-                                        dlnaDiagnostics,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.TextSecondary,
-                                    )
-                                }
-                            }
-                            dlnaDevice?.let { device ->
                                 CastControls(
                                     positionMs = dlnaPositionMs,
                                     durationMs = dlnaDurationMs,
                                     volume = dlnaVolume / 100f,
+                                    isPlaying = dlnaPlaying,
+                                    seekBusy = dlnaSeekBusy,
                                     onVolume = { dlnaVolume = it * 100f },
                                     onVolumeFinished = {
                                         playerScope.launch {
                                             runCatching {
                                                 Dlna.setVolume(
-                                                    device,
+                                                    connected,
                                                     dlnaVolume.toInt(),
                                                 )
                                             }.onFailure {
-                                                dlnaStatus = it.message
-                                                    ?: "Volume unsupported"
+                                                dlnaStatus =
+                                                    "Volume not supported " +
+                                                        "by this TV"
                                             }
                                         }
                                     },
-                                    onPause = {
-                                        playerScope.launch {
-                                            runCatching { Dlna.pause(device) }
-                                                .onFailure {
-                                                    dlnaStatus =
-                                                        it.message
-                                                            ?: "Pause failed"
-                                                }
-                                        }
-                                    },
-                                    onPlay = {
+                                    onTogglePlayPause = {
+                                        val wasPlaying = dlnaPlaying
+                                        dlnaPlaying = !wasPlaying
                                         playerScope.launch {
                                             runCatching {
-                                                Dlna.resume(device)
+                                                if (wasPlaying) {
+                                                    Dlna.pause(connected)
+                                                } else {
+                                                    Dlna.resume(connected)
+                                                }
                                             }.onFailure {
-                                                dlnaStatus = it.message
-                                                    ?: "Play failed"
+                                                dlnaPlaying = wasPlaying
+                                                dlnaStatus =
+                                                    "TV didn't respond — " +
+                                                        "try again"
                                             }
                                         }
                                     },
                                     onSeekBy = { delta ->
-                                        playerScope.launch {
-                                            runCatching {
-                                                val (pos, dur) =
-                                                    Dlna.positionInfo(device)
-                                                var target = pos + delta
-                                                if (target < 0) target = 0
-                                                if (dur > 0 &&
-                                                    target > dur
-                                                ) target = dur
-                                                Dlna.seek(device, target)
-                                            }.onFailure {
-                                                dlnaStatus = it.message
-                                                    ?: "Seek failed"
+                                        // Coalesce rapid taps: queue
+                                        // the delta and apply once.
+                                        dlnaPendingSeekMs += delta
+                                        if (!dlnaSeekBusy) {
+                                            dlnaSeekBusy = true
+                                            playerScope.launch {
+                                                try {
+                                                    while (
+                                                        dlnaPendingSeekMs != 0L
+                                                    ) {
+                                                        val step =
+                                                            dlnaPendingSeekMs
+                                                        dlnaPendingSeekMs = 0L
+                                                        val base =
+                                                            if (
+                                                                dlnaPositionMs > 0L
+                                                            ) {
+                                                                dlnaPositionMs
+                                                            } else {
+                                                                runCatching {
+                                                                    Dlna
+                                                                        .positionMs(
+                                                                            connected,
+                                                                        )
+                                                                }.getOrDefault(0L)
+                                                            }
+                                                        val dur =
+                                                            dlnaDurationMs
+                                                                .coerceAtLeast(
+                                                                    durationMs,
+                                                                )
+                                                        var target =
+                                                            base + step
+                                                        if (target < 0) {
+                                                            target = 0
+                                                        }
+                                                        if (dur > 0 &&
+                                                            target > dur
+                                                        ) {
+                                                            target = dur
+                                                        }
+                                                        // Optimistic: UI
+                                                        // moves now, TV
+                                                        // confirms after.
+                                                        dlnaPositionMs =
+                                                            target
+                                                        positionMs = target
+                                                        dlnaStatus = ""
+                                                        Dlna.seekRobust(
+                                                            connected,
+                                                            target,
+                                                            dur,
+                                                            DlnaRelay
+                                                                .probedTotalBytes,
+                                                        )
+                                                    }
+                                                } catch (e: Exception) {
+                                                    dlnaStatus = e.message
+                                                        ?: "The TV couldn't " +
+                                                        "seek this title"
+                                                    dlnaPendingSeekMs = 0L
+                                                } finally {
+                                                    dlnaSeekBusy = false
+                                                    dlnaDiagnostics =
+                                                        DlnaRelay
+                                                            .diagnostics()
+                                                }
                                             }
                                         }
                                     },
                                     onStop = {
                                         playerScope.launch {
                                             val (pos, dur) = runCatching {
-                                                Dlna.positionInfo(device)
+                                                Dlna.positionInfo(connected)
                                             }.getOrDefault(0L to 0L)
-                                            runCatching { Dlna.stop(device) }
+                                            runCatching {
+                                                Dlna.stop(connected)
+                                            }
                                             DlnaRelay.stop()
+                                            DlnaCastService.stop(context)
                                             if (!isLive && pos > 0) {
                                                 saveContinueState.value(
                                                     pos,
                                                     dur.coerceAtLeast(
-                                                        durationMs
+                                                        durationMs,
                                                     ),
                                                 )
                                             }
@@ -3219,158 +3121,473 @@ fun PlayerScreen(
                                         }
                                     },
                                 )
+                                if (dlnaStatus.isNotBlank()) {
+                                    Text(
+                                        dlnaStatus,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = NovaColors.TextSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // ---- Not connected: pick a TV ----
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                verticalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "Samsung TV · DLNA",
+                                    style = MaterialTheme.typography
+                                        .titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Dlna.formatWarning(
+                                    request.url, request.ext,
+                                )?.let {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = NovaColors.Gold,
+                                    )
+                                }
+                                dlnaDevices.forEach { device ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                NovaColors.InkCardSoft,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                NovaColors.Magenta
+                                                    .copy(alpha = 0.55f),
+                                                RoundedCornerShape(18.dp),
+                                            )
+                                            .clickable(enabled = !dlnaBusy) {
+                                                dlnaBusy = true
+                                                dlnaStatus =
+                                                    "Sending to " +
+                                                        "${device.name}…"
+                                                val startPos = player
+                                                    .currentPosition
+                                                    .coerceAtLeast(0L)
+                                                // Free the server
+                                                // connection BEFORE the
+                                                // TV fetches (max-1).
+                                                player.pause()
+                                                player.stop()
+                                                val relay = DlnaRelay.start(
+                                                    context = context,
+                                                    upstreamUrl =
+                                                        activePlaybackUrl,
+                                                    ext = request.ext,
+                                                    userAgent = settings
+                                                        .effectiveUserAgent(),
+                                                    headers =
+                                                        request.httpHeaders,
+                                                    isLive = isLive,
+                                                )
+                                                // Foreground service
+                                                // owns the cast from
+                                                // here: minimizing the
+                                                // app can't kill it.
+                                                DlnaRelay.attachCast(
+                                                    device, request.title,
+                                                )
+                                                DlnaCastService.start(
+                                                    context, device.name,
+                                                    request.title,
+                                                )
+                                                dlnaDiagnostics = ""
+                                                playerScope.launch {
+                                                    runCatching {
+                                                        Dlna.playOn(
+                                                            device = device,
+                                                            url =
+                                                                activePlaybackUrl,
+                                                            relayUrl = relay
+                                                                ?.url
+                                                                .orEmpty(),
+                                                            ext = request.ext,
+                                                            title =
+                                                                request.title,
+                                                            posterUrl =
+                                                                request.icon,
+                                                            startMs = startPos,
+                                                            isLive = isLive,
+                                                            durationMs =
+                                                                durationMs,
+                                                        )
+                                                    }.onSuccess { resumed ->
+                                                        dlnaDiagnostics =
+                                                            DlnaRelay
+                                                                .diagnostics()
+                                                        dlnaDevice = device
+                                                        dlnaPlaying = true
+                                                        dlnaPositionMs =
+                                                            startPos
+                                                        dlnaStatus =
+                                                            if (resumed) {
+                                                                ""
+                                                            } else {
+                                                                "Started over " +
+                                                                    "on TV"
+                                                            }
+                                                    }.onFailure { error ->
+                                                        dlnaDiagnostics =
+                                                            DlnaRelay
+                                                                .diagnostics()
+                                                        DlnaRelay.stop()
+                                                        DlnaCastService
+                                                            .stop(context)
+                                                        dlnaStatus =
+                                                            error.message
+                                                                ?: "TV " +
+                                                                "rejected " +
+                                                                "the stream"
+                                                        player.prepare()
+                                                        if (startPos > 0) {
+                                                            player.seekTo(
+                                                                startPos,
+                                                            )
+                                                        }
+                                                        player.play()
+                                                    }
+                                                    dlnaBusy = false
+                                                }
+                                            }
+                                            .padding(
+                                                horizontal = 16.dp,
+                                                vertical = 14.dp,
+                                            ),
+                                        verticalAlignment =
+                                            Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Cast,
+                                            contentDescription = null,
+                                            tint = NovaColors.Cyan,
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            device.name,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "Tap to play",
+                                            style = MaterialTheme
+                                                .typography.bodySmall,
+                                            color = NovaColors.Cyan,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment =
+                                        Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (dlnaBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = NovaColors.Cyan,
+                                        )
+                                    }
+                                    TextButton(
+                                        enabled = !dlnaBusy,
+                                        onClick = {
+                                            dlnaBusy = true
+                                            dlnaStatus =
+                                                "Searching for TVs…"
+                                            playerScope.launch {
+                                                runCatching {
+                                                    Dlna.discover(context)
+                                                }.onSuccess { devices ->
+                                                    dlnaDevices = devices
+                                                    dlnaStatus =
+                                                        if (
+                                                            devices.isEmpty()
+                                                        ) {
+                                                            "No TV found — " +
+                                                                "same Wi-Fi?"
+                                                        } else ""
+                                                }.onFailure {
+                                                    dlnaStatus =
+                                                        "Search failed — " +
+                                                            "retry."
+                                                }
+                                                dlnaBusy = false
+                                            }
+                                        },
+                                    ) {
+                                        Text(
+                                            if (dlnaDevices.isEmpty()) {
+                                                "Find TVs"
+                                            } else "Search again",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                    if (dlnaStatus.isNotBlank()) {
+                                        Text(
+                                            dlnaStatus,
+                                            style = MaterialTheme
+                                                .typography.bodySmall,
+                                            color =
+                                                NovaColors.TextSecondary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        // ---- Chromecast (compact) ----
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                verticalArrangement =
+                                    Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment =
+                                        Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Chromecast",
+                                            style = MaterialTheme
+                                                .typography.titleMedium,
+                                            fontWeight =
+                                                FontWeight.ExtraBold,
+                                        )
+                                        Text(
+                                            "For Chromecast and Google TV.",
+                                            style = MaterialTheme
+                                                .typography.bodySmall,
+                                            color =
+                                                NovaColors.TextSecondary,
+                                        )
+                                    }
+                                    CastButton()
+                                    TextButton(onClick = {
+                                        val session = CastSupport
+                                            .currentSession(context)
+                                        if (session == null) {
+                                            castStatus =
+                                                "Tap the Cast icon and " +
+                                                    "choose a device first."
+                                        } else {
+                                            player.pause()
+                                            CastSupport.load(
+                                                session = session,
+                                                url = activePlaybackUrl,
+                                                title = request.title,
+                                                posterUrl = request.icon,
+                                                ext = request.ext,
+                                                isLive = isLive,
+                                                startMs =
+                                                    player.currentPosition,
+                                                subtitleUrl =
+                                                    lastSubtitleUrl,
+                                                subtitleLanguage =
+                                                    lastSubtitleLanguage,
+                                            ) { ok, message ->
+                                                castActive = ok
+                                                castStatus = message
+                                            }
+                                            castStatus = "Sending to " +
+                                                CastSupport
+                                                    .deviceName(session)
+                                                    .ifBlank { "TV" } + "…"
+                                        }
+                                    }) {
+                                        Text(
+                                            "Send",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                CastSupport.formatWarning(
+                                    request.url, request.ext,
+                                )?.let {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = NovaColors.Gold,
+                                    )
+                                }
+                                if (castStatus.isNotBlank()) {
+                                    Text(
+                                        castStatus,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = NovaColors.TextSecondary,
+                                    )
+                                }
+                                if (castActive) {
+                                    CastControls(
+                                        positionMs = 0L,
+                                        durationMs = 0L,
+                                        volume = castVolume,
+                                        isPlaying = castPlaying,
+                                        seekBusy = false,
+                                        onVolume = { value ->
+                                            castVolume = value
+                                            CastSupport
+                                                .currentSession(context)
+                                                ?.let {
+                                                    CastSupport.setVolume(
+                                                        it,
+                                                        value.toDouble(),
+                                                    )
+                                                }
+                                        },
+                                        onVolumeFinished = {},
+                                        onTogglePlayPause = {
+                                            castPlaying = !castPlaying
+                                            CastSupport
+                                                .currentSession(context)
+                                                ?.let {
+                                                    if (castPlaying) {
+                                                        CastSupport.play(it)
+                                                    } else {
+                                                        CastSupport.pause(it)
+                                                    }
+                                                }
+                                        },
+                                        onSeekBy = { delta ->
+                                            CastSupport
+                                                .currentSession(context)
+                                                ?.let { session ->
+                                                    CastSupport.seek(
+                                                        session,
+                                                        (CastSupport
+                                                            .positionMs(
+                                                                session,
+                                                            ) + delta)
+                                                            .coerceAtLeast(
+                                                                0L,
+                                                            ),
+                                                    )
+                                                }
+                                        },
+                                        onStop = {
+                                            val session = CastSupport
+                                                .currentSession(context)
+                                            val pos = session?.let {
+                                                CastSupport.positionMs(it)
+                                            } ?: 0L
+                                            session?.let {
+                                                CastSupport.stop(it)
+                                            }
+                                            if (!isLive && pos > 0) {
+                                                saveContinueState.value(
+                                                    pos, durationMs,
+                                                )
+                                                player.seekTo(pos)
+                                                player.play()
+                                            }
+                                            castActive = false
+                                            castStatus =
+                                                "Back on your phone"
+                                        },
+                                    )
+                                    Row(
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (
+                                            request.episodes.isNotEmpty() &&
+                                            request.episodeIndex in
+                                            0 until
+                                            request.episodes.lastIndex
+                                        ) {
+                                            TextButton(onClick = {
+                                                pendingCastNextEpisode = true
+                                                showCastDialog = false
+                                                onEpisodeNav(1)
+                                            }) {
+                                                Text("Cast next episode")
+                                            }
+                                        }
+                                        TextButton(onClick = {
+                                            val (pos, dur) =
+                                                currentPersistProgress()
+                                            if (!isLive && pos > 0) {
+                                                saveContinueState.value(
+                                                    pos, dur,
+                                                )
+                                            }
+                                            castActive = false
+                                            CastSupport
+                                                .disconnect(context)
+                                            castStatus = "Disconnected"
+                                        }) { Text("Disconnect") }
+                                    }
+                                }
                             }
                         }
                     }
-                    // ---- Chromecast ----
-                    GlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "Chromecast",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                            Text(
-                                "For Chromecast and Google TV.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NovaColors.TextSecondary,
-                            )
-                            CastSupport.formatWarning(
-                                request.url, request.ext,
-                            )?.let {
-                                Text(
-                                    it,
-                                    style = MaterialTheme.typography
-                                        .bodySmall,
-                                    color = NovaColors.Gold,
-                                )
-                            }
+                    // ---- Diagnostics, collapsed by default ----
+                    if (dlnaDiagnostics.isNotBlank()) {
+                        Column {
                             Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showDlnaDiagnostics =
+                                            !showDlnaDiagnostics
+                                    }
+                                    .padding(
+                                        horizontal = 8.dp, vertical = 6.dp,
+                                    ),
                                 verticalAlignment =
                                     Alignment.CenterVertically,
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(10.dp),
                             ) {
-                                CastButton()
-                                TextButton(onClick = {
-                                    val session =
-                                        CastSupport.currentSession(context)
-                                    if (session == null) {
-                                        castStatus = "Tap the Cast icon " +
-                                            "and choose a device first."
-                                    } else {
-                                        player.pause()
-                                        CastSupport.load(
-                                            session = session,
-                                            url = activePlaybackUrl,
-                                            title = request.title,
-                                            posterUrl = request.icon,
-                                            ext = request.ext,
-                                            isLive = isLive,
-                                            startMs = player.currentPosition,
-                                            subtitleUrl = lastSubtitleUrl,
-                                            subtitleLanguage =
-                                                lastSubtitleLanguage,
-                                        ) { ok, message ->
-                                            castActive = ok
-                                            castStatus = message
-                                        }
-                                        castStatus = "Sending to " +
-                                            CastSupport.deviceName(session)
-                                                .ifBlank { "TV" } + "…"
-                                    }
-                                }) { Text("Send to Chromecast") }
-                            }
-                            if (castStatus.isNotBlank()) {
                                 Text(
-                                    castStatus,
+                                    "Details",
+                                    style = MaterialTheme.typography
+                                        .labelMedium,
+                                    color = NovaColors.TextSecondary,
+                                )
+                                Icon(
+                                    if (showDlnaDiagnostics) {
+                                        Icons.Filled.KeyboardArrowUp
+                                    } else {
+                                        Icons.Filled.KeyboardArrowDown
+                                    },
+                                    contentDescription = null,
+                                    tint = NovaColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            if (showDlnaDiagnostics) {
+                                Text(
+                                    dlnaDiagnostics,
                                     style = MaterialTheme.typography
                                         .bodySmall,
                                     color = NovaColors.TextSecondary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(NovaColors.InkCardSoft)
+                                        .padding(12.dp),
                                 )
-                            }
-                            if (castActive) {
-                                CastControls(
-                                    positionMs = 0L,
-                                    durationMs = 0L,
-                                    volume = castVolume,
-                                    onVolume = { value ->
-                                        castVolume = value
-                                        CastSupport.currentSession(context)
-                                            ?.let {
-                                                CastSupport.setVolume(
-                                                    it, value.toDouble(),
-                                                )
-                                            }
-                                    },
-                                    onVolumeFinished = {},
-                                    onPause = {
-                                        CastSupport.currentSession(context)
-                                            ?.let { CastSupport.pause(it) }
-                                    },
-                                    onPlay = {
-                                        CastSupport.currentSession(context)
-                                            ?.let { CastSupport.play(it) }
-                                    },
-                                    onSeekBy = { delta ->
-                                        CastSupport.currentSession(context)
-                                            ?.let { session ->
-                                                CastSupport.seek(
-                                                    session,
-                                                    (CastSupport.positionMs(
-                                                        session
-                                                    ) + delta)
-                                                        .coerceAtLeast(0L),
-                                                )
-                                            }
-                                    },
-                                    onStop = {
-                                        val session = CastSupport
-                                            .currentSession(context)
-                                        val pos = session?.let {
-                                            CastSupport.positionMs(it)
-                                        } ?: 0L
-                                        session?.let {
-                                            CastSupport.stop(it)
-                                        }
-                                        if (!isLive && pos > 0) {
-                                            saveContinueState.value(
-                                                pos, durationMs,
-                                            )
-                                            player.seekTo(pos)
-                                            player.play()
-                                        }
-                                        castActive = false
-                                        castStatus = "Back on your phone"
-                                    },
-                                )
-                                Row(
-                                    horizontalArrangement =
-                                        Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (request.episodes.isNotEmpty() &&
-                                        request.episodeIndex in
-                                        0 until request.episodes.lastIndex
-                                    ) {
-                                        TextButton(onClick = {
-                                            pendingCastNextEpisode = true
-                                            showCastDialog = false
-                                            onEpisodeNav(1)
-                                        }) { Text("Cast next episode") }
-                                    }
-                                    TextButton(onClick = {
-                                        val (pos, dur) =
-                                            currentPersistProgress()
-                                        if (!isLive && pos > 0) {
-                                            saveContinueState.value(pos, dur)
-                                        }
-                                        castActive = false
-                                        CastSupport.disconnect(context)
-                                        castStatus = "Disconnected"
-                                    }) { Text("Disconnect") }
-                                }
                             }
                         }
                     }
@@ -3767,51 +3984,121 @@ private fun MoreRow(
     }
 }
 
-/** Compact connected-TV controls shared by DLNA + Chromecast. */
+/** Connected-TV controls shared by DLNA + Chromecast (v1.2.96):
+ *  one fitted row of equal pills — −10s, play/pause, +10s —
+ *  labels never wrap (the old +10s broke into "+1 / 0s"), a
+ *  slim progress line, styled volume, one Stop pill. */
 @Composable
 private fun CastControls(
     positionMs: Long,
     durationMs: Long,
     volume: Float,
+    isPlaying: Boolean,
+    seekBusy: Boolean,
     onVolume: (Float) -> Unit,
     onVolumeFinished: () -> Unit,
-    onPause: () -> Unit,
-    onPlay: () -> Unit,
+    onTogglePlayPause: () -> Unit,
     onSeekBy: (Long) -> Unit,
     onStop: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (positionMs > 0L) {
-            Text(
-                Dlna.formatSeekTime(positionMs) +
-                    if (durationMs > 0L) {
-                        " / " + Dlna.formatSeekTime(durationMs)
-                    } else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = NovaColors.Cyan,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "-10s" to { onSeekBy(-10_000L) },
-                "Pause" to onPause,
-                "Play" to onPlay,
-                "+10s" to { onSeekBy(10_000L) },
-            ).forEach { (label, action) ->
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (durationMs > 0L) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(NovaColors.InkCardSoft)
-                        .border(
-                            1.dp,
-                            NovaColors.Violet.copy(alpha = 0.5f),
-                            RoundedCornerShape(50),
-                        )
-                        .clickable { action() }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                        .background(NovaColors.InkCardSoft),
                 ) {
-                    Text(label, fontWeight = FontWeight.Bold)
+                    val fraction = (positionMs.toFloat() /
+                        durationMs.toFloat()).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient),
+                    )
                 }
+                Row(Modifier.fillMaxWidth()) {
+                    Text(
+                        Dlna.formatSeekTime(positionMs),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NovaColors.Cyan,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        Dlna.formatSeekTime(durationMs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CastPillButton(
+                label = "-10s",
+                icon = Icons.Filled.Replay10,
+                modifier = Modifier.weight(1f),
+                enabled = true,
+            ) { onSeekBy(-10_000L) }
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradient)
+                    .clickable { onTogglePlayPause() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (isPlaying) {
+                        Icons.Filled.Pause
+                    } else {
+                        Icons.Filled.PlayArrow
+                    },
+                    contentDescription = if (isPlaying) {
+                        "Pause on TV"
+                    } else {
+                        "Play on TV"
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            CastPillButton(
+                label = "+10s",
+                icon = Icons.Filled.Forward10,
+                modifier = Modifier.weight(1f),
+                enabled = true,
+            ) { onSeekBy(10_000L) }
+        }
+        if (seekBusy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = NovaColors.Cyan,
+                )
+                Text(
+                    "Seeking on TV…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NovaColors.TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3827,9 +4114,74 @@ private fun CastControls(
                 onValueChangeFinished = onVolumeFinished,
                 valueRange = 0f..1f,
                 modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = NovaColors.Cyan,
+                    activeTrackColor = NovaColors.Violet,
+                    inactiveTrackColor = NovaColors.InkCardSoft,
+                ),
             )
         }
-        TextButton(onClick = onStop) { Text("Stop + resume here") }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .background(NovaColors.InkCardSoft)
+                .border(
+                    1.dp,
+                    NovaColors.Magenta.copy(alpha = 0.6f),
+                    RoundedCornerShape(50),
+                )
+                .clickable { onStop() }
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Stop · resume on phone",
+                fontWeight = FontWeight.Bold,
+                color = NovaColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CastPillButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(50))
+            .background(NovaColors.InkCardSoft)
+            .border(
+                1.dp,
+                NovaColors.Violet.copy(alpha = 0.55f),
+                RoundedCornerShape(50),
+            )
+            .clickable(enabled = enabled) { onClick() },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = NovaColors.Cyan,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            fontWeight = FontWeight.ExtraBold,
+            color = NovaColors.TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

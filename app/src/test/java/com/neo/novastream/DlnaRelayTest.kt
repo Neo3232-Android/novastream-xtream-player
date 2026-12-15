@@ -1,5 +1,6 @@
 package com.neo.novastream
 
+import com.neo.novastream.player.Dlna
 import com.neo.novastream.player.DlnaRelay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -88,5 +89,13 @@ class DlnaRelayTest {
         assertTrue(DlnaRelay.contentFeatures(false).contains("OP=01"))
         assertTrue(DlnaRelay.contentFeatures(true).contains("OP=00"))
         assertEquals("1.5 MB", DlnaRelay.humanBytes(1_572_864))
+    }
+
+    @Test fun seekTimeDialects() {
+        // Samsung 7 Series rejected plain REL_TIME (HTTP 500);
+        // seekRobust tries the padded dialect first.
+        assertEquals("00:00:22", Dlna.formatSeekTimePadded(22_000))
+        assertEquals("01:47:54", Dlna.formatSeekTimePadded(6_474_000))
+        assertEquals("00:00:00", Dlna.formatSeekTimePadded(-5_000))
     }
 }
