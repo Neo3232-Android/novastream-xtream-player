@@ -86,16 +86,77 @@ class DlnaRelayTest {
     }
 
     @Test fun contentFeaturesAndBytes() {
-        assertTrue(DlnaRelay.contentFeatures(false).contains("OP=01"))
+        assertTrue(DlnaRelay.contentFeatures(false).contains("OP=11"))
         assertTrue(DlnaRelay.contentFeatures(true).contains("OP=00"))
         assertEquals("1.5 MB", DlnaRelay.humanBytes(1_572_864))
     }
 
     @Test fun seekTimeDialects() {
-        // Samsung 7 Series rejected plain REL_TIME (HTTP 500);
-        // seekRobust tries the padded dialect first.
         assertEquals("00:00:22", Dlna.formatSeekTimePadded(22_000))
         assertEquals("01:47:54", Dlna.formatSeekTimePadded(6_474_000))
         assertEquals("00:00:00", Dlna.formatSeekTimePadded(-5_000))
+    }
+
+    @Test fun byteOffsetAndSeekMoved() {
+        // Half the title = half the bytes (Samsung byte seek).
+        assertEquals(
+            500_000L,
+            Dlna.byteOffsetFor(3_000_000L, 6_000_000L, 1_000_000L),
+        )
+        assertEquals(-1L, Dlna.byteOffsetFor(1_000L, 0L, 1_000_000L))
+        // +10s that never moved must NOT verify (v1.2.96 bug:
+        // nearness alone false-positived).
+        assertTrue(!Dlna.seekMoved(12_000L, 22_000L, 12_500L, 6_474_000L))
+        assertTrue(Dlna.seekMoved(12_000L, 22_000L, 21_000L, 6_474_000L))
+        assertTrue(Dlna.seekMoved(22_000L, 12_000L, 13_000L, 6_474_000L))
+        // Big resume jump landing near target verifies.
+        assertTrue(
+            Dlna.seekMoved(0L, 3_600_000L, 3_590_000L, 6_474_000L),
+        )
+        assertTrue(
+            !Dlna.seekMoved(0L, 3_600_000L, 5_000L, 6_474_000L),
+        )
+    }
+
+    @Test fun advertisedOpUpgradedToTimeAndByte() {
+        val sink = listOf(
+            "http-get:*:video/x-mkv:DLNA.ORG_OP=01;DLNA.ORG_CI=0",
+        )
+        val chosen = Dlna.chooseProtocolInfo(
+            sink, "http://phone/s/t/video.mkv", "mkv",
+        )
+        assertTrue(chosen.contains("DLNA.ORG_OP=11"))
+        val didl = Dlna.didlMetadata(
+            "http://phone/s/t/video.mkv", "mkv", "Hershey", "",
+            durationMs = 6_474_000L, sizeBytes = 1_847_000_000L,
+        )
+        assertTrue(didl.contains("size=\"1847000000\""))
+        assertTrue(didl.contains("bitrate=\""))
+    }
+
+    @Test fun mkvClusterTimestampParsing() {
+        // Cluster ID + size vint(0x84 = 4) + Timestamp E7 82 0E10
+        // (3600ms at default 1ms scale).
+        val bytes = byteArrayOf(
+            0x1F, 0x43, 0xB6.toByte(), 0x75, 0x84.toByte(),
+            0xE7.toByte(), 0x82.toByte(), 0x0E, 0x10,
+        )
+        assertEquals(0, DlnaRelay.findClusterOffset(bytes))
+        assertEquals(
+            3_600L, DlnaRelay.parseClusterTimestampMs(bytes, 0),
+        )
+        assertEquals(-1, DlnaRelay.findClusterOffset(byteArrayOf(1, 2)))
+        // TimestampScale element 2AD7B1 83 0F4240 = 1_000_000 ns.
+        val header = byteArrayOf(
+            0x2A, 0xD7.toByte(), 0xB1.toByte(), 0x83.toByte(),
+            0x0F, 0x42, 0x40,
+        )
+        assertEquals(
+            1_000_000L, DlnaRelay.parseTimestampScaleNs(header),
+        )
+        assertEquals(
+            1_000_000L,
+            DlnaRelay.parseTimestampScaleNs(byteArrayOf(0)),
+        )
     }
 }

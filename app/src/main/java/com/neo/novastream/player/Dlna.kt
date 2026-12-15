@@ -162,15 +162,18 @@ object Dlna {
 
     /**
      * Full DLNA protocolInfo with the flags Samsung checks:
-     * OP=01 (byte-range seek) for VOD, OP=00 for live; CI=0
-     * (not transcoded); FLAGS streaming + background transfer.
-     * A bare "http-get:*:mime:*" left Samsung guessing and it
-     * rejected MKV outright.
+     * OP=11 (time seek AND byte seek) for VOD, OP=00 for live;
+     * CI=0 (not transcoded); FLAGS streaming + background
+     * transfer. OP=01 (byte only, v1.2.94-96) told the TV time
+     * seeking was unavailable, and Mohammed's Samsung answered
+     * REL_TIME Seek with HTTP 500 — the ±10s buttons never
+     * controlled the TV. A bare "http-get:*:mime:*" left
+     * Samsung guessing and it rejected MKV outright.
      */
     fun protocolInfoFor(
         url: String, ext: String, isLive: Boolean = false,
     ): String {
-        val op = if (isLive) "00" else "01"
+        val op = if (isLive) "00" else "11"
         return "http-get:*:${mimeFor(url, ext)}:" +
             "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;" +
             "DLNA.ORG_FLAGS=01700000000000000000000000000000"
@@ -180,6 +183,7 @@ object Dlna {
         url: String, ext: String, title: String, posterUrl: String,
         isLive: Boolean = false, durationMs: Long = 0L,
         protocolInfo: String = protocolInfoFor(url, ext, isLive),
+        sizeBytes: Long = 0L,
     ): String {
         val poster = if (posterUrl.startsWith("http")) {
             "<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">" +
@@ -187,6 +191,15 @@ object Dlna {
         } else ""
         val duration = if (!isLive && durationMs > 0L) {
             " duration=\"${formatSeekTime(durationMs)}.000\""
+        } else ""
+        // duration + size + bitrate together are what renderers
+        // need to enable seeking (JRiver/Samsung seek reports);
+        // duration alone left Samsung's seek disabled.
+        val size = if (!isLive && sizeBytes > 0L) {
+            " size=\"$sizeBytes\""
+        } else ""
+        val bitrate = if (!isLive && sizeBytes > 0L && durationMs > 0L) {
+            " bitrate=\"${sizeBytes * 8 / (durationMs / 1000).coerceAtLeast(1)}\""
         } else ""
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
@@ -196,7 +209,7 @@ object Dlna {
             "<dc:title>${escapeXml(title)}</dc:title>" +
             "<upnp:class>object.item.videoItem.movie</upnp:class>" +
             poster +
-            "<res protocolInfo=\"${escapeXml(protocolInfo)}\"$duration>" +
+            "<res protocolInfo=\"${escapeXml(protocolInfo)}\"$duration$size$bitrate>" +
             escapeXml(url) + "</res></item></DIDL-Lite>"
     }
 
@@ -226,7 +239,23 @@ object Dlna {
         for (alias in aliases) {
             sink.firstOrNull {
                 it.contains(":$alias:", ignoreCase = true)
-            }?.let { return it }
+            }?.let { advertised ->
+                if (isLive) return advertised
+                // Mirror the TV's own string, but upgrade OP to
+                // 11 (time+byte seek): Samsung advertises OP=01
+                // and then rejects REL_TIME Seek outright, which
+                // is why ±10s never moved Mohammed's TV. Our
+                // relay really does support both (range serving
+                // + clip restart), so claiming both is honest.
+                return if (advertised.contains("DLNA.ORG_OP=")) {
+                    advertised.replace(
+                        Regex("DLNA\\.ORG_OP=[0-9a-fA-F]{2}"),
+                        "DLNA.ORG_OP=11",
+                    )
+                } else {
+                    "$advertised;DLNA.ORG_OP=11"
+                }
+            }
         }
         return protocolInfoFor(url, ext, isLive)
     }
@@ -439,6 +468,7 @@ object Dlna {
                 fetchUrl to didlMetadata(
                     fetchUrl, ext, title, posterUrl, isLive,
                     durationMs, advertised,
+                    sizeBytes = DlnaRelay.probedTotalBytes,
                 ),
                 fetchUrl to "",
             )
@@ -465,10 +495,15 @@ object Dlna {
                 )
                 if (awaitPlaying(device)) {
                     if (isLive || startMs <= 5_000L) return true
+                    // Resume exactly where he left it: SOAP seek
+                    // first, relay clip restart when the TV
+                    // refuses every seek dialect (Samsung).
+                    // Before this, a refused resume seek silently
+                    // restarted the title from the beginning.
                     if (runCatching {
-                            seekRobust(
-                                device, startMs, durationMs,
-                                DlnaRelay.probedTotalBytes,
+                            seekWithFallback(
+                                device, startMs, durationMs, ext,
+                                title, posterUrl, fromMs = 0L,
                             )
                         }.isSuccess
                     ) {
@@ -476,9 +511,9 @@ object Dlna {
                     }
                     delay(1_500L)
                     return runCatching {
-                        seekRobust(
-                            device, startMs, durationMs,
-                            DlnaRelay.probedTotalBytes,
+                        seekWithFallback(
+                            device, startMs, durationMs, ext,
+                            title, posterUrl, fromMs = 0L,
                         )
                     }.isSuccess
                 }
@@ -567,32 +602,99 @@ object Dlna {
     }
 
     /**
-     * Seek that actually works on picky TVs (v1.2.96).
-     * Mohammed's Samsung 7 Series answered the plain REL_TIME
-     * Seek with HTTP 500, so ±10s did nothing. Renderers differ
-     * in what they accept, so try the known dialects in order —
-     * padded REL_TIME, fractional REL_TIME, ABS_TIME, DLNA byte
-     * seek (X_DLNA_REL_BYTE, offset from duration/size), then
-     * pause→seek→play — and verify via GetPositionInfo that the
-     * position really moved near the target before claiming
-     * success. Throws only when every dialect failed.
+     * Seek dialect that last worked per TV (by control URL), so
+     * repeat seeks go straight to it instead of re-running the
+     * failing dialects (each HTTP 500 round-trip is slow and
+     * Samsung sometimes wedges after rejected seeks).
+     */
+    private val learnedSeekUnit = mutableMapOf<String, String>()
+
+    /** Byte offset for [targetMs] in a file of [totalBytes]. */
+    fun byteOffsetFor(targetMs: Long, durationMs: Long, totalBytes: Long): Long {
+        if (durationMs <= 0L || totalBytes <= 0L) return -1L
+        return (totalBytes.toDouble() * targetMs.coerceAtLeast(0L).toDouble() /
+            durationMs.toDouble()).toLong().coerceIn(0L, totalBytes - 1)
+    }
+
+    /**
+     * Did the TV really move? Near the target AND (when the jump
+     * was big) actually travelled — a ±10s target is always
+     * "near" the old spot, so nearness alone false-positived in
+     * v1.2.96 while the TV never moved.
+     */
+    fun seekMoved(fromMs: Long, targetMs: Long, nowMs: Long, durationMs: Long): Boolean {
+        if (nowMs < 0L) return false
+        val tolerance = maxOf(20_000L, durationMs / 100L)
+        if (kotlin.math.abs(nowMs - targetMs) > tolerance) return false
+        val jump = targetMs - fromMs
+        if (kotlin.math.abs(jump) <= 15_000L) {
+            // Small jump: require at least half of it travelled
+            // in the right direction (position polls are coarse).
+            val travelled = nowMs - fromMs
+            return if (jump >= 0L) travelled >= jump / 2
+            else travelled <= jump / 2
+        }
+        return true
+    }
+
+    /**
+     * Seek that actually works on picky TVs (v1.2.97).
+     * Mohammed's Samsung 7 Series answered REL_TIME Seek with
+     * HTTP 500 and ±10s never controlled the TV: Samsung
+     * renderers seek by BYTE (X_DLNA_REL_BYTE), not by time,
+     * and our OP=01 metadata told it time seek was off. Order
+     * now: learned dialect, byte seek first (Samsung), then
+     * REL_TIME dialects, then pause→seek→play. Each accepted
+     * seek is verified by real movement; the winning dialect
+     * is remembered. Throws only when every dialect failed —
+     * the caller then falls back to the relay clip restart.
      */
     suspend fun seekRobust(
         device: Device,
         targetMs: Long,
         durationMs: Long = 0L,
         totalBytes: Long = 0L,
+        fromMs: Long = -1L,
     ) {
         val target = targetMs.coerceAtLeast(0L)
+        val from = if (fromMs >= 0L) fromMs else
+            runCatching { effectivePositionInfo(device).first }
+                .getOrDefault(0L)
+        var size = totalBytes
+        if (size <= 0L) {
+            size = runCatching { bytePositionInfo(device).first }
+                .getOrDefault(0L)
+        }
+        if (size <= 0L) size = DlnaRelay.probedTotalBytes
+        val clipBase = DlnaRelay.clipStartMs
+        // In clip mode the TV's own timeline starts at clipBase;
+        // SOAP seeks address the clip, not the whole title.
+        val clipTarget = (target - clipBase).coerceAtLeast(0L)
+        val clipDuration = (durationMs - clipBase).coerceAtLeast(0L)
+        val clipSize = if (size > 0L && clipBase > 0L && durationMs > 0L) {
+            size - byteOffsetFor(clipBase, durationMs, size)
+        } else size
         val attempts = mutableListOf<Pair<String, String>>()
-        attempts += "REL_TIME" to formatSeekTimePadded(target)
-        attempts += "REL_TIME" to "${formatSeekTime(target)}.000"
-        attempts += "ABS_TIME" to formatSeekTimePadded(target)
-        if (durationMs > 0L && totalBytes > 0L) {
-            val byteOffset = (totalBytes.toDouble() *
-                target.toDouble() / durationMs.toDouble()).toLong()
-                .coerceIn(0L, totalBytes - 1)
-            attempts += "X_DLNA_REL_BYTE" to byteOffset.toString()
+        fun add(unit: String, value: String) {
+            if (attempts.none { it.first == unit && it.second == value }) {
+                attempts += unit to value
+            }
+        }
+        val byteOffset = byteOffsetFor(clipTarget, clipDuration, clipSize)
+        val learned = learnedSeekUnit[device.avTransportUrl]
+        val orderedUnits = listOfNotNull(
+            learned, "X_DLNA_REL_BYTE", "REL_TIME", "REL_TIME_PLAIN",
+            "ABS_TIME",
+        ).distinct()
+        for (unit in orderedUnits) {
+            when (unit) {
+                "X_DLNA_REL_BYTE" ->
+                    if (byteOffset >= 0L) add(unit, byteOffset.toString())
+                "REL_TIME" -> add(unit, formatSeekTimePadded(clipTarget))
+                "REL_TIME_PLAIN" ->
+                    add("REL_TIME", formatSeekTime(clipTarget))
+                "ABS_TIME" -> add(unit, formatSeekTimePadded(clipTarget))
+            }
         }
         var lastError: Exception? = null
         for ((unit, value) in attempts) {
@@ -602,27 +704,35 @@ object Dlna {
                     "<InstanceID>0</InstanceID><Unit>$unit</Unit>" +
                         "<Target>$value</Target>",
                 )
-                if (awaitPositionNear(device, target)) return
-                // Accepted but didn't move: try the next dialect.
+                if (awaitSeekMoved(device, from, target, durationMs)) {
+                    learnedSeekUnit[device.avTransportUrl] = unit
+                    DlnaRelay.noteSeek("TV seek OK via $unit")
+                    return
+                }
                 lastError = IllegalStateException(
                     "TV accepted $unit seek but did not move",
                 )
+                DlnaRelay.noteSeek("TV accepted $unit but did not move")
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
+                DlnaRelay.noteSeek("TV rejected $unit seek")
             }
         }
-        // Last resort: some renderers only seek while paused.
+        // Last SOAP resort: some renderers only seek while paused.
         try {
             runCatching { pause(device) }
             delay(300L)
             soap(
                 device.avTransportUrl, AV_TRANSPORT, "Seek",
                 "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit>" +
-                    "<Target>${formatSeekTimePadded(target)}</Target>",
+                    "<Target>${formatSeekTimePadded(clipTarget)}</Target>",
             )
             runCatching { resume(device) }
-            if (awaitPositionNear(device, target)) return
+            if (awaitSeekMoved(device, from, target, durationMs)) {
+                learnedSeekUnit[device.avTransportUrl] = "REL_TIME"
+                return
+            }
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             runCatching { resume(device) }
@@ -635,22 +745,127 @@ object Dlna {
         )
     }
 
-    /** True when the TV's reported position lands near [targetMs]. */
-    private suspend fun awaitPositionNear(
+    /** Poll until the TV's effective position really moved. */
+    private suspend fun awaitSeekMoved(
+        device: Device,
+        fromMs: Long,
+        targetMs: Long,
+        durationMs: Long,
+    ): Boolean {
+        repeat(7) {
+            delay(700L)
+            val pos = runCatching { effectivePositionInfo(device).first }
+                .getOrDefault(-1L)
+            if (seekMoved(fromMs, targetMs, pos, durationMs)) return true
+        }
+        return false
+    }
+
+    /**
+     * Guaranteed seek when the TV refuses every SOAP dialect:
+     * restart playback from a relay "clip" that starts at the
+     * target byte offset (header preserved for MKV). The TV
+     * just plays a new stream; position tracking adds the clip
+     * offset back. Returns false when no clip is possible
+     * (live/HLS/unknown size) or the TV rejects the clip, after
+     * restoring full-stream playback.
+     */
+    suspend fun seekViaClipRestart(
         device: Device,
         targetMs: Long,
+        durationMs: Long,
+        ext: String,
+        title: String,
+        posterUrl: String,
     ): Boolean {
-        repeat(4) {
-            delay(600L)
-            val pos = runCatching { positionMs(device) }
-                .getOrDefault(-1L)
-            if (pos >= 0L &&
-                kotlin.math.abs(pos - targetMs) <= 20_000L
-            ) {
-                return true
+        val clip = withContext(Dispatchers.IO) {
+            DlnaRelay.prepareClip(targetMs, durationMs)
+        } ?: return false
+        val remainingMs = (durationMs - DlnaRelay.clipStartMs)
+            .coerceAtLeast(0L)
+        val remainingBytes = DlnaRelay.clipRemainingBytes
+        val metadata = didlMetadata(
+            clip, ext, title, posterUrl, isLive = false,
+            durationMs = remainingMs, sizeBytes = remainingBytes,
+        )
+        val ok = runCatching {
+            runCatching { stop(device) }
+            delay(250L)
+            soap(
+                device.avTransportUrl, AV_TRANSPORT, "SetAVTransportURI",
+                "<InstanceID>0</InstanceID>" +
+                    "<CurrentURI>${escapeXml(clip)}</CurrentURI>" +
+                    "<CurrentURIMetaData>${escapeXml(metadata)}" +
+                    "</CurrentURIMetaData>",
+            )
+            delay(300L)
+            soap(
+                device.avTransportUrl, AV_TRANSPORT, "Play",
+                "<InstanceID>0</InstanceID><Speed>1</Speed>",
+            )
+            awaitPlaying(device)
+        }.getOrDefault(false)
+        if (ok) {
+            DlnaRelay.noteSeek(
+                "Seek via relay clip at ${formatSeekTime(targetMs)}",
+            )
+            return true
+        }
+        // Clip rejected: restore the full stream so the user is
+        // never left with a dead TV, then report failure.
+        DlnaRelay.noteSeek("Relay clip rejected; restoring full stream")
+        DlnaRelay.clearClip()
+        val full = DlnaRelay.fullUrl()
+        if (full.isNotBlank()) {
+            runCatching {
+                runCatching { stop(device) }
+                delay(250L)
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT,
+                    "SetAVTransportURI",
+                    "<InstanceID>0</InstanceID>" +
+                        "<CurrentURI>${escapeXml(full)}</CurrentURI>" +
+                        "<CurrentURIMetaData>${escapeXml(didlMetadata(full, ext, title, posterUrl, false, durationMs, sizeBytes = DlnaRelay.probedTotalBytes))}</CurrentURIMetaData>",
+                )
+                delay(300L)
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT, "Play",
+                    "<InstanceID>0</InstanceID><Speed>1</Speed>",
+                )
             }
         }
         return false
+    }
+
+    /** Seek with every trick: SOAP dialects, then clip restart. */
+    suspend fun seekWithFallback(
+        device: Device,
+        targetMs: Long,
+        durationMs: Long,
+        ext: String,
+        title: String,
+        posterUrl: String,
+        fromMs: Long = -1L,
+    ) {
+        try {
+            seekRobust(
+                device, targetMs, durationMs,
+                DlnaRelay.probedTotalBytes, fromMs,
+            )
+            return
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (durationMs <= 0L) throw e
+        }
+        val clipped = seekViaClipRestart(
+            device, targetMs, durationMs, ext, title, posterUrl,
+        )
+        if (!clipped) {
+            throw IllegalStateException(
+                "The TV couldn't seek this title. " +
+                    "It is still playing — try again in a moment.",
+            )
+        }
     }
 
     suspend fun positionMs(device: Device): Long =
@@ -663,6 +878,30 @@ object Dlna {
             "<InstanceID>0</InstanceID>",
         )
         return parsePositionMs(xml) to parseDurationMs(xml)
+    }
+
+    /**
+     * Position/duration in whole-title terms. In relay clip
+     * mode the TV reports time within the clip (or absolute
+     * cluster time for MKV); DlnaRelay maps it back so resume,
+     * the seeker and Continue Watching all see the real spot.
+     */
+    suspend fun effectivePositionInfo(
+        device: Device,
+    ): Pair<Long, Long> {
+        val (pos, dur) = positionInfo(device)
+        return DlnaRelay.mapTvPosition(pos, dur)
+    }
+
+    /** (trackSizeBytes, relByte) via X_DLNA_GetBytePositionInfo. */
+    suspend fun bytePositionInfo(device: Device): Pair<Long, Long> {
+        val xml = soap(
+            device.avTransportUrl, AV_TRANSPORT,
+            "X_DLNA_GetBytePositionInfo", "<InstanceID>0</InstanceID>",
+        )
+        val size = xmlTag(xml, "TrackSize").toLongOrNull() ?: 0L
+        val rel = xmlTag(xml, "RelByte").toLongOrNull() ?: 0L
+        return size to rel
     }
 
     suspend fun setVolume(device: Device, volumePercent: Int) {

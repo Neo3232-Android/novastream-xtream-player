@@ -462,7 +462,7 @@ fun PlayerScreen(
     var dlnaVolume by remember { mutableFloatStateOf(30f) }
     var dlnaPlaying by remember { mutableStateOf(true) }
     var dlnaSeekBusy by remember { mutableStateOf(false) }
-    var dlnaPendingSeekMs by remember { mutableLongStateOf(0L) }
+    var dlnaSeekTargetMs by remember { mutableLongStateOf(-1L) }
     var showDlnaDiagnostics by remember { mutableStateOf(false) }
     var lastSubtitleUrl by remember { mutableStateOf("") }
     var lastSubtitleLanguage by remember {
@@ -513,6 +513,110 @@ fun PlayerScreen(
     val dlnaPositionState = rememberUpdatedState(dlnaPositionMs)
     val dlnaDurationState = rememberUpdatedState(dlnaDurationMs)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
+
+    /**
+     * One DLNA seek path for every control (cast sheet ±10s,
+     * cast seeker, main player ±10s/seek bar/double-tap):
+     * coalesces rapid taps to the latest target, moves the UI
+     * optimistically, then Dlna.seekWithFallback tries SOAP
+     * dialects and finally the relay clip restart. Before
+     * v1.2.97 the main player controls seeked the stopped local
+     * player and the cast ±10s never moved Samsung TVs.
+     */
+    fun requestDlnaSeek(rawTargetMs: Long) {
+        val device = dlnaDevice ?: return
+        val dur = dlnaDurationMs.coerceAtLeast(durationMs)
+            .coerceAtLeast(DlnaRelay.lastDurationMs)
+        var target = rawTargetMs.coerceAtLeast(0L)
+        if (dur > 0L) {
+            target = target.coerceAtMost((dur - 2_000L).coerceAtLeast(0L))
+        }
+        dlnaSeekTargetMs = target
+        dlnaPositionMs = target
+        positionMs = target
+        if (dlnaSeekBusy) return
+        dlnaSeekBusy = true
+        playerScope.launch {
+            try {
+                while (dlnaSeekTargetMs >= 0L) {
+                    val t = dlnaSeekTargetMs
+                    dlnaSeekTargetMs = -1L
+                    val d = dlnaDurationMs.coerceAtLeast(durationMs)
+                        .coerceAtLeast(DlnaRelay.lastDurationMs)
+                    dlnaStatus = ""
+                    Dlna.seekWithFallback(
+                        device, t, d, request.ext, request.title,
+                        request.icon,
+                        fromMs = DlnaRelay.lastPositionMs,
+                    )
+                    runCatching { Dlna.effectivePositionInfo(device) }
+                        .onSuccess { (pos, du) ->
+                            if (pos > 0L) {
+                                dlnaPositionMs = pos
+                                positionMs = pos
+                                DlnaRelay.lastPositionMs = pos
+                            }
+                            if (du > 0L) {
+                                dlnaDurationMs = du
+                                durationMs = du
+                                DlnaRelay.lastDurationMs = du
+                            }
+                        }
+                    if (!isLive && t > 0L) {
+                        saveContinueState.value(t, d)
+                    }
+                }
+            } catch (e: Exception) {
+                dlnaStatus = e.message
+                    ?: "The TV couldn't seek this title"
+                dlnaSeekTargetMs = -1L
+            } finally {
+                dlnaSeekBusy = false
+                dlnaDiagnostics = DlnaRelay.diagnostics()
+            }
+        }
+    }
+
+    fun requestDlnaSeekBy(deltaMs: Long) {
+        val base = if (dlnaPositionMs > 0L) dlnaPositionMs
+        else DlnaRelay.lastPositionMs
+        requestDlnaSeek(base + deltaMs)
+    }
+
+    fun toggleDlnaPlayPause() {
+        val device = dlnaDevice ?: return
+        val wasPlaying = dlnaPlaying
+        dlnaPlaying = !wasPlaying
+        playerScope.launch {
+            runCatching {
+                if (wasPlaying) Dlna.pause(device)
+                else Dlna.resume(device)
+            }.onFailure {
+                dlnaPlaying = wasPlaying
+                dlnaStatus = "TV didn't respond — try again"
+            }
+        }
+    }
+
+    // Re-entering this title while its cast is still live on
+    // the TV (quit player, replay): reconnect the controls to
+    // the running cast instead of pretending nothing is casting
+    // and restarting the title from the beginning.
+    LaunchedEffect(Unit) {
+        val device = DlnaRelay.castDevice
+        if (device != null && DlnaRelay.castTitle == request.title &&
+            dlnaDevice == null
+        ) {
+            dlnaDevice = device
+            dlnaPlaying = true
+            dlnaPositionMs = DlnaRelay.lastPositionMs
+            dlnaDurationMs = DlnaRelay.lastDurationMs
+            if (dlnaPositionMs > 0L) positionMs = dlnaPositionMs
+            DlnaRelay.progressSaver = { pos, dur ->
+                saveContinueState.value(pos, dur)
+            }
+        }
+    }
 
     /**
      * Progress to persist right now. While casting, the TV's
@@ -950,15 +1054,20 @@ fun PlayerScreen(
                 dlnaStatus = "Casting stopped"
                 break
             }
-            val (pos, dur) = runCatching { Dlna.positionInfo(device) }
-                .getOrNull() ?: continue
+            val (pos, dur) = runCatching {
+                Dlna.effectivePositionInfo(device)
+            }.getOrNull() ?: continue
             if (pos > 0L) {
-                dlnaPositionMs = pos
-                if (!scrubbing) positionMs = pos
+                DlnaRelay.lastPositionMs = pos
+                if (!dlnaSeekBusy) {
+                    dlnaPositionMs = pos
+                    if (!scrubbing) positionMs = pos
+                }
             }
             if (dur > 0L) {
                 dlnaDurationMs = dur
                 durationMs = dur
+                DlnaRelay.lastDurationMs = dur
             }
             if (!isLive && pos > 0L) {
                 saveContinueState.value(
@@ -1388,7 +1497,15 @@ fun PlayerScreen(
                             onTap = { if (!locked) showControls = !showControls },
                             onDoubleTap = { offset ->
                                 if (locked || isLive) return@detectTapGestures
-                                if (offset.x < size.width / 2) {
+                                if (dlnaDevice != null) {
+                                    if (offset.x < size.width / 2) {
+                                        requestDlnaSeekBy(-10_000L)
+                                        gestureHint = "-10s on TV"
+                                    } else {
+                                        requestDlnaSeekBy(10_000L)
+                                        gestureHint = "+10s on TV"
+                                    }
+                                } else if (offset.x < size.width / 2) {
                                     player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
                                     gestureHint = "-10s"
                                 } else {
@@ -1941,8 +2058,12 @@ fun PlayerScreen(
                         icon = Icons.Filled.Replay10,
                         contentDescription = "Back 10 seconds",
                         onClick = {
-                            player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
-                            positionMs = player.currentPosition.coerceAtLeast(0)
+                            if (dlnaDevice != null) {
+                                requestDlnaSeekBy(-10_000L)
+                            } else {
+                                player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
+                                positionMs = player.currentPosition.coerceAtLeast(0)
+                            }
                         },
                         size = if (landscape) 46.dp else 54.dp,
                         iconSize = 32.dp,
@@ -1963,7 +2084,13 @@ fun PlayerScreen(
                         .border(2.dp, NovaColors.accentGradient, CircleShape)
                         .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                         .clickable(interactionSource = playInteraction, indication = null) {
-                            if (player.isPlaying) player.pause() else player.play()
+                            if (dlnaDevice != null) {
+                                toggleDlnaPlayPause()
+                            } else if (player.isPlaying) {
+                                player.pause()
+                            } else {
+                                player.play()
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1991,8 +2118,12 @@ fun PlayerScreen(
                         icon = Icons.Filled.Forward10,
                         contentDescription = "Forward 10 seconds",
                         onClick = {
-                            player.seekTo(player.currentPosition + 10_000)
-                            positionMs = player.currentPosition.coerceAtLeast(0)
+                            if (dlnaDevice != null) {
+                                requestDlnaSeekBy(10_000L)
+                            } else {
+                                player.seekTo(player.currentPosition + 10_000)
+                                positionMs = player.currentPosition.coerceAtLeast(0)
+                            }
                         },
                         size = if (landscape) 46.dp else 54.dp,
                         iconSize = 32.dp,
@@ -2041,9 +2172,15 @@ fun PlayerScreen(
             ) {
                 TextButton(
                     onClick = {
-                        player.seekTo(
-                            player.currentPosition + settings.skipIntroSeconds * 1000L
-                        )
+                        if (dlnaDevice != null) {
+                            requestDlnaSeekBy(
+                                settings.skipIntroSeconds * 1000L,
+                            )
+                        } else {
+                            player.seekTo(
+                                player.currentPosition + settings.skipIntroSeconds * 1000L
+                            )
+                        }
                         gestureHint = "Skipped ${settings.skipIntroSeconds}s"
                     },
                     modifier = Modifier
@@ -2118,13 +2255,25 @@ fun PlayerScreen(
                             },
                             onScrub = { fraction -> scrubValue = fraction },
                             onScrubEnd = {
-                                player.seekTo((scrubValue * durationMs).toLong())
-                                positionMs = (scrubValue * durationMs).toLong()
+                                val target =
+                                    (scrubValue * durationMs).toLong()
+                                if (dlnaDevice != null) {
+                                    requestDlnaSeek(target)
+                                } else {
+                                    player.seekTo(target)
+                                }
+                                positionMs = target
                                 scrubbing = false
                             },
                             onTapSeek = { fraction ->
-                                player.seekTo((fraction * durationMs).toLong())
-                                positionMs = (fraction * durationMs).toLong()
+                                val target =
+                                    (fraction * durationMs).toLong()
+                                if (dlnaDevice != null) {
+                                    requestDlnaSeek(target)
+                                } else {
+                                    player.seekTo(target)
+                                }
+                                positionMs = target
                             },
                         )
                     }
@@ -3002,99 +3151,24 @@ fun PlayerScreen(
                                         }
                                     },
                                     onTogglePlayPause = {
-                                        val wasPlaying = dlnaPlaying
-                                        dlnaPlaying = !wasPlaying
-                                        playerScope.launch {
-                                            runCatching {
-                                                if (wasPlaying) {
-                                                    Dlna.pause(connected)
-                                                } else {
-                                                    Dlna.resume(connected)
-                                                }
-                                            }.onFailure {
-                                                dlnaPlaying = wasPlaying
-                                                dlnaStatus =
-                                                    "TV didn't respond — " +
-                                                        "try again"
-                                            }
-                                        }
+                                        toggleDlnaPlayPause()
                                     },
                                     onSeekBy = { delta ->
-                                        // Coalesce rapid taps: queue
-                                        // the delta and apply once.
-                                        dlnaPendingSeekMs += delta
-                                        if (!dlnaSeekBusy) {
-                                            dlnaSeekBusy = true
-                                            playerScope.launch {
-                                                try {
-                                                    while (
-                                                        dlnaPendingSeekMs != 0L
-                                                    ) {
-                                                        val step =
-                                                            dlnaPendingSeekMs
-                                                        dlnaPendingSeekMs = 0L
-                                                        val base =
-                                                            if (
-                                                                dlnaPositionMs > 0L
-                                                            ) {
-                                                                dlnaPositionMs
-                                                            } else {
-                                                                runCatching {
-                                                                    Dlna
-                                                                        .positionMs(
-                                                                            connected,
-                                                                        )
-                                                                }.getOrDefault(0L)
-                                                            }
-                                                        val dur =
-                                                            dlnaDurationMs
-                                                                .coerceAtLeast(
-                                                                    durationMs,
-                                                                )
-                                                        var target =
-                                                            base + step
-                                                        if (target < 0) {
-                                                            target = 0
-                                                        }
-                                                        if (dur > 0 &&
-                                                            target > dur
-                                                        ) {
-                                                            target = dur
-                                                        }
-                                                        // Optimistic: UI
-                                                        // moves now, TV
-                                                        // confirms after.
-                                                        dlnaPositionMs =
-                                                            target
-                                                        positionMs = target
-                                                        dlnaStatus = ""
-                                                        Dlna.seekRobust(
-                                                            connected,
-                                                            target,
-                                                            dur,
-                                                            DlnaRelay
-                                                                .probedTotalBytes,
-                                                        )
-                                                    }
-                                                } catch (e: Exception) {
-                                                    dlnaStatus = e.message
-                                                        ?: "The TV couldn't " +
-                                                        "seek this title"
-                                                    dlnaPendingSeekMs = 0L
-                                                } finally {
-                                                    dlnaSeekBusy = false
-                                                    dlnaDiagnostics =
-                                                        DlnaRelay
-                                                            .diagnostics()
-                                                }
-                                            }
-                                        }
+                                        requestDlnaSeekBy(delta)
+                                    },
+                                    onSeekTo = { target ->
+                                        requestDlnaSeek(target)
                                     },
                                     onStop = {
                                         playerScope.launch {
                                             val (pos, dur) = runCatching {
-                                                Dlna.positionInfo(connected)
-                                            }.getOrDefault(0L to 0L)
+                                                Dlna.effectivePositionInfo(
+                                                    connected,
+                                                )
+                                            }.getOrDefault(
+                                                DlnaRelay.lastPositionMs to
+                                                    DlnaRelay.lastDurationMs,
+                                            )
                                             runCatching {
                                                 Dlna.stop(connected)
                                             }
@@ -3173,9 +3247,32 @@ fun PlayerScreen(
                                                 dlnaStatus =
                                                     "Sending to " +
                                                         "${device.name}…"
-                                                val startPos = player
-                                                    .currentPosition
-                                                    .coerceAtLeast(0L)
+                                                // Exact resume spot:
+                                                // live TV position if
+                                                // this title was
+                                                // already casting,
+                                                // else the player's
+                                                // spot, else the
+                                                // saved resume point
+                                                // (casting before the
+                                                // player is ready
+                                                // used to send 0 and
+                                                // restart the title).
+                                                val startPos = maxOf(
+                                                    player.currentPosition
+                                                        .coerceAtLeast(0L),
+                                                    positionMs,
+                                                    if (
+                                                        DlnaRelay
+                                                            .castTitle ==
+                                                            request.title
+                                                    ) {
+                                                        DlnaRelay
+                                                            .lastPositionMs
+                                                    } else 0L,
+                                                ).takeIf { it > 0L }
+                                                    ?: request
+                                                        .resumePositionMs
                                                 // Free the server
                                                 // connection BEFORE the
                                                 // TV fetches (max-1).
@@ -3198,7 +3295,13 @@ fun PlayerScreen(
                                                 // app can't kill it.
                                                 DlnaRelay.attachCast(
                                                     device, request.title,
+                                                    durationMs,
                                                 )
+                                                DlnaRelay.progressSaver =
+                                                    { pos, dur ->
+                                                        saveContinueState
+                                                            .value(pos, dur)
+                                                    }
                                                 DlnaCastService.start(
                                                     context, device.name,
                                                     request.title,
@@ -3231,6 +3334,16 @@ fun PlayerScreen(
                                                         dlnaPlaying = true
                                                         dlnaPositionMs =
                                                             startPos
+                                                        DlnaRelay
+                                                            .lastPositionMs =
+                                                            startPos
+                                                        if (durationMs > 0L) {
+                                                            dlnaDurationMs =
+                                                                durationMs
+                                                            DlnaRelay
+                                                                .lastDurationMs =
+                                                                durationMs
+                                                        }
                                                         dlnaStatus =
                                                             if (resumed) {
                                                                 ""
@@ -3441,8 +3554,8 @@ fun PlayerScreen(
                                 }
                                 if (castActive) {
                                     CastControls(
-                                        positionMs = 0L,
-                                        durationMs = 0L,
+                                        positionMs = positionMs,
+                                        durationMs = durationMs,
                                         volume = castVolume,
                                         isPlaying = castPlaying,
                                         seekBusy = false,
@@ -3483,6 +3596,15 @@ fun PlayerScreen(
                                                             .coerceAtLeast(
                                                                 0L,
                                                             ),
+                                                    )
+                                                }
+                                        },
+                                        onSeekTo = { target ->
+                                            CastSupport
+                                                .currentSession(context)
+                                                ?.let { session ->
+                                                    CastSupport.seek(
+                                                        session, target,
                                                     )
                                                 }
                                         },
@@ -3984,10 +4106,12 @@ private fun MoreRow(
     }
 }
 
-/** Connected-TV controls shared by DLNA + Chromecast (v1.2.96):
- *  one fitted row of equal pills — −10s, play/pause, +10s —
- *  labels never wrap (the old +10s broke into "+1 / 0s"), a
- *  slim progress line, styled volume, one Stop pill. */
+/** Connected-TV controls shared by DLNA + Chromecast:
+ *  a working seeker slider (drag/tap to jump anywhere on the
+ *  TV, v1.2.97 — before it was a dead progress line), one
+ *  fitted row of equal pills — −10s, play/pause, +10s —
+ *  labels never wrap (the old +10s broke into "+1 / 0s"),
+ *  styled volume, one Stop pill. */
 @Composable
 private fun CastControls(
     positionMs: Long,
@@ -3999,31 +4123,44 @@ private fun CastControls(
     onVolumeFinished: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekBy: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit = {},
     onStop: () -> Unit,
 ) {
+    var castScrubbing by remember { mutableStateOf(false) }
+    var castScrubFraction by remember { mutableFloatStateOf(0f) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (durationMs > 0L) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(NovaColors.InkCardSoft),
-                ) {
-                    val fraction = (positionMs.toFloat() /
-                        durationMs.toFloat()).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(NovaColors.accentGradient),
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                val fraction = (positionMs.toFloat() /
+                    durationMs.toFloat()).coerceIn(0f, 1f)
+                val shownMs = if (castScrubbing) {
+                    (castScrubFraction * durationMs).toLong()
+                } else positionMs
+                Slider(
+                    value = if (castScrubbing) {
+                        castScrubFraction
+                    } else fraction,
+                    onValueChange = { value ->
+                        castScrubbing = true
+                        castScrubFraction = value
+                    },
+                    onValueChangeFinished = {
+                        castScrubbing = false
+                        onSeekTo(
+                            (castScrubFraction * durationMs).toLong(),
+                        )
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = NovaColors.Cyan,
+                        activeTrackColor = NovaColors.Magenta,
+                        inactiveTrackColor = NovaColors.InkCardSoft,
+                    ),
+                )
                 Row(Modifier.fillMaxWidth()) {
                     Text(
-                        Dlna.formatSeekTime(positionMs),
+                        Dlna.formatSeekTime(shownMs),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = NovaColors.Cyan,

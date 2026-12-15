@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -47,7 +49,20 @@ class DlnaCastService : Service() {
             startForegroundCompat(buildNotification("", ""))
             val device = DlnaRelay.castDevice
             scope.launch {
-                if (device != null) runCatching { Dlna.stop(device) }
+                // Save the exact TV spot before stopping so
+                // replaying the title resumes there.
+                if (device != null) {
+                    runCatching {
+                        val (pos, dur) =
+                            Dlna.effectivePositionInfo(device)
+                        if (pos > 0L) {
+                            DlnaRelay.lastPositionMs = pos
+                            DlnaRelay.lastDurationMs = dur
+                            DlnaRelay.progressSaver?.invoke(pos, dur)
+                        }
+                    }
+                    runCatching { Dlna.stop(device) }
+                }
                 DlnaRelay.stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -57,7 +72,38 @@ class DlnaCastService : Service() {
         val deviceName = intent?.getStringExtra(EXTRA_DEVICE).orEmpty()
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
         startForegroundCompat(buildNotification(deviceName, title))
+        startProgressPoll()
         return START_NOT_STICKY
+    }
+
+    private var pollStarted = false
+
+    /**
+     * Persist the TV's position every 5s from the service, not
+     * just while the player screen is composed. Before this,
+     * minimizing/quitting mid-cast froze the saved resume spot
+     * at the pre-cast position, so replaying the title on TV
+     * started from the beginning (or the stale spot).
+     */
+    private fun startProgressPoll() {
+        if (pollStarted) return
+        pollStarted = true
+        scope.launch {
+            while (isActive) {
+                delay(5_000L)
+                val device = DlnaRelay.castDevice ?: continue
+                val (pos, dur) = runCatching {
+                    Dlna.effectivePositionInfo(device)
+                }.getOrNull() ?: continue
+                if (pos > 0L) {
+                    DlnaRelay.lastPositionMs = pos
+                    if (dur > 0L) DlnaRelay.lastDurationMs = dur
+                    DlnaRelay.progressSaver?.invoke(
+                        pos, dur.coerceAtLeast(DlnaRelay.lastDurationMs),
+                    )
+                }
+            }
+        }
     }
 
     override fun onDestroy() {

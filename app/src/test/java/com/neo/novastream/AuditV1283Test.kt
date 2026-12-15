@@ -255,7 +255,7 @@ class AuditV1283Test {
         )
         val info = Dlna.protocolInfoFor("http://s/1.mkv", "mkv")
         assertTrue(info.contains("video/x-mkv"))
-        assertTrue(info.contains("DLNA.ORG_OP=01"))
+        assertTrue(info.contains("DLNA.ORG_OP=11"))
         assertTrue(info.contains("DLNA.ORG_FLAGS="))
         val live = Dlna.protocolInfoFor("http://s/1.ts", "ts", isLive = true)
         assertTrue(live.contains("DLNA.ORG_OP=00"))

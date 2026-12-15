@@ -95,9 +95,11 @@ object DlnaRelay {
         }
     }
 
-    /** contentFeatures.dlna.org value matching our protocolInfo. */
+    /** contentFeatures.dlna.org value matching our protocolInfo.
+     *  OP=11 = time seek AND byte seek; OP=01 told Samsung time
+     *  seek was off and it rejected REL_TIME Seek (v1.2.97). */
     fun contentFeatures(isLive: Boolean): String {
-        val op = if (isLive) "00" else "01"
+        val op = if (isLive) "00" else "11"
         return "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;" +
             "DLNA.ORG_FLAGS=01700000000000000000000000000000"
     }
@@ -173,6 +175,98 @@ object DlnaRelay {
         else -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
     }
 
+    // ---- Matroska clip helpers (unit-tested) ----
+
+    /** EBML variable-int length from its first byte (1..8). */
+    fun ebmlVintLength(firstByte: Int): Int {
+        var mask = 0x80
+        var length = 1
+        while (length <= 8 && firstByte and mask == 0) {
+            mask = mask shr 1
+            length++
+        }
+        return length.coerceAtMost(8)
+    }
+
+    /** Offset of the first Matroska Cluster element, or -1. */
+    fun findClusterOffset(bytes: ByteArray, from: Int = 0): Int {
+        var i = from.coerceAtLeast(0)
+        while (i + 4 <= bytes.size) {
+            if (bytes[i] == 0x1F.toByte() &&
+                bytes[i + 1] == 0x43.toByte() &&
+                bytes[i + 2] == 0xB6.toByte() &&
+                bytes[i + 3] == 0x75.toByte()
+            ) {
+                return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    /**
+     * Timestamp (ms) of the cluster at [clusterOffset]: the
+     * first child element is Timestamp (0xE7) in TimestampScale
+     * units (default 1ms). -1 when unparsable.
+     */
+    fun parseClusterTimestampMs(
+        bytes: ByteArray,
+        clusterOffset: Int,
+        timestampScaleNs: Long = 1_000_000L,
+    ): Long {
+        var i = clusterOffset + 4
+        if (i >= bytes.size) return -1L
+        i += ebmlVintLength(bytes[i].toInt() and 0xFF) // cluster size
+        if (i + 2 > bytes.size || bytes[i] != 0xE7.toByte()) return -1L
+        i++
+        if (i >= bytes.size) return -1L
+        val sizeLen = ebmlVintLength(bytes[i].toInt() and 0xFF)
+        var size = bytes[i].toInt() and (0xFF shr sizeLen)
+        for (k in 1 until sizeLen) {
+            if (i + k >= bytes.size) return -1L
+            size = (size shl 8) or (bytes[i + k].toInt() and 0xFF)
+        }
+        i += sizeLen
+        if (size <= 0 || size > 8 || i + size > bytes.size) return -1L
+        var value = 0L
+        for (k in 0 until size) {
+            value = (value shl 8) or (bytes[i + k].toInt() and 0xFF).toLong()
+        }
+        return value * timestampScaleNs / 1_000_000L
+    }
+
+    /** TimestampScale (ns) from header bytes; default 1ms. */
+    fun parseTimestampScaleNs(header: ByteArray): Long {
+        var i = 0
+        while (i + 3 <= header.size) {
+            if (header[i] == 0x2A.toByte() &&
+                header[i + 1] == 0xD7.toByte() &&
+                header[i + 2] == 0xB1.toByte()
+            ) {
+                var j = i + 3
+                if (j >= header.size) break
+                val sizeLen = ebmlVintLength(header[j].toInt() and 0xFF)
+                var size = header[j].toInt() and (0xFF shr sizeLen)
+                for (k in 1 until sizeLen) {
+                    if (j + k >= header.size) return 1_000_000L
+                    size = (size shl 8) or (header[j + k].toInt() and 0xFF)
+                }
+                j += sizeLen
+                if (size in 1..8 && j + size <= header.size) {
+                    var value = 0L
+                    for (k in 0 until size) {
+                        value = (value shl 8) or
+                            (header[j + k].toInt() and 0xFF).toLong()
+                    }
+                    if (value > 0L) return value
+                }
+                break
+            }
+            i++
+        }
+        return 1_000_000L
+    }
+
     // ---- relay server ----
 
     private class Upstream(
@@ -242,9 +336,102 @@ object DlnaRelay {
     var castTitle: String = ""
         private set
 
-    fun attachCast(device: Dlna.Device, title: String) {
+    fun attachCast(
+        device: Dlna.Device,
+        title: String,
+        durationMs: Long = 0L,
+    ) {
         castDevice = device
         castTitle = title
+        if (durationMs > 0L) castDurationMs = durationMs
+    }
+
+    /** Whole-title duration of the live cast (0 = unknown). */
+    @Volatile
+    var castDurationMs: Long = 0L
+        private set
+
+    /**
+     * Persists cast progress (positionMs, durationMs). Set by
+     * the player screen; DlnaCastService polls the TV and calls
+     * this even while the app is minimized / the player screen
+     * is gone, so quitting and replaying resumes exactly where
+     * the TV left off instead of the stale pre-cast spot.
+     */
+    @Volatile
+    var progressSaver: ((Long, Long) -> Unit)? = null
+
+    /** Last effective TV position/duration (whole-title terms). */
+    @Volatile
+    var lastPositionMs: Long = 0L
+
+    @Volatile
+    var lastDurationMs: Long = 0L
+
+    // ---- relay clip (seek-by-restart) state ----
+    // When the TV refuses every SOAP seek dialect, playback
+    // restarts from a virtual stream that begins at the target
+    // byte offset: MKV header bytes + file bytes from the
+    // offset. clipStartMs is added back to TV-reported time.
+    @Volatile
+    var clipStartMs: Long = 0L
+        private set
+
+    @Volatile
+    private var clipByteOffset: Long = 0L
+
+    @Volatile
+    private var clipHeader: ByteArray = ByteArray(0)
+
+    @Volatile
+    private var clipGeneration: Int = 0
+
+    private var cachedHeader: ByteArray? = null
+    private var cachedHeaderForUrl: String = ""
+
+    val clipRemainingBytes: Long
+        get() = if (clipStartMs > 0L && probedLength > 0L) {
+            clipHeader.size + (probedLength - clipByteOffset)
+        } else 0L
+
+    fun noteSeek(event: String) = log(event)
+
+    /** Full-stream relay URL (no clip), or "" when not running. */
+    fun fullUrl(): String {
+        val up = upstream ?: return ""
+        if (advertisedHostPort.isBlank() || token.isBlank()) return ""
+        return "http://$advertisedHostPort/s/$token/video.${up.ext}"
+    }
+
+    fun clearClip() {
+        clipStartMs = 0L
+        clipByteOffset = 0L
+        clipHeader = ByteArray(0)
+    }
+
+    /**
+     * Map TV-reported position/duration to whole-title terms.
+     * In clip mode most TVs report time within the clip; MKV
+     * cluster timestamps can make some report absolute time —
+     * told apart by whether the reported duration matches the
+     * full title or the remaining clip.
+     */
+    fun mapTvPosition(tvPosMs: Long, tvDurMs: Long): Pair<Long, Long> {
+        val full = castDurationMs
+        if (clipStartMs <= 0L) {
+            return tvPosMs to maxOf(tvDurMs, full)
+        }
+        val remaining = (full - clipStartMs).coerceAtLeast(0L)
+        val absolute = full > 0L && tvDurMs > 0L &&
+            clipStartMs > 15_000L &&
+            kotlin.math.abs(tvDurMs - full) <
+            kotlin.math.abs(tvDurMs - remaining)
+        return if (absolute) {
+            tvPosMs to maxOf(tvDurMs, full)
+        } else {
+            (clipStartMs + tvPosMs) to
+                maxOf(full, clipStartMs + tvDurMs)
+        }
     }
 
     private val relayClient: OkHttpClient by lazy {
@@ -308,6 +495,14 @@ object DlnaRelay {
             tvRequests.set(0L)
             probedLength = -1L
             probedType = ""
+            clearClip()
+            clipGeneration = 0
+            cachedHeader = null
+            cachedHeaderForUrl = ""
+            castDurationMs = 0L
+            progressSaver = null
+            lastPositionMs = 0L
+            lastDurationMs = 0L
             startedAtMs = System.currentTimeMillis()
             val socket = ServerSocket(0)
             serverSocket = socket
@@ -333,10 +528,143 @@ object DlnaRelay {
             upstream = null
             castDevice = null
             castTitle = ""
+            castDurationMs = 0L
+            progressSaver = null
+            lastPositionMs = 0L
+            lastDurationMs = 0L
+            clearClip()
+            cachedHeader = null
+            cachedHeaderForUrl = ""
             token = ""
             advertisedHostPort = ""
             releaseLocks()
         }
+    }
+
+
+    /**
+     * Prepare a seek clip starting at [targetMs] and return its
+     * LAN URL, or null when a clip is impossible (live, HLS,
+     * unknown size/duration). Blocking — call off the main
+     * thread. For MKV the file header (everything before the
+     * first cluster: EBML/SeekHead/Info/Tracks) is preserved in
+     * front of the offset body, the offset is aligned to the
+     * next cluster, and the cluster's own timestamp becomes the
+     * exact clip start. TS is aligned to a sync byte.
+     */
+    fun prepareClip(targetMs: Long, durationMs: Long): String? {
+        val up = upstream ?: return null
+        if (up.isLive || up.ext == "m3u8") return null
+        if (durationMs <= 0L || probedLength <= 0L) return null
+        if (targetMs <= 1_000L) {
+            clearClip()
+            return fullUrl().ifBlank { null }
+        }
+        val total = probedLength
+        var byteOffset = Dlna.byteOffsetFor(targetMs, durationMs, total)
+        if (byteOffset < 0L) return null
+        var header = ByteArray(0)
+        var exactStartMs = targetMs
+        if (up.ext == "mkv" || up.ext == "webm") {
+            header = mkvHeader(up)
+            // Align to the next cluster so the TV demuxer starts
+            // on a clean boundary, and read its true timestamp.
+            val probe = fetchRange(up, byteOffset, byteOffset + 2_097_151L)
+            if (probe != null) {
+                val clusterAt = findClusterOffset(probe)
+                if (clusterAt >= 0) {
+                    byteOffset += clusterAt
+                    val ts = parseClusterTimestampMs(
+                        probe, clusterAt,
+                        parseTimestampScaleNs(header),
+                    )
+                    if (ts in 1 until durationMs) exactStartMs = ts
+                }
+            }
+        } else if (up.ext == "ts") {
+            val probe = fetchRange(up, byteOffset, byteOffset + 65_535L)
+            if (probe != null) {
+                val sync = probe.indexOfFirst { it == 0x47.toByte() }
+                if (sync > 0) byteOffset += sync
+            }
+        }
+        if (byteOffset >= total) return null
+        synchronized(lock) {
+            clipByteOffset = byteOffset
+            clipHeader = header
+            clipStartMs = exactStartMs
+            clipGeneration++
+            if (durationMs > 0L) castDurationMs = durationMs
+            log(
+                "Clip ready at ${Dlna.formatSeekTime(exactStartMs)} " +
+                    "(byte ${humanBytes(byteOffset)} of " +
+                    "${humanBytes(total)}, header ${header.size} B)",
+            )
+            return "http://$advertisedHostPort/s/$token/" +
+                "clip$clipGeneration/video.${up.ext}"
+        }
+    }
+
+    /** MKV header bytes (before first cluster), cached per title. */
+    private fun mkvHeader(up: Upstream): ByteArray {
+        if (cachedHeaderForUrl == up.url) {
+            cachedHeader?.let { return it }
+        }
+        val head = fetchRange(up, 0L, 4_194_303L) ?: return ByteArray(0)
+        val clusterAt = findClusterOffset(head)
+        val header = if (clusterAt in 1..2_097_152) {
+            head.copyOf(clusterAt)
+        } else ByteArray(0)
+        cachedHeader = header
+        cachedHeaderForUrl = up.url
+        return header
+    }
+
+    /**
+     * Fetch an upstream byte range into memory (probe/header).
+     * Returns null unless the server honoured the range with
+     * 206 (or the range starts at 0, where 200 is fine) — a
+     * 200 for a mid-file range would hand back the file start
+     * and silently corrupt clip alignment.
+     */
+    private fun fetchRange(
+        up: Upstream,
+        start: Long,
+        endInclusive: Long,
+    ): ByteArray? {
+        val requestBuilder = Request.Builder().url(up.url)
+            .header("User-Agent", up.userAgent)
+            .header("Accept", "*/*")
+            .header("Range", "bytes=$start-$endInclusive")
+        up.headers.forEach { (name, value) ->
+            runCatching { requestBuilder.header(name, value) }
+        }
+        val call = relayClient.newCall(requestBuilder.build())
+        activeCall.getAndSet(call)?.let { previous ->
+            if (previous !== call) runCatching { previous.cancel() }
+        }
+        return runCatching {
+            call.execute().use { resp ->
+                val total = totalLengthOf(resp)
+                if (total > 0L) probedLength = total
+                if (!resp.isSuccessful) return@use null
+                if (start > 0L && resp.code != 206) return@use null
+                val body = resp.body ?: return@use null
+                val cap = (endInclusive - start + 1)
+                    .coerceIn(1L, 8_388_608L).toInt()
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                val stream = body.byteStream()
+                while (out.size() < cap) {
+                    val read = stream.read(
+                        buffer, 0, minOf(buffer.size, cap - out.size()),
+                    )
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
     }
 
     private fun acquireLocks(context: Context) {
@@ -437,7 +765,9 @@ object DlnaRelay {
                 " from $remote",
         )
         val rest = path.removePrefix(expectedPrefix)
-        return if (rest.startsWith("seg/")) {
+        return if (rest.startsWith("clip")) {
+            serveClip(output, method, rangeHeader, up)
+        } else if (rest.startsWith("seg/")) {
             val segmentUrl = decodeSegmentUrl(rest.removePrefix("seg/"))
             if (segmentUrl == null) {
                 writeSimple(output, 404, "Not Found")
@@ -454,6 +784,106 @@ object DlnaRelay {
                 isPlaylistCandidate = up.ext == "m3u8",
             )
         }
+    }
+
+
+    /**
+     * Serve the seek clip: virtual file = [MKV header] +
+     * upstream bytes from clipByteOffset. TV range requests map
+     * piecewise onto header bytes / upstream ranges, with real
+     * 206 + Content-Range in virtual-file terms.
+     */
+    private fun serveClip(
+        output: BufferedOutputStream,
+        method: String,
+        rangeHeader: String?,
+        up: Upstream,
+    ): Boolean {
+        val isHead = method == "HEAD"
+        val total = probedLength
+        val header = clipHeader
+        val base = clipByteOffset
+        if (total <= 0L || base >= total || clipStartMs <= 0L) {
+            writeSimple(output, 404, "Not Found")
+            return false
+        }
+        val virtualLength = header.size + (total - base)
+        val wanted = parseRange(rangeHeader, virtualLength)
+        if (wanted != null && wanted.start > wanted.endInclusive) {
+            writeSimple(output, 416, "Range Not Satisfiable")
+            return true
+        }
+        val start = wanted?.start ?: 0L
+        val end = wanted?.endInclusive ?: (virtualLength - 1)
+        val mime = Dlna.mimeFor(up.url, up.ext)
+        if (isHead) {
+            writeHeaders(
+                output, 200, "OK", mime, virtualLength, null, false,
+            )
+            output.flush()
+            return true
+        }
+        val status = if (wanted != null) 206 else 200
+        writeHeaders(
+            output, status,
+            if (wanted != null) "Partial Content" else "OK",
+            mime, end - start + 1,
+            if (wanted != null) {
+                "bytes $start-$end/$virtualLength"
+            } else null,
+            isLive = false,
+        )
+        var served = 0L
+        var cursor = start
+        // Header piece.
+        if (cursor < header.size) {
+            val pieceEnd = minOf(end, header.size - 1L)
+            val piece = (pieceEnd - cursor + 1).toInt()
+            output.write(header, cursor.toInt(), piece)
+            served += piece
+            cursor = pieceEnd + 1
+        }
+        // Upstream piece.
+        if (cursor <= end) {
+            val upstreamStart = base + (cursor - header.size)
+            val upstreamEnd = base + (end - header.size)
+            val pieceLength = upstreamEnd - upstreamStart + 1
+            val requestBuilder = Request.Builder().url(up.url)
+                .header("User-Agent", up.userAgent)
+                .header("Accept", "*/*")
+                .header(
+                    "Range", "bytes=$upstreamStart-$upstreamEnd",
+                )
+            up.headers.forEach { (name, value) ->
+                runCatching { requestBuilder.header(name, value) }
+            }
+            val call = relayClient.newCall(requestBuilder.build())
+            activeCall.getAndSet(call)?.let { previous ->
+                if (previous !== call) runCatching { previous.cancel() }
+            }
+            val response = try {
+                call.execute()
+            } catch (e: Exception) {
+                log("Clip fetch failed: ${e.javaClass.simpleName}")
+                return false
+            }
+            response.use { resp ->
+                val body = resp.body
+                if (!resp.isSuccessful || body == null) {
+                    log("Clip fetch answered ${resp.code}")
+                    return false
+                }
+                val skip = if (resp.code == 206) 0L else upstreamStart
+                if (skip > 0L) log("Server ignored Range; slicing clip")
+                served += copyStream(
+                    body.byteStream(), output, skip, pieceLength,
+                )
+            }
+        }
+        bytesServed.addAndGet(served)
+        output.flush()
+        log("Sent clip ${humanBytes(served)} to TV")
+        return true
     }
 
     private fun serveUpstream(
