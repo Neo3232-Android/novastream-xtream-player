@@ -274,8 +274,10 @@ class AuditV1283Test {
             "http-get:*:video/x-mkv:*</Sink>"
         val sink = Dlna.parseSinkProtocolInfo(xml)
         assertEquals(2, sink.size)
+        // Mirrored TV string, OP upgraded to 11 (time+byte seek)
+        // so Samsung stops rejecting REL_TIME Seek (v1.2.97).
         assertEquals(
-            "http-get:*:video/x-mkv:*",
+            "http-get:*:video/x-mkv:*;DLNA.ORG_OP=11",
             Dlna.chooseProtocolInfo(sink, "http://s/1.mkv", "mkv"),
         )
         // No advertised match: constructed Samsung-safe value.
