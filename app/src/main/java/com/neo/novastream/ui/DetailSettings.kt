@@ -1514,6 +1514,10 @@ fun ProfilesScreen(
 
     confirmDelete?.let { profile ->
         AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete profile?") },
             text = { Text("\"${profile.name}\" and its saved login will be removed.") },
@@ -1574,6 +1578,10 @@ private fun ProfileEditorDialog(
     }
 
     AlertDialog(
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Add profile" else "Edit profile") },
         text = {
@@ -2127,6 +2135,10 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
     }
     pendingDelete?.let { entry ->
         androidx.compose.material3.AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { pendingDelete = null },
             title = { Text("Delete download?") },
             text = {

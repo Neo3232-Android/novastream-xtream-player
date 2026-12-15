@@ -86,6 +86,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -163,7 +164,9 @@ import kotlinx.coroutines.launch
 import com.neo.novastream.ui.AnimationPrefs
 import com.neo.novastream.ui.GlassCard
 import com.neo.novastream.ui.GlassIconButton
+import com.neo.novastream.ui.GradientButton
 import com.neo.novastream.ui.LiveBadge
+import com.neo.novastream.ui.NovaChip
 import com.neo.novastream.ui.NovaLogo
 import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.NovaColors
@@ -452,6 +455,7 @@ fun PlayerScreen(
         mutableStateOf<Boolean?>(null)
     }
     var dlnaStatus by remember { mutableStateOf("") }
+    var dlnaDiagnostics by remember { mutableStateOf("") }
     var dlnaBusy by remember { mutableStateOf(false) }
     var dlnaVolume by remember { mutableFloatStateOf(30f) }
     var lastSubtitleUrl by remember { mutableStateOf("") }
@@ -547,6 +551,9 @@ fun PlayerScreen(
     // Android finish the activity.
     BackHandler { if (!locked) exitPlayer() }
 
+    DisposableEffect(Unit) {
+        onDispose { DlnaRelay.stop() }
+    }
     DisposableEffect(player) {
         onDispose { player.release() }
     }
@@ -2154,24 +2161,30 @@ fun PlayerScreen(
             onDismissRequest = { showAspectDialog = false },
             title = { Text(stringResource(R.string.player_aspect_ratio)) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit",
-                        AspectRatioFrameLayout.RESIZE_MODE_FILL to "Fill",
-                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom",
-                    ).forEach { (mode, label) ->
-                        TextButton(onClick = {
+                        Triple(
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                            "Fit", "Whole picture, bars if needed",
+                        ),
+                        Triple(
+                            AspectRatioFrameLayout.RESIZE_MODE_FILL,
+                            "Fill", "Stretch to fill the screen",
+                        ),
+                        Triple(
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                            "Zoom", "Crop edges, no bars",
+                        ),
+                    ).forEach { (mode, label, sub) ->
+                        SheetOption(
+                            label = label,
+                            subtitle = sub,
+                            selected = resizeMode == mode,
+                        ) {
                             resizeMode = mode
                             saveSession { it.copy(resizeMode = mode) }
                             gestureHint = label
                             showAspectDialog = false
-                        }) {
-                            Text(
-                                label + if (resizeMode == mode) "  ✓" else "",
-                                fontWeight = if (resizeMode == mode) {
-                                    FontWeight.Bold
-                                } else FontWeight.Normal,
-                            )
                         }
                     }
                 }
@@ -2187,18 +2200,32 @@ fun PlayerScreen(
             onDismissRequest = { showSpeedDialog = false },
             title = { Text(stringResource(R.string.player_playback_speed)) },
             text = {
-                Column {
-                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { s ->
-                        TextButton(onClick = {
-                            speed = s
-                            saveSession { it.copy(speed = s) }
-                            player.setPlaybackSpeed(s)
-                            showSpeedDialog = false
-                        }) {
-                            Text(
-                                "${s}x" + if (s == speed) "  ✓" else "",
-                                fontWeight = if (s == speed) FontWeight.Bold else FontWeight.Normal,
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(
+                        listOf(0.5f, 0.75f, 1f),
+                        listOf(1.25f, 1.5f, 2f),
+                    ).forEach { row ->
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            row.forEach { s ->
+                                NovaChip(
+                                    label = if (s == 1f) {
+                                        "Normal"
+                                    } else {
+                                        "${s}x"
+                                    },
+                                    selected = s == speed,
+                                    modifier = Modifier.weight(1f),
+                                    fillWidth = true,
+                                ) {
+                                    speed = s
+                                    saveSession { it.copy(speed = s) }
+                                    player.setPlaybackSpeed(s)
+                                    showSpeedDialog = false
+                                }
+                            }
                         }
                     }
                 }
@@ -2216,21 +2243,27 @@ fun PlayerScreen(
             onDismissRequest = { showAudioDialog = false; showSubtitleDialog = false },
             title = { Text(stringResource(if (showAudioDialog) R.string.player_audio_track else R.string.player_subtitles)) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!showAudioDialog) {
-                        TextButton(onClick = {
+                        SheetOption(
+                            label = stringResource(
+                                R.string.player_subtitles_off,
+                            ),
+                            icon = Icons.Filled.ClosedCaption,
+                        ) {
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
                             saveSession { it.copy(subtitlesOff = true) }
                             showSubtitleDialog = false
-                        }) { Text(stringResource(R.string.player_subtitles_off)) }
+                        }
                     }
                     if (groups.isEmpty()) {
                         Text(
                             "No ${if (showAudioDialog) "audio" else "subtitle"} tracks in this stream.",
                             style = MaterialTheme.typography.bodyMedium,
+                            color = NovaColors.TextSecondary,
                         )
                     }
                     groups.forEach { group ->
@@ -2241,7 +2274,15 @@ fun PlayerScreen(
                                 format.language,
                                 format.codecs,
                             ).joinToString(" · ").ifBlank { "Track ${i + 1}" }
-                            TextButton(onClick = {
+                            SheetOption(
+                                label = label,
+                                selected = group.isTrackSelected(i),
+                                icon = if (showAudioDialog) {
+                                    Icons.Filled.Audiotrack
+                                } else {
+                                    Icons.Filled.ClosedCaption
+                                },
+                            ) {
                                 player.trackSelectionParameters = player.trackSelectionParameters
                                     .buildUpon()
                                     .setTrackTypeDisabled(trackType, false)
@@ -2268,8 +2309,6 @@ fun PlayerScreen(
                                 }
                                 showAudioDialog = false
                                 showSubtitleDialog = false
-                            }) {
-                                Text(label + if (group.isTrackSelected(i)) "  ✓" else "")
                             }
                         }
                     }
@@ -2290,23 +2329,45 @@ fun PlayerScreen(
             onDismissRequest = { showInfoDialog = false },
             title = { Text("Stream info") },
             text = {
-                Column {
-                    Text("Title: ${request.title}")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SheetInfoRow("Title", request.title)
                     if (vf != null) {
-                        Text("Video: ${vf.width}×${vf.height}" +
-                            (if (vf.frameRate > 0) " @ ${vf.frameRate} fps" else ""))
-                        if (vf.bitrate > 0) Text("Video bitrate: ${vf.bitrate / 1000} kbps")
-                        vf.codecs?.let { Text("Video codec: $it") }
+                        SheetInfoRow(
+                            "Video",
+                            "${vf.width}×${vf.height}" +
+                                (if (vf.frameRate > 0) {
+                                    " @ ${vf.frameRate} fps"
+                                } else {
+                                    ""
+                                }),
+                        )
+                        if (vf.bitrate > 0) {
+                            SheetInfoRow(
+                                "Video bitrate",
+                                "${vf.bitrate / 1000} kbps",
+                            )
+                        }
+                        vf.codecs?.let { SheetInfoRow("Video codec", it) }
                     } else {
-                        Text("Video: not available yet")
+                        SheetInfoRow("Video", "Not available yet")
                     }
                     if (af != null) {
-                        Text("Audio: ${af.sampleRate} Hz, ${af.channelCount} ch")
-                        if (af.bitrate > 0) Text("Audio bitrate: ${af.bitrate / 1000} kbps")
-                        af.codecs?.let { Text("Audio codec: $it") }
+                        SheetInfoRow(
+                            "Audio",
+                            "${af.sampleRate} Hz · ${af.channelCount} ch",
+                        )
+                        if (af.bitrate > 0) {
+                            SheetInfoRow(
+                                "Audio bitrate",
+                                "${af.bitrate / 1000} kbps",
+                            )
+                        }
+                        af.codecs?.let { SheetInfoRow("Audio codec", it) }
                     }
-                    Text("Buffered: ${player.bufferedPercentage}%")
-                    Text("Speed: ${speed}x")
+                    SheetInfoRow(
+                        "Buffered", "${player.bufferedPercentage}%",
+                    )
+                    SheetInfoRow("Speed", "${speed}x")
                 }
             },
             confirmButton = {
@@ -2493,17 +2554,32 @@ fun PlayerScreen(
             onDismissRequest = { showAudioDelayDialog = false },
             title = { Text("Audio delay / lip-sync") },
             text = {
-                Column {
-                    Text(
-                        AudioDelayProcessor.label(audioDelayMs),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(NovaColors.InkCardSoft)
+                            .border(
+                                1.dp, NovaColors.glassBorderSoft,
+                                RoundedCornerShape(18.dp),
+                            )
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            AudioDelayProcessor.label(audioDelayMs),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NovaColors.TextPrimary,
+                        )
+                    }
                     Text(
                         "Positive = audio later, negative = audio earlier. " +
                             "Saved for this title. Applies to decoded audio; " +
                             "HDMI passthrough bypasses it.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
                     )
                     Slider(
                         value = audioDelayMs.toFloat(),
@@ -2516,19 +2592,30 @@ fun PlayerScreen(
                         steps = 79,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
+                        NovaChip(
+                            label = "-50 ms", selected = false,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) {
                             audioDelayMs = AudioDelayProcessor.clamp(
                                 audioDelayMs - 50L
                             )
-                        }) { Text("-50 ms") }
-                        TextButton(onClick = { audioDelayMs = 0L }) {
-                            Text("Reset")
                         }
-                        TextButton(onClick = {
+                        NovaChip(
+                            label = "Reset",
+                            selected = audioDelayMs == 0L,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) { audioDelayMs = 0L }
+                        NovaChip(
+                            label = "+50 ms", selected = false,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) {
                             audioDelayMs = AudioDelayProcessor.clamp(
                                 audioDelayMs + 50L
                             )
-                        }) { Text("+50 ms") }
+                        }
                     }
                 }
             },
@@ -2569,38 +2656,34 @@ fun PlayerScreen(
                         "Free search via TheSubtitleDB, no account. " +
                             "Tap a result to download and apply it.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SubtitleSearch.LANGUAGES.take(4).forEach { (code, name) ->
-                            TextButton(onClick = {
-                                subtitleLanguage = code
-                                saveSession { it.copy(subtitleLanguage = code) }
-                            }) {
-                                Text(
-                                    name + if (subtitleLanguage == code) " ✓" else "",
-                                    fontWeight = if (subtitleLanguage == code) {
-                                        FontWeight.ExtraBold
-                                    } else FontWeight.Normal,
-                                )
+                    SubtitleSearch.LANGUAGES.chunked(4)
+                        .forEach { row ->
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(6.dp),
+                            ) {
+                                row.forEach { (code, name) ->
+                                    NovaChip(
+                                        label = name,
+                                        selected =
+                                            subtitleLanguage == code,
+                                        modifier = Modifier.weight(1f),
+                                        fillWidth = true,
+                                    ) {
+                                        subtitleLanguage = code
+                                        saveSession {
+                                            it.copy(
+                                                subtitleLanguage = code,
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                            Spacer(Modifier.height(6.dp))
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SubtitleSearch.LANGUAGES.drop(4).forEach { (code, name) ->
-                            TextButton(onClick = {
-                                subtitleLanguage = code
-                                saveSession { it.copy(subtitleLanguage = code) }
-                            }) {
-                                Text(
-                                    name + if (subtitleLanguage == code) " ✓" else "",
-                                    fontWeight = if (subtitleLanguage == code) {
-                                        FontWeight.ExtraBold
-                                    } else FontWeight.Normal,
-                                )
-                            }
-                        }
-                    }
                     Text(
                         "Subtitle size: ${subtitleSizeSp}sp · " +
                             "delay: ${subtitleDelayMs} ms",
@@ -2608,25 +2691,48 @@ fun PlayerScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
+                        NovaChip(
+                            label = "Size -", selected = false,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) {
                             subtitleSizeSp = (subtitleSizeSp - 2).coerceAtLeast(12)
                             saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
-                        }) { Text("Size -") }
-                        TextButton(onClick = {
+                        }
+                        NovaChip(
+                            label = "Size +", selected = false,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) {
                             subtitleSizeSp = (subtitleSizeSp + 2).coerceAtMost(32)
                             saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
-                        }) { Text("Size +") }
-                        TextButton(onClick = {
+                        }
+                        NovaChip(
+                            label = "Delay -", selected = false,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) {
                             subtitleDelayMs -= 250L
                             saveSession { it.copy(subtitleDelayMs = subtitleDelayMs) }
-                        }) { Text("Delay -250") }
-                        TextButton(onClick = {
+                        }
+                        NovaChip(
+                            label = "Delay +", selected = false,
+                            modifier = Modifier.weight(1f),
+                            fillWidth = true,
+                        ) {
                             subtitleDelayMs += 250L
                             saveSession { it.copy(subtitleDelayMs = subtitleDelayMs) }
-                        }) { Text("Delay +250") }
+                        }
                     }
-                    TextButton(
+                    GradientButton(
+                        text = if (subtitleBusy) {
+                            "Searching…"
+                        } else {
+                            "Search subtitles"
+                        },
+                        icon = Icons.Filled.Search,
                         enabled = !subtitleBusy,
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             subtitleBusy = true
                             subtitleStatus = "Searching…"
@@ -2670,16 +2776,22 @@ fun PlayerScreen(
                                 subtitleBusy = false
                             }
                         },
-                    ) {
-                        Icon(Icons.Filled.Search, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (subtitleBusy) "Searching…" else "Search")
+                    )
+                    if (subtitleStatus.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            subtitleStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NovaColors.TextSecondary,
+                        )
                     }
-                    if (subtitleStatus.isNotBlank()) Text(subtitleStatus)
+                    Spacer(Modifier.height(8.dp))
                     subtitleResults.forEach { result ->
-                        TextButton(
+                        SheetOption(
+                            label = result.label,
+                            icon = Icons.Filled.ClosedCaption,
                             enabled = !subtitleBusy,
-                            onClick = {
+                        ) {
                                 subtitleBusy = true
                                 subtitleStatus = "Downloading…"
                                 playerScope.launch {
@@ -2738,8 +2850,8 @@ fun PlayerScreen(
                                     }
                                     subtitleBusy = false
                                 }
-                            },
-                        ) { Text(result.label) }
+                            }
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
             },
@@ -2805,8 +2917,9 @@ fun PlayerScreen(
                             )
                             Text(
                                 "Best for Samsung TVs on your Wi-Fi. " +
-                                    "The phone pauses first so the TV " +
-                                    "gets the connection.",
+                                    "Your phone relays the stream to " +
+                                    "the TV, so keep this screen open " +
+                                    "while casting.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NovaColors.TextSecondary,
                             )
@@ -2847,12 +2960,33 @@ fun PlayerScreen(
                                             // kept streaming (v1.2.94).
                                             player.pause()
                                             player.stop()
+                                            // Phone relay (v1.2.95):
+                                            // TV fetches from the
+                                            // phone, phone fetches
+                                            // like playback — the
+                                            // direct Xtream fetch
+                                            // kept erroring on
+                                            // Samsung.
+                                            val relay = DlnaRelay.start(
+                                                context = context,
+                                                upstreamUrl =
+                                                    activePlaybackUrl,
+                                                ext = request.ext,
+                                                userAgent = settings
+                                                    .effectiveUserAgent(),
+                                                headers =
+                                                    request.httpHeaders,
+                                                isLive = isLive,
+                                            )
+                                            dlnaDiagnostics = ""
                                             playerScope.launch {
                                                 runCatching {
                                                     Dlna.playOn(
                                                         device = device,
                                                         url =
                                                             activePlaybackUrl,
+                                                        relayUrl = relay
+                                                            ?.url.orEmpty(),
                                                         ext = request.ext,
                                                         title =
                                                             request.title,
@@ -2864,6 +2998,9 @@ fun PlayerScreen(
                                                             durationMs,
                                                     )
                                                 }.onSuccess { resumed ->
+                                                    dlnaDiagnostics =
+                                                        DlnaRelay
+                                                            .diagnostics()
                                                     dlnaDevice = device
                                                     dlnaPositionMs = startPos
                                                     dlnaStatus = if (resumed) {
@@ -2875,6 +3012,10 @@ fun PlayerScreen(
                                                             " (started over)"
                                                     }
                                                 }.onFailure { error ->
+                                                    dlnaDiagnostics =
+                                                        DlnaRelay
+                                                            .diagnostics()
+                                                    DlnaRelay.stop()
                                                     dlnaStatus =
                                                         error.message
                                                             ?: "TV rejected " +
@@ -2971,6 +3112,29 @@ fun PlayerScreen(
                                     )
                                 }
                             }
+                            if (dlnaDiagnostics.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(NovaColors.InkCardSoft)
+                                        .padding(12.dp),
+                                ) {
+                                    Text(
+                                        "Relay diagnostics",
+                                        style = MaterialTheme.typography
+                                            .labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = NovaColors.Cyan,
+                                    )
+                                    Text(
+                                        dlnaDiagnostics,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = NovaColors.TextSecondary,
+                                    )
+                                }
+                            }
                             dlnaDevice?.let { device ->
                                 CastControls(
                                     positionMs = dlnaPositionMs,
@@ -3033,6 +3197,7 @@ fun PlayerScreen(
                                                 Dlna.positionInfo(device)
                                             }.getOrDefault(0L to 0L)
                                             runCatching { Dlna.stop(device) }
+                                            DlnaRelay.stop()
                                             if (!isLive && pos > 0) {
                                                 saveContinueState.value(
                                                     pos,
@@ -3251,8 +3416,31 @@ fun PlayerScreen(
                     ).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { key ->
-                                TextButton(
-                                    onClick = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 56.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            if (key == "Go") {
+                                                NovaColors.accentGradient
+                                            } else {
+                                                androidx.compose.ui.graphics
+                                                    .Brush.verticalGradient(
+                                                        listOf(
+                                                            NovaColors
+                                                                .InkHighest,
+                                                            NovaColors
+                                                                .InkCardSoft,
+                                                        ),
+                                                    )
+                                            },
+                                        )
+                                        .border(
+                                            1.dp,
+                                            NovaColors.glassBorderSoft,
+                                            RoundedCornerShape(18.dp),
+                                        )
+                                        .clickable {
                                         when (key) {
                                             "⌫" -> entered = entered.dropLast(1)
                                             "Go" -> {
@@ -3265,10 +3453,16 @@ fun PlayerScreen(
                                             }
                                             else -> if (entered.length < 6) entered += key
                                         }
-                                    },
-                                    modifier = Modifier.size(width = 72.dp, height = 52.dp),
+                                        },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(key, style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        key,
+                                        style = MaterialTheme.typography
+                                            .titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = NovaColors.TextPrimary,
+                                    )
                                 }
                             }
                         }
@@ -3286,19 +3480,22 @@ fun PlayerScreen(
             onDismissRequest = { showSleepDialog = false },
             title = { Text("Sleep timer") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(15, 30, 45, 60, 90).forEach { mins ->
-                        TextButton(onClick = {
+                        SheetOption(
+                            label = "$mins minutes",
+                            icon = Icons.Filled.Bedtime,
+                        ) {
                             sleepEndsAt = System.currentTimeMillis() + mins * 60_000L
                             gestureHint = "Sleep in ${mins}m"
                             showSleepDialog = false
-                        }) { Text("$mins minutes") }
+                        }
                     }
                     if (sleepEndsAt > 0) {
-                        TextButton(onClick = {
+                        SheetOption(label = "Turn off timer") {
                             sleepEndsAt = 0
                             showSleepDialog = false
-                        }) { Text("Turn off timer") }
+                        }
                     }
                 }
             },
@@ -3323,17 +3520,35 @@ fun PlayerScreen(
             onDismissRequest = { showEqDialog = false },
             title = { Text("Equalizer") },
             text = {
-                Column {
-                    TextButton(onClick = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Sound preset for this playback. " +
+                            "Current: $eqPreset",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                    )
+                    SheetOption(
+                        label = "Off",
+                        subtitle = "Original sound",
+                        selected = eqPreset == "Off",
+                        icon = Icons.Filled.GraphicEq,
+                    ) {
                         runCatching { equalizer?.enabled = false }
                         eqPreset = "Off"
                         showEqDialog = false
-                    }) { Text("Off" + if (eqPreset == "Off") "  ✓" else "") }
+                    }
                     if (presets.isEmpty()) {
-                        Text("No equalizer presets on this device.")
+                        Text(
+                            "No equalizer presets on this device.",
+                            color = NovaColors.TextSecondary,
+                        )
                     }
                     presets.forEachIndexed { index, name ->
-                        TextButton(onClick = {
+                        SheetOption(
+                            label = name,
+                            selected = eqPreset == name,
+                            icon = Icons.Filled.GraphicEq,
+                        ) {
                             runCatching {
                                 if (equalizer == null) {
                                     equalizer = android.media.audiofx.Equalizer(
@@ -3347,8 +3562,6 @@ fun PlayerScreen(
                                 gestureHint = "Equalizer unavailable"
                             }
                             showEqDialog = false
-                        }) {
-                            Text(name + if (eqPreset == name) "  ✓" else "")
                         }
                     }
                 }
@@ -3364,6 +3577,124 @@ fun PlayerScreen(
 /** Glass bottom sheet used for every player menu. */
 @OptIn(ExperimentalMaterial3Api::class)
 
+
+/**
+ * Premium selectable row for player sheets (v1.2.95): glass
+ * surface, gradient check disc when selected. Replaces the
+ * plain TextButton lists (aspect/speed/tracks/sleep/EQ...).
+ */
+@Composable
+private fun SheetOption(
+    label: String,
+    selected: Boolean = false,
+    subtitle: String = "",
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (selected) {
+                    NovaColors.InkHighest
+                } else {
+                    NovaColors.InkCardSoft
+                },
+            )
+            .border(
+                1.dp,
+                if (selected) {
+                    NovaColors.Magenta.copy(alpha = 0.65f)
+                } else {
+                    NovaColors.glassBorderSoft
+                },
+                RoundedCornerShape(18.dp),
+            )
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon, contentDescription = null,
+                    tint = Color.White, modifier = Modifier.size(19.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                label,
+                fontWeight = if (selected) {
+                    FontWeight.ExtraBold
+                } else {
+                    FontWeight.SemiBold
+                },
+                color = NovaColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NovaColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Check, contentDescription = "Selected",
+                    tint = Color.White, modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Label/value row for info sheets (stream info, diagnostics). */
+@Composable
+private fun SheetInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(NovaColors.InkCardSoft)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = NovaColors.TextSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = NovaColors.TextPrimary,
+        )
+    }
+}
 
 /** Labelled glass group in the tidy More-options sheet. */
 @Composable
@@ -3513,8 +3844,12 @@ private fun PlayerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        // Premium Nebula sheet (v1.2.95): opaque ink surface,
+        // rounded top, gradient drag handle — every player menu
+        // shares this instead of plain Material grey.
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = NovaColors.InkRaised,
+        contentColor = NovaColors.TextPrimary,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -3535,7 +3870,12 @@ private fun PlayerSheet(
         ) {
             Box {
                 androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                    androidx.compose.material3.LocalContentColor provides NovaColors.TextPrimary,
+                    androidx.compose.material3.LocalTextStyle provides
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NovaColors.TextPrimary,
+                        ),
                 ) { title() }
             }
             Spacer(Modifier.height(10.dp))

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
@@ -716,6 +717,89 @@ fun GlassCard(
             .padding(contentPadding)
     ) {
         content()
+    }
+}
+
+/**
+ * Premium selectable row for dialogs/menus (v1.2.95): glass
+ * surface, accent border + gradient check disc when selected.
+ * Shared so every menu in the app matches the player sheets
+ * instead of plain Material text buttons.
+ */
+@Composable
+fun NovaOptionRow(
+    label: String,
+    selected: Boolean = false,
+    subtitle: String = "",
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (dark) {
+                    if (selected) NovaColors.InkHighest
+                    else NovaColors.InkCardSoft
+                } else {
+                    if (selected) NovaColors.lightSurfaceVariant
+                    else NovaColors.lightSurface
+                },
+            )
+            .border(
+                1.dp,
+                if (selected) {
+                    NovaColors.Magenta.copy(alpha = 0.65f)
+                } else if (dark) {
+                    NovaColors.glassBorderSoft
+                } else {
+                    NovaColors.lightOutlineVariant
+                },
+                shape,
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                label,
+                fontWeight = if (selected) {
+                    FontWeight.ExtraBold
+                } else {
+                    FontWeight.SemiBold
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Check, contentDescription = "Selected",
+                    tint = Color.White, modifier = Modifier.size(16.dp),
+                )
+            }
+        }
     }
 }
 
@@ -1926,6 +2010,8 @@ fun ItemGridCard(
                         modifier = Modifier.align(Alignment.TopStart),
                     )
                     DropdownMenu(
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         expanded = showRemoveMenu,
                         onDismissRequest = { showRemoveMenu = false },
                     ) {

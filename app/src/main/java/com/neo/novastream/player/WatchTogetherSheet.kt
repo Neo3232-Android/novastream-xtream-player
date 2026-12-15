@@ -78,7 +78,10 @@ fun WatchTogetherSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF0E0E1C),
+        shape = RoundedCornerShape(
+            topStart = 28.dp, topEnd = 28.dp,
+        ),
+        containerColor = NovaColors.InkRaised,
         contentColor = NovaColors.TextPrimary,
         dragHandle = {
             Box(

@@ -633,6 +633,10 @@ fun FavGroupsDialog(
     var renameText by remember { mutableStateOf("") }
     val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
     AlertDialog(
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         onDismissRequest = onDismiss,
         title = { Text(if (item != null) "Add to group" else "Favorite groups") },
         text = {
@@ -646,7 +650,19 @@ fun FavGroupsDialog(
                     Text("No groups yet. Create one below.")
                 }
                 groups.forEach { group ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                MaterialTheme.colorScheme
+                                    .surfaceContainerHighest
+                                    .copy(alpha = 0.55f),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
                         if (renamingId == group.id) {
                             OutlinedTextField(
                                 value = renameText,

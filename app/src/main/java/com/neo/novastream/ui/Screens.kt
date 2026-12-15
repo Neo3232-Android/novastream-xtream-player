@@ -1131,6 +1131,8 @@ fun HomeScreen(
                             contentPadding = PaddingValues(0.dp),
                         ) {
                             DropdownMenu(
+                                shape = RoundedCornerShape(20.dp),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false },
                             ) {
@@ -1543,6 +1545,10 @@ fun HomeScreen(
     }
     confirmClear?.let { which ->
         AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { confirmClear = null },
             title = { Text("Clear $which?") },
             text = { Text("This removes the whole row. You can undo right after.") },
@@ -1612,6 +1618,10 @@ private fun WatchTogetherJoinDialog(
         }
     }
     AlertDialog(
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         onDismissRequest = onDismiss,
         title = { Text("Watch Together") },
         text = {
@@ -2319,6 +2329,10 @@ fun BrowseScreen(
     if (showCategoryManager) {
         val catalogNow = state.catalog
         AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { showCategoryManager = false },
             title = { Text("Hide / show categories") },
             text = {
@@ -2337,8 +2351,18 @@ fun BrowseScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme
+                                            .surfaceContainerHighest
+                                            .copy(alpha = 0.55f),
+                                    )
                                     .clickable { vm.toggleCategoryHidden(type, cat.id) }
-                                    .padding(vertical = 10.dp),
+                                    .padding(
+                                        horizontal = 12.dp,
+                                        vertical = 10.dp,
+                                    ),
                             ) {
                                 Icon(
                                     if (hidden) Icons.Filled.VisibilityOff
@@ -2368,21 +2392,28 @@ fun BrowseScreen(
 
     if (showSortDialog) {
         AlertDialog(
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             onDismissRequest = { showSortDialog = false },
             title = { Text("Sort by") },
             text = {
-                Column {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     listOf(
                         SortMode.NAME to "Name (A–Z)",
                         SortMode.RECENT to "Recently added",
                         SortMode.RATING to "Rating",
                     ).forEach { (mode, label) ->
-                        TextButton(onClick = {
+                        NovaOptionRow(
+                            label = label,
+                            selected = sort == mode,
+                        ) {
                             sort = mode
                             vm.setSessionSort(type, mode)
                             showSortDialog = false
-                        }) {
-                            Text(label + if (sort == mode) "  ✓" else "")
                         }
                     }
                 }
@@ -3736,6 +3767,10 @@ fun PinDialog(
     val currentLockMessage = lockMessage()
     val locked = currentLockMessage.isNotBlank()
     AlertDialog(
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         onDismissRequest = { if (!busy) onDismiss() },
         modifier = Modifier.popEntrance(),
         title = { Text(title) },

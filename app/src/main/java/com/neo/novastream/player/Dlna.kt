@@ -398,6 +398,7 @@ object Dlna {
     suspend fun playOn(
         device: Device,
         url: String,
+        relayUrl: String = "",
         ext: String,
         title: String,
         posterUrl: String,
@@ -424,17 +425,26 @@ object Dlna {
         // accept the standard matroska MIME. A failed attempt is
         // detected by polling transport state — SetAVTransportURI
         // itself "succeeds" even when the TV then errors fetching.
-        val attempts = listOf(
-            advertised to didlMetadata(
-                url, ext, title, posterUrl, isLive, durationMs, advertised,
-            ),
-            protocolInfoFor(url, ext, isLive) to didlMetadata(
-                url, ext, title, posterUrl, isLive, durationMs,
-            ),
-            "" to "",
-        ).distinctBy { it.second }
+        // Relay first (v1.2.95): the TV fetching the Xtream URL
+        // itself kept erroring on Mohammed's Samsung even with
+        // correct metadata — servers reject the TV's user-agent /
+        // redirects / ignored Range. The phone relay fetches like
+        // playback and serves proper DLNA ranges. Direct URL is
+        // the last resort (e.g. router AP-isolation blocks the
+        // TV reaching the phone).
+        val fetchUrls = listOf(relayUrl, url)
+            .filter { it.isNotBlank() }.distinct()
+        val attempts = fetchUrls.flatMap { fetchUrl ->
+            listOf(
+                fetchUrl to didlMetadata(
+                    fetchUrl, ext, title, posterUrl, isLive,
+                    durationMs, advertised,
+                ),
+                fetchUrl to "",
+            )
+        }.distinct()
         var lastError: Exception? = null
-        for ((_, metadata) in attempts) {
+        for ((fetchUrl, metadata) in attempts) {
             try {
                 // Clear any previous (errored) transport first;
                 // Samsung keeps the error dialog state otherwise.
@@ -444,7 +454,7 @@ object Dlna {
                     device.avTransportUrl, AV_TRANSPORT,
                     "SetAVTransportURI",
                     "<InstanceID>0</InstanceID>" +
-                        "<CurrentURI>${escapeXml(url)}</CurrentURI>" +
+                        "<CurrentURI>${escapeXml(fetchUrl)}</CurrentURI>" +
                         "<CurrentURIMetaData>${escapeXml(metadata)}" +
                         "</CurrentURIMetaData>",
                 )
@@ -470,10 +480,10 @@ object Dlna {
             }
         }
         throw IllegalStateException(
-            "TV rejected this title over DLNA. The phone paused " +
-                "first, so it isn't the connection limit — this " +
-                "copy's format/codec may not suit the TV. Try an " +
-                "MP4/FHD copy if your server has one. (" +
+            "TV rejected this title over DLNA. Check the relay " +
+                "diagnostics below — if the TV fetched megabytes " +
+                "then stopped, this copy's codec/container " +
+                "doesn't suit the TV; try an MP4/FHD copy. (" +
                 (lastError?.message ?: "unknown") + ")"
         )
     }
