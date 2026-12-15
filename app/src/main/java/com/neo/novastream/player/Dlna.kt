@@ -33,6 +33,7 @@ object Dlna {
         val avTransportUrl: String,
         val renderingControlUrl: String = "",
         val manufacturer: String = "",
+        val connectionManagerUrl: String = "",
     )
 
     fun ssdpSearchRequest(): String = buildString {
@@ -95,6 +96,7 @@ object Dlna {
         ).findAll(xml).map { it.groupValues[1] }.toList()
         var avTransport = ""
         var rendering = ""
+        var connectionManager = ""
         for (block in serviceBlocks) {
             val type = xmlTag(block, "serviceType")
             val control = xmlTag(block, "controlURL")
@@ -104,6 +106,8 @@ object Dlna {
                     avTransport = resolveUrl(location, control)
                 type.contains("RenderingControl", ignoreCase = true) ->
                     rendering = resolveUrl(location, control)
+                type.contains("ConnectionManager", ignoreCase = true) ->
+                    connectionManager = resolveUrl(location, control)
             }
         }
         if (avTransport.isBlank()) return null
@@ -116,40 +120,123 @@ object Dlna {
         ) {
             rendering = ""
         }
-        return Device(name, location, avTransport, rendering, manufacturer)
+        if (connectionManager.isNotBlank() &&
+            (!isPrivateLanUrl(connectionManager) ||
+                !sameHost(location, connectionManager))
+        ) {
+            connectionManager = ""
+        }
+        return Device(
+            name, location, avTransport, rendering, manufacturer,
+            connectionManager,
+        )
     }
 
     fun escapeXml(value: String): String = value
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         .replace("\"", "&quot;").replace("'", "&apos;")
 
-    fun protocolInfoFor(url: String, ext: String): String {
-        val mime = when {
-            url.contains(".m3u8", true) -> "application/x-mpegURL"
-            url.contains(".mkv", true) || ext.equals("mkv", true) ->
-                "video/x-matroska"
-            url.contains(".ts", true) || ext.equals("ts", true) -> "video/mp2t"
-            url.contains(".webm", true) -> "video/webm"
+    /**
+     * MIME the TV is told to expect. Samsung renderers advertise
+     * MKV as video/x-mkv (MiniDLNA/ReadyMedia has a Samsung quirk
+     * for exactly this) — the app used to send the standard
+     * video/x-matroska, which Samsung's renderer does not match
+     * against its sink list, so it errored on connect (v1.2.94).
+     */
+    fun mimeFor(url: String, ext: String): String {
+        val clean = url.substringBefore('?').substringBefore('#')
+        return when {
+            clean.contains(".m3u8", true) ||
+                ext.equals("m3u8", true) -> "application/x-mpegURL"
+            clean.endsWith(".mkv", true) ||
+                ext.equals("mkv", true) -> "video/x-mkv"
+            clean.endsWith(".ts", true) ||
+                ext.equals("ts", true) -> "video/mp2t"
+            clean.endsWith(".webm", true) ||
+                ext.equals("webm", true) -> "video/webm"
+            clean.endsWith(".avi", true) ||
+                ext.equals("avi", true) -> "video/x-msvideo"
             else -> "video/mp4"
         }
-        return "http-get:*:$mime:*"
+    }
+
+    /**
+     * Full DLNA protocolInfo with the flags Samsung checks:
+     * OP=01 (byte-range seek) for VOD, OP=00 for live; CI=0
+     * (not transcoded); FLAGS streaming + background transfer.
+     * A bare "http-get:*:mime:*" left Samsung guessing and it
+     * rejected MKV outright.
+     */
+    fun protocolInfoFor(
+        url: String, ext: String, isLive: Boolean = false,
+    ): String {
+        val op = if (isLive) "00" else "01"
+        return "http-get:*:${mimeFor(url, ext)}:" +
+            "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;" +
+            "DLNA.ORG_FLAGS=01700000000000000000000000000000"
     }
 
     fun didlMetadata(
         url: String, ext: String, title: String, posterUrl: String,
+        isLive: Boolean = false, durationMs: Long = 0L,
+        protocolInfo: String = protocolInfoFor(url, ext, isLive),
     ): String {
         val poster = if (posterUrl.startsWith("http")) {
-            "<upnp:albumArtURI>${escapeXml(posterUrl)}</upnp:albumArtURI>"
+            "<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">" +
+                escapeXml(posterUrl) + "</upnp:albumArtURI>"
+        } else ""
+        val duration = if (!isLive && durationMs > 0L) {
+            " duration=\"${formatSeekTime(durationMs)}.000\""
         } else ""
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
-            "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">" +
+            "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
+            "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\">" +
             "<item id=\"0\" parentID=\"-1\" restricted=\"1\">" +
             "<dc:title>${escapeXml(title)}</dc:title>" +
-            "<upnp:class>object.item.videoItem</upnp:class>" + poster +
-            "<res protocolInfo=\"${protocolInfoFor(url, ext)}\">" +
+            "<upnp:class>object.item.videoItem.movie</upnp:class>" +
+            poster +
+            "<res protocolInfo=\"${escapeXml(protocolInfo)}\"$duration>" +
             escapeXml(url) + "</res></item></DIDL-Lite>"
     }
+
+    /** Sink protocolInfo entries a TV advertises (GetProtocolInfo). */
+    fun parseSinkProtocolInfo(xml: String): List<String> =
+        xmlTag(xml, "Sink").split(',')
+            .map { it.trim() }.filter { it.isNotBlank() }
+
+    /**
+     * Pick the TV's own advertised protocolInfo for our MIME so
+     * the metadata matches its sink list byte-for-byte. Falls
+     * back to our constructed value when the TV advertises
+     * nothing usable (or has no ConnectionManager).
+     */
+    fun chooseProtocolInfo(
+        sink: List<String>, url: String, ext: String,
+        isLive: Boolean = false,
+    ): String {
+        val mime = mimeFor(url, ext)
+        val aliases = when (mime) {
+            "video/x-mkv" -> listOf("video/x-mkv", "video/x-matroska")
+            "video/mp2t" -> listOf(
+                "video/mp2t", "video/vnd.dlna.mpeg-tts", "video/mpeg",
+            )
+            else -> listOf(mime)
+        }
+        for (alias in aliases) {
+            sink.firstOrNull {
+                it.contains(":$alias:", ignoreCase = true)
+            }?.let { return it }
+        }
+        return protocolInfoFor(url, ext, isLive)
+    }
+
+    /** CurrentTransportState from GetTransportInfo. */
+    fun parseTransportState(xml: String): String =
+        xmlTag(xml, "CurrentTransportState").uppercase()
+
+    fun parseTransportStatus(xml: String): String =
+        xmlTag(xml, "CurrentTransportStatus").uppercase()
 
     fun soapEnvelope(serviceType: String, action: String, args: String): String =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
@@ -297,6 +384,8 @@ object Dlna {
         "urn:schemas-upnp-org:service:AVTransport:1"
     private const val RENDERING =
         "urn:schemas-upnp-org:service:RenderingControl:1"
+    private const val CONNECTION_MANAGER =
+        "urn:schemas-upnp-org:service:ConnectionManager:1"
 
     /**
      * Start playback on the TV. Returns true when no resume seek
@@ -314,23 +403,109 @@ object Dlna {
         posterUrl: String,
         startMs: Long,
         isLive: Boolean,
+        durationMs: Long = 0L,
     ): Boolean {
-        soap(
-            device.avTransportUrl, AV_TRANSPORT, "SetAVTransportURI",
-            "<InstanceID>0</InstanceID>" +
-                "<CurrentURI>${escapeXml(url)}</CurrentURI>" +
-                "<CurrentURIMetaData>" +
-                escapeXml(didlMetadata(url, ext, title, posterUrl)) +
-                "</CurrentURIMetaData>",
+        // Ask the TV what it actually accepts and mirror its own
+        // protocolInfo string in the metadata (Samsung is strict).
+        val sink = if (device.connectionManagerUrl.isNotBlank()) {
+            runCatching {
+                parseSinkProtocolInfo(
+                    soap(
+                        device.connectionManagerUrl, CONNECTION_MANAGER,
+                        "GetProtocolInfo", "",
+                    )
+                )
+            }.getOrDefault(emptyList())
+        } else emptyList()
+        val advertised = chooseProtocolInfo(sink, url, ext, isLive)
+        // Attempts, most-correct first. Samsung units differ:
+        // some want their advertised string, some reject DIDL
+        // entirely and only play with empty metadata, some only
+        // accept the standard matroska MIME. A failed attempt is
+        // detected by polling transport state — SetAVTransportURI
+        // itself "succeeds" even when the TV then errors fetching.
+        val attempts = listOf(
+            advertised to didlMetadata(
+                url, ext, title, posterUrl, isLive, durationMs, advertised,
+            ),
+            protocolInfoFor(url, ext, isLive) to didlMetadata(
+                url, ext, title, posterUrl, isLive, durationMs,
+            ),
+            "" to "",
+        ).distinctBy { it.second }
+        var lastError: Exception? = null
+        for ((_, metadata) in attempts) {
+            try {
+                // Clear any previous (errored) transport first;
+                // Samsung keeps the error dialog state otherwise.
+                runCatching { stop(device) }
+                delay(250L)
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT,
+                    "SetAVTransportURI",
+                    "<InstanceID>0</InstanceID>" +
+                        "<CurrentURI>${escapeXml(url)}</CurrentURI>" +
+                        "<CurrentURIMetaData>${escapeXml(metadata)}" +
+                        "</CurrentURIMetaData>",
+                )
+                delay(300L)
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT, "Play",
+                    "<InstanceID>0</InstanceID><Speed>1</Speed>",
+                )
+                if (awaitPlaying(device)) {
+                    if (isLive || startMs <= 5_000L) return true
+                    if (runCatching { seek(device, startMs) }.isSuccess) {
+                        return true
+                    }
+                    delay(1_500L)
+                    return runCatching { seek(device, startMs) }.isSuccess
+                }
+                lastError = IllegalStateException(
+                    "TV couldn't play this format over DLNA."
+                )
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+            }
+        }
+        throw IllegalStateException(
+            "TV rejected this title over DLNA. The phone paused " +
+                "first, so it isn't the connection limit — this " +
+                "copy's format/codec may not suit the TV. Try an " +
+                "MP4/FHD copy if your server has one. (" +
+                (lastError?.message ?: "unknown") + ")"
         )
-        soap(
-            device.avTransportUrl, AV_TRANSPORT, "Play",
-            "<InstanceID>0</InstanceID><Speed>1</Speed>",
-        )
-        if (isLive || startMs <= 5_000L) return true
-        if (runCatching { seek(device, startMs) }.isSuccess) return true
-        delay(1_500L)
-        return runCatching { seek(device, startMs) }.isSuccess
+    }
+
+    /**
+     * True once the TV reports PLAYING (or is clearly buffering
+     * toward it); false when it errors/stops. Without this the
+     * app claimed success while the TV showed its error dialog.
+     */
+    private suspend fun awaitPlaying(device: Device): Boolean {
+        var sawTransition = false
+        repeat(14) {
+            delay(500L)
+            val xml = runCatching {
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT,
+                    "GetTransportInfo", "<InstanceID>0</InstanceID>",
+                )
+            }.getOrNull() ?: return@repeat
+            val state = parseTransportState(xml)
+            val status = parseTransportStatus(xml)
+            when {
+                state == "PLAYING" -> return true
+                status.contains("ERROR") -> return false
+                state == "TRANSITIONING" -> sawTransition = true
+                state == "STOPPED" && sawTransition -> return false
+                state == "PAUSED_PLAYBACK" -> return true
+            }
+        }
+        // Still transitioning after ~7s: slow server, give it the
+        // benefit of the doubt rather than restarting playback.
+        return sawTransition
     }
 
     suspend fun pause(device: Device) {

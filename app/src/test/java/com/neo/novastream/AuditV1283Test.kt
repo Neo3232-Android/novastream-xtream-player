@@ -245,4 +245,57 @@ class AuditV1283Test {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun dlnaSamsungMkvMimeAndFlags() {
+        // Samsung advertises MKV as video/x-mkv, not x-matroska.
+        assertEquals(
+            "video/x-mkv",
+            Dlna.mimeFor("http://s/movie/u/p/1.mkv", "mkv"),
+        )
+        val info = Dlna.protocolInfoFor("http://s/1.mkv", "mkv")
+        assertTrue(info.contains("video/x-mkv"))
+        assertTrue(info.contains("DLNA.ORG_OP=01"))
+        assertTrue(info.contains("DLNA.ORG_FLAGS="))
+        val live = Dlna.protocolInfoFor("http://s/1.ts", "ts", isLive = true)
+        assertTrue(live.contains("DLNA.ORG_OP=00"))
+        val didl = Dlna.didlMetadata(
+            "http://s/1.mkv", "mkv", "Hershey", "",
+            durationMs = 6_474_000L,
+        )
+        assertTrue(didl.contains("object.item.videoItem.movie"))
+        assertTrue(didl.contains("duration=\"1:47:54.000\""))
+        assertTrue(didl.contains("video/x-mkv"))
+    }
+
+    @Test
+    fun dlnaSinkProtocolInfoChoice() {
+        val xml = "<Sink>http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4," +
+            "http-get:*:video/x-mkv:*</Sink>"
+        val sink = Dlna.parseSinkProtocolInfo(xml)
+        assertEquals(2, sink.size)
+        assertEquals(
+            "http-get:*:video/x-mkv:*",
+            Dlna.chooseProtocolInfo(sink, "http://s/1.mkv", "mkv"),
+        )
+        // No advertised match: constructed Samsung-safe value.
+        assertTrue(
+            Dlna.chooseProtocolInfo(
+                emptyList(), "http://s/1.mkv", "mkv",
+            ).contains("video/x-mkv")
+        )
+        assertEquals(
+            "PLAYING",
+            Dlna.parseTransportState(
+                "<CurrentTransportState>PLAYING</CurrentTransportState>"
+            ),
+        )
+        assertEquals(
+            "ERROR_OCCURRED",
+            Dlna.parseTransportStatus(
+                "<CurrentTransportStatus>ERROR_OCCURRED" +
+                    "</CurrentTransportStatus>"
+            ),
+        )
+    }
 }
