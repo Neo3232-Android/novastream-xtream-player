@@ -96,7 +96,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,7 +104,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -866,7 +865,12 @@ fun ItemDetailScreen(
             }
             item {
                 val scope = rememberCoroutineScope()
-                OutlinedButton(
+                GlassButton(
+                    text = if (fullEpg == null) {
+                        "Full programme guide"
+                    } else {
+                        "Hide guide"
+                    },
                     onClick = {
                         if (fullEpg == null) {
                             loadingGuide = true
@@ -879,9 +883,7 @@ fun ItemDetailScreen(
                         }
                     },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(if (fullEpg == null) "Full programme guide" else "Hide guide")
-                }
+                )
                 if (loadingGuide) {
                     LinearProgressIndicator(
                         modifier = Modifier
@@ -1514,24 +1516,33 @@ fun ProfilesScreen(
     }
 
     confirmDelete?.let { profile ->
-        AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete profile?") },
-            text = { Text("\"${profile.name}\" and its saved login will be removed.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.deleteProfile(profile.id)
-                    confirmDelete = null
-                }) { Text("Delete") }
+            icon = Icons.Filled.Delete,
+            title = "Delete profile?",
+            subtitle = "Profile",
+            danger = true,
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { confirmDelete = null },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                DangerButton(
+                    text = "Delete",
+                    icon = Icons.Filled.Delete,
+                    onClick = {
+                        vm.deleteProfile(profile.id)
+                        confirmDelete = null
+                    },
+                    modifier = Modifier.weight(1.15f),
+                )
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = null }) { Text("Cancel") }
-            },
-        )
+        ) {
+            NovaDialogText(
+                "\"${profile.name}\" and its saved login will be removed."
+            )
+        }
     }
 }
 
@@ -1578,14 +1589,27 @@ private fun ProfileEditorDialog(
         ProfileType.M3U -> m3uUrl.isNotBlank()
     }
 
-    AlertDialog(
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    NovaDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add profile" else "Edit profile") },
-        text = {
+        icon = Icons.Filled.Person,
+        title = if (existing == null) "Add profile" else "Edit profile",
+        subtitle = "Your server login",
+        buttons = {
+            GlassButton(
+                text = "Cancel", onClick = onDismiss,
+                modifier = Modifier.weight(1f), compact = true,
+            )
+            GradientButton(
+                text = "Save", fitText = true,
+                modifier = Modifier.weight(1.15f),
+                enabled = valid,
+                onClick = {
+                    vm.saveProfile(buildProfile(), password, makeActive = true)
+                    onSaved()
+                },
+            )
+        },
+    ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1603,6 +1627,8 @@ private fun ProfileEditorDialog(
                     label = { Text("Profile name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = novaFieldColors(),
                 )
                 if (type == ProfileType.XTREAM) {
                     OutlinedTextField(
@@ -1612,6 +1638,8 @@ private fun ProfileEditorDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                     )
                     OutlinedTextField(
                         value = username,
@@ -1619,6 +1647,8 @@ private fun ProfileEditorDialog(
                         label = { Text("Username") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                     )
                     OutlinedTextField(
                         value = backupServer,
@@ -1627,6 +1657,8 @@ private fun ProfileEditorDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                     )
                     OutlinedTextField(
                         value = password,
@@ -1645,6 +1677,8 @@ private fun ProfileEditorDialog(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                     )
                     LoginDiagnostics.passwordWhitespaceWarning(password)?.let { warning ->
                         Text(
@@ -1661,6 +1695,8 @@ private fun ProfileEditorDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                     )
                 }
                 fun runTest(alternate: String? = null) {
@@ -1714,17 +1750,14 @@ private fun ProfileEditorDialog(
                         testing = false
                     }
                 }
-                OutlinedButton(
+                GlassButton(
+                    text = if (testing) "Testing…" else "Test connection",
                     onClick = { runTest() },
                     enabled = valid && !testing,
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (testing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text("Test connection")
-                }
+                    shape = RoundedCornerShape(18.dp),
+                    colors = novaFieldColors(),
+                )
                 testResult?.let { result ->
                     Text(
                         result,
@@ -1734,16 +1767,17 @@ private fun ProfileEditorDialog(
                     )
                 }
                 alternatePreset?.let { preset ->
-                    OutlinedButton(
+                    GlassButton(
+                        text = "Retry with $preset user agent",
                         onClick = { runTest(preset) },
                         enabled = valid && !testing,
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Retry same server with $preset user agent")
-                    }
+                        compact = true,
+                    )
                 }
                 workedPreset?.let { preset ->
-                    OutlinedButton(
+                    GlassButton(
+                        text = "Use $preset user agent",
                         onClick = {
                             vm.applyUserAgentPreset(preset)
                             Toast.makeText(
@@ -1753,12 +1787,12 @@ private fun ProfileEditorDialog(
                             ).show()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Use $preset user agent")
-                    }
+                        compact = true,
+                    )
                 }
                 testDiagnostic?.let { diagnostic ->
-                    OutlinedButton(
+                    GlassButton(
+                        text = "Copy error details",
                         onClick = {
                             val version = runCatching {
                                 context.packageManager
@@ -1780,25 +1814,11 @@ private fun ProfileEditorDialog(
                             ).show()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Copy error details")
-                    }
+                        compact = true,
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    vm.saveProfile(buildProfile(), password, makeActive = true)
-                    onSaved()
-                },
-                enabled = valid,
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+    }
 }
 
 // ---------------------------------------------------------------- Downloads
@@ -2188,7 +2208,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                             }
                         }
                         if (status == DownloadManager.STATUS_FAILED) {
-                            TextButton(onClick = {
+                            GlassButton(text = "Retry", small = true, compact = true, onClick = {
                                 vm.retryDownload(entry) { started ->
                                     Toast.makeText(
                                         context,
@@ -2201,7 +2221,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 }
-                            }) { Text("Retry") }
+                            })
                         }
                         if (playable) {
                             Icon(
@@ -2315,60 +2335,52 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         }
     }
     pendingDelete?.let { entry ->
-        androidx.compose.material3.AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Delete download?") },
-            text = {
-                Text(
-                    "\"${entry.title}\" will be deleted from this device" +
-                        " and its space freed."
+            icon = Icons.Filled.Delete,
+            title = "Delete download?",
+            subtitle = "Downloads",
+            danger = true,
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { pendingDelete = null },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                DangerButton(
+                    text = "Delete",
+                    icon = Icons.Filled.Delete,
+                    onClick = {
+                        vm.removeDownload(entry)
+                        pendingDelete = null
+                    },
+                    modifier = Modifier.weight(1.15f),
                 )
             },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    vm.removeDownload(entry)
-                    pendingDelete = null
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { pendingDelete = null },
-                ) { Text("Cancel") }
-            },
-        )
+        ) {
+            NovaDialogText(
+                "\"${entry.title}\" will be deleted from this device" +
+                    " and its space freed."
+            )
+        }
     }
     pendingStopAll?.let { (entries, scopeLabel) ->
-        AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { pendingStopAll = null },
-            icon = {
-                Icon(
-                    Icons.Filled.Stop,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+            icon = Icons.Filled.Stop,
+            title = "Stop all downloads?",
+            subtitle = "Downloads",
+            buttons = {
+                GlassButton(
+                    text = "Keep downloading",
+                    onClick = { pendingStopAll = null },
+                    modifier = Modifier.weight(1.25f), compact = true,
                 )
-            },
-            title = { Text("Stop all downloads?") },
-            text = {
-                Text(
-                    "This stops $scopeLabel, including episodes " +
-                        "still waiting in the queue. Completed " +
-                        "downloads stay, and stopped ones keep " +
-                        "their progress — tap Retry to resume."
-                )
-            },
-            confirmButton = {
                 GradientButton(
                     text = "Stop all",
                     icon = Icons.Filled.Stop,
                     fitText = true,
+                    modifier = Modifier.weight(1f),
                     onClick = {
                         val stopped = vm.stopDownloads(entries)
                         pendingStopAll = null
@@ -2385,41 +2397,32 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     },
                 )
             },
-            dismissButton = {
-                TextButton(onClick = { pendingStopAll = null }) {
-                    Text("Keep downloading")
-                }
-            },
-        )
+        ) {
+            NovaDialogText(
+                "This stops $scopeLabel, including episodes " +
+                    "still waiting in the queue. Completed " +
+                    "downloads stay, and stopped ones keep " +
+                    "their progress — tap Retry to resume."
+            )
+        }
     }
     pendingDeleteAll?.let { (entries, scopeLabel) ->
-        AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { pendingDeleteAll = null },
-            icon = {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = null,
-                    tint = Color(0xFFFF416C),
+            icon = Icons.Filled.Delete,
+            title = "Delete all downloads?",
+            subtitle = "Downloads · frees space",
+            danger = true,
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { pendingDeleteAll = null },
+                    modifier = Modifier.weight(1f), compact = true,
                 )
-            },
-            title = { Text("Delete all downloads?") },
-            text = {
-                Text(
-                    "This permanently deletes $scopeLabel from " +
-                        "this device and frees the space. Active " +
-                        "downloads are stopped first. This can't " +
-                        "be undone."
-                )
-            },
-            confirmButton = {
-                GradientButton(
+                DangerButton(
                     text = "Delete all",
                     icon = Icons.Filled.Delete,
-                    fitText = true,
+                    modifier = Modifier.weight(1.15f),
                     onClick = {
                         val deleted = vm.deleteDownloads(entries)
                         pendingDeleteAll = null
@@ -2432,12 +2435,14 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     },
                 )
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteAll = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
+        ) {
+            NovaDialogText(
+                "This permanently deletes $scopeLabel from " +
+                    "this device and frees the space. Active " +
+                    "downloads are stopped first. This can't " +
+                    "be undone."
+            )
+        }
     }
 }
 
@@ -2870,12 +2875,17 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     onValueChange = { customUa = it },
                     label = { Text("Custom user agent") },
                     singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = novaFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(onClick = {
-                    vm.updateSettings { it.copy(userAgentCustom = customUa) }
-                    Toast.makeText(context, "User agent saved", Toast.LENGTH_SHORT).show()
-                }) { Text("Save user agent") }
+                GlassButton(
+                    text = "Save user agent", small = true, compact = true,
+                    onClick = {
+                        vm.updateSettings { it.copy(userAgentCustom = customUa) }
+                        Toast.makeText(context, "User agent saved", Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
             SettingsSwitch(
                 title = "Auto picture-in-picture",
@@ -3134,18 +3144,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     "App lock is on (PIN + fingerprint/face when available).",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Row {
-                    TextButton(onClick = { showAppLockSetup = true }) {
-                        Text("Change PIN")
-                    }
-                    TextButton(onClick = { showAppLockDisable = true }) {
-                        Text("Turn off")
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassButton(text = "Change PIN", small = true, compact = true, onClick = { showAppLockSetup = true })
+                    GlassButton(text = "Turn off", small = true, compact = true, onClick = { showAppLockDisable = true })
                 }
             } else {
-                TextButton(onClick = { showAppLockSetup = true }) {
-                    Text("Set app lock PIN")
-                }
+                GlassButton(text = "Set app lock PIN", small = true, compact = true, onClick = { showAppLockSetup = true })
             }
             SettingsSwitch(
                 title = "Kids mode",
@@ -3178,22 +3182,16 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     "Adult categories are hidden behind your PIN.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Row {
-                    TextButton(onClick = { showPinSetup = true }) {
-                        Text("Change PIN")
-                    }
-                    TextButton(onClick = { showPinDisable = true }) {
-                        Text("Turn off")
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassButton(text = "Change PIN", small = true, compact = true, onClick = { showPinSetup = true })
+                    GlassButton(text = "Turn off", small = true, compact = true, onClick = { showPinDisable = true })
                 }
             } else {
                 Text(
                     "Hide adult categories and channels behind a 4-digit PIN.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                TextButton(onClick = { showPinSetup = true }) {
-                    Text("Set PIN and enable")
-                }
+                GlassButton(text = "Set PIN and enable", small = true, compact = true, onClick = { showPinSetup = true })
             }
         }
                 }

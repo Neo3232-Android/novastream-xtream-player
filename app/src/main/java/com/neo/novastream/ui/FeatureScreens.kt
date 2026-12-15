@@ -42,12 +42,14 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -632,14 +634,18 @@ fun FavGroupsDialog(
     var renamingId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
     val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
-    AlertDialog(
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    NovaDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (item != null) "Add to group" else "Favorite groups") },
-        text = {
+        icon = Icons.Filled.Favorite,
+        title = if (item != null) "Add to group" else "Favorite groups",
+        subtitle = "My List groups",
+        buttons = {
+            GradientButton(
+                text = "Done", fitText = true, onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+            )
+        },
+    ) {
             // Scrollable: many groups pushed Create/Done off-screen.
             Column(
                 modifier = Modifier
@@ -656,10 +662,10 @@ fun FavGroupsDialog(
                             .fillMaxWidth()
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                MaterialTheme.colorScheme
-                                    .surfaceContainerHighest
-                                    .copy(alpha = 0.55f),
+                            .background(NovaColors.InkCardSoft.copy(alpha = 0.75f))
+                            .border(
+                                1.dp, NovaColors.glassBorderSoft,
+                                RoundedCornerShape(16.dp),
                             )
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                     ) {
@@ -668,12 +674,18 @@ fun FavGroupsDialog(
                                 value = renameText,
                                 onValueChange = { renameText = it },
                                 singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = novaFieldColors(),
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = {
-                                vm.renameFavGroup(group.id, renameText)
-                                renamingId = null
-                            }) { Text("Save") }
+                            GlassIconButton(
+                                icon = Icons.Filled.Check,
+                                contentDescription = "Save group name",
+                                onClick = {
+                                    vm.renameFavGroup(group.id, renameText)
+                                    renamingId = null
+                                },
+                            )
                         } else {
                             val inGroup = item != null &&
                                 "${item.type}_${item.id}" in group.itemKeys
@@ -708,23 +720,24 @@ fun FavGroupsDialog(
                         onValueChange = { newName = it },
                         label = { Text("New group name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
-                    TextButton(
+                    GradientButton(
+                        text = "Create",
+                        icon = Icons.Filled.Add,
+                        fitText = true,
+                        enabled = newName.isNotBlank(),
                         onClick = {
                             vm.createFavGroup(newName)
                             newName = ""
                         },
-                        enabled = newName.isNotBlank(),
-                    ) { Text("Create") }
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
-        },
-    )
+    }
 }
 
 fun sectionIcon(type: ContentType): ImageVector = when (type) {

@@ -92,6 +92,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -803,6 +808,184 @@ fun NovaOptionRow(
     }
 }
 
+
+/**
+ * Premium dialog system (v1.2.101, Mohammed: no plain UI anywhere):
+ * ONE shell for every dialog in the app — opaque Nebula ink gradient
+ * surface, aurora rim, gradient icon tile (never a bare plain icon),
+ * extra-bold title + subtitle, gradient hairline, fitted pill buttons.
+ * Replaces every stock Material AlertDialog, whose flat surface and
+ * naked square Stop icon read plain next to the rest of Streamora.
+ */
+@Composable
+fun NovaDialog(
+    onDismissRequest: () -> Unit,
+    icon: ImageVector,
+    title: String,
+    subtitle: String = "",
+    danger: Boolean = false,
+    buttons: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val dark = LocalNovaDark.current
+    val shape = RoundedCornerShape(30.dp)
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .popEntrance()
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .shadow(20.dp, shape, clip = false)
+                .clip(shape)
+                .background(
+                    if (dark) Brush.verticalGradient(
+                        listOf(Color(0xFF17142E), NovaColors.InkRaised, Color(0xFF070A18)),
+                    ) else Brush.verticalGradient(
+                        listOf(NovaColors.lightSurface, NovaColors.lightSurfaceVariant),
+                    ),
+                )
+                .border(1.2.dp, NovaColors.auroraRim, shape)
+                .padding(22.dp),
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .shadow(10.dp, RoundedCornerShape(17.dp), clip = false)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(
+                                if (danger) Brush.linearGradient(
+                                    listOf(Color(0xFF8E2DE2), Color(0xFFFF416C)),
+                                ) else NovaColors.accentGradientDiagonal,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            icon, contentDescription = null,
+                            tint = Color.White, modifier = Modifier.size(27.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                        )
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = NovaColors.Magenta,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient),
+                )
+                Spacer(Modifier.height(14.dp))
+                content()
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { buttons() }
+            }
+        }
+    }
+}
+
+/** Body text inside [NovaDialog]: readable, never plain-grey. */
+@Composable
+fun NovaDialogText(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        lineHeight = MaterialTheme.typography.bodyMedium.lineHeight * 1.15f,
+    )
+}
+
+/** Destructive gradient pill (delete/clear) matching GradientButton. */
+@Composable
+fun DangerButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .pressBounce(interaction, 0.96f)
+            .shadow(6.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                if (enabled) Brush.horizontalGradient(
+                    listOf(Color(0xFF8E2DE2), Color(0xFFFF416C)),
+                ) else Brush.horizontalGradient(
+                    listOf(Color.DarkGray, Color.DarkGray),
+                ),
+            )
+            .clickable(
+                interactionSource = interaction, indication = null,
+                enabled = enabled,
+            ) { onClick() }
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon, contentDescription = null, tint = Color.White,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+            }
+            Text(
+                text, color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1, softWrap = false,
+            )
+        }
+    }
+}
+
+/** Styled glass text-field colors for dialog fields (no plain fields). */
+@Composable
+fun novaFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = NovaColors.Magenta,
+    unfocusedBorderColor = NovaColors.glassBorder,
+    focusedLabelColor = NovaColors.Magenta,
+    cursorColor = NovaColors.Magenta,
+    focusedContainerColor = NovaColors.InkCardSoft.copy(alpha = 0.55f),
+    unfocusedContainerColor = NovaColors.InkCardSoft.copy(alpha = 0.35f),
+)
+
 /**
  * Classic button surface (v1.2.16, restored at Mohammed's request):
  * the pre-liquid colors — primary violet -> magenta -> cyan gradient,
@@ -1092,6 +1275,7 @@ fun GlassButton(
     neonGlow: Boolean = false,
     small: Boolean = false,
     horizontalPadding: Dp? = null,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -1100,7 +1284,10 @@ fun GlassButton(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
             .classicButton(shape, dark, neonGlow = neonGlow)
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .clickable(
+                interactionSource = interaction, indication = null,
+                enabled = enabled,
+            ) { onClick() }
             .heightIn(min = if (small) 48.dp else 50.dp) // >=48dp touch target
             .padding(
                 horizontal = horizontalPadding ?: when { compact -> 6.dp; small -> 14.dp; else -> 18.dp },
@@ -1115,7 +1302,9 @@ fun GlassButton(
             }
             Text(
                 text,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface.copy(
+                    alpha = if (enabled) 1f else 0.45f,
+                ),
                 style = if (small) MaterialTheme.typography.labelMedium
                     else MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
@@ -2011,7 +2200,8 @@ fun ItemGridCard(
                     )
                     DropdownMenu(
                         shape = RoundedCornerShape(20.dp),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        containerColor = NovaColors.InkCard,
+                        shadowElevation = 14.dp,
                         expanded = showRemoveMenu,
                         onDismissRequest = { showRemoveMenu = false },
                     ) {

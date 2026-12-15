@@ -102,7 +102,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.ViewList
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -971,14 +970,15 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
+                        containerColor = NovaColors.InkCard
                     ),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(error)
                         Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = { vm.refreshCatalog() }) { Text("Retry") }
+                        GlassButton(text = "Retry", onClick = { vm.refreshCatalog() }, small = true, compact = true)
                     }
                 }
             }
@@ -1105,9 +1105,10 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Continue watching")
                     }
-                    TextButton(onClick = { confirmClear = "Continue Watching" }) {
-                        Text("Clear all")
-                    }
+                    GlassButton(
+                        text = "Clear all", small = true, compact = true,
+                        onClick = { confirmClear = "Continue Watching" },
+                    )
                 }
             }
             item {
@@ -1132,7 +1133,8 @@ fun HomeScreen(
                         ) {
                             DropdownMenu(
                                 shape = RoundedCornerShape(20.dp),
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                containerColor = NovaColors.InkCard,
+                                shadowElevation = 14.dp,
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false },
                             ) {
@@ -1244,7 +1246,7 @@ fun HomeScreen(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
-                    TextButton(onClick = { showGroups = true }) { Text("Groups") }
+                    GlassButton(text = "Groups", small = true, compact = true, onClick = { showGroups = true })
                 }
                 if (groups.isNotEmpty()) {
                     LazyRow(
@@ -1293,9 +1295,10 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Recently watched")
                     }
-                    TextButton(onClick = { confirmClear = "Recently Watched" }) {
-                        Text("Clear all")
-                    }
+                    GlassButton(
+                        text = "Clear all", small = true, compact = true,
+                        onClick = { confirmClear = "Recently Watched" },
+                    )
                 }
             }
             item {
@@ -1525,7 +1528,10 @@ fun HomeScreen(
         snackbar = { data ->
             androidx.compose.material3.Snackbar(
                 snackbarData = data,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
+                containerColor = NovaColors.InkCard,
+                contentColor = NovaColors.TextPrimary,
+                actionColor = NovaColors.Magenta,
             )
         },
     )
@@ -1544,40 +1550,48 @@ fun HomeScreen(
         )
     }
     confirmClear?.let { which ->
-        AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { confirmClear = null },
-            title = { Text("Clear $which?") },
-            text = { Text("This removes the whole row. You can undo right after.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (which == "Continue Watching") {
-                        val removed = state.continueWatching.filter {
-                            it.profileId == state.activeProfileId
+            icon = Icons.Filled.History,
+            title = "Clear $which?",
+            subtitle = "Home row",
+            danger = true,
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { confirmClear = null },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                DangerButton(
+                    text = "Clear",
+                    modifier = Modifier.weight(1.15f),
+                    onClick = {
+                        if (which == "Continue Watching") {
+                            val removed = state.continueWatching.filter {
+                                it.profileId == state.activeProfileId
+                            }
+                            vm.clearContinueWatching()
+                            undoSnackbar("Continue Watching cleared") {
+                                vm.restoreContinueWatching(removed)
+                            }
+                        } else {
+                            val removed = state.history.filter {
+                                it.profileId == state.activeProfileId
+                            }
+                            vm.clearRecentWatched()
+                            undoSnackbar("Recently Watched cleared") {
+                                vm.restoreRecentWatched(removed)
+                            }
                         }
-                        vm.clearContinueWatching()
-                        undoSnackbar("Continue Watching cleared") {
-                            vm.restoreContinueWatching(removed)
-                        }
-                    } else {
-                        val removed = state.history.filter {
-                            it.profileId == state.activeProfileId
-                        }
-                        vm.clearRecentWatched()
-                        undoSnackbar("Recently Watched cleared") {
-                            vm.restoreRecentWatched(removed)
-                        }
-                    }
-                    confirmClear = null
-                }) { Text("Clear") }
+                        confirmClear = null
+                    },
+                )
             },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = null }) { Text("Cancel") }
-            },
-        )
+        ) {
+            NovaDialogText(
+                "This removes the whole row. You can undo right after."
+            )
+        }
     }
 }
 
@@ -1617,14 +1631,28 @@ private fun WatchTogetherJoinDialog(
             }
         }
     }
-    AlertDialog(
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    NovaDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Watch Together") },
-        text = {
+        icon = Icons.Filled.Groups,
+        title = "Watch Together",
+        subtitle = "Join a room",
+        buttons = {
+            if (joined) {
+                GlassButton(
+                    text = "Leave room",
+                    onClick = {
+                        WatchTogetherSession.stop()
+                        joined = false
+                    },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+            }
+            GradientButton(
+                text = "Close", onClick = onDismiss, fitText = true,
+                modifier = Modifier.weight(1.15f),
+            )
+        },
+    ) {
             Column {
                 Text(
                     "Join with the host's room code. You stream from your " +
@@ -1638,6 +1666,9 @@ private fun WatchTogetherJoinDialog(
                         onValueChange = { code = it.uppercase() },
                         label = { Text("Room code") },
                         singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (code.isNotBlank() &&
                         !WatchTogether.isJoinableRoomCode(code)
@@ -1649,8 +1680,11 @@ private fun WatchTogetherJoinDialog(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    TextButton(
+                    GradientButton(
+                        text = "Join room",
                         enabled = WatchTogether.isJoinableRoomCode(code),
+                        fitText = true,
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             joined = true
                             WatchTogetherSession.start(
@@ -1659,7 +1693,7 @@ private fun WatchTogetherJoinDialog(
                                 memberName = state.activeProfile?.name ?: "Guest",
                             )
                         },
-                    ) { Text("Join room") }
+                    )
                 } else {
                     Text(session.status.ifBlank { "Connecting…" })
                     Text(
@@ -1687,9 +1721,12 @@ private fun WatchTogetherJoinDialog(
                                 fontWeight = FontWeight.Bold,
                             )
                             candidates.forEach { candidate ->
-                                TextButton(
-                                    enabled = !resolving,
-                                    onClick = {
+                                NovaOptionRow(
+                                    label = candidate.item.name +
+                                        "  (${candidate.score.toInt()}% match)",
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                ) {
+                                    if (!resolving) {
                                         resolving = true
                                         error = ""
                                         scope.launch {
@@ -1706,12 +1743,7 @@ private fun WatchTogetherJoinDialog(
                                                 error = "Couldn't open that title/episode."
                                             }
                                         }
-                                    },
-                                ) {
-                                    Text(
-                                        candidate.item.name +
-                                            "  (${candidate.score.toInt()}% match)",
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -1720,19 +1752,7 @@ private fun WatchTogetherJoinDialog(
                     if (error.isNotBlank()) Text(error)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-        dismissButton = {
-            if (joined) {
-                TextButton(onClick = {
-                    WatchTogetherSession.stop()
-                    joined = false
-                }) { Text("Leave room") }
-            }
-        },
-    )
+    }
 }
 
 @Composable
@@ -2328,14 +2348,19 @@ fun BrowseScreen(
 
     if (showCategoryManager) {
         val catalogNow = state.catalog
-        AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { showCategoryManager = false },
-            title = { Text("Hide / show categories") },
-            text = {
+            icon = Icons.Filled.Visibility,
+            title = "Hide / show categories",
+            subtitle = "Tap a category to toggle it",
+            buttons = {
+                GradientButton(
+                    text = "Done", fitText = true,
+                    onClick = { showCategoryManager = false },
+                    modifier = Modifier.weight(1f),
+                )
+            },
+        ) {
                 if (catalogNow == null) {
                     Text("Catalog not loaded yet.")
                 } else {
@@ -2354,9 +2379,20 @@ fun BrowseScreen(
                                     .padding(vertical = 3.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(
-                                        MaterialTheme.colorScheme
-                                            .surfaceContainerHighest
-                                            .copy(alpha = 0.55f),
+                                        if (hidden) {
+                                            NovaColors.InkCardSoft.copy(alpha = 0.45f)
+                                        } else {
+                                            NovaColors.InkHighest.copy(alpha = 0.8f)
+                                        },
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (hidden) {
+                                            NovaColors.glassBorderSoft
+                                        } else {
+                                            NovaColors.Magenta.copy(alpha = 0.45f)
+                                        },
+                                        RoundedCornerShape(16.dp),
                                     )
                                     .clickable { vm.toggleCategoryHidden(type, cat.id) }
                                     .padding(
@@ -2383,22 +2419,23 @@ fun BrowseScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCategoryManager = false }) { Text("Done") }
-            },
-        )
+        }
     }
 
     if (showSortDialog) {
-        AlertDialog(
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        NovaDialog(
             onDismissRequest = { showSortDialog = false },
-            title = { Text("Sort by") },
-            text = {
+            icon = Icons.Filled.Sort,
+            title = "Sort by",
+            subtitle = "Order titles",
+            buttons = {
+                GlassButton(
+                    text = "Close",
+                    onClick = { showSortDialog = false },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+            },
+        ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -2417,11 +2454,7 @@ fun BrowseScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSortDialog = false }) { Text("Close") }
-            },
-        )
+        }
     }
 
     if (showPinDialog) {
@@ -2776,9 +2809,10 @@ fun SearchScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { vm.clearSearchHistory() }) {
-                                Text("Clear")
-                            }
+                            GlassButton(
+                                text = "Clear", small = true, compact = true,
+                                onClick = { vm.clearSearchHistory() },
+                            )
                         }
                     }
                     items(
@@ -3680,16 +3714,26 @@ private fun SearchYearRatingDialog(
     var draftRating by remember(initialRating) {
         mutableStateOf(initialRating)
     }
-    Dialog(onDismissRequest = onDismiss) {
-        GlassCard(cornerRadius = 28.dp, contentPadding = PaddingValues(20.dp)) {
+    NovaDialog(
+        onDismissRequest = onDismiss,
+        icon = Icons.Filled.CalendarMonth,
+        title = "Year & rating",
+        subtitle = "Search filters",
+        buttons = {
+            GlassButton(
+                text = "Clear",
+                onClick = { onApply("", 0.0) },
+                modifier = Modifier.weight(1f), compact = true,
+            )
+            GradientButton(
+                text = "Apply",
+                onClick = { onApply(draftYear, draftRating) },
+                modifier = Modifier.weight(1.15f),
+                fitText = true,
+            )
+        },
+    ) {
             Column {
-                Text(
-                    "Year & rating",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = draftYear,
                     onValueChange = {
@@ -3705,6 +3749,8 @@ private fun SearchYearRatingDialog(
                             imeAction = ImeAction.Done,
                         ),
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = novaFieldColors(),
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -3725,25 +3771,7 @@ private fun SearchYearRatingDialog(
                     NovaChip("★ 7+", draftRating == 7.0) { draftRating = 7.0 }
                     NovaChip("★ 8+", draftRating == 8.0) { draftRating = 8.0 }
                 }
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    GlassButton(
-                        text = "Clear",
-                        onClick = { onApply("", 0.0) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    GradientButton(
-                        text = "Apply",
-                        onClick = { onApply(draftYear, draftRating) },
-                        modifier = Modifier.weight(1f),
-                        fitText = true,
-                    )
-                }
             }
-        }
     }
 }
 
@@ -3766,15 +3794,47 @@ fun PinDialog(
     val pinScope = androidx.compose.runtime.rememberCoroutineScope()
     val currentLockMessage = lockMessage()
     val locked = currentLockMessage.isNotBlank()
-    AlertDialog(
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    NovaDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        modifier = Modifier.popEntrance(),
-        title = { Text(title) },
-        text = {
+        icon = Icons.Filled.Lock,
+        title = title,
+        subtitle = "Protected",
+        buttons = {
+            GlassButton(
+                text = "Cancel", onClick = onDismiss, enabled = !busy,
+                modifier = Modifier.weight(1f), compact = true,
+            )
+            GradientButton(
+                text = when {
+                    busy -> "Checking…"
+                    confirmNewPin -> "Set PIN"
+                    else -> "Unlock"
+                },
+                fitText = true,
+                modifier = Modifier.weight(1.15f),
+                enabled = !locked && !busy && pin.length == 4 &&
+                    (!confirmNewPin || confirm.length == 4),
+                onClick = {
+                    if (busy) return@GradientButton
+                    attempts++
+                    if (confirmNewPin && pin != confirm) {
+                        mismatch = true
+                    } else {
+                        // Busy guard: a double tap must not submit
+                        // twice (double failure-count / double set).
+                        busy = true
+                        pinScope.launch {
+                            try {
+                                if (!onSubmit(pin)) error = true
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                },
+            )
+        },
+    ) {
             Column {
                 OutlinedTextField(
                     value = pin,
@@ -3790,6 +3850,9 @@ fun PinDialog(
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
                     ),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = novaFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 if (confirmNewPin) {
                     OutlinedTextField(
@@ -3805,6 +3868,8 @@ fun PinDialog(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
                         ),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
                     )
                 }
                 if (locked) {
@@ -3827,45 +3892,7 @@ fun PinDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (busy) return@TextButton
-                    attempts++
-                    if (confirmNewPin && pin != confirm) {
-                        mismatch = true
-                    } else {
-                        // Busy guard: a double tap must not submit
-                        // twice (double failure-count / double set).
-                        busy = true
-                        pinScope.launch {
-                            try {
-                                if (!onSubmit(pin)) error = true
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                },
-                enabled = !locked && !busy && pin.length == 4 &&
-                    (!confirmNewPin || confirm.length == 4),
-            ) {
-                Text(
-                    when {
-                        busy -> "Checking…"
-                        confirmNewPin -> "Set PIN"
-                        else -> "Unlock"
-                    }
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) {
-                Text("Cancel")
-            }
-        },
-    )
+    }
 }
 
 // ------------------------------------------------------------ premium chrome
