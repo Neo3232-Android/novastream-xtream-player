@@ -565,10 +565,10 @@ object NovaToast {
 
     fun makeText(
         @Suppress("UNUSED_PARAMETER") context: android.content.Context?,
-        text: CharSequence,
+        text: CharSequence?,
         duration: Int,
     ): Handle {
-        show(text.toString(), duration == LENGTH_LONG)
+        show(text?.toString().orEmpty(), duration == LENGTH_LONG)
         return Handle()
     }
 
