@@ -2535,7 +2535,7 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(onClick = { showSpeedDialog = true }) {
-                            Icon(Icons.Filled.Speed, null, tint = Color.White)
+                            Icon(Icons.Filled.Speed, contentDescription = "Playback speed", tint = Color.White)
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 "${speed}x",
@@ -2545,25 +2545,25 @@ fun PlayerScreen(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showAspectDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
+                            IconButton(onClick = { showAspectDialog = true }, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Filled.AspectRatio, "Aspect ratio",
                                     tint = Color.White,
                                 )
                             }
-                            IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
+                            IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Filled.Audiotrack, "Audio tracks",
                                     tint = Color.White,
                                 )
                             }
-                            IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
+                            IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Filled.Subtitles, "Subtitles",
                                     tint = Color.White,
                                 )
                             }
-                            IconButton(onClick = { showMoreDialog = true }, modifier = Modifier.size(if (landscape) 40.dp else 48.dp)) {
+                            IconButton(onClick = { showMoreDialog = true }, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Filled.MoreVert, stringResource(R.string.player_more_options),
                                     tint = Color.White,

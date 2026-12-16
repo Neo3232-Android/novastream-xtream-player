@@ -1,6 +1,5 @@
 package com.neo.novastream.ui
 
-import android.widget.Toast
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.core.RepeatMode
@@ -513,14 +512,14 @@ fun TvGuideScreen(
                                         IconButton(
                                             onClick = {
                                                 val ok = vm.addReminder(channel, program)
-                                                Toast.makeText(
+                                                NovaToast.makeText(
                                                     context,
                                                     if (ok) "Reminder set for ${program.title}"
                                                     else "Too late for a reminder",
-                                                    Toast.LENGTH_SHORT,
+                                                    NovaToast.LENGTH_SHORT,
                                                 ).show()
                                             },
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(48.dp),
                                         ) {
                                             Icon(
                                                 Icons.Filled.Notifications,

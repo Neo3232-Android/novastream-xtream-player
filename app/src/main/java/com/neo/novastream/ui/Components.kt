@@ -1,6 +1,12 @@
 package com.neo.novastream.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.RepeatMode
@@ -61,7 +67,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,6 +116,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.R
@@ -531,6 +541,118 @@ private fun renderNebulaBitmap(context: android.content.Context): android.graphi
     return bmp
 }
 
+
+/**
+ * Premium toast system (v1.2.106 audit): replaces every stock grey
+ * Android Toast — the last plain-UI class — with one Nebula pill.
+ * Call sites keep the familiar makeText(...).show() shape; the host
+ * (MainActivity overlay) renders it above every screen, including
+ * detail/settings, with a premium entrance (350ms decelerate +
+ * rise, motion-design rules) and a shorter exit. Animation v2 is
+ * untouched; this is feedback chrome only.
+ */
+object NovaToast {
+    const val LENGTH_SHORT = 0
+    const val LENGTH_LONG = 1
+    var message by mutableStateOf<String?>(null)
+        private set
+    var long by mutableStateOf(false)
+        private set
+    var seq by mutableIntStateOf(0)
+        private set
+
+    class Handle { fun show() { /* already queued by makeText */ } }
+
+    fun makeText(
+        @Suppress("UNUSED_PARAMETER") context: android.content.Context?,
+        text: CharSequence,
+        duration: Int,
+    ): Handle {
+        show(text.toString(), duration == LENGTH_LONG)
+        return Handle()
+    }
+
+    fun show(text: String, long: Boolean = false) {
+        message = text
+        this.long = long
+        seq++
+    }
+
+    fun clearIfCurrent(forSeq: Int) {
+        if (seq == forSeq) message = null
+    }
+}
+
+@Composable
+fun NovaToastHost(modifier: Modifier = Modifier) {
+    val msg = NovaToast.message
+    val seq = NovaToast.seq
+    LaunchedEffect(seq) {
+        if (msg != null) {
+            kotlinx.coroutines.delay(if (NovaToast.long) 3_600L else 2_400L)
+            NovaToast.clearIfCurrent(seq)
+        }
+    }
+    Box(
+        modifier = modifier.fillMaxSize().padding(horizontal = 24.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        AnimatedVisibility(
+            visible = msg != null,
+            enter = fadeIn(tween(350, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))) +
+                slideInVertically(tween(350, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))) { it / 2 },
+            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 },
+            modifier = Modifier.padding(bottom = 104.dp),
+        ) {
+            val shape = RoundedCornerShape(50)
+            Row(
+                modifier = Modifier
+                    .shadow(14.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF17142E), NovaColors.InkRaised, Color(0xFF0B1030)),
+                        ),
+                    )
+                    .border(1.2.dp, NovaColors.auroraRim, shape)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Box(
+                    modifier = Modifier.size(24.dp).clip(CircleShape)
+                        .background(NovaColors.accentGradientDiagonal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Check, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(14.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    msg.orEmpty(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Scroll gate (v1.2.106 audit): main lazy lists report scrolling
+ * here; the Aurora backdrop drift pauses while scrolling so a
+ * full-screen layer never invalidates during a fling. Set from
+ * NovaApp via snapshotFlow — boolean flips only, no per-frame work.
+ */
+object ScrollGate {
+    var scrolling by mutableStateOf(false)
+}
+
 /**
  * Ambient backdrop. Classic: static soft pools (unchanged).
  * Aurora: one pre-rendered nebula bitmap drifting slowly
@@ -614,18 +736,25 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         }
     }
     val moving = animated && !flow && AnimationPrefs.bouncy
-    val phase = if (moving) {
-        val transition = rememberInfiniteTransition(label = "auroraLights")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
-                RepeatMode.Restart,
-            ),
-            label = "auroraPhase",
-        )
-    } else null
+    // v1.2.106 audit: drift pauses while scrolling (ScrollGate) and
+    // the translation itself is sine/cosine, so motion eases at the
+    // extremes instead of linear constant movement. Phase advances
+    // only on frames where no main list is scrolling; a full
+    // 18s cycle keeps it ambient, never a constant-animation show.
+    var phase by remember { mutableStateOf(0f) }
+    if (moving) {
+        LaunchedEffect(Unit) {
+            var last = 0L
+            while (true) {
+                withFrameMillis { frame ->
+                    if (last != 0L && !ScrollGate.scrolling) {
+                        phase = (phase + (frame - last) / 18_000f) % 1f
+                    }
+                    last = frame
+                }
+            }
+        }
+    }
     // No full-screen colour fill under the bitmap (extra overdraw
     // every frame); solid only while the bitmap is still rendering.
     Box(
@@ -642,8 +771,8 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     if (!flow) {
                         // Overscan + slow translation drift only.
                         scaleX = 1.12f; scaleY = 1.12f
-                        if (phase != null) {
-                            val a = phase.value * 2f * Math.PI.toFloat()
+                        if (moving) {
+                            val a = phase * 2f * Math.PI.toFloat()
                             translationX = kotlin.math.sin(a) * 42f
                             translationY = kotlin.math.cos(a) * 50f
                         }
@@ -1657,15 +1786,35 @@ fun NovaSearchField(
 // ------------------------------------------------------------ poster art
 
 /** Shimmering skeleton placeholder while the catalog loads. */
+/**
+ * One shared shimmer clock (v1.2.106 audit): every ShimmerBox reads
+ * the same phase instead of running its own infinite transition, so
+ * concurrent placeholder animations are capped at one no matter how
+ * many cards are loading. Refcounted; stops when none are composed.
+ */
+object ShimmerClock {
+    var shift by mutableStateOf(-400f)
+    var refs by mutableIntStateOf(0)
+}
+
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val shift by transition.animateFloat(
-        initialValue = -400f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1200)),
-        label = "shimmerShift",
-    )
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        ShimmerClock.refs++
+        onDispose { ShimmerClock.refs-- }
+    }
+    if (ShimmerClock.refs == 1) {
+        LaunchedEffect(Unit) {
+            val anim = Animatable(-400f)
+            while (true) {
+                anim.snapTo(-400f)
+                anim.animateTo(900f, tween(durationMillis = 1200)) {
+                    ShimmerClock.shift = value
+                }
+            }
+        }
+    }
+    val shift = ShimmerClock.shift
     val dark = LocalNovaDark.current
     val base = if (dark) MaterialTheme.colorScheme.surfaceContainer else NovaColors.lightSurfaceVariant
     val highlight = if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White

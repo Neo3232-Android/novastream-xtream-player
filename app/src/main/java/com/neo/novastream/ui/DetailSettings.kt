@@ -4,7 +4,6 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -564,8 +563,8 @@ fun ItemDetailScreen(
                                         "Season already downloaded or can't be downloaded"
                                 }
                             }
-                            Toast.makeText(
-                                context, message, Toast.LENGTH_SHORT,
+                            NovaToast.makeText(
+                                context, message, NovaToast.LENGTH_SHORT,
                             ).show()
                         },
                         tint = Color.White,
@@ -845,11 +844,11 @@ fun ItemDetailScreen(
                                     )
                                 }
                                 val ok = vm.addReminder(detail, program)
-                                Toast.makeText(
+                                NovaToast.makeText(
                                     context,
                                     if (ok) "Reminder set for ${program.title}"
                                     else "Too late for a reminder",
-                                    Toast.LENGTH_SHORT,
+                                    NovaToast.LENGTH_SHORT,
                                 ).show()
                             }
                         } else null,
@@ -952,7 +951,7 @@ fun ItemDetailScreen(
                                         )
                                     },
                                 )
-                                Toast.makeText(
+                                NovaToast.makeText(
                                     context,
                                     when {
                                         started > 0 ->
@@ -962,7 +961,7 @@ fun ItemDetailScreen(
                                             "Season already downloaded " +
                                                 "or can't be downloaded"
                                     },
-                                    Toast.LENGTH_SHORT,
+                                    NovaToast.LENGTH_SHORT,
                                 ).show()
                             },
                             modifier = Modifier
@@ -994,10 +993,10 @@ fun ItemDetailScreen(
                             val ok = vm.download(
                                 vm.playRequestForEpisode(detail, episode, sd.episodes)
                             )
-                            Toast.makeText(
+                            NovaToast.makeText(
                                 context,
                                 if (ok) "Download started" else "This stream can't be downloaded",
-                                Toast.LENGTH_SHORT,
+                                NovaToast.LENGTH_SHORT,
                             ).show()
                         },
                     )
@@ -1780,10 +1779,10 @@ private fun ProfileEditorDialog(
                         text = "Use $preset user agent",
                         onClick = {
                             vm.applyUserAgentPreset(preset)
-                            Toast.makeText(
+                            NovaToast.makeText(
                                 context,
                                 "$preset user agent saved",
-                                Toast.LENGTH_SHORT,
+                                NovaToast.LENGTH_SHORT,
                             ).show()
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -1807,10 +1806,10 @@ private fun ProfileEditorDialog(
                                     )
                                 )
                             )
-                            Toast.makeText(
+                            NovaToast.makeText(
                                 context,
                                 "Error details copied (no credentials)",
-                                Toast.LENGTH_SHORT,
+                                NovaToast.LENGTH_SHORT,
                             ).show()
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -2210,7 +2209,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                         if (status == DownloadManager.STATUS_FAILED) {
                             GlassButton(text = "Retry", small = true, compact = true, onClick = {
                                 vm.retryDownload(entry) { started ->
-                                    Toast.makeText(
+                                    NovaToast.makeText(
                                         context,
                                         if (started) {
                                             "Resuming download…"
@@ -2218,7 +2217,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                             "Couldn't resume — title " +
                                                 "not in your catalog"
                                         },
-                                        Toast.LENGTH_LONG,
+                                        NovaToast.LENGTH_LONG,
                                     ).show()
                                 }
                             })
@@ -2384,7 +2383,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     onClick = {
                         val stopped = vm.stopDownloads(entries)
                         pendingStopAll = null
-                        Toast.makeText(
+                        NovaToast.makeText(
                             context,
                             if (stopped > 0) {
                                 "Stopped $stopped download" +
@@ -2392,7 +2391,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                             } else {
                                 "Nothing was downloading"
                             },
-                            Toast.LENGTH_SHORT,
+                            NovaToast.LENGTH_SHORT,
                         ).show()
                     },
                 )
@@ -2426,11 +2425,11 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     onClick = {
                         val deleted = vm.deleteDownloads(entries)
                         pendingDeleteAll = null
-                        Toast.makeText(
+                        NovaToast.makeText(
                             context,
                             "Deleted $deleted download" +
                                 if (deleted == 1) "" else "s",
-                            Toast.LENGTH_SHORT,
+                            NovaToast.LENGTH_SHORT,
                         ).show()
                     },
                 )
@@ -2476,9 +2475,9 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(vm.exportBackup().toByteArray(Charsets.UTF_8))
                 }
-                Toast.makeText(context, "Backup exported (no passwords)", Toast.LENGTH_LONG).show()
+                NovaToast.makeText(context, "Backup exported (no passwords)", NovaToast.LENGTH_LONG).show()
             }.onFailure {
-                Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
+                NovaToast.makeText(context, "Export failed", NovaToast.LENGTH_SHORT).show()
             }
         }
     }
@@ -2498,14 +2497,14 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }.getOrDefault("")
                 }
                 if (text.isBlank()) {
-                    Toast.makeText(
-                        context, "Import failed", Toast.LENGTH_SHORT,
+                    NovaToast.makeText(
+                        context, "Import failed", NovaToast.LENGTH_SHORT,
                     ).show()
                     return@launch
                 }
                 vm.importBackup(text)
                     .onSuccess { added ->
-                        Toast.makeText(
+                        NovaToast.makeText(
                             context,
                             if (added > 0) {
                                 "Backup imported ($added profile(s) added). " +
@@ -2514,12 +2513,12 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                                 "Backup imported. Re-enter profile " +
                                     "passwords to use them."
                             },
-                            Toast.LENGTH_LONG,
+                            NovaToast.LENGTH_LONG,
                         ).show()
                     }
                     .onFailure {
-                        Toast.makeText(
-                            context, it.message, Toast.LENGTH_LONG,
+                        NovaToast.makeText(
+                            context, it.message, NovaToast.LENGTH_LONG,
                         ).show()
                     }
             }
@@ -2883,7 +2882,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     text = "Save user agent", small = true, compact = true,
                     onClick = {
                         vm.updateSettings { it.copy(userAgentCustom = customUa) }
-                        Toast.makeText(context, "User agent saved", Toast.LENGTH_SHORT).show()
+                        NovaToast.makeText(context, "User agent saved", NovaToast.LENGTH_SHORT).show()
                     },
                 )
             }
@@ -3163,10 +3162,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     if (!v || settings.parentalEnabled) {
                         vm.updateSettings { it.copy(kidsMode = v) }
                     } else {
-                        Toast.makeText(
+                        NovaToast.makeText(
                             context,
                             "Set a parental PIN first",
-                            Toast.LENGTH_SHORT,
+                            NovaToast.LENGTH_SHORT,
                         ).show()
                     }
                 },
@@ -3221,7 +3220,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 subtitle = "Cached catalogs: ${vm.cacheSizeBytes() / 1024} KB",
                 onClick = {
                     vm.clearCache()
-                    Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                    NovaToast.makeText(context, "Cache cleared", NovaToast.LENGTH_SHORT).show()
                 },
             )
             SettingsRow(
@@ -3229,7 +3228,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 subtitle = "${state.history.size} entries",
                 onClick = {
                     vm.clearHistory()
-                    Toast.makeText(context, "History cleared", Toast.LENGTH_SHORT).show()
+                    NovaToast.makeText(context, "History cleared", NovaToast.LENGTH_SHORT).show()
                 },
             )
             SettingsRow(
@@ -3237,7 +3236,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 subtitle = "${state.favorites.size} favorites",
                 onClick = {
                     vm.clearFavorites()
-                    Toast.makeText(context, "Favorites cleared", Toast.LENGTH_SHORT).show()
+                    NovaToast.makeText(context, "Favorites cleared", NovaToast.LENGTH_SHORT).show()
                 },
             )
             SettingsRow(
@@ -3245,7 +3244,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 subtitle = "${state.continueWatching.size} items",
                 onClick = {
                     vm.clearContinue()
-                    Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
+                    NovaToast.makeText(context, "Cleared", NovaToast.LENGTH_SHORT).show()
                 },
             )
             SettingsRow(
@@ -3339,7 +3338,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             onSubmit = { pin ->
                 vm.setParentalPin(pin)
                 showPinSetup = false
-                Toast.makeText(context, "Parental control on", Toast.LENGTH_SHORT).show()
+                NovaToast.makeText(context, "Parental control on", NovaToast.LENGTH_SHORT).show()
                 true
             },
             confirmNewPin = true,
@@ -3352,7 +3351,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             onSubmit = { pin ->
                 vm.setAppLockPin(pin)
                 showAppLockSetup = false
-                Toast.makeText(context, "App lock on", Toast.LENGTH_SHORT).show()
+                NovaToast.makeText(context, "App lock on", NovaToast.LENGTH_SHORT).show()
                 true
             },
             confirmNewPin = true,

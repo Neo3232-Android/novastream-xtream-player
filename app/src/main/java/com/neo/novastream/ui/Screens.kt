@@ -214,6 +214,7 @@ class BrowseUiState(initialSort: SortMode) {
     private val scrollByFilter = mutableMapOf<String, BrowseScroll>()
     fun scrollFor(filterKey: String): BrowseScroll =
         scrollByFilter.getOrPut(filterKey) { BrowseScroll() }
+    fun scrollByFilterSnapshot(): List<BrowseScroll> = scrollByFilter.values.toList()
 }
 
 /** Search UI state hoisted the same way (v1.2.32). */
@@ -297,6 +298,21 @@ fun NovaApp(vm: AppViewModel) {
     }
     val searchUiState = remember(state.activeProfileId) { SearchUiState() }
     val homeListState = remember(state.activeProfileId) { LazyListState() }
+    // v1.2.106: report main-list scrolling to the backdrop gate so
+    // Aurora drift pauses during flings (boolean flips only).
+    LaunchedEffect(homeListState, browseStates, searchUiState) {
+        androidx.compose.runtime.snapshotFlow {
+            homeListState.isScrollInProgress ||
+                searchUiState.gridState.isScrollInProgress ||
+                browseStates.values.any { b ->
+                    b.scrollByFilterSnapshot().any { sc ->
+                        sc.gridState.isScrollInProgress ||
+                            sc.listState.isScrollInProgress ||
+                            sc.staggeredState.isScrollInProgress
+                    }
+                }
+        }.collect { ScrollGate.scrolling = it }
+    }
 
     // Auto-refresh due-check while open: defer while watching, background while browsing.
     LaunchedEffect(state.ready) {
@@ -2551,9 +2567,9 @@ fun SearchScreen(
             )
         }
         runCatching { voiceLauncher.launch(intent) }.onFailure {
-            android.widget.Toast.makeText(
+            NovaToast.makeText(
                 context, "Voice search is not available on this device",
-                android.widget.Toast.LENGTH_SHORT,
+                NovaToast.LENGTH_SHORT,
             ).show()
         }
     }
@@ -2596,7 +2612,7 @@ fun SearchScreen(
                         if (query.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .semantics {
                                         contentDescription = "Clear search"
                                         role = Role.Button

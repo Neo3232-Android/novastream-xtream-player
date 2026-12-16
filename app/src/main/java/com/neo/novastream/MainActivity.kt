@@ -13,6 +13,10 @@ import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
 import com.neo.novastream.ui.NovaApp
+import com.neo.novastream.ui.NovaToastHost
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -114,7 +118,11 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
         }
         setContent {
             val vm: AppViewModel = viewModel()
-            NovaApp(vm)
+            Box(modifier = Modifier.fillMaxSize()) {
+                NovaApp(vm)
+                // Premium toast overlay above every screen (v1.2.106).
+                NovaToastHost()
+            }
         }
     }
 
