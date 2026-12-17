@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -658,19 +659,17 @@ fun ItemDetailScreen(
                             } else {
                                 androidx.compose.ui.text.style.TextAlign.Start
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = plotReserve),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         loadingDetail -> Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = plotReserve),
+                                .heightIn(min = plotReserve * 0.6f),
                             verticalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
                             // Static skeleton bars (no shimmer):
                             // five lines at plot line-height.
-                            listOf(0.96f, 0.92f, 0.97f, 0.88f, 0.55f)
+                            listOf(0.96f, 0.92f, 0.55f)
                                 .forEach { fraction ->
                                     Box(
                                         Modifier
@@ -690,22 +689,23 @@ fun ItemDetailScreen(
                             style = plotStyle,
                             color = MaterialTheme.colorScheme.onSurface
                                 .copy(alpha = 0.6f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = plotReserve),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
                 if (DesignPrefs.aurora) {
                     GlassCard(
                         modifier = Modifier
+                            .animateContentSize(tween(300, easing = FastOutSlowInEasing))
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 14.dp),
                         cornerRadius = 20.dp,
                     ) { plotContent() }
                 } else {
                     Box(
-                        Modifier.padding(
+                        Modifier
+                            .animateContentSize(tween(300, easing = FastOutSlowInEasing))
+                            .padding(
                             start = 16.dp, end = 16.dp, top = 14.dp,
                         )
                     ) { plotContent() }
