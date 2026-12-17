@@ -628,7 +628,7 @@ object CatalogQuery {
             .replace("&nbsp;", " ", ignoreCase = true)
             .replace("&lt;", "<", ignoreCase = true)
             .replace("&gt;", ">", ignoreCase = true)
-        out = Regex("&#(\d+);").replace(out) { m ->
+        out = Regex("""&#(\d+);""").replace(out) { m ->
             m.groupValues[1].toIntOrNull()
                 ?.takeIf { it in 32..0x10FFFF }
                 ?.let { String(Character.toChars(it)) } ?: m.value

@@ -123,7 +123,7 @@ object EpisodeTitles {
             .replace(Regex("""\[[^\]]*]"""), " ")
             .replace('.', ' ').replace('_', ' ')
         out = junkRegex.replace(out, " ")
-        return out.replace(Regex("\s+"), " ")
+        return out.replace(Regex("""\s+"""), " ")
             .trim(' ', '-', '–', '—', ':', '|', '·', ',')
     }
 
