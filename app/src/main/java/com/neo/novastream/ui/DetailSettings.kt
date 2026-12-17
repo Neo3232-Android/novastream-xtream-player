@@ -304,6 +304,101 @@ private fun CharacterPill(character: String) {
 }
 
 /**
+ * Actor/director display name: at most two names, so
+ * "James Pickens Jr." shows as "James Pickens" on one row instead
+ * of wrapping "Jr." onto a second row. Surname particles stay with
+ * the surname ("Jean-Claude Van Damme" -> "Jean-Claude Van Damme"
+ * is two name units), and a middle initial is dropped when a real
+ * surname follows ("Samuel L. Jackson" -> "Samuel Jackson").
+ */
+internal fun personDisplayName(name: String): String {
+    val tokens = name.trim()
+        .split(Regex("\\s+"))
+        .map { it.trim(',', ';', ':') }
+        .filter { it.isNotBlank() }
+    if (tokens.size <= 2) return tokens.joinToString(" ")
+
+    val particles = setOf(
+        "van", "von", "de", "der", "den", "del", "della", "di", "da",
+        "dos", "das", "do", "al", "el", "bin", "ibn", "ben", "bar",
+        "بن", "ابن", "آل",
+    )
+    val units = mutableListOf<String>()
+    var index = 0
+    while (index < tokens.size && units.size < 2) {
+        val token = tokens[index]
+        val isMiddleInitial = units.isNotEmpty() &&
+            token.trimEnd('.').length == 1 &&
+            index + 1 < tokens.size
+        if (isMiddleInitial) {
+            index++
+            continue
+        }
+        if (units.isNotEmpty() &&
+            token.lowercase() in particles &&
+            index + 1 < tokens.size
+        ) {
+            units += "$token ${tokens[index + 1]}"
+            index += 2
+        } else {
+            units += token
+            index++
+        }
+    }
+    return units.joinToString(" ")
+}
+
+/**
+ * Stylish gradient person name, always one row: at most two names,
+ * font scaled down when needed so it fits the fixed card width
+ * instead of wrapping.
+ */
+@Composable
+private fun PersonDisplayName(name: String, maxWidth: androidx.compose.ui.unit.Dp) {
+    val displayName = remember(name) {
+        personDisplayName(CatalogQuery.canonicalPersonName(name))
+    }
+    val baseStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontWeight = FontWeight.Bold,
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val maxWidthPx = with(density) { maxWidth.toPx() }
+    val fontSize = remember(displayName, baseStyle, density, maxWidth) {
+        val measured = measurer.measure(
+            text = displayName,
+            style = baseStyle,
+            maxLines = 1,
+            softWrap = false,
+        ).size.width.toFloat()
+        val base = baseStyle.fontSize.value
+        if (measured <= maxWidthPx || measured == 0f) {
+            baseStyle.fontSize
+        } else {
+            (base * maxWidthPx / measured).coerceAtLeast(9f).sp
+        }
+    }
+    Text(
+        displayName,
+        modifier = Modifier.widthIn(max = maxWidth),
+        style = baseStyle.copy(
+            fontSize = fontSize,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    MaterialTheme.colorScheme.onSurface,
+                    Color(0xFFFFB3C7),
+                    Color(0xFF9BE7FF),
+                ),
+            ),
+        ),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
+}
+
+/**
  * Detail header (v1.2.26, approved preview): small centered poster
  * at its natural aspect — full art, no cropping, no bars — with
  * title/meta below the poster (readable, not overlaid on art) and
@@ -905,38 +1000,16 @@ fun ItemDetailScreen(
                                 size = 76.dp,
                             )
                             Spacer(Modifier.height(8.dp))
-                            // Fixed TOTAL text height, dynamic text:
-                            // name takes only the lines it needs and
-                            // character sits directly under it (no
-                            // reserved-line gap between them); any
-                            // leftover space falls below the character,
-                            // so the row height never changes and
-                            // Director is never pushed down.
+                            // Fixed TOTAL text height: actor name is
+                            // max two names on one row and the
+                            // character pill is one row directly
+                            // under it, so the row height never
+                            // changes and Director is never pushed.
                             Column(
-                                // Tight fixed slot: enough for a
-                                // two-line actor name + one-row
-                                // character pill, with no large
-                                // leftover gap before Director.
-                                modifier = Modifier.height(68.dp),
+                                modifier = Modifier.height(46.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Text(
-                                    CatalogQuery.canonicalPersonName(member.name),
-                                    modifier = Modifier.widthIn(max = 116.dp),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        brush = Brush.horizontalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.onSurface,
-                                                Color(0xFFFFB3C7),
-                                                Color(0xFF9BE7FF),
-                                            ),
-                                        ),
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                )
+                                PersonDisplayName(member.name, maxWidth = 102.dp)
                                 if (member.character.isNotBlank()) {
                                     Spacer(Modifier.height(3.dp))
                                     CharacterPill(member.character)
@@ -980,25 +1053,10 @@ fun ItemDetailScreen(
                                 size = 64.dp,
                             )
                             Spacer(Modifier.height(8.dp))
-                            // Dynamic name in a fixed-height slot so
-                            // the section below never moves.
-                            Box(modifier = Modifier.height(44.dp), contentAlignment = Alignment.TopCenter) {
-                            Text(
-                                CatalogQuery.canonicalPersonName(director),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    brush = Brush.horizontalGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.onSurface,
-                                            Color(0xFFFFB3C7),
-                                            Color(0xFF9BE7FF),
-                                        ),
-                                    ),
-                                ),
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                            // Max two names, one row, fixed-height
+                            // slot so the section below never moves.
+                            Box(modifier = Modifier.height(24.dp), contentAlignment = Alignment.TopCenter) {
+                                PersonDisplayName(director, maxWidth = 92.dp)
                             }
                         }
                     }

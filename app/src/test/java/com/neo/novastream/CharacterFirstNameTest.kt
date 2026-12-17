@@ -2,6 +2,7 @@ package com.neo.novastream
 
 import com.neo.novastream.ui.characterFirstName
 import com.neo.novastream.ui.characterPillName
+import com.neo.novastream.ui.personDisplayName
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -46,6 +47,19 @@ class CharacterFirstNameTest {
             "Margaret",
             characterPillName("Dr. Margaret \"Maggie\" Pierce") { false },
         )
+    }
+
+    @Test
+    fun `actor name is at most two names`() {
+        assertEquals("James Pickens", personDisplayName("James Pickens Jr."))
+        assertEquals("Ellen Pompeo", personDisplayName("Ellen Pompeo"))
+        assertEquals("Samuel Jackson", personDisplayName("Samuel L. Jackson"))
+        assertEquals(
+            "Jean-Claude Van Damme",
+            personDisplayName("Jean-Claude Van Damme"),
+        )
+        assertEquals("Shonda Rhimes", personDisplayName("Shonda Rhimes"))
+        assertEquals("Zendaya", personDisplayName("Zendaya"))
     }
 
     @Test
