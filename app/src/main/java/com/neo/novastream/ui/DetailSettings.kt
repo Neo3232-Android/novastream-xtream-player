@@ -135,7 +135,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -1592,15 +1596,21 @@ private fun SeasonPicker(
 }
 
 /**
- * Episode title, full width with the cast-name gradient: never
- * cut off and never stacked in a narrow column (Mohammed,
- * 2026-12-17). The font shrinks just enough for the whole title
- * to fit two wide lines; a freak-long title wraps further rather
- * than ellipsizing. Measured once per title/width and remembered,
- * so scrolling does no repeated text work.
+ * Episode title with the E badge inline at its start: the first
+ * line sits beside the badge and a second line flows full width
+ * UNDER the badge (Mohammed, 2026-12-17), never cut off and
+ * never stacked in a narrow column. The font shrinks just enough
+ * for the whole title to fit two wide lines; a freak-long title
+ * wraps further rather than ellipsizing. Measured once per
+ * title/width and remembered, so scrolling does no repeated
+ * text work.
  */
 @Composable
-private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
+private fun EpisodeTitleText(
+    title: String,
+    episodeNum: Int,
+    modifier: Modifier = Modifier,
+) {
     val baseStyle = MaterialTheme.typography.bodyLarge.copy(
         fontSize = 15.sp,
         lineHeight = 19.sp,
@@ -1613,20 +1623,43 @@ private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
             ),
         ),
     )
+    val badgeLabel = "E$episodeNum"
+    // Badge width grows with the number so E10+ never clips;
+    // the 6sp gap after it is part of the placeholder.
+    val badgeWidth = (34 + (badgeLabel.length - 2).coerceAtLeast(0) * 8).sp
+    val annotated = remember(title, badgeLabel) {
+        buildAnnotatedString {
+            appendInlineContent("badge", badgeLabel)
+            append(" ")
+            append(title)
+        }
+    }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
         val availablePx = with(density) { maxWidth.toPx() }.toInt()
-        val scale = remember(title, baseStyle, availablePx, density.fontScale) {
+        val scale = remember(annotated, baseStyle, availablePx, density.fontScale) {
             var chosen = 0.68f
             for (candidate in listOf(1f, 0.93f, 0.86f, 0.79f, 0.72f, 0.68f)) {
                 val result = measurer.measure(
-                    text = title,
+                    text = annotated,
                     style = baseStyle.copy(
                         fontSize = baseStyle.fontSize * candidate,
                         lineHeight = baseStyle.lineHeight * candidate,
                     ),
                     maxLines = 2,
+                    placeholders = listOf(
+                        AnnotatedString.Range(
+                            Placeholder(
+                                width = badgeWidth + 6.sp,
+                                height = 22.sp,
+                                placeholderVerticalAlign =
+                                    PlaceholderVerticalAlign.Center,
+                            ),
+                            0,
+                            1,
+                        ),
+                    ),
                     constraints = Constraints(maxWidth = availablePx),
                 )
                 if (!result.hasVisualOverflow) {
@@ -1637,10 +1670,41 @@ private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
             chosen
         }
         Text(
-            title,
+            annotated,
             style = baseStyle.copy(
                 fontSize = baseStyle.fontSize * scale,
                 lineHeight = baseStyle.lineHeight * scale,
+            ),
+            inlineContent = mapOf(
+                "badge" to InlineTextContent(
+                    Placeholder(
+                        width = badgeWidth + 6.sp,
+                        height = 22.sp,
+                        placeholderVerticalAlign =
+                            PlaceholderVerticalAlign.Center,
+                    ),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(badgeWidth.value.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(NovaColors.accentGradientDiagonal),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            badgeLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign =
+                                androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                },
             ),
             // No ellipsis ever: at the smallest scale a very long
             // title simply takes another line instead of cutting.
@@ -1651,12 +1715,14 @@ private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
-    // Approved episode preview (Mohammed, 2026-12-17): thumbnail
-    // left; E badge beside the full flowing gradient title; the
-    // time/date in a centred gradient pill below the title (no
-    // clock icon, clear gap, never overlapping); Play stacked
-    // above download with a small balanced gap; then the smaller
-    // complete-sentence description with gradient Read more.
+    // Episode card (Mohammed, 2026-12-17): bigger thumbnail left
+    // filling the gap; beside it the E badge inline with the full
+    // flowing gradient title (second line under the badge) and
+    // the time/date gradient pill directly under the title, hard
+    // beside the poster (no clock icon, never overlapping); Play
+    // stacked above download with a small balanced gap; then the
+    // smaller complete-sentence description with gradient
+    // Read more.
     // Static layout only, summary/title scale remembered, so
     // episode scrolling stays stutter-free.
     GlassCard(
@@ -1678,37 +1744,12 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                 type = ContentType.SERIES,
                 thumb = true,
                 modifier = Modifier
-                    .size(width = 88.dp, height = 52.dp)
+                    .size(width = 104.dp, height = 64.dp)
                     .clip(RoundedCornerShape(8.dp)),
             )
             Spacer(Modifier.width(10.dp))
-            Row(
-                verticalAlignment = Alignment.Top,
-                modifier = Modifier.weight(1f),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .height(22.dp)
-                        .widthIn(min = 34.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(NovaColors.accentGradientDiagonal)
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "E${episode.episodeNum}",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                        ),
-                        maxLines = 1,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    EpisodeTitleText(episode.title)
+            Column(modifier = Modifier.weight(1f)) {
+                    EpisodeTitleText(episode.title, episode.episodeNum)
                     val meta = listOf(
                         formatDuration(episode.durationSecs),
                         episode.releaseDate.take(10),
