@@ -774,25 +774,31 @@ fun ItemDetailScreen(
                                 size = 76.dp,
                             )
                             Spacer(Modifier.height(8.dp))
+                            // Pin every cast card to the same height:
+                            // avatar is fixed-size, and both text slots
+                            // always reserve two lines. A long name or
+                            // character therefore cannot make this row
+                            // taller and push Director down (the same
+                            // variable-height bug Featured had).
                             Text(
                                 CatalogQuery.canonicalPersonName(member.name),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                minLines = 2,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
-                            if (member.character.isNotBlank()) {
-                                Text(
-                                    member.character,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                )
-                            }
+                            Text(
+                                member.character.ifBlank { " " },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                minLines = 2,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
                         }
                     }
                 }
@@ -830,6 +836,7 @@ fun ItemDetailScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                minLines = 2,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
