@@ -196,10 +196,12 @@ private fun CharacterPill(character: String) {
     val density = LocalDensity.current
     // Widest pill we want in the cast row; text area excludes the
     // 8dp horizontal padding on each side.
-    val maxTextWidthPx = with(density) { 152.dp.toPx() }
+    val maxTextWidthPx = with(density) { 86.dp.toPx() }
     val fontSize = remember(character, baseStyle, density) {
+        // Only shrink for a single word wider than the pill; multi-word
+        // names wrap to two lines at normal size instead.
         val measured = measurer.measure(
-            text = character,
+            text = character.split(' ').maxByOrNull { it.length } ?: character,
             style = baseStyle,
             maxLines = 1,
             softWrap = false,
@@ -236,8 +238,9 @@ private fun CharacterPill(character: String) {
             character,
             style = baseStyle.copy(fontSize = fontSize),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false,
+            modifier = Modifier.widthIn(max = 86.dp),
+            maxLines = 2,
+            softWrap = true,
             overflow = TextOverflow.Visible,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -824,17 +827,17 @@ fun ItemDetailScreen(
             item(key = "castRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(castMembers, key = { CatalogQuery.personKey(it.name) }, contentType = { "cast" }) { member ->
                         Column(
                             modifier = Modifier
-                                // At least the usual card width, but a
-                                // character pill may widen its own card
-                                // so the full character name fits. This
-                                // is width only: the fixed text-slot
-                                // height below keeps Director unmoved.
-                                .widthIn(min = 92.dp)
+                                // Every cast card is the SAME width so
+                                // avatar spacing stays consistent; a long
+                                // character name wraps inside its pill
+                                // (full name, never truncated) instead of
+                                // widening its card and opening a gap.
+                                .width(102.dp)
                                 .clickable { onOpenActor(member) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -857,7 +860,7 @@ fun ItemDetailScreen(
                                 // Tight fixed slot: enough for a
                                 // two-line name + character pill, with
                                 // no large leftover gap before Director.
-                                modifier = Modifier.height(72.dp),
+                                modifier = Modifier.height(82.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
@@ -894,7 +897,7 @@ fun ItemDetailScreen(
                 // a fixed height, so this cannot move with cast names.
                 SectionHeader(
                     "Director",
-                    topPadding = if (castMembers.isNotEmpty()) 4.dp else 18.dp,
+                    topPadding = if (castMembers.isNotEmpty()) 2.dp else 18.dp,
                 )
             }
             item(key = "directorRow", contentType = "row") {
