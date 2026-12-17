@@ -1465,12 +1465,12 @@ fun HomeScreen(
 
         // Category spotlight (rotates daily, precomputed off-main)
         if (state.spotlightItems.isNotEmpty()) {
-            item { SectionHeader("Spotlight: ${state.spotlightTitle}") }
-            item {
+            item(key = "spotlight_header") { SectionHeader("Spotlight: ${state.spotlightTitle}") }
+            item(key = "spotlight_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.bouncyEntrance(6),
+                    modifier = Modifier.bouncyEntrance(6, stagger = false),
                 ) {
                     items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
@@ -1488,12 +1488,12 @@ fun HomeScreen(
 
         // Surprise Me + downloads/storage mini-cards
         if (catalog != null) {
-            item {
+            item(key = "surprise_downloads") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
-                        .bouncyEntrance(7),
+                        .bouncyEntrance(7, stagger = false),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     GlassCard(

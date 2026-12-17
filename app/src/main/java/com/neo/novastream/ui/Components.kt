@@ -144,12 +144,17 @@ import java.util.Locale
  * (index 0..8); cards scrolled into view bounce immediately.
  */
 @Composable
-fun Modifier.bouncyEntrance(index: Int): Modifier {
+fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
     val progress = remember { Animatable(0f) }
     var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (AnimationPrefs.bouncy) {
-            if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
+            // Stagger only suits the first screenful. A lazy item far
+            // down Home (Downloads/Surprise Me, index 7) is composed
+            // mid-fling: waiting out the delay at progress 0 left it
+            // visibly stuck offset, then it snapped in (v1.2.110).
+            // stagger=false starts the same bounce immediately.
+            if (stagger && index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,
                 androidx.compose.animation.core.spring(
