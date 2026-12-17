@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1716,6 +1717,7 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                         Box(
                             modifier = Modifier
                                 .padding(top = 6.dp)
+                                .wrapContentWidth()
                                 .clip(RoundedCornerShape(50))
                                 .border(
                                     width = 1.dp,
@@ -1728,12 +1730,13 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                                     ),
                                     shape = RoundedCornerShape(50),
                                 )
-                                .padding(horizontal = 14.dp, vertical = 3.dp),
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 meta,
                                 style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     brush = Brush.horizontalGradient(
                                         listOf(
@@ -1744,6 +1747,8 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                                     ),
                                 ),
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
