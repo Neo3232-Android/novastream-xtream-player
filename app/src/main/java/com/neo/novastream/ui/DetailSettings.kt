@@ -158,6 +158,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.DownloadGroups
 import com.neo.novastream.data.Episode
+import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
@@ -1593,11 +1594,19 @@ private fun SeasonPicker(
 
 /**
  * Episode title with the E badge beside its first line and any
- * second line flowing full width UNDER the badge (Mohammed,
- * 2026-12-17): never cut off, never stacked narrow. Plain
- * Row/Column of normal Texts only -- no inline placeholders --
- * so layout height is always real and nothing can overlap.
- * Split/scale measured once per title/width and remembered.
+ * following lines flowing full width UNDER the badge (Mohammed,
+ * 2026-12-17): never cut off, never stacked narrow, never behind
+ * Play. Plain Row/Column of normal Texts only -- no inline
+ * placeholders -- so layout height is always real and nothing can
+ * overlap. Split/scale measured once per title/width and
+ * remembered.
+ *
+ * Long dotted filename titles ("The.Lord.of.the.Rings...") are one
+ * unbreakable token: the old word-split forced the whole token onto
+ * the first line with softWrap off, so it ran cut off behind the
+ * Play button (2026-12-18 screenshot). Now separators become spaces
+ * for display and any still-too-long token is split by measured
+ * characters, so every line provably fits its width.
  */
 @Composable
 private fun EpisodeTitleText(title: String, episodeNum: Int) {
@@ -1615,16 +1624,24 @@ private fun EpisodeTitleText(title: String, episodeNum: Int) {
     )
     val badgeLabel = "E$episodeNum"
     val badgeWidth = 34 + (badgeLabel.length - 2).coerceAtLeast(0) * 8
+    val display = EpisodeTitles.displayTitle(title)
     androidx.compose.foundation.layout.BoxWithConstraints {
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
         val fullPx = with(density) { maxWidth.toPx() }.toInt()
-        val firstPx = fullPx - with(density) { (badgeWidth + 6).dp.toPx() }.toInt()
-        // (scale, firstLine, restLine): prefer the largest scale
-        // whose remainder fits one full-width line under the badge.
-        val layout = remember(title, baseStyle, fullPx, density.fontScale) {
-            val words = title.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            var chosen = Triple(0.68f, title.trim(), "")
+        val firstPx = (fullPx -
+            with(density) { (badgeWidth + 6).dp.toPx() }.toInt())
+            .coerceAtLeast(1)
+        // (scale, lines): first line beside the badge, the rest
+        // full width under it. Prefer the largest scale that keeps
+        // the title to two lines; a freak-long title wraps to more
+        // lines at the smallest scale instead of cutting off.
+        val layout = remember(display, baseStyle, fullPx, density.fontScale) {
+            val words = display.split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+                .ifEmpty { listOf(display) }
+            var chosen: Pair<Float, List<String>> =
+                0.68f to listOf(display)
             for (candidate in listOf(1f, 0.93f, 0.86f, 0.79f, 0.72f, 0.68f)) {
                 val style = baseStyle.copy(
                     fontSize = baseStyle.fontSize * candidate,
@@ -1637,20 +1654,55 @@ private fun EpisodeTitleText(title: String, episodeNum: Int) {
                         maxLines = 1,
                         constraints = Constraints(maxWidth = widthPx),
                     ).hasVisualOverflow
-                // Greedy: most words that fit beside the badge.
-                var count = 0
-                while (count < words.size &&
-                    fits(words.take(count + 1).joinToString(" "), firstPx)
-                ) count++
-                if (count == 0) count = 1
-                val first = words.take(count).joinToString(" ")
-                val rest = words.drop(count).joinToString(" ")
-                chosen = Triple(candidate, first, rest)
-                if (fits(rest, fullPx)) break
+                // Longest prefix of [word] that fits [widthPx]
+                // (at least one character, so progress is certain).
+                fun splitWord(word: String, widthPx: Int): Pair<String, String> {
+                    if (fits(word, widthPx)) return word to ""
+                    var lo = 1
+                    var hi = word.length
+                    while (lo < hi) {
+                        val mid = (lo + hi + 1) / 2
+                        if (fits(word.substring(0, mid), widthPx)) lo = mid
+                        else hi = mid - 1
+                    }
+                    return word.substring(0, lo) to word.substring(lo)
+                }
+                // Greedy measured lines: first beside the badge,
+                // then full width under it. A token wider than its
+                // line is character-split, never overflowed.
+                val queue = ArrayDeque(words)
+                val lines = mutableListOf<String>()
+                var widthPx = firstPx
+                while (queue.isNotEmpty()) {
+                    var line = ""
+                    while (queue.isNotEmpty()) {
+                        val word = queue.first()
+                        val joined =
+                            if (line.isEmpty()) word else "$line $word"
+                        when {
+                            fits(joined, widthPx) -> {
+                                line = joined
+                                queue.removeFirst()
+                            }
+                            line.isEmpty() -> {
+                                val (head, tail) = splitWord(word, widthPx)
+                                line = head
+                                queue.removeFirst()
+                                if (tail.isNotEmpty()) queue.addFirst(tail)
+                                break
+                            }
+                            else -> break
+                        }
+                    }
+                    if (line.isNotEmpty()) lines.add(line)
+                    widthPx = fullPx.coerceAtLeast(1)
+                }
+                chosen = candidate to lines.ifEmpty { listOf(display) }
+                if (lines.size <= 2) break
             }
             chosen
         }
-        val (scale, firstLine, restLine) = layout
+        val (scale, lines) = layout
         val style = baseStyle.copy(
             fontSize = baseStyle.fontSize * scale,
             lineHeight = baseStyle.lineHeight * scale,
@@ -1680,26 +1732,26 @@ private fun EpisodeTitleText(title: String, episodeNum: Int) {
                 }
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    firstLine,
+                    lines.first(),
                     style = style,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Visible,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            if (restLine.isNotEmpty()) {
+            lines.drop(1).forEach { line ->
                 Text(
-                    restLine,
+                    line,
                     style = style,
-                    // No ellipsis ever: a freak-long remainder
-                    // wraps further instead of cutting off.
-                    overflow = TextOverflow.Visible,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
                 )
             }
         }
     }
 }
-
 @Composable
 private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
     // Approved episode preview (Mohammed, 2026-12-17): thumbnail

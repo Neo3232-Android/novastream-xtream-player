@@ -31,6 +31,7 @@ import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.Episode
+import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.FavItem
 import com.neo.novastream.data.ReminderReceiver
@@ -2294,7 +2295,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 fallback, passwordFor(profile), item,
                             )
                         }
-                        result.onSuccess {
+                        // Real episode-title fallback: panels that
+                        // return "S01E03" / dotted filenames get real
+                        // names fetched once (TVmaze/Cinemeta/TMDB)
+                        // before caching, so every open shows them.
+                        val enriched = result.getOrNull()?.let { detail ->
+                            Result.success(
+                                runCatching { EpisodeTitles.enrich(detail) }
+                                    .getOrDefault(detail),
+                            )
+                        } ?: result
+                        enriched.onSuccess {
                             synchronized(seriesCache) {
                                 seriesCache[key] = it
                             }
@@ -2303,7 +2314,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             recordCastIndex(it.item)
                         }
-                        result
+                        enriched
                     } finally {
                         synchronized(seriesDetailInFlight) {
                             seriesDetailInFlight.remove(key)
