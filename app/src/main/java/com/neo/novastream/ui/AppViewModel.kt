@@ -87,6 +87,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -388,20 +391,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Persisted series episodes (v1.2.133): decode off-main
             // and seed the cache so reopening a series after
             // relaunch paints episodes + coloured Play instantly.
-            delay(250)
+            // No startup delay and parallel decode (v1.2.134): the
+            // old 250ms delay + serial decode meant a fast tap
+            // after relaunch still waited on the panel.
             store.seriesDetailCache.collect { map ->
                 val decoded = withContext(Dispatchers.Default) {
-                    map.mapNotNull { (key, raw) ->
-                        val at = raw.substringBefore('\n')
-                            .toLongOrNull() ?: return@mapNotNull null
-                        val detail = runCatching {
-                            JsonUtil.json.decodeFromString(
-                                SeriesDetail.serializer(),
-                                raw.substringAfter('\n', ""),
-                            )
-                        }.getOrNull() ?: return@mapNotNull null
-                        if (detail.episodes.isEmpty()) null
-                        else Triple(key, at, detail)
+                    coroutineScope {
+                        map.entries.map { (key, raw) ->
+                            async {
+                                val at = raw.substringBefore('\n')
+                                    .toLongOrNull() ?: return@async null
+                                val detail = runCatching {
+                                    JsonUtil.json.decodeFromString(
+                                        SeriesDetail.serializer(),
+                                        raw.substringAfter('\n', ""),
+                                    )
+                                }.getOrNull() ?: return@async null
+                                if (detail.episodes.isEmpty()) null
+                                else Triple(key, at, detail)
+                            }
+                        }.mapNotNull { it.await() }
                     }
                 }
                 decoded.forEach { (key, at, detail) ->
@@ -2235,6 +2244,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // is coloured and tappable from the first frame instead of
     // grey until the panel answers.
     private val seriesCacheAt = HashMap<String, Long>()
+    // Last open/access per cached series (v1.2.134): the persisted
+    // 40 are chosen by access, not fetch time, so dwell-prefetch
+    // of a screenful cannot evict the series he actually opens.
+    private val seriesCacheAccessAt = HashMap<String, Long>()
     private val SERIES_DETAIL_TTL_MS = 6L * 60 * 60 * 1000
     private val seriesDetailListeners =
         HashMap<String, MutableList<(SeriesDetail) -> Unit>>()
@@ -2250,6 +2263,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         synchronized(seriesCache) {
             seriesCache[key] = detail
             seriesCacheAt[key] = fetchedAt
+            if (key !in seriesCacheAccessAt) {
+                seriesCacheAccessAt[key] = fetchedAt
+            }
         }
         synchronized(detailCache) { detailCache[key] = detail.item }
         if (persist) scheduleSeriesCacheSave()
@@ -2258,18 +2274,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun scheduleSeriesCacheSave() {
         seriesCacheSaveJob?.cancel()
         seriesCacheSaveJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(1_500)
+            delay(700)
             val snapshot = synchronized(seriesCache) {
                 seriesCache.entries
                     .map { (key, detail) ->
-                        key to ((seriesCacheAt[key] ?: 0L) to detail)
+                        Triple(
+                            key,
+                            seriesCacheAt[key] ?: 0L,
+                            detail,
+                        ) to (seriesCacheAccessAt[key] ?: 0L)
                     }
-                    .sortedByDescending { it.second.first }
+                    .sortedByDescending { it.second }
                     .take(40)
+                    .map { it.first }
             }
-            val encoded = snapshot.associate { (key, pair) ->
-                key to "${pair.first}\n" + JsonUtil.json.encodeToString(
-                    SeriesDetail.serializer(), pair.second,
+            val encoded = snapshot.associate { (key, fetchedAt, detail) ->
+                key to "$fetchedAt\n" + JsonUtil.json.encodeToString(
+                    SeriesDetail.serializer(), detail,
                 )
             }
             runCatching { store.saveSeriesDetailCache(encoded) }
@@ -2293,6 +2314,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun cachedSeriesDetail(item: StreamItem): SeriesDetail? =
         synchronized(seriesCache) { seriesCache[detailKey(item)] }
 
+    // Dwell episode prefetch queue (v1.2.134): series cards that
+    // stay on screen 500ms enqueue here; 3 workers fetch in
+    // parallel, newest screenful first, queue capped at 30 with
+    // the oldest (scrolled-past) dropped. Episodes only — no
+    // cast/similar work holding a slot. Press/open bypasses the
+    // queue and shares the same in-flight fetch.
+    private val episodePrefetchQueue = ArrayDeque<StreamItem>()
+    private val episodePrefetchQueuedKeys = mutableSetOf<String>()
+    private var episodePrefetchWorkers = 0
+
+    fun prefetchEpisodes(item: StreamItem) {
+        if (item.type != ContentType.SERIES) return
+        if (cachedSeriesDetail(item) != null) return
+        val key = detailKey(item)
+        synchronized(episodePrefetchQueue) {
+            if (key in episodePrefetchQueuedKeys) return
+            if (synchronized(seriesDetailInFlight) {
+                    key in seriesDetailInFlight
+                }
+            ) return
+            while (episodePrefetchQueue.size >= 30) {
+                val dropped = episodePrefetchQueue.removeFirst()
+                episodePrefetchQueuedKeys.remove(detailKey(dropped))
+            }
+            episodePrefetchQueue.addLast(item)
+            episodePrefetchQueuedKeys += key
+            if (episodePrefetchWorkers < 3) {
+                episodePrefetchWorkers++
+                viewModelScope.launch { episodePrefetchWorker() }
+            }
+        }
+    }
+
+    private suspend fun episodePrefetchWorker() {
+        while (true) {
+            val item = synchronized(episodePrefetchQueue) {
+                val next = episodePrefetchQueue.removeLastOrNull()
+                if (next == null) episodePrefetchWorkers--
+                else episodePrefetchQueuedKeys.remove(detailKey(next))
+                next
+            } ?: return
+            if (cachedSeriesDetail(item) != null) continue
+            runCatching { fetchSeriesDetail(item) }
+        }
+    }
+
     /** Fire-and-forget prefetch; deduped, max 2 concurrent, drops
      *  excess so scrolling never queues a request storm. */
     fun prefetchDetail(item: StreamItem) {
@@ -2311,10 +2378,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             try {
+                // Press intent jumps the queue (v1.2.134): episodes
+                // start now, not behind two dwell prefetches.
+                if (item.type == ContentType.SERIES) {
+                    fetchSeriesDetail(item)
+                }
                 detailSemaphore.acquire()
                 try {
-                    if (item.type == ContentType.SERIES) fetchSeriesDetail(item)
-                    else fetchVodDetail(item)
+                    if (item.type != ContentType.SERIES) fetchVodDetail(item)
                     // Warm More Like This + cast on press intent
                     // (off-main, bounded) so first entry is instant.
                     runCatching { similarFor(item) }
@@ -2398,6 +2469,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         cachedSeriesDetail(item)?.let { cached ->
+            if (onRefreshed != null) {
+                synchronized(seriesCache) {
+                    seriesCacheAccessAt[key] = System.currentTimeMillis()
+                }
+                scheduleSeriesCacheSave()
+            }
             val fetchedAt = synchronized(seriesCache) {
                 seriesCacheAt[key] ?: 0L
             }
@@ -2429,41 +2506,104 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             seriesDetailInFlight.getOrPut(key) {
                 viewModelScope.async {
                     try {
-                        val result = runCatching {
-                            api().seriesInfo(
-                                effectiveProfile(profile),
-                                passwordFor(profile), item,
-                            )
-                        }.recoverCatching {
-                            if (it is CancellationException) throw it
-                            // Same account, other host: ids may exist on both.
-                            val fallback = fallbackProfile(profile) ?: throw it
-                            api().seriesInfo(
-                                fallback, passwordFor(profile), item,
-                            )
+                        // Hedged parallel load (v1.2.134): primary
+                        // panel request races a delayed quality-twin
+                        // request; whichever returns episodes first
+                        // wins, so one slow copy cannot hold the
+                        // episode list hostage. Losers run in
+                        // viewModelScope (abandoned, not awaited —
+                        // a blocking socket read cannot be cancelled
+                        // and must not block the winner).
+                        val primaryDeferred = viewModelScope.async {
+                            seriesInfoFast(item, profile)
                         }
-                        // Quality-duplicate fallback (v1.2.133): a
-                        // copy whose own info has no episodes (the
-                        // "Stranger Things 4K" Season 1 · 0 case)
-                        // borrows the episode list from its lighter
-                        // twin in the same catalog, FHD first. The
-                        // opened title/poster stay the copy he tapped;
-                        // episode ids/streams come from the twin.
-                        val withEpisodes =
-                            if (result.getOrNull()?.episodes?.isNotEmpty() == true) {
-                                result
+                        val twinDeferred = viewModelScope.async {
+                            delay(1_800)
+                            if (primaryDeferred.isCompleted) null
+                            else runCatching {
+                                seriesEpisodeFallback(item, profile, null)
+                            }.getOrNull()
+                        }
+                        var primaryResult: Result<SeriesDetail>? = null
+                        var twin: SeriesDetail? = null
+                        var twinDone = false
+                        while (primaryResult == null && twin == null &&
+                            !twinDone
+                        ) {
+                            select<Unit> {
+                                if (primaryResult == null) {
+                                    primaryDeferred.onAwait {
+                                        primaryResult = it
+                                    }
+                                }
+                                if (!twinDone) {
+                                    twinDeferred.onAwait {
+                                        twin = it
+                                        twinDone = true
+                                    }
+                                }
+                            }
+                        }
+                        val twinWin = twin
+                        val withEpisodes: Result<SeriesDetail> =
+                            if (twinWin != null &&
+                                primaryResult?.getOrNull()?.episodes
+                                    .isNullOrEmpty()
+                            ) {
+                                // Twin episodes paint now; if the
+                                // primary lands later with episodes,
+                                // it replaces the borrowed list.
+                                viewModelScope.launch {
+                                    primaryDeferred.await().onSuccess {
+                                        if (it.episodes.isNotEmpty()) {
+                                            cacheSeriesDetail(key, it)
+                                            notifySeriesDetail(key, it)
+                                        }
+                                    }
+                                }
+                                Result.success(twinWin)
                             } else {
-                                val fallback = runCatching {
-                                    seriesEpisodeFallback(
-                                        item, profile, result.getOrNull(),
-                                    )
-                                }.recoverCatching {
-                                    if (it is CancellationException) throw it
-                                    null
-                                }.getOrNull()
-                                if (fallback != null) {
-                                    Result.success(fallback)
-                                } else result
+                                val result = primaryResult
+                                    ?: primaryDeferred.await()
+                                if (result.getOrNull()?.episodes
+                                        ?.isNotEmpty() == true
+                                ) {
+                                    twinDeferred.cancel()
+                                    result
+                                } else {
+                                    // Quality-duplicate fallback
+                                    // (v1.2.133): borrow episodes from
+                                    // a lighter twin, FHD first. The
+                                    // opened title/poster stay the
+                                    // copy he tapped.
+                                    val borrowed = twin ?: runCatching {
+                                        seriesEpisodeFallback(
+                                            item, profile,
+                                            result.getOrNull(),
+                                        )
+                                    }.recoverCatching {
+                                        if (it is CancellationException) {
+                                            throw it
+                                        }
+                                        null
+                                    }.getOrNull()
+                                    if (borrowed != null) {
+                                        val primaryDetail =
+                                            result.getOrNull()
+                                        Result.success(
+                                            if (primaryDetail != null &&
+                                                borrowed.item.id == item.id &&
+                                                primaryDetail.episodes
+                                                    .isEmpty()
+                                            ) {
+                                                primaryDetail.copy(
+                                                    seasons = borrowed.seasons,
+                                                    episodes = borrowed.episodes,
+                                                )
+                                            } else borrowed
+                                        )
+                                    } else result
+                                }
                             }
                         withEpisodes.onSuccess { detail ->
                             // Never cache an empty-episode detail:
@@ -2491,6 +2631,67 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return deferred.await()
+    }
+
+    /**
+     * One series-info request with a hedged backup-host race
+     * (v1.2.134): if the primary host has not answered in 900ms
+     * and a backup host exists, both run in parallel and the
+     * first answer with episodes wins. Previously the backup was
+     * tried only after the primary failed outright, so a slow
+     * (not dead) primary meant waiting it out in full.
+     */
+    private suspend fun seriesInfoFast(
+        item: StreamItem,
+        profile: Profile,
+    ): Result<SeriesDetail> {
+        val primary = viewModelScope.async {
+            runCatching {
+                api().seriesInfo(
+                    effectiveProfile(profile), passwordFor(profile), item,
+                )
+            }
+        }
+        val fallback = fallbackProfile(profile)
+            ?: return primary.await()
+        val first = withTimeoutOrNull(900) { primary.await() }
+        if (first != null &&
+            first.getOrNull()?.episodes?.isNotEmpty() == true
+        ) return first
+        val backup = viewModelScope.async {
+            runCatching {
+                api().seriesInfo(fallback, passwordFor(profile), item)
+            }
+        }
+        if (first != null) {
+            val backupResult = backup.await()
+            return if (backupResult.getOrNull()?.episodes
+                    ?.isNotEmpty() == true
+            ) backupResult else first
+        }
+        var primaryResult: Result<SeriesDetail>? = null
+        var backupResult: Result<SeriesDetail>? = null
+        while (primaryResult == null || backupResult == null) {
+            select<Unit> {
+                if (primaryResult == null) {
+                    primary.onAwait { primaryResult = it }
+                }
+                if (backupResult == null) {
+                    backup.onAwait { backupResult = it }
+                }
+            }
+            val winner = listOfNotNull(primaryResult, backupResult)
+                .firstOrNull {
+                    it.getOrNull()?.episodes?.isNotEmpty() == true
+                }
+            if (winner != null) {
+                primary.cancel()
+                backup.cancel()
+                return winner
+            }
+        }
+        return primaryResult ?: backupResult
+            ?: Result.failure(Exception("Could not load series"))
     }
 
     private fun enrichSeriesTitlesInBackground(
@@ -2531,36 +2732,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val candidates = CatalogQuery
             .seriesEpisodeFallbackCandidates(item, pool)
             .take(4)
-        for (candidate in candidates) {
-            val detail = runCatching {
-                api().seriesInfo(
-                    effectiveProfile(profile),
-                    passwordFor(profile), candidate,
+        if (candidates.isEmpty()) return null
+        fun merged(detail: SeriesDetail): SeriesDetail =
+            if (primary != null) {
+                primary.copy(
+                    seasons = detail.seasons,
+                    episodes = detail.episodes,
                 )
-            }.recoverCatching {
-                if (it is CancellationException) throw it
-                val fallback = fallbackProfile(profile) ?: throw it
-                api().seriesInfo(fallback, passwordFor(profile), candidate)
-            }.recoverCatching {
-                if (it is CancellationException) throw it
-                null
-            }.getOrNull()
-            if (detail != null && detail.episodes.isNotEmpty()) {
-                return if (primary != null) {
-                    primary.copy(
-                        seasons = detail.seasons,
-                        episodes = detail.episodes,
-                    )
-                } else {
-                    detail.copy(
-                        item = detail.item.copy(
-                            id = item.id,
-                            name = item.name,
-                            icon = item.icon.ifBlank { detail.item.icon },
-                            categoryId = item.categoryId,
-                        ),
-                    )
+            } else {
+                detail.copy(
+                    item = detail.item.copy(
+                        id = item.id,
+                        name = item.name,
+                        icon = item.icon.ifBlank { detail.item.icon },
+                        categoryId = item.categoryId,
+                    ),
+                )
+            }
+        // Twins in parallel (v1.2.134): serially trying up to 4
+        // copies multiplied the wait when the panel was slow.
+        // First copy that actually has episodes wins.
+        val deferreds = candidates.map { candidate ->
+            viewModelScope.async {
+                seriesInfoFast(candidate, profile).getOrNull()
+                    ?.takeIf { it.episodes.isNotEmpty() }
+            }
+        }
+        val remaining = deferreds.toMutableList()
+        while (remaining.isNotEmpty()) {
+            val done = select<Deferred<SeriesDetail?>> {
+                remaining.forEach { deferred ->
+                    deferred.onAwait { deferred }
                 }
+            }
+            remaining.remove(done)
+            val detail = done.await()
+            if (detail != null) {
+                remaining.forEach { it.cancel() }
+                return merged(detail)
             }
         }
         return null

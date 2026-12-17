@@ -295,6 +295,18 @@ fun Modifier.cardMotion(
     LaunchedEffect(pressed, item.id) {
         if (pressed) DetailPrefetcher.handler?.invoke(item, true)
     }
+    // Episode prefetch on dwell (v1.2.134): press-only gave the
+    // panel ~100ms head start, so episodes still took seconds on
+    // first open. A series card that stays composed for 500ms is
+    // really on screen (fast-scroll cards dispose before this
+    // fires); warm its episodes in the background queue so the
+    // tap opens from cache. Animation untouched.
+    LaunchedEffect(item.id, item.type) {
+        if (item.type == com.neo.novastream.data.ContentType.SERIES) {
+            kotlinx.coroutines.delay(500)
+            DetailPrefetcher.handler?.invoke(item, false)
+        }
+    }
     val press = remember { Animatable(1f) }
     var pressSettled by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
@@ -2229,9 +2241,9 @@ fun PersonAvatar(
     }
 }
 
-/** Set by NovaApp; cards prefetch detail (plot) on press only.
- *  Visible-card prefetch was removed in v1.2.52 — it competed
- *  with scrolling. */
+/** Set by NovaApp; cards prefetch detail (plot) on press, and
+ *  series episodes after a 500ms dwell (v1.2.134, bounded queue
+ *  in the ViewModel so scrolling never storms the panel). */
 object DetailPrefetcher {
     @Volatile var handler: ((StreamItem, Boolean) -> Unit)? = null
 }

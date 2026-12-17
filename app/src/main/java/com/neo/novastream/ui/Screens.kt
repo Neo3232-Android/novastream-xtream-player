@@ -361,11 +361,13 @@ fun NovaApp(vm: AppViewModel) {
     }
 
     androidx.compose.runtime.SideEffect {
-        // Press only (v1.2.52): visible-card prefetch storms
-        // competed with scrolling; More Like This is computed
-        // cheaply at detail open instead of prefetched.
+        // Press warms the full detail; a 500ms dwell on a series
+        // card warms only its episodes through the bounded
+        // parallel queue (v1.2.134) so first open is instant
+        // without a visible-card request storm while scrolling.
         DetailPrefetcher.handler = { item, pressed ->
             if (pressed) vm.prefetchDetail(item)
+            else vm.prefetchEpisodes(item)
         }
     }
     NovaStreamTheme(state.settings) {
@@ -4159,6 +4161,15 @@ fun HeroCarousel(
     onToggleMyList: (StreamItem) -> Unit = {},
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
+    // Featured series episodes warm on dwell too (v1.2.134): the
+    // hero does not use cardMotion, so it needs its own hook.
+    LaunchedEffect(pagerState.currentPage, items) {
+        val item = items.getOrNull(pagerState.currentPage)
+        if (item?.type == ContentType.SERIES) {
+            kotlinx.coroutines.delay(500)
+            DetailPrefetcher.handler?.invoke(item, false)
+        }
+    }
     // Auto-switch every 8s; manual swipe changes currentPage and
     // restarts this effect, resetting the timer. Leaving Home (detail
     // open / section switch) cancels it, so it pauses when not visible.
