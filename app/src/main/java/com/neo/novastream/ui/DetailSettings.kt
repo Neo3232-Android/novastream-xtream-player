@@ -135,6 +135,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -346,6 +350,67 @@ internal fun personDisplayName(name: String): String {
         }
     }
     return units.joinToString(" ")
+}
+
+/**
+ * Smart-trimmed episode description for the compact card
+ * (Mohammed, 2026-12-17): the full plot made episode cards huge,
+ * so the card shows only the first COMPLETE sentences that fit
+ * about three lines — ending cleanly at a sentence end, never
+ * mid-word and never mid-sentence. Tapping the description opens
+ * the full text in a stylish sheet. Pure string work, computed
+ * once per episode (remembered), so scrolling never re-trims.
+ */
+internal data class EpisodeSummary(val text: String, val trimmed: Boolean)
+
+internal fun episodeSummary(plot: String, maxChars: Int = 165): EpisodeSummary {
+    val full = plot.trim().replace(Regex("\\s+"), " ")
+    if (full.length <= maxChars) return EpisodeSummary(full, trimmed = false)
+
+    // Dots that do not end a sentence: abbreviations and initials.
+    val abbreviations = setOf(
+        "dr", "mr", "mrs", "ms", "prof", "st", "sr", "jr", "vs",
+        "etc", "approx", "e.g", "i.e", "u.s", "u.k",
+    )
+    val sentenceEnds = mutableListOf<Int>()
+    var i = 0
+    while (i < full.length) {
+        val c = full[i]
+        if (c == '.' || c == '!' || c == '?' || c == '؟' || c == '…') {
+            // Collapse a run of dots ("...") into one ending.
+            var end = i
+            while (end + 1 < full.length && full[end + 1] == '.') end++
+            // Include closing quotes/brackets after the punctuation.
+            var after = end + 1
+            while (after < full.length &&
+                full[after] in charArrayOf('"', '\'', '”', '’', ')', ']')
+            ) after++
+            val atBoundary = after >= full.length || full[after] == ' '
+            val wordBefore = full.substring(0, i)
+                .takeLastWhile { it.isLetter() || it == '.' }
+                .trimEnd('.').lowercase()
+            val isAbbreviation = c == '.' && end == i &&
+                (wordBefore in abbreviations || wordBefore.length == 1)
+            // Decimal numbers ("3.5") never reach here: the next
+            // char is a digit, not a boundary.
+            if (atBoundary && !isAbbreviation) sentenceEnds += after
+            i = end + 1
+        } else {
+            i++
+        }
+    }
+
+    // Longest run of complete sentences that fits the budget.
+    val fit = sentenceEnds.lastOrNull { it <= maxChars }
+    if (fit != null && fit >= 40) {
+        return EpisodeSummary(full.substring(0, fit).trim(), trimmed = true)
+    }
+    // Even the first sentence is too long: cut at a word boundary
+    // (never mid-word) and mark it with an ellipsis.
+    val cut = full.lastIndexOf(' ', maxChars)
+    val head = full.substring(0, if (cut > 40) cut else maxChars)
+        .trimEnd(' ', ',', ';', ':', '-')
+    return EpisodeSummary("$head…", trimmed = true)
 }
 
 /**
@@ -1536,9 +1601,13 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
     // name gets the cast-name gradient and slimmer thumbnail/
     // action widths give it room on 1-2 lines. Mohammed then
     // asked for the episode number beside the name (not on the
-    // thumbnail) and the description in full, never cut off:
-    // a compact gradient E-badge sits inline before the title,
-    // and the plot below has no line cap.
+    // thumbnail): a compact gradient E-badge sits inline before
+    // the title. The full description made cards huge, so the
+    // card shows a smart trim — first complete sentences, about
+    // three lines, ending cleanly — and tapping it opens the
+    // full description in a stylish sheet. Static layout only:
+    // no size animation, summary computed once and remembered,
+    // so episode scrolling stays stutter-free.
     GlassCard(
         onClick = onPlay,
         // Episode cards were the one card type never wired to the
@@ -1645,13 +1714,95 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
             }
         }
         if (episode.plot.isNotBlank()) {
+            val summary = remember(episode.id, episode.plot) {
+                episodeSummary(episode.plot)
+            }
+            var showFullPlot by remember(episode.id) { mutableStateOf(false) }
+            val plotInteraction = remember(episode.id) {
+                MutableInteractionSource()
+            }
+            val plotText = remember(summary) {
+                if (!summary.trimmed) {
+                    AnnotatedString(summary.text)
+                } else {
+                    buildAnnotatedString {
+                        append(summary.text)
+                        append("  ")
+                        withStyle(
+                            SpanStyle(
+                                brush = Brush.horizontalGradient(
+                                    listOf(Color(0xFFFFB3C7), Color(0xFF9BE7FF)),
+                                ),
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        ) { append("Read more") }
+                    }
+                }
+            }
             Text(
-                episode.plot.trim(),
-                // Full description, never cut off (Mohammed).
+                plotText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
+                // Compact card: at most three lines, static height
+                // from the first frame (no layout animation).
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .then(
+                        if (summary.trimmed) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    interactionSource = plotInteraction,
+                                    indication = null,
+                                ) { showFullPlot = true }
+                                .semantics {
+                                    contentDescription =
+                                        "Read full episode description"
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
+            if (showFullPlot) {
+                val meta = listOf(
+                    "E${episode.episodeNum}",
+                    formatDuration(episode.durationSecs),
+                    episode.releaseDate.take(10),
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                NovaDialog(
+                    onDismissRequest = { showFullPlot = false },
+                    icon = Icons.Filled.Description,
+                    title = episode.title,
+                    subtitle = meta,
+                    buttons = {
+                        GlassButton(
+                            text = "Close",
+                            onClick = { showFullPlot = false },
+                            modifier = Modifier.weight(1f), compact = true,
+                        )
+                        GradientButton(
+                            text = "Play", fitText = true,
+                            modifier = Modifier.weight(1.15f),
+                            onClick = {
+                                showFullPlot = false
+                                onPlay()
+                            },
+                        )
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        NovaDialogText(episode.plot.trim())
+                    }
+                }
+            }
         }
         }
     }
