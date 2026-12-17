@@ -56,9 +56,10 @@ object ImdbRatings {
     fun ratingFor(item: StreamItem): Double? =
         resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
             ?.substringBefore('|')?.toDoubleOrNull()
-            // Same low-vote guard as TMDB (v1.2.118): a 9.5+ average
-            // is a handful of votes, not a real score (IMDb's top
-            // title is 9.3). The cached IMDb ID stays usable.
+            // Same low-vote guard as TMDB: above 9.5 is a handful
+            // of votes, not a real score; exactly 9.5 is real
+            // (Breaking Bad, IMDb's top-rated series). The cached
+            // IMDb ID stays usable either way.
             ?.takeIf { TmdbRatings.plausible(it) }
 
     /** Cached IMDb ID for an item, null when unknown (old cache entries). */
@@ -100,12 +101,17 @@ object ImdbRatings {
         scope.launch {
             try {
                 gate.withPermit {
-                    val found = runCatching { fetchRating(item) }.getOrNull()
-                    val today = System.currentTimeMillis() / 86_400_000L
-                    resolved[key] = found?.let { (rating, imdbId) ->
-                        "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
-                    } ?: "!$today"
-                    persist?.invoke(resolved.toMap())
+                    // Network failure must NOT cache as a 30-day miss
+                    // (v1.2.119): one flaky moment hid real ratings
+                    // for a month. Only a definitive no-match caches.
+                    val result = runCatching { fetchRating(item) }
+                    if (result.isSuccess) {
+                        val today = System.currentTimeMillis() / 86_400_000L
+                        resolved[key] = result.getOrNull()?.let { (rating, imdbId) ->
+                            "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
+                        } ?: "!$today"
+                        persist?.invoke(resolved.toMap())
+                    }
                 }
             } finally {
                 inFlight.remove(key)
@@ -143,9 +149,12 @@ object ImdbRatings {
             val today = System.currentTimeMillis() / 86_400_000L
             if (today - missDay < 30) return null
         }
-        val found = kotlinx.coroutines.withContext(Dispatchers.IO) {
-            gate.withPermit { runCatching { fetchRating(item) }.getOrNull() }
+        val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            gate.withPermit { runCatching { fetchRating(item) } }
         }
+        // Network failure: no miss cached (see resolve()).
+        if (result.isFailure) return null
+        val found = result.getOrNull()
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[key] = found?.let { (rating, imdbId) ->
             "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
@@ -159,15 +168,18 @@ object ImdbRatings {
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
         val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
+        // getJson null = network/HTTP failure: throw so callers do
+        // not cache it as a definitive miss. No match / no rating
+        // in a successful response stays a definitive null.
         val search = getJson(
             "https://v3-cinemeta.strem.io/catalog/$catalogType/top/search=" +
                 enc(cleanTitle) + ".json"
-        ) ?: return null
+        ) ?: throw java.io.IOException("Cinemeta search failed")
         val imdbId = matchCinemeta(search, item.name, CatalogQuery.yearOf(item))
             ?: return null
         val meta = getJson(
             "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
-        ) ?: return null
+        ) ?: throw java.io.IOException("Cinemeta meta failed")
         val rating = parseImdbRating(meta) ?: return null
         return rating to imdbId
     }
@@ -182,7 +194,7 @@ object ImdbRatings {
     fun matchCinemeta(search: JsonObject, title: String, year: Int?): String? {
         val metas = search["metas"] as? JsonArray ?: return null
         val wantedKey = CatalogQuery.titleKey(title)
-        var exactAnyYear: String? = null
+        val exact = mutableListOf<Pair<String, Int?>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
@@ -192,14 +204,17 @@ object ImdbRatings {
             if (!imdbId.startsWith("tt")) continue
             val releaseYear = (meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            if (year == null || releaseYear == null) {
-                if (exactAnyYear == null) exactAnyYear = imdbId
-                if (year == null) return imdbId
-            } else if (kotlin.math.abs(releaseYear - year) <= 1) {
-                return imdbId
-            }
+            exact.add(imdbId to releaseYear)
         }
-        return if (year == null) exactAnyYear else null
+        if (exact.isEmpty()) return null
+        if (year == null) return exact.first().first
+        exact.firstOrNull { (_, releaseYear) ->
+            releaseYear == null || kotlin.math.abs(releaseYear - year) <= 1
+        }?.let { return it.first }
+        // Server year is sometimes wrong (latest season, re-release):
+        // a single exact-title result is that title regardless.
+        // Multiple exact titles (remakes) still require the year.
+        return if (exact.size == 1) exact.first().first else null
     }
 
     fun parseImdbRating(metaRoot: JsonObject): Double? {

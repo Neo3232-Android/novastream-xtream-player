@@ -1522,8 +1522,9 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     val tmdbKey = remember(item.type, item.name) { TmdbRatings.cacheKey(item) }
     val imdbRaw = ImdbRatings.resolved[imdbKey]
     val tmdbRaw = TmdbRatings.resolved[tmdbKey]
-    // Low-vote guard (v1.2.118): >= 9.5 averages are a handful of
-    // votes (Fight for My Way 2026 showed TMDB 10.0 from 1 vote).
+    // Low-vote guard: > 9.5 averages are a handful of votes (Fight
+    // for My Way 2026 showed TMDB 10.0 from 1 vote); exactly 9.5
+    // is real (Breaking Bad) and shows (v1.2.119).
     val imdb = imdbRaw?.takeUnless { it.startsWith("!") }
         ?.substringBefore('|')?.toDoubleOrNull()
         ?.takeIf { TmdbRatings.plausible(it) }

@@ -29,9 +29,10 @@ class TmdbRatingTest {
         assertEquals(5.1, TmdbRatings.matchTmdbRating(search, "Extraction", 2015)!!, 0.001)
     }
 
-    // v1.2.118: Fight for My Way 2026 (tmdb:340229) is 10.0 from
-    // exactly 1 TMDB vote and has no IMDb rating; the addon exposes
-    // no vote_count, so >= 9.5 must hide as low-vote noise.
+    // Fight for My Way 2026 (tmdb:340229) is 10.0 from exactly 1
+    // TMDB vote and has no IMDb rating; the addon exposes no
+    // vote_count, so > 9.5 hides as low-vote noise. Exactly 9.5
+    // is real (Breaking Bad) and must show (v1.2.119).
     @Test
     fun `low vote 10 is hidden not shown`() {
         val fight = JsonUtil.json.parseToJsonElement(
@@ -55,9 +56,54 @@ class TmdbRatingTest {
         assertEquals(0.0, ImdbRatings.effectiveRating(item, emptyMap(), tmdbCache), 0.001)
         val imdbCache = mapOf(ImdbRatings.cacheKey(item) to "10.0|tt50223997")
         assertEquals(0.0, ImdbRatings.effectiveRating(item, imdbCache), 0.001)
-        // Believable top-end averages still show.
+        // Believable top-end averages still show, incl. exactly 9.5.
         assertEquals(true, TmdbRatings.plausible(9.3))
-        assertEquals(false, TmdbRatings.plausible(9.5))
+        assertEquals(true, TmdbRatings.plausible(9.5))
+        assertEquals(false, TmdbRatings.plausible(9.6))
+        assertEquals(false, TmdbRatings.plausible(10.0))
+    }
+
+    // v1.2.119: Breaking Bad is IMDb 9.5 (tt0903747, verified
+    // live on Cinemeta + TMDB addon, both return 9.5); the old
+    // >= 9.5 guard hid its chip in Top Rated.
+    @Test
+    fun `breaking bad 9_5 shows`() {
+        val bb = JsonUtil.json.parseToJsonElement(
+            """
+            {"metas":[
+              {"name":"Breaking Bad","releaseInfo":"2008-2013","imdbRating":"9.5","id":"tmdb:1396","imdb_id":"tt0903747"}
+            ]}
+            """.trimIndent()
+        ) as JsonObject
+        assertEquals(9.5, TmdbRatings.matchTmdbRating(bb, "Breaking Bad", 2008)!!, 0.001)
+        assertEquals(9.5, TmdbRatings.matchTmdbRating(bb, "Breaking Bad 4K", null)!!, 0.001)
+        val item = StreamItem(
+            id = "2", name = "Breaking Bad",
+            type = ContentType.SERIES, releaseDate = "2008",
+        )
+        val imdbCache = mapOf(ImdbRatings.cacheKey(item) to "9.5|tt0903747")
+        assertEquals(9.5, ImdbRatings.effectiveRating(item, imdbCache), 0.001)
+        assertEquals(
+            "tt0903747",
+            ImdbRatings.matchCinemeta(bb, "Breaking Bad", 2008),
+        )
+    }
+
+    // Wrong server year (latest season / re-release) must not hide
+    // a unique exact-title match; remakes still require the year.
+    @Test
+    fun `unique exact title survives wrong server year`() {
+        val bb = JsonUtil.json.parseToJsonElement(
+            """
+            {"metas":[
+              {"name":"Breaking Bad","releaseInfo":"2008","imdbRating":"9.5","id":"tt0903747","imdb_id":"tt0903747"}
+            ]}
+            """.trimIndent()
+        ) as JsonObject
+        assertEquals("tt0903747", ImdbRatings.matchCinemeta(bb, "Breaking Bad", 2013))
+        assertEquals(9.5, TmdbRatings.matchTmdbRating(bb, "Breaking Bad", 2013)!!, 0.001)
+        // Two exact titles + wrong year: still no guess.
+        assertNull(TmdbRatings.matchTmdbRating(search, "Extraction", 1999))
     }
 
     @Test

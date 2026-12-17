@@ -82,11 +82,14 @@ class Store(private val context: Context) {
         val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
-        val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v1")
-        // v2 (v1.2.118): v1 cached low-vote fake 10.0 ratings (e.g.
-        // Fight for My Way 2026, 1 vote); bump refetches displayed
-        // titles under the >= 9.5 plausibility guard.
-        val TMDB_RATINGS = stringPreferencesKey("tmdb_ratings_v2")
+        // v2 (v1.2.119): v1 cached network failures as 30-day
+        // misses, hiding real ratings; bump refetches displayed
+        // titles (network failures no longer cache as misses).
+        val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v2")
+        // v3 (v1.2.119): v2 cached exactly-9.5 titles (Breaking Bad)
+        // as misses under the old >= 9.5 guard, and network failures
+        // as 30-day misses; bump refetches displayed titles.
+        val TMDB_RATINGS = stringPreferencesKey("tmdb_ratings_v3")
         val SKIP_SEGMENTS = stringPreferencesKey("skip_segments_v1")
         // v2 (v1.2.114): series cast now merges TVmaze all-seasons
         // characters; v1 entries lack departed regulars, refetch.

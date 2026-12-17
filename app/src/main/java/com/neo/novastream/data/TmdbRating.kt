@@ -33,10 +33,13 @@ import java.util.concurrent.TimeUnit
  * vote_count, so a brand-new title with a single 10 vote shows a
  * fake-looking "TMDB 10.0" (verified live: Fight for My Way 2026,
  * tmdb:340229, 10.0 from exactly 1 vote; no IMDb rating exists).
- * No real TMDB average with meaningful votes reaches 9.5 (top-rated
- * titles sit ~8.7-9.0), so >= 9.5 is treated as low-vote noise and
- * hidden everywhere; it caches as a miss and retries in 30 days,
- * by which time real votes may have produced a believable average.
+ * Averages ABOVE 9.5 are treated as low-vote noise and hidden
+ * everywhere; exactly 9.5 stays visible because it is a real,
+ * heavily-voted score (Breaking Bad is IMDb 9.5, and the TMDB
+ * addon returns 9.5 for it too — the v1.2.118 >= 9.5 guard hid
+ * its chip entirely, Mohammed's screenshot 2026-12-17). Hidden
+ * values cache as a miss and retry later, by which time real
+ * votes may have produced a believable average.
  */
 object TmdbRatings {
 
@@ -74,8 +77,9 @@ object TmdbRatings {
         cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
             ?.toDoubleOrNull()?.takeIf { plausible(it) }
 
-    /** Believable vote average; >= 9.5 means too few votes to trust. */
-    fun plausible(rating: Double): Boolean = rating > 0 && rating < 9.5
+    /** Believable vote average; > 9.5 means too few votes to trust.
+     *  Exactly 9.5 is real (Breaking Bad) and must show. */
+    fun plausible(rating: Double): Boolean = rating > 0 && rating <= 9.5
 
     /** Kick off resolution for a displayed title (no-op if known). */
     fun resolve(item: StreamItem) {
@@ -92,12 +96,16 @@ object TmdbRatings {
         scope.launch {
             try {
                 gate.withPermit {
-                    val found = runCatching { fetchRating(item) }.getOrNull()
-                    val today = System.currentTimeMillis() / 86_400_000L
-                    resolved[key] = found?.let {
-                        "%.1f".format(java.util.Locale.US, it)
-                    } ?: "!$today"
-                    persist?.invoke(resolved.toMap())
+                    // Network failure must NOT cache as a 30-day miss
+                    // (v1.2.119, same fix as IMDb).
+                    val result = runCatching { fetchRating(item) }
+                    if (result.isSuccess) {
+                        val today = System.currentTimeMillis() / 86_400_000L
+                        resolved[key] = result.getOrNull()?.let {
+                            "%.1f".format(java.util.Locale.US, it)
+                        } ?: "!$today"
+                        persist?.invoke(resolved.toMap())
+                    }
                 }
             } finally {
                 inFlight.remove(key)
@@ -128,7 +136,7 @@ object TmdbRatings {
         val search = getJson(
             "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
                 enc(cleanTitle) + ".json"
-        ) ?: return null
+        ) ?: throw java.io.IOException("TMDB addon search failed")
         return matchTmdbRating(search, item.name, CatalogQuery.yearOf(item))
     }
 
@@ -142,24 +150,30 @@ object TmdbRatings {
     fun matchTmdbRating(search: JsonObject, title: String, year: Int?): Double? {
         val metas = search["metas"] as? JsonArray ?: return null
         val wantedKey = CatalogQuery.titleKey(title)
-        var exactAnyYear: Double? = null
+        // Count exact titles BEFORE the plausibility filter, so a
+        // hidden fake 10.0 remake cannot make the other remake look
+        // like the unique exact match (Fight for My Way 2017/2026).
+        var exactCount = 0
+        val candidates = mutableListOf<Pair<Double, Int?>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
             if (CatalogQuery.titleKey(name) != wantedKey) continue
+            exactCount++
             // Addon maps TMDB vote_average into imdbRating.
             val rating = (meta["imdbRating"] as? JsonPrimitive)?.content
                 ?.toDoubleOrNull()?.takeIf { plausible(it) } ?: continue
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            if (year == null || releaseYear == null) {
-                if (exactAnyYear == null) exactAnyYear = rating
-                if (year == null) return rating
-            } else if (kotlin.math.abs(releaseYear - year) <= 1) {
-                return rating
-            }
+            candidates.add(rating to releaseYear)
         }
-        return if (year == null) exactAnyYear else null
+        if (candidates.isEmpty()) return null
+        if (year == null) return candidates.first().first
+        candidates.firstOrNull { (_, releaseYear) ->
+            releaseYear == null || kotlin.math.abs(releaseYear - year) <= 1
+        }?.let { return it.first }
+        // Wrong server year + single exact title: accept (see IMDb).
+        return if (exactCount == 1) candidates.first().first else null
     }
 }
