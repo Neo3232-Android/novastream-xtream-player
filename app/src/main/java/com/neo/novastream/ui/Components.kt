@@ -1507,6 +1507,41 @@ fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, size: Dp = 44.dp)
 // ------------------------------------------------------------ badges & chips
 
 /**
+ * Meta text (year · genres · duration) on ONE row only: the font
+ * shrinks to fit the allocated width, never wraps to a second row
+ * and never ellipsizes the genre away (Mohammed, v1.2.121).
+ */
+@Composable
+internal fun OneRowShrinkText(
+    text: String,
+    color: Color,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val availablePx = with(density) { maxWidth.toPx() }
+        val measuredPx = remember(text, style, density.fontScale) {
+            measurer.measure(text, style, maxLines = 1, softWrap = false)
+                .size.width
+        }
+        val scale = if (measuredPx > 0 && availablePx > 0) {
+            (availablePx * 0.99f / measuredPx).coerceIn(0.55f, 1f)
+        } else 1f
+        Text(
+            text,
+            color = color,
+            style = style.copy(fontSize = style.fontSize * scale),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+        )
+    }
+}
+
+
+/**
  * Rating badge for movie/series cards: gold "IMDb 8.0" when Cinemeta
  * resolves; otherwise "TMDB 6.8" (TMDB brand navy/cyan) once the TMDB
  * rating resolves. Server rating is never shown (v1.2.23).
@@ -1533,8 +1568,13 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
         ?.takeIf { TmdbRatings.plausible(it) }
     // Only cards with no cached answer get a settle-delay coroutine;
     // known hits/misses compose with zero effects.
+    // Also resolve when the TMDB hit is old-format (rating only,
+    // no genre segment) and IMDb gave no rating: that refetch
+    // backfills TMDB genres so Featured/detail meta can show
+    // them (Bad Day 2026, v1.2.121).
     if (imdbRaw == null || (imdb != null && imdbRaw.count { it == '|' } < 2) ||
-        (imdb == null && tmdbRaw == null)) {
+        (imdb == null && (tmdbRaw == null ||
+            (!tmdbRaw.startsWith("!") && '|' !in tmdbRaw)))) {
         LaunchedEffect(imdbKey) {
             // Scroll perf (v1.2.29): wait until the card settles;
             // scrolling away cancels before any network fires.

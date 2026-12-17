@@ -43,7 +43,9 @@ import java.util.concurrent.TimeUnit
  */
 object TmdbRatings {
 
-    /** "type|titleKey|year" -> "6.8", or "!epochDay" miss. */
+    /** "type|titleKey|year" -> "6.8|Comedy/Drama" (rating|TMDB
+     *  genres), or "!epochDay" miss. Old entries are rating-only
+     *  ("6.8") and backfill genres once on display (v1.2.121). */
     val resolved = mutableStateMapOf<String, String>()
 
     @Volatile var persist: ((Map<String, String>) -> Unit)? = null
@@ -69,13 +71,31 @@ object TmdbRatings {
 
     /** Cached TMDB rating for an item, null when unknown/miss. */
     fun ratingFor(item: StreamItem): Double? =
-        resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.toDoubleOrNull()?.takeIf { plausible(it) }
+        ratingFromCache(item, resolved)
 
     /** Cached TMDB rating from a snapshot map (sort/filter paths). */
     fun ratingFromCache(item: StreamItem, cache: Map<String, String>): Double? =
         cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.toDoubleOrNull()?.takeIf { plausible(it) }
+            ?.substringBefore('|')?.toDoubleOrNull()
+            ?.takeIf { plausible(it) }
+
+    /** TMDB genres cached for an item (empty when unknown). The
+     *  addon search meta already carries them; v1.2.121 stops
+     *  discarding them, so a title with a TMDB rating but no
+     *  server/Cinemeta genre (Bad Day 2026: TMDB 6.1, genre
+     *  Comedy, no IMDb rating yet) still shows its genre. */
+    fun genresFor(item: StreamItem): List<String> =
+        genresFromCacheValue(resolved[cacheKey(item)])
+
+    fun genresFromCacheValue(raw: String?): List<String> =
+        raw?.takeUnless { it.startsWith("!") }
+            ?.substringAfter('|', "")
+            ?.split('/')?.map { it.trim() }?.filter { it.isNotBlank() }
+            .orEmpty()
+
+    fun encodeCache(rating: Double, genres: List<String>): String =
+        "%.1f".format(java.util.Locale.US, rating) + "|" +
+            genres.joinToString("/")
 
     /** Believable vote average; > 9.5 means too few votes to trust.
      *  Exactly 9.5 is real (Breaking Bad) and must show. */
@@ -87,10 +107,14 @@ object TmdbRatings {
         val key = cacheKey(item)
         val cached = resolved[key]
         if (cached != null) {
-            if (!cached.startsWith("!")) return
-            val missDay = cached.drop(1).toLongOrNull() ?: 0L
-            val today = System.currentTimeMillis() / 86_400_000L
-            if (today - missDay < 30) return
+            // Hit with genre segment = done. Old rating-only hit
+            // refetches once to backfill TMDB genres.
+            if (!cached.startsWith("!") && '|' in cached) return
+            if (cached.startsWith("!")) {
+                val missDay = cached.drop(1).toLongOrNull() ?: 0L
+                val today = System.currentTimeMillis() / 86_400_000L
+                if (today - missDay < 30) return
+            }
         }
         if (!inFlight.add(key)) return
         scope.launch {
@@ -101,8 +125,8 @@ object TmdbRatings {
                     val result = runCatching { fetchRating(item) }
                     if (result.isSuccess) {
                         val today = System.currentTimeMillis() / 86_400_000L
-                        resolved[key] = result.getOrNull()?.let {
-                            "%.1f".format(java.util.Locale.US, it)
+                        resolved[key] = result.getOrNull()?.let { (rating, genres) ->
+                            encodeCache(rating, genres)
                         } ?: "!$today"
                         persist?.invoke(resolved.toMap())
                     }
@@ -128,7 +152,7 @@ object TmdbRatings {
         }.getOrNull()
     }
 
-    private fun fetchRating(item: StreamItem): Double? {
+    private fun fetchRating(item: StreamItem): Pair<Double, List<String>>? {
         val cleanTitle = CatalogQuery.titleKey(item.name)
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
@@ -137,7 +161,7 @@ object TmdbRatings {
             "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
                 enc(cleanTitle) + ".json"
         ) ?: throw java.io.IOException("TMDB addon search failed")
-        return matchTmdbRating(search, item.name, CatalogQuery.yearOf(item))
+        return matchTmdb(search, item.name, CatalogQuery.yearOf(item))
     }
 
     // ---- Pure matching (unit-tested) ----
@@ -147,14 +171,28 @@ object TmdbRatings {
      * exactly and whose year is within ±1. Exact-title any-year only
      * when the item year is unknown.
      */
-    fun matchTmdbRating(search: JsonObject, title: String, year: Int?): Double? {
+    fun matchTmdbRating(search: JsonObject, title: String, year: Int?): Double? =
+        matchTmdb(search, title, year)?.first?.takeIf { plausible(it) }
+
+    /**
+     * Matched TMDB rating + genres. The rating is 0.0 when the
+     * title matched but its average is not believable yet (0.0
+     * unrated, or > 9.5 low-vote noise): genres still count, so
+     * Featured/detail can show them while the chip stays hidden.
+     */
+    fun matchTmdb(
+        search: JsonObject,
+        title: String,
+        year: Int?,
+    ): Pair<Double, List<String>>? {
         val metas = search["metas"] as? JsonArray ?: return null
         val wantedKey = CatalogQuery.titleKey(title)
         // Count exact titles BEFORE the plausibility filter, so a
         // hidden fake 10.0 remake cannot make the other remake look
         // like the unique exact match (Fight for My Way 2017/2026).
         var exactCount = 0
-        val candidates = mutableListOf<Pair<Double, Int?>>()
+        val candidates =
+            mutableListOf<Triple<Double, List<String>, Int?>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
@@ -162,18 +200,29 @@ object TmdbRatings {
             exactCount++
             // Addon maps TMDB vote_average into imdbRating.
             val rating = (meta["imdbRating"] as? JsonPrimitive)?.content
-                ?.toDoubleOrNull()?.takeIf { plausible(it) } ?: continue
+                ?.toDoubleOrNull()?.takeIf { plausible(it) } ?: 0.0
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            candidates.add(rating to releaseYear)
+            candidates.add(Triple(rating, parseMetaGenres(meta), releaseYear))
         }
         if (candidates.isEmpty()) return null
-        if (year == null) return candidates.first().first
-        candidates.firstOrNull { (_, releaseYear) ->
+        if (year == null) return candidates.first().let { it.first to it.second }
+        candidates.firstOrNull { (_, _, releaseYear) ->
             releaseYear == null || kotlin.math.abs(releaseYear - year) <= 1
-        }?.let { return it.first }
+        }?.let { return it.first to it.second }
         // Wrong server year + single exact title: accept (see IMDb).
-        return if (exactCount == 1) candidates.first().first else null
+        return if (exactCount == 1) {
+            candidates.first().let { it.first to it.second }
+        } else null
+    }
+
+    /** Addon meta genres ("genre"/"genres" string array). */
+    fun parseMetaGenres(meta: JsonObject): List<String> {
+        val arr = (meta["genre"] as? JsonArray)
+            ?: (meta["genres"] as? JsonArray) ?: return emptyList()
+        return arr.mapNotNull { (it as? JsonPrimitive)?.content?.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
     }
 }

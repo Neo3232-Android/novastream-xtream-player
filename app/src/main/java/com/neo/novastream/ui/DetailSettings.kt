@@ -513,12 +513,14 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 ImdbRatingBadge(detail)
                 Spacer(Modifier.width(8.dp))
                 if (meta.isNotBlank()) {
-                    Text(
+                    // One row only, font shrinks to fit: full
+                    // genre list, no wrap, no cutoff (v1.2.121).
+                    OneRowShrinkText(
                         meta,
                         color = MaterialTheme.colorScheme.onBackground
                             .copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -833,7 +835,9 @@ fun ItemDetailScreen(
                     val text = buildString {
                         append(detail.name)
                         val meta = listOf(
-                            detail.releaseDate.take(4), detail.genre,
+                            detail.releaseDate.take(4),
+                            com.neo.novastream.data.ImdbRatings
+                                .mergedGenre(detail),
                             ImdbRatings.ratingFor(detail)?.let {
                                 "IMDb %.1f".format(java.util.Locale.US, it)
                             } ?: TmdbRatings.ratingFor(detail)?.let {

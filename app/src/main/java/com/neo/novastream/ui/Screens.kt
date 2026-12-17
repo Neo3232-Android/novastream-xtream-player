@@ -4274,13 +4274,15 @@ fun HeroCarousel(
                         // even with no meta and no rating yet — a
                         // rating landing late, or a page with no
                         // meta, must not change the card height.
-                        Text(
+                        // One row only, font shrinks to fit the
+                        // full genre list; card height unchanged.
+                        OneRowShrinkText(
                             meta.ifBlank { " " },
                             color = Color.White.copy(alpha = 0.82f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            minLines = 1,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium
+                                .copy(lineHeight = MaterialTheme
+                                    .typography.bodyMedium.fontSize),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     Spacer(Modifier.height(14.dp))

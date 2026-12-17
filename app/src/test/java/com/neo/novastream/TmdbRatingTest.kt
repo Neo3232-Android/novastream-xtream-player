@@ -106,6 +106,55 @@ class TmdbRatingTest {
         assertNull(TmdbRatings.matchTmdbRating(search, "Extraction", 1999))
     }
 
+    // Bad Day 2026 (tmdb:1515392, verified live 2026-12-17):
+    // TMDB 6.1 + genre Comedy, server genre blank, Cinemeta has
+    // Action/Comedy but no IMDb rating yet — Featured showed the
+    // TMDB chip with NO genre because genres were discarded.
+    @Test
+    fun `bad day tmdb genre survives rating fallback`() {
+        val badDay = JsonUtil.json.parseToJsonElement(
+            """
+            {"metas":[
+              {"name":"Bad Day","releaseInfo":"2026","imdbRating":"6.1",
+               "id":"tmdb:1515392","imdb_id":"tt37593192",
+               "genre":["Comedy"],"genres":["Comedy"]},
+              {"name":"Bad Day","releaseInfo":"2008","imdbRating":"4.1",
+               "id":"tmdb:38403","genre":["Crime","Thriller"]}
+            ]}
+            """.trimIndent()
+        ) as JsonObject
+        val matched = TmdbRatings.matchTmdb(badDay, "Bad Day 2026", 2026)!!
+        assertEquals(6.1, matched.first, 0.001)
+        assertEquals(listOf("Comedy"), matched.second)
+        // Cache round-trip: rating + genres; old rating-only entry
+        // still parses its rating and reports no genres (backfill).
+        val item = StreamItem(
+            id = "3", name = "Bad Day 2026",
+            type = ContentType.VOD, releaseDate = "2026",
+        )
+        val cache = mapOf(
+            TmdbRatings.cacheKey(item) to
+                TmdbRatings.encodeCache(matched.first, matched.second),
+        )
+        assertEquals(6.1, TmdbRatings.ratingFromCache(item, cache)!!, 0.001)
+        assertEquals(
+            listOf("Comedy"),
+            TmdbRatings.genresFromCacheValue(cache.values.first()),
+        )
+        assertEquals(
+            emptyList<String>(), TmdbRatings.genresFromCacheValue("6.1"),
+        )
+        // Merged display genre: blank server genre + TMDB fallback.
+        assertEquals(
+            "Comedy",
+            ImdbRatings.mergeGenres("", listOf("Comedy")),
+        )
+        assertEquals(
+            "Action / Comedy",
+            ImdbRatings.mergeGenres("", listOf("Action", "Comedy", "Comedy")),
+        )
+    }
+
     @Test
     fun `no match for wrong year or title`() {
         assertNull(TmdbRatings.matchTmdbRating(search, "Extraction", 1999))

@@ -64,27 +64,32 @@ object ImdbRatings {
             // IMDb ID stays usable either way.
             ?.takeIf { TmdbRatings.plausible(it) }
 
-    /** Cached IMDb ID for an item, null when unknown (old cache entries). */
+    /** Cached IMDb ID for an item, null when unknown (old cache
+     *  entries). Also present on "!epochDay|tt…|genres" entries:
+     *  title matched on Cinemeta but has no IMDb rating yet. */
     fun imdbIdFor(item: StreamItem): String? =
-        resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+        resolved[cacheKey(item)]
             ?.split('|')?.getOrNull(1)?.takeIf { it.startsWith("tt") }
 
-    /** Cinemeta genres cached for an item (empty when unknown). */
+    /** Cinemeta genres cached for an item (empty when unknown).
+     *  Kept even when there is no IMDb rating yet (Bad Day 2026:
+     *  Cinemeta Action/Comedy, imdbRating empty). */
     fun genresFor(item: StreamItem): List<String> =
-        resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+        resolved[cacheKey(item)]
             ?.split('|')?.getOrNull(2)
             ?.split('/')?.map { it.trim() }?.filter { it.isNotBlank() }
             .orEmpty()
 
     /**
-     * Server genre merged with Cinemeta genres, deduped by
-     * canonical key (Arabic/English aliases fold together).
-     * Server/TMDB often list only the primary genre (Grey's
-     * Anatomy = "Drama"); Cinemeta/IMDb also has "Romance", so
-     * Featured/detail showed one genre only (v1.2.120).
+     * Server genre merged with Cinemeta + TMDB genres, deduped
+     * by canonical key (Arabic/English aliases fold together).
+     * Server often lists only the primary genre (Grey's Anatomy
+     * = "Drama"; Cinemeta/IMDb also has "Romance", v1.2.120),
+     * and sometimes none at all while TMDB has one (Bad Day
+     * 2026 = Comedy, no IMDb rating yet, v1.2.121).
      */
     fun mergedGenre(item: StreamItem): String =
-        mergeGenres(item.genre, genresFor(item))
+        mergeGenres(item.genre, genresFor(item) + TmdbRatings.genresFor(item))
 
     fun mergeGenres(serverGenre: String, extra: List<String>): String {
         val seen = HashSet<String>()
@@ -100,6 +105,18 @@ object ImdbRatings {
     private fun encode(rating: Double, imdbId: String, genres: List<String>): String =
         "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId + "|" +
             genres.joinToString("/")
+
+    /** No IMDb rating yet but the title matched: keep id + genres
+     *  under a miss stamp so the rating retries in 30 days while
+     *  genres show now (Bad Day 2026, v1.2.121). */
+    private fun encodeOrMiss(
+        rating: Double,
+        imdbId: String,
+        genres: List<String>,
+        today: Long,
+    ): String =
+        if (rating > 0) encode(rating, imdbId, genres)
+        else "!$today|$imdbId|" + genres.joinToString("/")
 
     /**
      * Rating to sort/filter by: IMDb when cached, else TMDB when
@@ -129,7 +146,7 @@ object ImdbRatings {
             // Hit with genre segment = done. Old hit without it
             // refetches once to backfill Cinemeta genres.
             if (!cached.startsWith("!") && cached.count { it == '|' } >= 2) return
-            val missDay = cached.drop(1).toLongOrNull() ?: 0L
+            val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
             val today = System.currentTimeMillis() / 86_400_000L
             if (today - missDay < 30) return
         }
@@ -144,7 +161,7 @@ object ImdbRatings {
                     if (result.isSuccess) {
                         val today = System.currentTimeMillis() / 86_400_000L
                         resolved[key] = result.getOrNull()?.let { (rating, imdbId, genres) ->
-                            encode(rating, imdbId, genres)
+                            encodeOrMiss(rating, imdbId, genres, today)
                         } ?: "!$today"
                         persist?.invoke(resolved.toMap())
                     }
@@ -181,7 +198,7 @@ object ImdbRatings {
         val key = cacheKey(item)
         val cached = resolved[key]
         if (cached != null && cached.startsWith("!")) {
-            val missDay = cached.drop(1).toLongOrNull() ?: 0L
+            val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
             val today = System.currentTimeMillis() / 86_400_000L
             if (today - missDay < 30) return null
         }
@@ -193,7 +210,7 @@ object ImdbRatings {
         val found = result.getOrNull()
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[key] = found?.let { (rating, imdbId, genres) ->
-            encode(rating, imdbId, genres)
+            encodeOrMiss(rating, imdbId, genres, today)
         } ?: "!$today"
         persist?.invoke(resolved.toMap())
         return found?.second
@@ -216,7 +233,9 @@ object ImdbRatings {
         val meta = getJson(
             "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
         ) ?: throw java.io.IOException("Cinemeta meta failed")
-        val rating = parseImdbRating(meta) ?: return null
+        // No IMDb rating yet is NOT a no-match: keep the id and
+        // Cinemeta genres (rating 0.0 -> miss-stamped cache entry).
+        val rating = parseImdbRating(meta) ?: 0.0
         return Triple(rating, imdbId, parseGenres(meta))
     }
 
