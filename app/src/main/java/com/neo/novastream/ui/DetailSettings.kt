@@ -1413,24 +1413,23 @@ private fun SeasonPicker(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(NovaColors.accentGradientDiagonal),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "${selectedSeason ?: seasons.firstOrNull() ?: ""}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    // No number badge beside the label (Mohammed,
+                    // 2026-12-17): the circle repeated the season
+                    // number already in "Season 4". The label uses
+                    // the cast-name gradient (white -> pink -> cyan).
                     Text(
                         "Season ${selectedSeason ?: seasons.firstOrNull() ?: ""}",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.onSurface,
+                                    Color(0xFFFFB3C7),
+                                    Color(0xFF9BE7FF),
+                                ),
+                            ),
+                        ),
                     )
                     val count = episodeCounts[selectedSeason] ?: 0
                     Text(
@@ -1473,27 +1472,29 @@ private fun SeasonPicker(
                                 .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .then(
-                                        if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                                        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    "$season",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
+                            // Same duplicate-number removal as the
+                            // header: no circle badge, gradient label
+                            // like cast names (white on the selected
+                            // gradient row for contrast).
                             Text(
                                 "Season $season",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                style = if (selected) {
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                } else {
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        brush = Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.onSurface,
+                                                Color(0xFFFFB3C7),
+                                                Color(0xFF9BE7FF),
+                                            ),
+                                        ),
+                                    )
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                             if (selected) {
@@ -1513,7 +1514,7 @@ private fun SeasonPicker(
                         }
                         if (!selected && season != seasons.lastOrNull()) {
                             Box(
-                                Modifier.fillMaxWidth().padding(start = 50.dp, end = 10.dp).height(1.dp)
+                                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp).height(1.dp)
                                     .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             )
                         }
