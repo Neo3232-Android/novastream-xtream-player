@@ -85,7 +85,9 @@ class Store(private val context: Context) {
         val IMDB_RATINGS = stringPreferencesKey("imdb_ratings_v1")
         val TMDB_RATINGS = stringPreferencesKey("tmdb_ratings_v1")
         val SKIP_SEGMENTS = stringPreferencesKey("skip_segments_v1")
-        val TMDB_CAST = stringPreferencesKey("tmdb_cast_v1")
+        // v2 (v1.2.114): series cast now merges TVmaze all-seasons
+        // characters; v1 entries lack departed regulars, refetch.
+        val TMDB_CAST = stringPreferencesKey("tmdb_cast_v2")
         val BACKDROP_ART = stringPreferencesKey("backdrop_art_v1")
         val HOME_SNAPSHOT = stringPreferencesKey("home_snapshot_v1")
         val UPDATE_LAST_CHECK = stringPreferencesKey("update_last_check")

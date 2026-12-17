@@ -82,6 +82,59 @@ class TmdbCastTest {
     }
 
     @Test
+    fun `tvmaze all-seasons cast fills departed series regulars`() {
+        // Real TVmaze /shows/67/cast shape (Grey's Anatomy, verified
+        // live): TMDB addon lists only the current season, so Kevin
+        // McKidd / Kelly McCreary / Kim Raver had no character pill.
+        val body = """
+            [{"person":{"name":"Ellen Pompeo",
+               "image":{"medium":"https://static.tvmaze.com/m/ellen.jpg",
+                        "original":"https://static.tvmaze.com/o/ellen.jpg"}},
+              "character":{"name":"Dr. Meredith Grey"}},
+             {"person":{"name":"Kevin McKidd",
+               "image":{"medium":"https://static.tvmaze.com/m/kevin.jpg"}},
+              "character":{"name":"Dr. Owen Hunt"}},
+             {"person":{"name":"Kelly McCreary","image":null},
+              "character":{"name":"Dr. Margaret \"Maggie\" Pierce"}},
+             {"person":{"name":"Kim Raver",
+               "image":{"medium":"https://static.tvmaze.com/m/kim.jpg"}},
+              "character":{"name":"Dr. Teddy Altman"}}]
+        """.trimIndent()
+        val tvmaze = TmdbCast.parseTvmazeCast(
+            JsonUtil.json.parseToJsonElement(body) as JsonArray,
+        )
+        assertEquals(4, tvmaze.size)
+        assertEquals("Dr. Owen Hunt", tvmaze[1].character)
+        assertEquals("", tvmaze[2].photoUrl)
+
+        // TMDB current-season list wins order/character; TVmaze
+        // regulars TMDB lacks are appended with their characters.
+        val tmdb = listOf(
+            CastMember("Ellen Pompeo", "Meredith Grey", "https://image.tmdb.org/e.jpg"),
+            CastMember("Camilla Luddington", "Jo Wilson", "https://image.tmdb.org/c.jpg"),
+        )
+        val combined = TmdbCast.combineCast(tmdb, tvmaze)
+        assertEquals(
+            listOf(
+                "Ellen Pompeo", "Camilla Luddington",
+                "Kevin McKidd", "Kelly McCreary", "Kim Raver",
+            ),
+            combined.map { it.name },
+        )
+        assertEquals("Meredith Grey", combined[0].character)
+        // Server row (older regulars included) now gets every pill.
+        val server = listOf(
+            CastMember("Kevin McKidd"),
+            CastMember("Camilla Luddington"),
+            CastMember("Kelly McCreary"),
+            CastMember("Kim Raver"),
+        )
+        val merged = TmdbCast.mergeCast(server, combined)
+        assertTrue(merged.all { it.character.isNotBlank() })
+        assertEquals("Dr. Teddy Altman", merged[3].character)
+    }
+
+    @Test
     fun `tvmaze people search parses exact name photo`() {
         // Real TVmaze shape (verified live).
         val body = """

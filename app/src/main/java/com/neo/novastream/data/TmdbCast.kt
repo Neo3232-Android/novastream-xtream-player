@@ -3,6 +3,7 @@ package com.neo.novastream.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
@@ -28,9 +29,15 @@ import java.util.concurrent.TimeUnit
  *  2. TMDB addon catalog search by title+year
  *     (/catalog/{type}/tmdb.top/search={title}.json, verified live),
  *     then meta by the matched tmdb:/imdb id
- *  3. Server-provided cast photos (merged first, never overwritten)
- *  4. Wikidata/Openverse per-person fallback (PersonPhoto)
- *  5. Initial avatar only if all fail
+ *  3. Series only: TVmaze all-seasons cast (character + photo). The
+ *     TMDB addon lists only the CURRENT season's cast for a series —
+ *     Grey's Anatomy returns 13 names, so departed regulars the server
+ *     still lists (Kevin McKidd, Kelly McCreary, Kim Raver) got no
+ *     character pill. TVmaze /shows/{id}/cast has all 40 with
+ *     character names (verified live 2026-12-17).
+ *  4. Server-provided cast photos (merged first, never overwritten)
+ *  5. Wikidata/Openverse per-person fallback (PersonPhoto)
+ *  6. Initial avatar only if all fail
  */
 object TmdbCast {
 
@@ -46,17 +53,20 @@ object TmdbCast {
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun getJson(url: String): JsonObject? {
+    private fun getJsonElement(url: String): JsonElement? {
         val request = Request.Builder().url(url).header("User-Agent", UA).build()
         return runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null
                 else response.body?.string()?.takeIf { it.isNotBlank() }?.let { body ->
-                    JsonUtil.json.parseToJsonElement(body) as? JsonObject
+                    JsonUtil.json.parseToJsonElement(body)
                 }
             }
         }.getOrNull()
     }
+
+    private fun getJson(url: String): JsonObject? =
+        getJsonElement(url) as? JsonObject
 
     private fun catalogType(item: StreamItem): String =
         if (item.type == ContentType.SERIES) "series" else "movie"
@@ -72,22 +82,58 @@ object TmdbCast {
             val type = catalogType(item)
             val metaId = imdbId?.takeIf { it.startsWith("tt") }
                 ?: searchMetaId(item)
-                ?: return@withContext emptyList()
-            val root = getJson("https://tmdb.elfhosted.com/meta/$type/$metaId.json")
-                ?: return@withContext emptyList()
-            parseCast(root)
+            val tmdb = metaId?.let {
+                getJson("https://tmdb.elfhosted.com/meta/$type/$it.json")
+            }?.let { parseCast(it) }.orEmpty()
+            if (item.type != ContentType.SERIES) return@withContext tmdb
+            // TMDB series cast = current season only; TVmaze carries
+            // every season's regulars with character names, so merge
+            // it in (TMDB order/photos win, TVmaze fills + appends).
+            combineCast(tmdb, fetchTvmazeCast(item, imdbId))
         }
+
+    private fun cleanTitle(item: StreamItem): String =
+        CatalogQuery.titleKey(item.name)
+            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+            .ifBlank { item.name.trim() }
 
     /** TMDB catalog search by clean title; match title + year ±1. */
     private fun searchMetaId(item: StreamItem): String? {
-        val cleanTitle = CatalogQuery.titleKey(item.name)
-            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { item.name.trim() }
         val root = getJson(
             "https://tmdb.elfhosted.com/catalog/${catalogType(item)}/tmdb.top/search=" +
-                enc(cleanTitle) + ".json"
+                enc(cleanTitle(item)) + ".json"
         ) ?: return null
         return matchSearch(root, item.name, CatalogQuery.yearOf(item))
+    }
+
+    /**
+     * TVmaze all-seasons cast for a series. Show resolved by IMDb ID
+     * lookup (redirects to the show, OkHttp follows), else exact
+     * title + premiere year ±1 singlesearch. Empty when unresolved.
+     */
+    private fun fetchTvmazeCast(item: StreamItem, imdbId: String?): List<CastMember> {
+        val show = imdbId?.takeIf { it.startsWith("tt") }?.let {
+            getJson("https://api.tvmaze.com/lookup/shows?imdb=$it")
+        }?.takeIf { show ->
+            val extImdb = ((show["externals"] as? JsonObject)
+                ?.get("imdb") as? JsonPrimitive)?.content
+            extImdb == null || extImdb == imdbId
+        } ?: getJson(
+            "https://api.tvmaze.com/singlesearch/shows?q=" + enc(cleanTitle(item))
+        )?.takeIf { show ->
+            val name = (show["name"] as? JsonPrimitive)?.content.orEmpty()
+            val premieredYear = (show["premiered"] as? JsonPrimitive)?.content
+                ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
+            val year = CatalogQuery.yearOf(item)
+            CatalogQuery.titleKey(name) == CatalogQuery.titleKey(item.name) &&
+                (year == null || premieredYear == null ||
+                    kotlin.math.abs(premieredYear - year) <= 1)
+        } ?: return emptyList()
+        val showId = (show["id"] as? JsonPrimitive)?.content?.toIntOrNull()
+            ?: return emptyList()
+        val cast = getJsonElement("https://api.tvmaze.com/shows/$showId/cast")
+            as? JsonArray ?: return emptyList()
+        return parseTvmazeCast(cast)
     }
 
     // ---- Pure parsers / merging (unit-tested) ----
@@ -107,6 +153,51 @@ object TmdbCast {
                 photoUrl = (obj["photo"] as? JsonPrimitive)?.content?.trim().orEmpty(),
             )
         }
+    }
+
+    /** TVmaze /shows/{id}/cast[] -> CastMembers with character + photo. */
+    fun parseTvmazeCast(root: JsonArray): List<CastMember> =
+        root.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val person = obj["person"] as? JsonObject ?: return@mapNotNull null
+            val name = (person["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
+            if (name.isBlank()) return@mapNotNull null
+            val character = ((obj["character"] as? JsonObject)
+                ?.get("name") as? JsonPrimitive)?.content?.trim().orEmpty()
+            val image = person["image"] as? JsonObject
+            val photo = ((image?.get("medium") as? JsonPrimitive)?.content
+                ?: (image?.get("original") as? JsonPrimitive)?.content)
+                ?.trim().orEmpty()
+            CastMember(name = name, character = character, photoUrl = photo)
+        }
+
+    /**
+     * Primary (TMDB) cast first, blanks filled from [extra] (TVmaze),
+     * then extra members the primary list lacks appended in their own
+     * order — departed series regulars keep character + photo.
+     */
+    fun combineCast(
+        primary: List<CastMember>,
+        extra: List<CastMember>,
+    ): List<CastMember> {
+        if (extra.isEmpty()) return primary
+        if (primary.isEmpty()) return extra
+        val filled = primary.map { member ->
+            if (member.photoUrl.isNotBlank() && member.character.isNotBlank()) member
+            else {
+                val match = extra.firstOrNull {
+                    CatalogQuery.personMatches(member.name, it.name)
+                }
+                if (match == null) member else member.copy(
+                    character = member.character.ifBlank { match.character },
+                    photoUrl = member.photoUrl.ifBlank { match.photoUrl },
+                )
+            }
+        }
+        val appended = extra.filter { candidate ->
+            primary.none { CatalogQuery.personMatches(candidate.name, it.name) }
+        }
+        return filled + appended
     }
 
     /**
@@ -143,13 +234,14 @@ object TmdbCast {
     }
 
     /**
-     * Merge TMDB cast into the server cast row: server order/names win,
-     * TMDB fills photo + character by fuzzy name match. When the server
-     * gave no cast at all, TMDB cast (top 24) becomes the row.
+     * Merge enriched cast into the server cast row: server order/names
+     * win, enrichment fills photo + character by fuzzy name match.
+     * When the server gave no cast at all, enriched cast (top 40,
+     * matching the persisted cache cap) becomes the row.
      */
     fun mergeCast(server: List<CastMember>, tmdb: List<CastMember>): List<CastMember> {
         if (tmdb.isEmpty()) return server
-        if (server.isEmpty()) return tmdb.take(24)
+        if (server.isEmpty()) return tmdb.take(40)
         return server.map { member ->
             if (member.photoUrl.isNotBlank() && member.character.isNotBlank()) member
             else {
