@@ -99,6 +99,10 @@ class Store(private val context: Context) {
         val UPDATE_LAST_CHECK = stringPreferencesKey("update_last_check")
         val UPDATE_DISMISSED = stringPreferencesKey("update_dismissed")
         val CATALOG_SECTION_BYTES = stringPreferencesKey("catalog_section_bytes_v1")
+        // detailKey -> "fetchedAtEpochMs\n<SeriesDetail JSON>":
+        // instant episodes + Play colour on reopen/relaunch
+        // (v1.2.133), refreshed in the background when stale.
+        val SERIES_DETAIL_CACHE = stringPreferencesKey("series_detail_cache_v1")
     }
 
     private val json = JsonUtil.json
@@ -445,6 +449,13 @@ class Store(private val context: Context) {
 
     suspend fun saveTmdbCast(map: Map<String, String>) =
         saveStringMap(Keys.TMDB_CAST, map, 2000)
+
+    /** detailKey -> "fetchedAt\nSeriesDetail JSON" (instant series open). */
+    val seriesDetailCache: Flow<Map<String, String>> get() =
+        stringMapFlow(Keys.SERIES_DETAIL_CACHE)
+
+    suspend fun saveSeriesDetailCache(map: Map<String, String>) =
+        saveStringMap(Keys.SERIES_DETAIL_CACHE, map, 40)
 
     /** cacheKey -> "backdrop\nposter" wide-art fallback (BackdropArt). */
     val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART)

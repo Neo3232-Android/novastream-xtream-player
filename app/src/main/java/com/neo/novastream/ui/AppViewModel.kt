@@ -385,6 +385,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            // Persisted series episodes (v1.2.133): decode off-main
+            // and seed the cache so reopening a series after
+            // relaunch paints episodes + coloured Play instantly.
+            delay(250)
+            store.seriesDetailCache.collect { map ->
+                val decoded = withContext(Dispatchers.Default) {
+                    map.mapNotNull { (key, raw) ->
+                        val at = raw.substringBefore('\n')
+                            .toLongOrNull() ?: return@mapNotNull null
+                        val detail = runCatching {
+                            JsonUtil.json.decodeFromString(
+                                SeriesDetail.serializer(),
+                                raw.substringAfter('\n', ""),
+                            )
+                        }.getOrNull() ?: return@mapNotNull null
+                        if (detail.episodes.isEmpty()) null
+                        else Triple(key, at, detail)
+                    }
+                }
+                decoded.forEach { (key, at, detail) ->
+                    val existingAt = synchronized(seriesCache) {
+                        seriesCacheAt[key]
+                    }
+                    if (existingAt == null || at > existingAt) {
+                        cacheSeriesDetail(key, detail, at, persist = false)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             delay(900)
             store.tmdbCast.collect { map ->
                 val decoded = map.mapValues { (_, raw) ->
@@ -2199,6 +2229,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val seriesCache = object : LinkedHashMap<String, SeriesDetail>(32, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, SeriesDetail>) = size > 100
     }
+    // When each cached series detail was fetched (v1.2.133):
+    // persisted episodes paint instantly on reopen/relaunch and
+    // refresh in the background once older than the TTL, so Play
+    // is coloured and tappable from the first frame instead of
+    // grey until the panel answers.
+    private val seriesCacheAt = HashMap<String, Long>()
+    private val SERIES_DETAIL_TTL_MS = 6L * 60 * 60 * 1000
+    private val seriesDetailListeners =
+        HashMap<String, MutableList<(SeriesDetail) -> Unit>>()
+    private var seriesCacheSaveJob: kotlinx.coroutines.Job? = null
+
+    private fun cacheSeriesDetail(
+        key: String,
+        detail: SeriesDetail,
+        fetchedAt: Long = System.currentTimeMillis(),
+        persist: Boolean = true,
+    ) {
+        if (detail.episodes.isEmpty()) return
+        synchronized(seriesCache) {
+            seriesCache[key] = detail
+            seriesCacheAt[key] = fetchedAt
+        }
+        synchronized(detailCache) { detailCache[key] = detail.item }
+        if (persist) scheduleSeriesCacheSave()
+    }
+
+    private fun scheduleSeriesCacheSave() {
+        seriesCacheSaveJob?.cancel()
+        seriesCacheSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(1_500)
+            val snapshot = synchronized(seriesCache) {
+                seriesCache.entries
+                    .map { (key, detail) ->
+                        key to ((seriesCacheAt[key] ?: 0L) to detail)
+                    }
+                    .sortedByDescending { it.second.first }
+                    .take(40)
+            }
+            val encoded = snapshot.associate { (key, pair) ->
+                key to "${pair.first}\n" + JsonUtil.json.encodeToString(
+                    SeriesDetail.serializer(), pair.second,
+                )
+            }
+            runCatching { store.saveSeriesDetailCache(encoded) }
+        }
+    }
+
+    private fun notifySeriesDetail(key: String, detail: SeriesDetail) {
+        val listeners = synchronized(seriesDetailListeners) {
+            seriesDetailListeners.remove(key).orEmpty()
+        }
+        listeners.forEach { runCatching { it(detail) } }
+    }
+
     private val detailInFlight = mutableSetOf<String>()
     private val detailSemaphore = kotlinx.coroutines.sync.Semaphore(2)
     private fun detailKey(item: StreamItem) =
@@ -2212,11 +2296,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Fire-and-forget prefetch; deduped, max 2 concurrent, drops
      *  excess so scrolling never queues a request storm. */
     fun prefetchDetail(item: StreamItem) {
-        if (item.type == ContentType.LIVE || item.plot.isNotBlank()) return
+        // Series prefetch even when the catalog carries a plot
+        // (v1.2.133): episodes are the slow part, and skipping
+        // prefetch left Play grey until the panel answered.
+        if (item.type == ContentType.LIVE) return
+        if (item.type == ContentType.VOD && item.plot.isNotBlank()) return
         val key = detailKey(item)
         synchronized(detailInFlight) {
             if (key in detailInFlight || detailInFlight.size >= 8) return
-            if (cachedDetail(item) != null || cachedSeriesDetail(item) != null) return
+            if (item.type == ContentType.SERIES) {
+                if (cachedSeriesDetail(item) != null) return
+            } else if (cachedDetail(item) != null) return
             detailInFlight += key
         }
         viewModelScope.launch {
@@ -2286,11 +2376,55 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return deferred.await()
     }
 
-    suspend fun fetchSeriesDetail(item: StreamItem): Result<SeriesDetail> {
-        cachedSeriesDetail(item)?.let { return Result.success(it) }
+    /**
+     * Series detail, instant-first (v1.2.133): a cached detail
+     * (memory or persisted from a previous session) returns
+     * immediately so episodes and a coloured, tappable Play paint
+     * on the first frame; when it is stale a background refresh
+     * runs and [onRefreshed] receives the newer detail. A cold
+     * fetch returns as soon as the panel answers — episode-title
+     * enrichment (TVmaze/Cinemeta/TMDB) no longer blocks it, it
+     * lands afterwards via [onRefreshed] and the cache.
+     */
+    suspend fun fetchSeriesDetail(
+        item: StreamItem,
+        onRefreshed: ((SeriesDetail) -> Unit)? = null,
+    ): Result<SeriesDetail> {
+        val key = detailKey(item)
+        if (onRefreshed != null) {
+            synchronized(seriesDetailListeners) {
+                seriesDetailListeners.getOrPut(key) { mutableListOf() }
+                    .add(onRefreshed)
+            }
+        }
+        cachedSeriesDetail(item)?.let { cached ->
+            val fetchedAt = synchronized(seriesCache) {
+                seriesCacheAt[key] ?: 0L
+            }
+            val fresh = System.currentTimeMillis() - fetchedAt <
+                SERIES_DETAIL_TTL_MS
+            if (!fresh) {
+                // Stale-while-revalidate: paint cached now,
+                // refresh behind it, notify when newer lands.
+                viewModelScope.launch {
+                    fetchSeriesDetailNetwork(item, key)
+                        .onSuccess { notifySeriesDetail(key, it) }
+                }
+            } else if (onRefreshed != null) {
+                // Fresh cache may still gain enriched titles.
+                enrichSeriesTitlesInBackground(item, key, cached)
+            }
+            return Result.success(cached)
+        }
+        return fetchSeriesDetailNetwork(item, key)
+    }
+
+    private suspend fun fetchSeriesDetailNetwork(
+        item: StreamItem,
+        key: String,
+    ): Result<SeriesDetail> {
         val profile = _state.value.activeProfile
             ?: return Result.failure(Exception("No active profile"))
-        val key = detailKey(item)
         val deferred = synchronized(seriesDetailInFlight) {
             seriesDetailInFlight.getOrPut(key) {
                 viewModelScope.async {
@@ -2331,32 +2465,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     Result.success(fallback)
                                 } else result
                             }
-                        // Real episode-title fallback: panels that
-                        // return "S01E03" / dotted filenames get real
-                        // names fetched once (TVmaze/Cinemeta/TMDB)
-                        // before caching, so every open shows them.
-                        val enriched = withEpisodes.getOrNull()?.let { detail ->
-                            Result.success(
-                                runCatching { EpisodeTitles.enrich(detail) }
-                                    .getOrDefault(detail),
-                            )
-                        } ?: withEpisodes
-                        enriched.onSuccess {
+                        withEpisodes.onSuccess { detail ->
                             // Never cache an empty-episode detail:
                             // the next open must retry (panel fixed,
                             // catalog refreshed, twin now present)
                             // instead of serving 0 episodes forever.
-                            if (it.episodes.isNotEmpty()) {
-                                synchronized(seriesCache) {
-                                    seriesCache[key] = it
+                            cacheSeriesDetail(key, detail)
+                            if (detail.episodes.isEmpty()) {
+                                synchronized(detailCache) {
+                                    detailCache[key] = detail.item
                                 }
                             }
-                            synchronized(detailCache) {
-                                detailCache[key] = it.item
-                            }
-                            recordCastIndex(it.item)
+                            recordCastIndex(detail.item)
+                            // Titles/stills enrich behind the load,
+                            // never in front of Play.
+                            enrichSeriesTitlesInBackground(item, key, detail)
                         }
-                        enriched
+                        withEpisodes
                     } finally {
                         synchronized(seriesDetailInFlight) {
                             seriesDetailInFlight.remove(key)
@@ -2366,6 +2491,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return deferred.await()
+    }
+
+    private fun enrichSeriesTitlesInBackground(
+        item: StreamItem,
+        key: String,
+        detail: SeriesDetail,
+    ) {
+        if (detail.episodes.none {
+                EpisodeTitles.needsTitle(it.title) || it.icon.isBlank()
+            }
+        ) return
+        viewModelScope.launch {
+            val enriched = runCatching { EpisodeTitles.enrich(detail) }
+                .getOrDefault(detail)
+            if (enriched != detail) {
+                val fetchedAt = synchronized(seriesCache) {
+                    seriesCacheAt[key] ?: System.currentTimeMillis()
+                }
+                cacheSeriesDetail(key, enriched, fetchedAt)
+                notifySeriesDetail(key, enriched)
+            }
+        }
     }
 
     /**

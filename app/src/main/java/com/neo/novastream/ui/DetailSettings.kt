@@ -650,7 +650,13 @@ fun ItemDetailScreen(
     var similar by remember(item.id) {
         mutableStateOf(vm.cachedSimilar(detail))
     }
-    var selectedSeason by remember(item.id) { mutableStateOf<Int?>(null) }
+    // Cached episodes paint on the first frame, season included
+    // (v1.2.133): no waiting for the fetch to pick a season.
+    var selectedSeason by remember(item.id) {
+        mutableStateOf(seriesDetail?.seasons?.firstOrNull())
+    }
+    var playPending by remember(item.id) { mutableStateOf(false) }
+    val detailScope = rememberCoroutineScope()
     var shortEpg by remember(item.id) { mutableStateOf<List<EpgProgram>>(emptyList()) }
     var fullEpg by remember(item.id) { mutableStateOf<List<EpgProgram>?>(null) }
     var loadingGuide by remember(item.id) { mutableStateOf(false) }
@@ -685,13 +691,32 @@ fun ItemDetailScreen(
                 loadingDetail = false
             }
             ContentType.SERIES -> {
-                vm.fetchSeriesDetail(item)
+                // Instant cached detail first; refreshed/enriched
+                // detail swaps in behind it when it lands.
+                vm.fetchSeriesDetail(item) { refreshed ->
+                    seriesDetail = refreshed
+                    detail = refreshed.item
+                    if (selectedSeason == null ||
+                        selectedSeason !in refreshed.seasons
+                    ) {
+                        selectedSeason = refreshed.seasons.firstOrNull()
+                    }
+                }
                     .onSuccess {
                         seriesDetail = it
                         detail = it.item
-                        selectedSeason = it.seasons.firstOrNull()
+                        if (selectedSeason == null ||
+                            selectedSeason !in it.seasons
+                        ) {
+                            selectedSeason = it.seasons.firstOrNull()
+                        }
                     }
-                    .onFailure { seriesError = it.message ?: "Could not load series" }
+                    .onFailure {
+                        if (seriesDetail == null) {
+                            seriesError =
+                                it.message ?: "Could not load series"
+                        }
+                    }
                 loadingDetail = false
             }
             ContentType.LIVE -> {
@@ -818,16 +843,24 @@ fun ItemDetailScreen(
                     // (S1E1 when fresh). Heart/Trailer stay beside it;
                     // weight(fill=false) caps the longer Resume label so
                     // it can never push them off-screen, and fitText
-                    // shrinks it to fit fully (no ellipsis). Disabled
-                    // until episodes load.
-                    val target = seriesDetail?.let { sd ->
-                        SeriesPlay.target(
-                            seriesId = detail.id,
-                            profileId = state.activeProfileId,
-                            episodes = sd.episodes,
-                            continueWatching = state.continueWatching,
-                            history = state.history,
-                        )
+                    // shrinks it to fit fully (no ellipsis).
+                    // Play is ALWAYS full-colour and tappable
+                    // (v1.2.133): grey-until-loaded read as broken.
+                    // Tapping before episodes land queues playback
+                    // the moment they arrive.
+                    val target = remember(
+                        seriesDetail, detail.id, state.activeProfileId,
+                        state.continueWatching, state.history,
+                    ) {
+                        seriesDetail?.let { sd ->
+                            SeriesPlay.target(
+                                seriesId = detail.id,
+                                profileId = state.activeProfileId,
+                                episodes = sd.episodes,
+                                continueWatching = state.continueWatching,
+                                history = state.history,
+                            )
+                        }
                     }
                     GradientButton(
                         text = target?.label() ?: "Play",
@@ -840,10 +873,46 @@ fun ItemDetailScreen(
                                         target.resumePositionMs,
                                     )
                                 )
+                            } else if (!playPending) {
+                                playPending = true
+                                detailScope.launch {
+                                    val loaded = vm.fetchSeriesDetail(item)
+                                        .getOrNull()
+                                    playPending = false
+                                    val loadedTarget = loaded?.let {
+                                        SeriesPlay.target(
+                                            seriesId = detail.id,
+                                            profileId = state.activeProfileId,
+                                            episodes = it.episodes,
+                                            continueWatching =
+                                                state.continueWatching,
+                                            history = state.history,
+                                        )
+                                    }
+                                    if (loaded != null &&
+                                        loadedTarget != null
+                                    ) {
+                                        seriesDetail = loaded
+                                        onPlay(
+                                            vm.playRequestForEpisode(
+                                                detail,
+                                                loadedTarget.episode,
+                                                loaded.episodes,
+                                                loadedTarget.resumePositionMs,
+                                            )
+                                        )
+                                    } else {
+                                        NovaToast.makeText(
+                                            context,
+                                            "Episodes still loading…",
+                                            NovaToast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
                             }
                         },
                         icon = Icons.Filled.PlayArrow,
-                        enabled = target != null,
+                        enabled = true,
                         fitText = true,
                         glowingIcon = true,
                         modifier = Modifier.weight(1.55f),
