@@ -55,7 +55,11 @@ object ImdbRatings {
     /** Cached IMDb rating for an item, null when unknown/miss. */
     fun ratingFor(item: StreamItem): Double? =
         resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.substringBefore('|')?.toDoubleOrNull()?.takeIf { it > 0 }
+            ?.substringBefore('|')?.toDoubleOrNull()
+            // Same low-vote guard as TMDB (v1.2.118): a 9.5+ average
+            // is a handful of votes, not a real score (IMDb's top
+            // title is 9.3). The cached IMDb ID stays usable.
+            ?.takeIf { TmdbRatings.plausible(it) }
 
     /** Cached IMDb ID for an item, null when unknown (old cache entries). */
     fun imdbIdFor(item: StreamItem): String? =
@@ -77,7 +81,7 @@ object ImdbRatings {
         val key = cacheKey(item)
         val imdb = cache[key]?.takeUnless { it.startsWith("!") }
             ?.substringBefore('|')?.toDoubleOrNull()
-        if (imdb != null && imdb > 0) return imdb
+        if (imdb != null && TmdbRatings.plausible(imdb)) return imdb
         return TmdbRatings.ratingFromCache(item, tmdbCache) ?: 0.0
     }
 

@@ -28,6 +28,15 @@ import java.util.concurrent.TimeUnit
  *
  * Displayed titles only, exact normalized title + year ±1 match,
  * cached persistently incl. misses (30-day retry), 4 concurrent.
+ *
+ * Low-vote guard (v1.2.118): the addon exposes vote_average but NOT
+ * vote_count, so a brand-new title with a single 10 vote shows a
+ * fake-looking "TMDB 10.0" (verified live: Fight for My Way 2026,
+ * tmdb:340229, 10.0 from exactly 1 vote; no IMDb rating exists).
+ * No real TMDB average with meaningful votes reaches 9.5 (top-rated
+ * titles sit ~8.7-9.0), so >= 9.5 is treated as low-vote noise and
+ * hidden everywhere; it caches as a miss and retries in 30 days,
+ * by which time real votes may have produced a believable average.
  */
 object TmdbRatings {
 
@@ -58,12 +67,15 @@ object TmdbRatings {
     /** Cached TMDB rating for an item, null when unknown/miss. */
     fun ratingFor(item: StreamItem): Double? =
         resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.toDoubleOrNull()?.takeIf { it > 0 }
+            ?.toDoubleOrNull()?.takeIf { plausible(it) }
 
     /** Cached TMDB rating from a snapshot map (sort/filter paths). */
     fun ratingFromCache(item: StreamItem, cache: Map<String, String>): Double? =
         cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.toDoubleOrNull()?.takeIf { it > 0 }
+            ?.toDoubleOrNull()?.takeIf { plausible(it) }
+
+    /** Believable vote average; >= 9.5 means too few votes to trust. */
+    fun plausible(rating: Double): Boolean = rating > 0 && rating < 9.5
 
     /** Kick off resolution for a displayed title (no-op if known). */
     fun resolve(item: StreamItem) {
@@ -137,7 +149,7 @@ object TmdbRatings {
             if (CatalogQuery.titleKey(name) != wantedKey) continue
             // Addon maps TMDB vote_average into imdbRating.
             val rating = (meta["imdbRating"] as? JsonPrimitive)?.content
-                ?.toDoubleOrNull()?.takeIf { it > 0 } ?: continue
+                ?.toDoubleOrNull()?.takeIf { plausible(it) } ?: continue
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }

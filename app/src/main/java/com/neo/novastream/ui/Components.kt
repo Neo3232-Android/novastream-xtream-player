@@ -1522,10 +1522,14 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     val tmdbKey = remember(item.type, item.name) { TmdbRatings.cacheKey(item) }
     val imdbRaw = ImdbRatings.resolved[imdbKey]
     val tmdbRaw = TmdbRatings.resolved[tmdbKey]
+    // Low-vote guard (v1.2.118): >= 9.5 averages are a handful of
+    // votes (Fight for My Way 2026 showed TMDB 10.0 from 1 vote).
     val imdb = imdbRaw?.takeUnless { it.startsWith("!") }
-        ?.substringBefore('|')?.toDoubleOrNull()?.takeIf { it > 0 }
+        ?.substringBefore('|')?.toDoubleOrNull()
+        ?.takeIf { TmdbRatings.plausible(it) }
     val tmdb = tmdbRaw?.takeUnless { it.startsWith("!") }
-        ?.substringBefore('|')?.toDoubleOrNull()?.takeIf { it > 0 }
+        ?.substringBefore('|')?.toDoubleOrNull()
+        ?.takeIf { TmdbRatings.plausible(it) }
     // Only cards with no cached answer get a settle-delay coroutine;
     // known hits/misses compose with zero effects.
     if (imdbRaw == null || (imdb == null && tmdbRaw == null)) {
