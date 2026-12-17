@@ -33,7 +33,7 @@ class HomePerfTest {
                 name = "Movie Number $it 4K ${1990 + it % 35}",
                 type = ContentType.VOD,
                 categoryId = "${it % 60}",
-                rating = (it % 100) / 10.0,
+                rating = (it % 95) / 10.0, // <9.5: plausible (v1.2.118 low-vote guard)
                 added = 1_700_000_000L + it,
                 cast = "Actor ${it % 5000}, Actress ${it % 7000}",
             )
@@ -83,12 +83,12 @@ class HomePerfTest {
         // Recently added is newest-first (series added = base + 2*id wins).
         val added = home.recentlyAdded.map { it.added }
         assertEquals(added.sortedDescending(), added)
-        // Top rated is rating-descending, best possible is 9.9.
+        // Top rated is rating-descending, best possible is 9.4.
         val ratings = home.topRated.map {
             tmdbCache[TmdbRatings.cacheKey(it)]?.toDouble() ?: 0.0
         }
         assertEquals(ratings.sortedDescending(), ratings)
-        assertEquals(9.9, ratings.first(), 0.001)
+        assertEquals(9.4, ratings.first(), 0.001)
         assertTrue(home.spotlightTitle.isNotBlank())
         assertEquals(20, home.spotlightItems.size)
     }
@@ -109,7 +109,7 @@ class HomePerfTest {
         val top = CatalogQuery.topRated(catalog, false, limit = 20, tmdbCache = tmdbCache)
         assertEquals(20, top.size)
         assertEquals(
-            9.9,
+            9.4,
             tmdbCache[TmdbRatings.cacheKey(top.first())]?.toDouble() ?: 0.0,
             0.001,
         )

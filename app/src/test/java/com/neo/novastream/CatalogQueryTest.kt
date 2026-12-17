@@ -44,7 +44,7 @@ class CatalogQueryTest {
         // Rating sort uses known IMDb/TMDB ratings only (never server).
         val rated = listOf(
             item(1, "Alpha Film", rating = 55.0),
-            item(2, "Beta Film", rating = 99.0),
+            item(2, "Beta Film", rating = 94.0),
             item(3, "Gamma Film", rating = 70.0),
         )
         rated.forEach {
@@ -53,7 +53,7 @@ class CatalogQueryTest {
         }
         try {
             val byRating = CatalogQuery.filterAndSort(rated, null, "", SortMode.RATING, false)
-            assertEquals(9.9, CatalogQuery.knownRating(byRating.first()), 0.001)
+            assertEquals(9.4, CatalogQuery.knownRating(byRating.first()), 0.001)
         } finally {
             rated.forEach { TmdbRatings.resolved.remove(TmdbRatings.cacheKey(it)) }
         }
