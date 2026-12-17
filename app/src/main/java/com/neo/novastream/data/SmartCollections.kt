@@ -15,6 +15,15 @@ object SmartCollections {
     private const val MAX_ITEMS = 20
     private const val MIN_ITEMS = 8
 
+    /**
+     * A title may appear in at most this many Home rows total
+     * (main rows passed in as already-shown counts + smart rows).
+     * Mohammed, 2026-12-17: "Fight for My Way 2026" sat in row
+     * after row (2020s, Drama, Comedy...) — smarter rows spread
+     * titles out instead of repeating the newest one everywhere.
+     */
+    const val MAX_HOME_REPEATS = 2
+
     /** Shared quality rank (FHD best, 4K last) — see CatalogQuery. */
     fun qualityRank(name: String): Int = CatalogQuery.qualityRank(name)
 
@@ -27,8 +36,9 @@ object SmartCollections {
         title: String,
         items: List<StreamItem>,
         sortByRating: Boolean = true,
+        shownCounts: MutableMap<String, Int>? = null,
     ): Collection? {
-        val picked = dedupe(items)
+        val sorted = dedupe(items)
             .sortedWith(
                 if (sortByRating) {
                     compareByDescending<StreamItem> { CatalogQuery.knownRating(it) }
@@ -38,8 +48,74 @@ object SmartCollections {
                         .thenByDescending { CatalogQuery.knownRating(it) }
                 }
             )
-            .take(MAX_ITEMS)
-        return if (picked.size >= MIN_ITEMS) Collection(title, picked) else null
+        // Repeat cap: prefer titles not already all over Home,
+        // backfilling deeper in this row's own pool. Only if the
+        // row would fall below MIN_ITEMS do capped titles return,
+        // so a small catalog never loses a row entirely.
+        val picked = if (shownCounts == null) {
+            sorted.take(MAX_ITEMS)
+        } else {
+            val fresh = sorted.filter {
+                (shownCounts[CatalogQuery.homeTitleKey(it)] ?: 0) <
+                    MAX_HOME_REPEATS
+            }
+            val chosen = fresh.take(MAX_ITEMS).toMutableList()
+            if (chosen.size < MIN_ITEMS) {
+                for (item in sorted) {
+                    if (chosen.size >= MIN_ITEMS) break
+                    if (item !in chosen) chosen.add(item)
+                }
+            }
+            chosen
+        }
+        if (picked.size < MIN_ITEMS) return null
+        if (shownCounts != null) {
+            for (item in picked) {
+                val key = CatalogQuery.homeTitleKey(item)
+                shownCounts[key] = (shownCounts[key] ?: 0) + 1
+            }
+        }
+        return Collection(title, picked)
+    }
+
+    /**
+     * Clean rows restored from the persisted Home snapshot (built by
+     * an older version): collapse quality copies inside each row and
+     * drop titles already repeated past the cap, seeded with the
+     * main-row counts. Rows left too small are dropped.
+     */
+    fun limitRepeats(
+        rows: List<Collection>,
+        alreadyShown: Map<String, Int> = emptyMap(),
+    ): List<Collection> {
+        val counts = HashMap(alreadyShown)
+        val out = ArrayList<Collection>(rows.size)
+        for (collection in rows) {
+            val picked = dedupe(collection.items).filter { item ->
+                (counts[CatalogQuery.homeTitleKey(item)] ?: 0) <
+                    MAX_HOME_REPEATS
+            }
+            if (picked.size >= MIN_ITEMS) {
+                for (item in picked) {
+                    val key = CatalogQuery.homeTitleKey(item)
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+                out.add(Collection(collection.title, picked))
+            }
+        }
+        return out
+    }
+
+    /** Repeat counts for a set of main Home rows. */
+    fun shownCounts(rows: List<List<StreamItem>>): Map<String, Int> {
+        val counts = HashMap<String, Int>()
+        for (rowItems in rows) {
+            for (item in dedupe(rowItems)) {
+                val key = CatalogQuery.homeTitleKey(item)
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+        }
+        return counts
     }
 
     private fun isArabicText(text: String): Boolean =
@@ -169,6 +245,7 @@ object SmartCollections {
         catalog: Catalog,
         hideAdult: Boolean,
         hiddenKeys: Set<String> = emptySet(),
+        alreadyShown: Map<String, Int> = emptyMap(),
     ): List<Collection> {
         // Category ids are only unique within their content type on
         // Xtream panels; keep VOD and series maps separate so a series
@@ -228,14 +305,17 @@ object SmartCollections {
         }
 
         val rows = ArrayList<Collection>()
-        row("Egyptian & Arabic", egyptianArabic)?.let(rows::add)
-        row("Highly Rated 7.5+", highlyRated)?.let(rows::add)
+        val shownCounts = HashMap(alreadyShown)
+        row("Egyptian & Arabic", egyptianArabic, shownCounts = shownCounts)
+            ?.let(rows::add)
+        row("Highly Rated 7.5+", highlyRated, shownCounts = shownCounts)
+            ?.let(rows::add)
         // Newest decades first, but cap decade rows so genres still show.
         var decadeRows = 0
         for (decade in listOf(2020, 2010, 2000, 1990, 1980, 1970)) {
             if (decadeRows >= 3 || rows.size >= MAX_ROWS) break
             val items = decades[decade] ?: continue
-            row("${decade}s Collection", items)?.let {
+            row("${decade}s Collection", items, shownCounts = shownCounts)?.let {
                 rows.add(it)
                 decadeRows++
             }
@@ -246,7 +326,10 @@ object SmartCollections {
             .map { it.key }
         for (key in genreOrder) {
             if (rows.size >= MAX_ROWS) break
-            row(genreLabels.getValue(key), genres.getValue(key))?.let(rows::add)
+            row(
+                genreLabels.getValue(key), genres.getValue(key),
+                shownCounts = shownCounts,
+            )?.let(rows::add)
         }
         return rows.take(MAX_ROWS)
     }

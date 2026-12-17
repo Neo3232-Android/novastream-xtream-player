@@ -49,6 +49,14 @@ object CatalogQuery {
      * a year-less FHD copy still collapses with its dated 4K twin.
      * First-seen position is preserved.
      */
+    /**
+     * Identity of a title for Home repeat counting: type + normalized
+     * title (quality/year tags stripped by [titleKey]), so
+     * "Breaking Bad" and "Breaking Bad 4K" count as the same show.
+     */
+    fun homeTitleKey(item: StreamItem): String =
+        "${item.type}|${titleKey(item.name).ifBlank { item.id }}"
+
     fun dedupeByTitle(items: List<StreamItem>): List<StreamItem> {
         val kept = ArrayList<StreamItem>(items.size)
         val keptYears = ArrayList<Int?>(items.size)
@@ -751,7 +759,10 @@ object CatalogQuery {
         limit: Int = 20,
         hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
-        val top = TopN(limit)
+        // Pool 3x the row, then dedupe copies (Mohammed, 2026-12-17:
+        // "Breaking Bad" + "Breaking Bad 4K" side by side in one row
+        // looks unprofessional) and backfill from the pool.
+        val top = TopN(limit * 3)
         for (item in catalog.vod) {
             if (item.added > 0 && Visibility.isVisible(item, hideAdult, hiddenKeys)) {
                 top.offer(item, item.added.toDouble())
@@ -762,7 +773,7 @@ object CatalogQuery {
                 top.offer(item, item.added.toDouble())
             }
         }
-        return top.items
+        return dedupeByTitle(top.items).take(limit)
     }
 
     fun topRated(
@@ -773,7 +784,7 @@ object CatalogQuery {
         tmdbCache: Map<String, String> = emptyMap(),
         hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> {
-        val top = TopN(limit)
+        val top = TopN(limit * 3)
         for (item in catalog.vod) {
             if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
@@ -784,7 +795,7 @@ object CatalogQuery {
             val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) top.offer(item, rating)
         }
-        return top.items
+        return dedupeByTitle(top.items).take(limit)
     }
 
     /** Everything Home needs for first paint, computed in one pass. */
@@ -815,9 +826,12 @@ object CatalogQuery {
         tmdbCache: Map<String, String> = emptyMap(),
         hiddenKeys: Set<String> = emptySet(),
     ): HomeDerived {
-        val hero = TopN(5)
-        val recent = TopN(20)
-        val top = TopN(20)
+        // Pools are 3x the row size so dedupeByTitle can collapse
+        // quality copies (Breaking Bad + Breaking Bad 4K) and still
+        // backfill a full row (Mohammed, 2026-12-17).
+        val hero = TopN(15)
+        val recent = TopN(60)
+        val top = TopN(60)
         var vodCount = 0
         var seriesCount = 0
         val categoryCounts = HashMap<String, Int>()
@@ -845,7 +859,7 @@ object CatalogQuery {
             catalog.live.count { Visibility.isVisible(it, hideAdult, hiddenKeys) }
         }
         val heroItems = if (hero.items.isNotEmpty()) {
-            hero.items
+            dedupeByTitle(hero.items).take(5)
         } else {
             catalog.live
                 .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
@@ -866,21 +880,21 @@ object CatalogQuery {
                 .take(10)
             if (topCategories.isNotEmpty()) {
                 val chosen = topCategories[dayOfYear.mod(topCategories.size)]
-                val spot = TopN(20)
+                val spot = TopN(60)
                 for (item in catalog.vod) {
                     if (item.categoryId != chosen.id) continue
                     if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
                     spot.offer(item, ImdbRatings.effectiveRating(item, imdbCache, tmdbCache))
                 }
                 spotlightTitle = chosen.name
-                spotlightItems = spot.items
+                spotlightItems = dedupeByTitle(spot.items).take(20)
             }
         }
         return HomeDerived(
             heroItems = heroItems,
             visibleCounts = Triple(liveCount, vodCount, seriesCount),
-            recentlyAdded = recent.items,
-            topRated = top.items,
+            recentlyAdded = dedupeByTitle(recent.items).take(20),
+            topRated = dedupeByTitle(top.items).take(20),
             spotlightTitle = spotlightTitle,
             spotlightItems = spotlightItems,
         )
@@ -917,13 +931,13 @@ object CatalogQuery {
             .take(10)
         if (topCategories.isEmpty()) return "" to emptyList()
         val chosen = topCategories[dayOfYear.mod(topCategories.size)]
-        val spot = TopN(limit)
+        val spot = TopN(limit * 3)
         for (item in catalog.vod) {
             if (item.categoryId != chosen.id) continue
             if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             spot.offer(item, knownRating(item))
         }
-        return chosen.name to spot.items
+        return chosen.name to dedupeByTitle(spot.items).take(limit)
     }
 
     /** Split a cast/director string into person names. */

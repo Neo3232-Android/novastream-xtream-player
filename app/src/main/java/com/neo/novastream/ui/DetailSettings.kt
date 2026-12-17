@@ -1529,10 +1529,14 @@ private fun SeasonPicker(
 private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
     // Mohammed's current episode design (2026-12-14): thumbnail
     // left, title/meta column, download icon, gradient play
-    // circle. Title may use 3 lines so long names fit. The
-    // description sits full-width below the row (2026-12-14):
-    // in the narrow column it was cut off mid-sentence
-    // ("When an unassuming high s…"); full width it fits.
+    // circle; description full-width below the row. Restyled
+    // 2026-12-17 without making the card bigger: the title was
+    // squeezed into a narrow column between thumbnail and the
+    // two action buttons, so names stacked 3 lines tall. Now the
+    // episode number is a gradient badge on the thumbnail (out
+    // of the title text), the name gets the cast-name gradient,
+    // and slimmer thumbnail/action widths give the title room
+    // to sit on 1-2 lines at the same card height.
     GlassCard(
         onClick = onPlay,
         // Episode cards were the one card type never wired to the
@@ -1553,20 +1557,54 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PosterImage(
-                url = episode.icon,
-                type = ContentType.SERIES,
-                thumb = true,
-                modifier = Modifier
-                    .size(width = 96.dp, height = 56.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
-            Spacer(Modifier.width(12.dp))
+            Box {
+                PosterImage(
+                    url = episode.icon,
+                    type = ContentType.SERIES,
+                    thumb = true,
+                    modifier = Modifier
+                        .size(width = 88.dp, height = 52.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                )
+                // Episode number stands out as a gradient badge on
+                // the thumbnail instead of plain "3." in the title.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(NovaColors.accentGradientDiagonal)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        "E${episode.episodeNum}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "${episode.episodeNum}. ${episode.title}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 3,
+                    episode.title,
+                    // Same gradient treatment as cast names
+                    // (white -> pink -> cyan), bold, 2 lines max.
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.onSurface,
+                                Color(0xFFFFB3C7),
+                                Color(0xFF9BE7FF),
+                            ),
+                        ),
+                    ),
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val meta = listOf(
@@ -1583,7 +1621,10 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                     )
                 }
             }
-            IconButton(onClick = onDownload) {
+            IconButton(
+                onClick = onDownload,
+                modifier = Modifier.size(40.dp),
+            ) {
                 Icon(Icons.Filled.Download, contentDescription = "Download episode")
             }
             Box(

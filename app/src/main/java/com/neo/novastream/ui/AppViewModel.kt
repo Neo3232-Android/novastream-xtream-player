@@ -518,16 +518,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 _state.update {
                     it.copy(
-                        smartCollections = snapshot.smartCollections.map { row ->
-                            SmartCollections.Collection(
-                                row.title,
-                                row.items.filter {
-                                    Visibility.isVisible(
-                                        it, snapshot.hideAdult, hiddenKeysNow(),
-                                    )
-                                },
-                            )
-                        }.filter { it.items.isNotEmpty() },
+                        // Clean rows persisted by older versions:
+                        // no quality-copy dupes, no title repeated
+                        // across Home past the cap (v1.2.125).
+                        smartCollections = SmartCollections.limitRepeats(
+                            snapshot.smartCollections.map { row ->
+                                SmartCollections.Collection(
+                                    row.title,
+                                    row.items.filter {
+                                        Visibility.isVisible(
+                                            it, snapshot.hideAdult, hiddenKeysNow(),
+                                        )
+                                    },
+                                )
+                            },
+                            SmartCollections.shownCounts(
+                                listOf(
+                                    st.recentlyAdded, st.topRated,
+                                    st.spotlightItems,
+                                )
+                            ),
+                        ),
                         smartCollectionsKey = smartKey,
                     )
                 }
@@ -562,6 +573,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         Log.d("StreamoraPerf", "home snapshot applied (pre-catalog paint)")
+        // Rows persisted by older versions can hold quality-copy
+        // dupes (Breaking Bad + 4K in Top Rated) and one title
+        // repeated across rows; clean before first paint (v1.2.125).
+        val snapRecent = CatalogQuery.dedupeByTitle(
+            snapshot.recentlyAdded.filter {
+                Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+            }
+        )
+        val snapTop = CatalogQuery.dedupeByTitle(
+            snapshot.topRated.filter {
+                Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+            }
+        )
+        val snapSpot = CatalogQuery.dedupeByTitle(
+            snapshot.spotlight.filter {
+                Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+            }
+        )
+        val snapSmart = SmartCollections.limitRepeats(
+            snapshot.smartCollections.map { row ->
+                SmartCollections.Collection(
+                    row.title,
+                    row.items.filter {
+                        Visibility.isVisible(
+                            it, snapshot.hideAdult, hiddenKeysNow(),
+                        )
+                    },
+                )
+            },
+            SmartCollections.shownCounts(listOf(snapRecent, snapTop, snapSpot)),
+        )
         _state.update {
             it.copy(
                 // Only the persisted Featured selection paints instantly.
@@ -572,26 +614,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 heroItems = cachedHero,
                 heroIsFeatured = cachedHero.isNotEmpty(),
                 heroProfileId = snapshot.profileId,
-                recentlyAdded = snapshot.recentlyAdded.filter {
-                    Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
-                },
-                topRated = snapshot.topRated.filter {
-                    Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
-                },
+                recentlyAdded = snapRecent,
+                topRated = snapTop,
                 spotlightTitle = snapshot.spotlightTitle,
-                spotlightItems = snapshot.spotlight.filter {
-                    Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
-                },
-                smartCollections = snapshot.smartCollections.map { row ->
-                    SmartCollections.Collection(
-                        row.title,
-                        row.items.filter {
-                            Visibility.isVisible(
-                                it, snapshot.hideAdult, hiddenKeysNow(),
-                            )
-                        },
-                    )
-                }.filter { it.items.isNotEmpty() },
+                spotlightItems = snapSpot,
+                smartCollections = snapSmart,
                 smartCollectionsKey = smartKey(
                     snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult,
                 ),
@@ -923,7 +950,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     CatalogQuery.itemIndex(catalog),
                     // Precompute with the other Home rows during catalog
                     // load; reuse retained/disk rows for same catalog.
-                    retainedSmart ?: SmartCollections.build(catalog, hideAdult, hiddenKeys),
+                    // Repeat cap counts the main rows too, so a title
+                    // already in Recently Added + Top Rated does not
+                    // also fill every smart row (v1.2.125).
+                    retainedSmart?.let { rows ->
+                        SmartCollections.limitRepeats(
+                            rows,
+                            SmartCollections.shownCounts(
+                                listOf(
+                                    derived.recentlyAdded, derived.topRated,
+                                    derived.spotlightItems,
+                                )
+                            ),
+                        )
+                    } ?: SmartCollections.build(
+                        catalog, hideAdult, hiddenKeys,
+                        alreadyShown = SmartCollections.shownCounts(
+                            listOf(
+                                derived.recentlyAdded, derived.topRated,
+                                derived.spotlightItems,
+                            )
+                        ),
+                    ),
                 )
             }
             Log.d(
