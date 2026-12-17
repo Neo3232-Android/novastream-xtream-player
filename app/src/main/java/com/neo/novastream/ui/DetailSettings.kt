@@ -363,7 +363,7 @@ internal fun personDisplayName(name: String): String {
  */
 internal data class EpisodeSummary(val text: String, val trimmed: Boolean)
 
-internal fun episodeSummary(plot: String, maxChars: Int = 215): EpisodeSummary {
+internal fun episodeSummary(plot: String, maxChars: Int = 195): EpisodeSummary {
     val full = plot.trim().replace(Regex("\\s+"), " ")
     if (full.length <= maxChars) return EpisodeSummary(full, trimmed = false)
 
@@ -1606,9 +1606,9 @@ private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.Bold,
         brush = Brush.horizontalGradient(
             listOf(
-                MaterialTheme.colorScheme.onSurface,
-                Color(0xFFFFB3C7),
-                Color(0xFF9BE7FF),
+                Color(0xFFFF5CA8),
+                Color(0xFFB388FF),
+                Color(0xFF4DD8FF),
             ),
         ),
     )
@@ -1650,27 +1650,16 @@ private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
-    // Mohammed's episode design, restyled 2026-12-17: thumbnail
-    // + meta + download/play on the top row, then the episode
-    // number badge beside the title on its OWN full-width row —
-    // the title was squeezed into a narrow column between the
-    // thumbnail and the buttons, so names stacked and cut off
-    // ("Winning a Battle, Losin..."). Full width + shrink-to-fit
-    // means the whole name always shows. The full description
-    // made cards huge, so the card shows a smart trim — first
-    // complete sentences, four lines max, ending cleanly — and
-    // tapping it opens the full description in a stylish sheet.
-    // Static layout only: no size animation, summary and title
-    // scale computed once and remembered, so episode scrolling
-    // stays stutter-free and the card stays compact.
+    // Approved episode preview (Mohammed, 2026-12-17): thumbnail
+    // left; E badge beside the full flowing gradient title; the
+    // time/date in a centred gradient pill below the title (no
+    // clock icon, clear gap, never overlapping); Play stacked
+    // above download with a small balanced gap; then the smaller
+    // complete-sentence description with gradient Read more.
+    // Static layout only, summary/title scale remembered, so
+    // episode scrolling stays stutter-free.
     GlassCard(
         onClick = onPlay,
-        // Episode cards were the one card type never wired to the
-        // fancy entrance (Mohammed, 2026-12-14): only GlassCard's
-        // subtle press ran, so they appeared static while every
-        // other card bounced in. Same cheap draw-phase entrance as
-        // the rest of animation v2 (stagger capped to first 9,
-        // layer dropped at rest, no alpha) + a firmer press.
         pressScale = 0.955f,
         modifier = Modifier
             .fillMaxWidth()
@@ -1681,7 +1670,7 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
     ) {
         Column {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             PosterImage(
                 url = episode.icon,
@@ -1692,70 +1681,103 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                     .clip(RoundedCornerShape(8.dp)),
             )
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                val meta = listOf(
-                    formatDuration(episode.durationSecs),
-                    episode.releaseDate.take(10),
-                ).filter { it.isNotBlank() }.joinToString(" · ")
-                if (meta.isNotBlank()) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .height(22.dp)
+                        .widthIn(min = 34.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(NovaColors.accentGradientDiagonal)
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        meta,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
+                        "E${episode.episodeNum}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    EpisodeTitleText(episode.title)
+                    val meta = listOf(
+                        formatDuration(episode.durationSecs),
+                        episode.releaseDate.take(10),
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .border(
+                                    width = 1.dp,
+                                    brush = Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0xFFFF5CA8),
+                                            Color(0xFFB388FF),
+                                            Color(0xFF4DD8FF),
+                                        ),
+                                    ),
+                                    shape = RoundedCornerShape(50),
+                                )
+                                .padding(horizontal = 14.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    brush = Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0xFFFF5CA8),
+                                            Color(0xFFB388FF),
+                                            Color(0xFF4DD8FF),
+                                        ),
+                                    ),
+                                ),
+                                maxLines = 1,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(NovaColors.accentGradientDiagonal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = "Play episode",
+                        tint = Color.White,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                IconButton(
+                    onClick = onDownload,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = "Download episode",
                     )
                 }
             }
-            IconButton(
-                onClick = onDownload,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(Icons.Filled.Download, contentDescription = "Download episode")
-            }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(NovaColors.accentGradientDiagonal),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = "Play episode",
-                    tint = Color.White,
-                )
-            }
-        }
-        // Episode number beside the name, full width: the whole
-        // title always shows, never stacked in a narrow column.
-        Row(
-            verticalAlignment = Alignment.Top,
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 1.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(NovaColors.accentGradientDiagonal)
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
-            ) {
-                Text(
-                    "E${episode.episodeNum}",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                    ),
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            EpisodeTitleText(
-                episode.title,
-                modifier = Modifier.weight(1f),
-            )
         }
         if (episode.plot.isNotBlank()) {
             val summary = remember(episode.id, episode.plot) {
@@ -1775,7 +1797,11 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                         withStyle(
                             SpanStyle(
                                 brush = Brush.horizontalGradient(
-                                    listOf(Color(0xFFFFB3C7), Color(0xFF9BE7FF)),
+                                    listOf(
+                                        Color(0xFFFF5CA8),
+                                        Color(0xFFB388FF),
+                                        Color(0xFF4DD8FF),
+                                    ),
                                 ),
                                 fontWeight = FontWeight.Bold,
                             ),

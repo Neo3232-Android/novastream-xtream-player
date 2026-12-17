@@ -27,7 +27,7 @@ class EpisodeSummaryTest {
             "any special treatment on her first day at the hospital."
         val summary = episodeSummary(plot)
         assertTrue(summary.trimmed)
-        assertTrue(summary.text.length <= 215)
+        assertTrue(summary.text.length <= 195)
         // Ends at a complete sentence, never mid-word/mid-sentence.
         assertTrue(summary.text.endsWith("."))
         assertTrue(plot.startsWith(summary.text))
