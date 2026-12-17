@@ -1760,6 +1760,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val photoFetchInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
+    // Coalesced person-photo persistence (v1.2.133 stutter fix):
+    // cast photos resolve one by one during title entry and each
+    // used to DataStore-write the WHOLE photo map immediately.
+    // One write 2s after the burst settles instead.
+    private var personPhotosSaveJob: kotlinx.coroutines.Job? = null
+    private fun schedulePersonPhotosSave() {
+        personPhotosSaveJob?.cancel()
+        personPhotosSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(2_000)
+            store.savePersonPhotos(_state.value.personPhotos)
+        }
+    }
+
     /**
      * Resolve a displayed person's photo (Wikipedia/Wikidata) when the
      * server gave none. Cached persistently incl. misses (retried after
@@ -1951,7 +1964,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     updated = it.personPhotos + (key to stored)
                     it.copy(personPhotos = updated)
                 }
-                store.savePersonPhotos(updated)
+                schedulePersonPhotosSave()
             } finally {
                 photoFetchInFlight.remove(key)
             }

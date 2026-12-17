@@ -425,9 +425,14 @@ private fun PersonDisplayName(name: String, maxWidth: androidx.compose.ui.unit.D
     val displayName = remember(name) {
         personDisplayName(CatalogQuery.canonicalPersonName(name))
     }
-    val baseStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontWeight = FontWeight.Bold,
-    )
+    // Remembered style (v1.2.133 stutter fix): a fresh copy() every
+    // recomposition invalidated the measure remember below, so every
+    // cast/director name re-measured on every state update (photo
+    // resolutions land one by one during entry).
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val baseStyle = remember(bodyMedium) {
+        bodyMedium.copy(fontWeight = FontWeight.Bold)
+    }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val maxWidthPx = with(density) { maxWidth.toPx() }
@@ -472,13 +477,34 @@ private fun PersonDisplayName(name: String, maxWidth: androidx.compose.ui.unit.D
  * the action buttons beneath (next item in the detail list).
  * Rollback: previous full-width hero is commit ecb50b0 (v1.2.25).
  */
+/**
+ * Merged genre, computed once per title/genre inputs (v1.2.133
+ * stutter fix): mergedGenre() splits/decodes/dedupes across three
+ * sources and was re-run unremembered on every recomposition of
+ * the hero and the genre chips while photos/ratings landed.
+ * Reading the cached genre lists here subscribes to exactly this
+ * title's entries, so the value still updates when they resolve.
+ */
+@Composable
+private fun rememberMergedGenre(detail: StreamItem): String {
+    val imdbGenres = com.neo.novastream.data.ImdbRatings.genresFor(detail)
+    val tmdbGenres = TmdbRatings.genresFor(detail)
+    return remember(detail.type, detail.id, detail.genre, imdbGenres, tmdbGenres) {
+        com.neo.novastream.data.ImdbRatings
+            .mergeGenres(detail.genre, imdbGenres + tmdbGenres)
+    }
+}
+
 @Composable
 private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
-    val meta = listOf(
-        detail.releaseDate.take(4),
-        com.neo.novastream.data.ImdbRatings.mergedGenre(detail),
-        formatDuration(detail.durationSecs),
-    ).filter { it.isNotBlank() }.joinToString(" · ")
+    val mergedGenre = rememberMergedGenre(detail)
+    val meta = remember(detail.releaseDate, mergedGenre, detail.durationSecs) {
+        listOf(
+            detail.releaseDate.take(4),
+            mergedGenre,
+            formatDuration(detail.durationSecs),
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+    }
     // No solid background here (v1.2.27): the ambient backdrop behind
     // the Scaffold shows through, so the top of the detail page is one
     // uniform color instead of a violet band above a black hero.
@@ -635,8 +661,12 @@ fun ItemDetailScreen(
         ActivityResultContracts.RequestPermission()
     ) { }
 
-    LaunchedEffect(item.id, detail.genre, detail.cast) {
-        // More Like This recomputes once detail enrichment lands.
+    LaunchedEffect(item.id) {
+        // More Like This computes ONCE per title (v1.2.133 stutter
+        // fix): keying on detail.genre/cast re-ran the matcher over
+        // the whole series pool the moment enrichment landed, mid
+        // entrance, and swapped the row under the user's scroll.
+        // The catalog copy already carries genre/cast for matching.
         // Instant on entry: warmed on card press + idle
         // precompute for Home-visible titles; cache miss computes
         // off-main immediately (never visibly deferred).
@@ -697,10 +727,15 @@ fun ItemDetailScreen(
             }
         }
     }
-    val directorPhotoByKey = remember(directors, tmdbCast, state.personPhotos, state.castIndex) {
-        val indexPhotos = state.castIndex
+    // Index photos scanned only when the cast index itself changes
+    // (v1.2.133 stutter fix): this filter+associate over the whole
+    // index used to re-run on EVERY person-photo resolution.
+    val indexPhotos = remember(state.castIndex) {
+        state.castIndex
             .filter { it.photoUrl.isNotBlank() }
             .associate { it.personKey to it.photoUrl }
+    }
+    val directorPhotoByKey = remember(directors, tmdbCast, state.personPhotos, indexPhotos) {
         directors.associate { director ->
             val key = CatalogQuery.personKey(director)
             key to TmdbCast.photoFor(director, tmdbCast).ifBlank {
@@ -742,6 +777,21 @@ fun ItemDetailScreen(
                 plotBaseStyle.letterSpacing
             },
         )
+    }
+
+    // Derivations computed once per input change, NOT inside the
+    // LazyColumn content lambda (v1.2.133 stutter fix): that lambda
+    // re-executes on every recomposition, so genre merging and
+    // episode grouping/filtering over the full episode list ran on
+    // the main thread for every photo/rating state update.
+    val mergedGenre = rememberMergedGenre(detail)
+    val episodeCounts = remember(seriesDetail) {
+        seriesDetail?.episodes?.groupingBy { it.season }?.eachCount()
+            .orEmpty()
+    }
+    val seasonEpisodes = remember(seriesDetail, selectedSeason) {
+        seriesDetail?.episodes?.filter { it.season == selectedSeason }
+            .orEmpty()
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -1020,8 +1070,6 @@ fun ItemDetailScreen(
                 }
             }
         }
-        val mergedGenre =
-            com.neo.novastream.data.ImdbRatings.mergedGenre(detail)
         if (mergedGenre.isNotBlank()) {
             item(key = "genres", contentType = "genres") {
                 Row(
@@ -1245,11 +1293,11 @@ fun ItemDetailScreen(
                     SeasonPicker(
                         seasons = sd.seasons,
                         selectedSeason = selectedSeason,
-                        episodeCounts = sd.episodes.groupingBy { it.season }.eachCount(),
+                        episodeCounts = episodeCounts,
                         onSelect = { selectedSeason = it },
                     )
                 }
-                val episodes = sd.episodes.filter { it.season == selectedSeason }
+                val episodes = seasonEpisodes
                 if (episodes.isNotEmpty()) {
                     item {
                         GlassButton(
@@ -1610,21 +1658,29 @@ private fun SeasonPicker(
  */
 @Composable
 private fun EpisodeTitleText(title: String, episodeNum: Int) {
-    val baseStyle = MaterialTheme.typography.bodyLarge.copy(
-        fontSize = 15.sp,
-        lineHeight = 19.sp,
-        fontWeight = FontWeight.Bold,
-        brush = Brush.horizontalGradient(
-            listOf(
-                Color(0xFFFF5CA8),
-                Color(0xFFB388FF),
-                Color(0xFF4DD8FF),
+    // Remembered style (v1.2.133 stutter fix): a fresh copy() +
+    // brush every recomposition invalidated the measured-layout
+    // remember below, so EVERY visible episode card re-ran its
+    // multi-scale text measurement on every state update during
+    // entry/scroll. Animation untouched; layout identical.
+    val bodyLarge = MaterialTheme.typography.bodyLarge
+    val baseStyle = remember(bodyLarge) {
+        bodyLarge.copy(
+            fontSize = 15.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.Bold,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color(0xFFFF5CA8),
+                    Color(0xFFB388FF),
+                    Color(0xFF4DD8FF),
+                ),
             ),
-        ),
-    )
+        )
+    }
     val badgeLabel = "E$episodeNum"
     val badgeWidth = 34 + (badgeLabel.length - 2).coerceAtLeast(0) * 8
-    val display = EpisodeTitles.displayTitle(title)
+    val display = remember(title) { EpisodeTitles.displayTitle(title) }
     androidx.compose.foundation.layout.BoxWithConstraints {
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
@@ -1787,10 +1843,14 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                     EpisodeTitleText(episode.title, episode.episodeNum)
-                    val meta = listOf(
-                        formatDuration(episode.durationSecs),
-                        episode.releaseDate.take(10),
-                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    val meta = remember(
+                        episode.durationSecs, episode.releaseDate,
+                    ) {
+                        listOf(
+                            formatDuration(episode.durationSecs),
+                            episode.releaseDate.take(10),
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                    }
                     if (meta.isNotBlank()) {
                         Box(
                             modifier = Modifier
