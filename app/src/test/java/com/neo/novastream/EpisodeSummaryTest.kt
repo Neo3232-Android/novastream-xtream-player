@@ -22,10 +22,12 @@ class EpisodeSummaryTest {
             "She shoos away her companion, saying she will be late " +
             "for her first day of work. Cristina Yang is a highly " +
             "competitive graduate who befriends Meredith on day one. " +
-            "George is a quirky, warm-hearted man who learns a lesson."
+            "George is a quirky, warm-hearted man who learns a lesson " +
+            "about himself. Izzie is a former model who does not get " +
+            "any special treatment on her first day at the hospital."
         val summary = episodeSummary(plot)
         assertTrue(summary.trimmed)
-        assertTrue(summary.text.length <= 165)
+        assertTrue(summary.text.length <= 215)
         // Ends at a complete sentence, never mid-word/mid-sentence.
         assertTrue(summary.text.endsWith("."))
         assertTrue(plot.startsWith(summary.text))
@@ -65,7 +67,9 @@ class EpisodeSummaryTest {
             "تحديات كبيرة مع زملائها الجدد في قسم الجراحة. " +
             "هل ستنجح في إثبات نفسها أمام الدكتورة بيلي الصارمة؟ " +
             "في نفس الوقت يحاول جورج التأقلم مع حياته الجديدة " +
-            "كطبيب متدرب ويتعلم درسا مهما عن العمل الجماعي والثقة."
+            "كطبيب متدرب ويتعلم درسا مهما عن العمل الجماعي والثقة. " +
+            "وفي نهاية اليوم يجتمع المتدربون ويتحدثون عن أول يوم " +
+            "لهم في المستشفى وما تعلموه من هذه التجربة الصعبة."
         val summary = episodeSummary(plot)
         assertTrue(summary.trimmed)
         assertTrue(

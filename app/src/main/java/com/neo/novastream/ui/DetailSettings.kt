@@ -356,14 +356,14 @@ internal fun personDisplayName(name: String): String {
  * Smart-trimmed episode description for the compact card
  * (Mohammed, 2026-12-17): the full plot made episode cards huge,
  * so the card shows only the first COMPLETE sentences that fit
- * about three lines — ending cleanly at a sentence end, never
+ * about four lines — ending cleanly at a sentence end, never
  * mid-word and never mid-sentence. Tapping the description opens
  * the full text in a stylish sheet. Pure string work, computed
  * once per episode (remembered), so scrolling never re-trims.
  */
 internal data class EpisodeSummary(val text: String, val trimmed: Boolean)
 
-internal fun episodeSummary(plot: String, maxChars: Int = 165): EpisodeSummary {
+internal fun episodeSummary(plot: String, maxChars: Int = 215): EpisodeSummary {
     val full = plot.trim().replace(Regex("\\s+"), " ")
     if (full.length <= maxChars) return EpisodeSummary(full, trimmed = false)
 
@@ -1590,24 +1590,79 @@ private fun SeasonPicker(
     }
 }
 
+/**
+ * Episode title, full width with the cast-name gradient: never
+ * cut off and never stacked in a narrow column (Mohammed,
+ * 2026-12-17). The font shrinks just enough for the whole title
+ * to fit two wide lines; a freak-long title wraps further rather
+ * than ellipsizing. Measured once per title/width and remembered,
+ * so scrolling does no repeated text work.
+ */
+@Composable
+private fun EpisodeTitleText(title: String, modifier: Modifier = Modifier) {
+    val baseStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = 15.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Bold,
+        brush = Brush.horizontalGradient(
+            listOf(
+                MaterialTheme.colorScheme.onSurface,
+                Color(0xFFFFB3C7),
+                Color(0xFF9BE7FF),
+            ),
+        ),
+    )
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val availablePx = with(density) { maxWidth.toPx() }.toInt()
+        val scale = remember(title, baseStyle, availablePx, density.fontScale) {
+            var chosen = 0.68f
+            for (candidate in listOf(1f, 0.93f, 0.86f, 0.79f, 0.72f, 0.68f)) {
+                val result = measurer.measure(
+                    text = title,
+                    style = baseStyle.copy(
+                        fontSize = baseStyle.fontSize * candidate,
+                        lineHeight = baseStyle.lineHeight * candidate,
+                    ),
+                    maxLines = 2,
+                    constraints = Constraints(maxWidth = availablePx),
+                )
+                if (!result.hasVisualOverflow) {
+                    chosen = candidate
+                    break
+                }
+            }
+            chosen
+        }
+        Text(
+            title,
+            style = baseStyle.copy(
+                fontSize = baseStyle.fontSize * scale,
+                lineHeight = baseStyle.lineHeight * scale,
+            ),
+            // No ellipsis ever: at the smallest scale a very long
+            // title simply takes another line instead of cutting.
+            overflow = TextOverflow.Visible,
+        )
+    }
+}
+
 @Composable
 private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
-    // Mohammed's current episode design (2026-12-14): thumbnail
-    // left, title/meta column, download icon, gradient play
-    // circle; description full-width below the row. Restyled
-    // 2026-12-17 without making the card bigger: the title was
-    // squeezed into a narrow column between thumbnail and the
-    // two action buttons, so names stacked 3 lines tall. The
-    // name gets the cast-name gradient and slimmer thumbnail/
-    // action widths give it room on 1-2 lines. Mohammed then
-    // asked for the episode number beside the name (not on the
-    // thumbnail): a compact gradient E-badge sits inline before
-    // the title. The full description made cards huge, so the
-    // card shows a smart trim — first complete sentences, about
-    // three lines, ending cleanly — and tapping it opens the
-    // full description in a stylish sheet. Static layout only:
-    // no size animation, summary computed once and remembered,
-    // so episode scrolling stays stutter-free.
+    // Mohammed's episode design, restyled 2026-12-17: thumbnail
+    // + meta + download/play on the top row, then the episode
+    // number badge beside the title on its OWN full-width row —
+    // the title was squeezed into a narrow column between the
+    // thumbnail and the buttons, so names stacked and cut off
+    // ("Winning a Battle, Losin..."). Full width + shrink-to-fit
+    // means the whole name always shows. The full description
+    // made cards huge, so the card shows a smart trim — first
+    // complete sentences, four lines max, ending cleanly — and
+    // tapping it opens the full description in a stylish sheet.
+    // Static layout only: no size animation, summary and title
+    // scale computed once and remembered, so episode scrolling
+    // stays stutter-free and the card stays compact.
     GlassCard(
         onClick = onPlay,
         // Episode cards were the one card type never wired to the
@@ -1638,47 +1693,6 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    // Episode number beside the name, not on the
-                    // thumbnail: compact gradient badge inline.
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(NovaColors.accentGradientDiagonal)
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            "E${episode.episodeNum}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                            ),
-                            maxLines = 1,
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        episode.title,
-                        // Same gradient treatment as cast names
-                        // (white -> pink -> cyan), bold, 2 lines max.
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            brush = Brush.horizontalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.onSurface,
-                                    Color(0xFFFFB3C7),
-                                    Color(0xFF9BE7FF),
-                                ),
-                            ),
-                        ),
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 val meta = listOf(
                     formatDuration(episode.durationSecs),
                     episode.releaseDate.take(10),
@@ -1686,7 +1700,9 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                 if (meta.isNotBlank()) {
                     Text(
                         meta,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1712,6 +1728,34 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                     tint = Color.White,
                 )
             }
+        }
+        // Episode number beside the name, full width: the whole
+        // title always shows, never stacked in a narrow column.
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(NovaColors.accentGradientDiagonal)
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    "E${episode.episodeNum}",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                    ),
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            EpisodeTitleText(
+                episode.title,
+                modifier = Modifier.weight(1f),
+            )
         }
         if (episode.plot.isNotBlank()) {
             val summary = remember(episode.id, episode.plot) {
@@ -1743,9 +1787,9 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                 plotText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                // Compact card: at most three lines, static height
+                // Compact card: at most four lines, static height
                 // from the first frame (no layout animation).
-                maxLines = 3,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .padding(top = 8.dp)
