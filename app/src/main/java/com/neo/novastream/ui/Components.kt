@@ -2504,9 +2504,13 @@ fun ItemListRow(
 // ------------------------------------------------------------ headers & states
 
 @Composable
-fun SectionHeader(title: String, modifier: Modifier = Modifier) {
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    topPadding: Dp = 18.dp,
+) {
     Row(
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

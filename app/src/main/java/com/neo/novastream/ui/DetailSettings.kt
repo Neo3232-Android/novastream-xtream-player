@@ -782,7 +782,10 @@ fun ItemDetailScreen(
                             // so the row height never changes and
                             // Director is never pushed down.
                             Column(
-                                modifier = Modifier.height(88.dp),
+                                // Tight fixed slot: enough for a
+                                // two-line name + character pill, with
+                                // no large leftover gap before Director.
+                                modifier = Modifier.height(72.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
@@ -839,7 +842,13 @@ fun ItemDetailScreen(
         }
         if (directors.isNotEmpty()) {
             item(key = "directorHeader", contentType = "header") {
-                SectionHeader("Director")
+                // Cast and Director are one people block: keep them
+                // close when Cast is present. The cast row above has
+                // a fixed height, so this cannot move with cast names.
+                SectionHeader(
+                    "Director",
+                    topPadding = if (castMembers.isNotEmpty()) 4.dp else 18.dp,
+                )
             }
             item(key = "directorRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
