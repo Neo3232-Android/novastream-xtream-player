@@ -53,8 +53,9 @@ object TmdbRatings {
     @Volatile var persist: (() -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Community addon: stay polite at 6 concurrent (was 4).
-    private val gate = Semaphore(6)
+    // 3 concurrent (v1.2.123, was 6 in v1.2.122): poster loading
+    // slowed under prefetch contention; posters win.
+    private val gate = Semaphore(3)
 
     /** Visible-card resolves in flight; prefetch yields to these. */
     val visiblePending = java.util.concurrent.atomic.AtomicInteger(0)

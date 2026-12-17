@@ -2,6 +2,7 @@ package com.neo.novastream
 
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.PosterLoads
 import com.neo.novastream.data.RatingPrefetch
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TmdbRatings
@@ -108,5 +109,31 @@ class RatingPrefetchTest {
         ImdbRatings.resolved[ImdbRatings.cacheKey(miss)] = "!$today"
         TmdbRatings.resolved[TmdbRatings.cacheKey(miss)] = "!$today"
         assertFalse(RatingPrefetch.needsWork(miss))
+    }
+
+    @Test
+    fun `prefetch yields while posters load and during quiet window`() {
+        // v1.2.123: poster loading slowed under prefetch, so
+        // background rating work waits for posters + quiet window.
+        val now = 100_000L
+        assertTrue(PosterLoads.shouldYield(now, pendingCount = 3, lastActivity = 0L))
+        assertTrue(
+            PosterLoads.shouldYield(
+                now, pendingCount = 0,
+                lastActivity = now - PosterLoads.QUIET_MS + 1,
+            ),
+        )
+        assertFalse(
+            PosterLoads.shouldYield(
+                now, pendingCount = 0,
+                lastActivity = now - PosterLoads.QUIET_MS,
+            ),
+        )
+        // Tracker count floors at zero on stray finishes.
+        PosterLoads.onFinish()
+        assertTrue(PosterLoads.pending.get() >= 0)
+        PosterLoads.onStart()
+        assertTrue(PosterLoads.shouldYieldNow())
+        PosterLoads.onFinish()
     }
 }

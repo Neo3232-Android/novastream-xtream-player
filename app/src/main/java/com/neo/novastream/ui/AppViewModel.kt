@@ -430,8 +430,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Lazy rating persist (v1.2.122): prefetch resolves
         // thousands of titles; snapshot the map only when the
         // debounced write actually runs, and never let a
-        // continuous prefetch stream postpone the write forever
-        // (max wait 20s, so a kill loses at most that much).
+        // continuous prefetch stream postpone the write forever.
+        // v1.2.123: 5s debounce / 60s max wait (was 2s/20s) —
+        // serializing a 20k-entry map is CPU/IO that competed
+        // with poster loading; a kill loses at most a minute of
+        // background prefetch, which simply refetches.
         fun debouncedPersistLazy(
             save: suspend () -> Unit,
         ): () -> Unit {
@@ -440,7 +443,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return {
                 val now = System.currentTimeMillis()
                 if (job?.isActive != true) firstPendingMs = now
-                val waitMs = minOf(2_000L, 20_000L - (now - firstPendingMs))
+                val waitMs = minOf(5_000L, 60_000L - (now - firstPendingMs))
                     .coerceAtLeast(0L)
                 job?.cancel()
                 job = viewModelScope.launch(Dispatchers.IO) {

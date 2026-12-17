@@ -1576,11 +1576,19 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
         (imdb == null && (tmdbRaw == null ||
             (!tmdbRaw.startsWith("!") && '|' !in tmdbRaw)))) {
         LaunchedEffect(imdbKey) {
-            // No settle delay (v1.2.122): Mohammed wants chips
-            // instant. Prefetch covers most titles before they
-            // scroll into view; anything still unknown resolves
-            // the moment its poster composes. Visible resolves
-            // pause the prefetch queue, so these win the network.
+            // Chips instant (v1.2.122), posters first (v1.2.123):
+            // prefetch covers most titles before they scroll into
+            // view; anything still unknown resolves as soon as
+            // poster loading settles (capped, so a slow poster
+            // never blocks its chip for long). Scrolling away
+            // cancels before any network fires.
+            var waitedMs = 0
+            while (com.neo.novastream.data.PosterLoads
+                    .shouldYieldNow() && waitedMs < 800
+            ) {
+                kotlinx.coroutines.delay(80)
+                waitedMs += 80
+            }
             ImdbRatings.resolve(item)
             if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
         }

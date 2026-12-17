@@ -17,11 +17,16 @@ import com.neo.novastream.ui.NovaToastHost
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import com.neo.novastream.data.PosterLoads
 import okhttp3.Interceptor
 import com.google.android.gms.cast.framework.CastContext
 import java.util.concurrent.Executors
@@ -61,6 +66,21 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
             chain.proceed(request)
         }
         return ImageLoader.Builder(context)
+            // Poster priority (v1.2.123): report every image load
+            // so background rating prefetch yields while posters
+            // are loading instead of competing with them.
+            .eventListener(object : EventListener() {
+                override fun onStart(request: ImageRequest) =
+                    PosterLoads.onStart()
+                override fun onSuccess(
+                    request: ImageRequest, result: SuccessResult,
+                ) = PosterLoads.onFinish()
+                override fun onError(
+                    request: ImageRequest, result: ErrorResult,
+                ) = PosterLoads.onFinish()
+                override fun onCancel(request: ImageRequest) =
+                    PosterLoads.onFinish()
+            })
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(

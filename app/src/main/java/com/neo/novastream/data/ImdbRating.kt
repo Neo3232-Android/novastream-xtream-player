@@ -37,9 +37,10 @@ object ImdbRatings {
     @Volatile var persist: (() -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Cinemeta is a CDN; 8 concurrent keeps the prefetch queue
-    // ahead of a scrolling grid (v1.2.122, was 4).
-    private val gate = Semaphore(8)
+    // 4 concurrent (v1.2.123): v1.2.122 raised this to 8 for
+    // prefetch and poster loading slowed — posters win the
+    // network/CPU, ratings fill in behind them.
+    private val gate = Semaphore(4)
 
     /** Visible-card resolves in flight; prefetch yields to these
      *  so on-screen posters always win the network (v1.2.122). */

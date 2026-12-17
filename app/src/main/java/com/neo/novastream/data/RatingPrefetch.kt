@@ -31,13 +31,22 @@ import kotlinx.coroutines.launch
  * Visible-card resolves always win: the worker pauses while any
  * on-screen poster is resolving. Chunks are small so a visible
  * title never waits behind more than one chunk.
+ *
+ * v1.2.123: Mohammed reported poster loading became slow under
+ * the v1.2.122 prefetch (12-title chunks, 8+6 concurrent rating
+ * requests competing with poster downloads). Posters now win
+ * outright: chunks of 3, and no new rating request starts while
+ * any Coil image (poster/backdrop/logo) is loading or within a
+ * short quiet window after the last one (see PosterLoads). The
+ * queue still drains whenever the screen is idle, so chips stay
+ * ahead of scroll without ever starving the posters themselves.
  */
 object RatingPrefetch {
 
     /** Distinct unknown titles prefetched per catalog publish. */
     const val SESSION_CAP = 6_000
 
-    private const val CHUNK = 12
+    private const val CHUNK = 3
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = LinkedHashMap<String, StreamItem>()
@@ -99,6 +108,14 @@ object RatingPrefetch {
      *  ahead of the catalog tail (the grid the user is looking at
      *  right now beats titles they may scroll to later). */
     fun enqueue(items: List<StreamItem>, front: Boolean = false) {
+        // Off the caller's thread (v1.2.123): browse ahead-prefetch
+        // fires on every grid window while scrolling, and filtering
+        // 450 titles + rebuilding a multi-thousand-entry queue map
+        // on the main thread was scroll/poster jank.
+        scope.launch { enqueueNow(items, front) }
+    }
+
+    private fun enqueueNow(items: List<StreamItem>, front: Boolean) {
         val fresh = items.filter { needsWork(it) }
         if (fresh.isEmpty()) return
         synchronized(queue) {
@@ -121,15 +138,22 @@ object RatingPrefetch {
         }
     }
 
+    /** Wait until posters and visible-card resolves are idle.
+     *  Checked before every background request starts, so at most
+     *  one small chunk of rating requests ever overlaps poster
+     *  loading, and none start during it (v1.2.123). */
+    suspend fun awaitIdle() {
+        while (PosterLoads.shouldYieldNow() ||
+            ImdbRatings.visiblePending.get() > 0 ||
+            TmdbRatings.visiblePending.get() > 0
+        ) {
+            delay(120)
+        }
+    }
+
     private suspend fun drain() {
         while (true) {
-            // On-screen posters win the network: pause while any
-            // visible card is resolving.
-            while (ImdbRatings.visiblePending.get() > 0 ||
-                TmdbRatings.visiblePending.get() > 0
-            ) {
-                delay(150)
-            }
+            awaitIdle()
             val chunk = synchronized(queue) {
                 val taken = queue.values.take(CHUNK)
                 for (item in taken) queue.remove(ImdbRatings.cacheKey(item))
@@ -139,13 +163,18 @@ object RatingPrefetch {
             coroutineScope {
                 chunk.map { item ->
                     async {
+                        awaitIdle()
                         ImdbRatings.resolveNow(item)
                         if (ImdbRatings.ratingFor(item) == null) {
+                            awaitIdle()
                             TmdbRatings.resolveNow(item)
                         }
                     }
                 }.awaitAll()
             }
+            // Breathe between chunks so a continuous drain never
+            // saturates bandwidth/CPU back-to-back (v1.2.123).
+            delay(200)
         }
     }
 }
