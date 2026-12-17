@@ -771,15 +771,7 @@ fun HomeScreen(
     } ?: emptyList()
     var showWatchTogetherJoin by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
-    // beyondViewportItemCount: bottom rows (Downloads/Surprise Me)
-    // are composed before they scroll into view, so a fast fling
-    // never catches them half-ready and snapping (v1.2.110).
-    // Entrance spring timing/bounce unchanged.
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        beyondViewportItemCount = 3,
-    ) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
             Row(
                 modifier = Modifier
