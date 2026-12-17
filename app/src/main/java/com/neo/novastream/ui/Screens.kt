@@ -4160,6 +4160,13 @@ fun HeroCarousel(
             }
         }
     }
+    // Every Featured page must measure EXACTLY the same height, or
+    // the Account card below jumps up/down as pages change
+    // (Mohammed, v1.2.108: one title pushed Account down). Art is
+    // locked 16:9 and buttons are fixed-height, so the text block
+    // below is the only variable part — title lines, meta/rating
+    // row presence, and the Live badge are all pinned below.
+    val anyLive = items.any { it.type == ContentType.LIVE }
     Column(modifier = Modifier.padding(top = 10.dp)) {
         HorizontalPager(
             state = pagerState,
@@ -4231,16 +4238,24 @@ fun HeroCarousel(
                 Column(
                     modifier = Modifier.padding(20.dp)
                 ) {
-                    if (item.type == ContentType.LIVE) {
-                        LiveBadge()
-                        Spacer(Modifier.height(10.dp))
+                    if (anyLive) {
+                        // Reserve the badge slot on every page when
+                        // any Featured item is live, so a live page
+                        // is not taller than the movie/series pages.
+                        Box(modifier = Modifier.height(28.dp)) {
+                            if (item.type == ContentType.LIVE) LiveBadge()
+                        }
                     }
                     Text(
                         item.name,
                         color = Color.White,
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
+                        // ONE line always: a long title wrapping to
+                        // a second line made that page ~33dp taller
+                        // and pushed the Account card down, even
+                        // though the card looked the same size.
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val meta = listOf(
@@ -4254,15 +4269,19 @@ fun HeroCarousel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ImdbRatingBadge(item)
-                        if (meta.isNotBlank()) {
-                            Text(
-                                meta,
-                                color = Color.White.copy(alpha = 0.82f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        // Always composed (blank = invisible space)
+                        // so the meta row keeps its one-line height
+                        // even with no meta and no rating yet — a
+                        // rating landing late, or a page with no
+                        // meta, must not change the card height.
+                        Text(
+                            meta.ifBlank { " " },
+                            color = Color.White.copy(alpha = 0.82f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            minLines = 1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
