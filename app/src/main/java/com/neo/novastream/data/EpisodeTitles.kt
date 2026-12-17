@@ -55,11 +55,34 @@ object EpisodeTitles {
             """episode\s*\d+|season\s*\d+\s*episode\s*\d+)$""",
     )
 
-    /** True when [title] carries no real episode name. */
+    // SxxExx / 1x03 token embedded anywhere in a filename-style
+    // title ("The Mandalorian S01E01 Chapter 1 ... 1080p",
+    // Mohammed 2026-12-18): the real name must be fetched, and
+    // the token stripped for display when no fetch resolves.
+    private val embeddedRegex = Regex(
+        """(?i)(?<![a-z0-9])(s\d{1,2}[\s._-]*e\d{1,3}|""" +
+            """season[\s._-]*\d{1,2}[\s._-]*episode[\s._-]*\d{1,3}|""" +
+            """\d{1,2}x\d{2,3})(?![a-z0-9])""",
+    )
+
+    // Release-filename junk tokens; their presence marks a title
+    // as filename-style even when it also carries real words.
+    private val junkRegex = Regex(
+        """(?i)(?<![a-z0-9])(2160p|1080p|720p|480p|4k|uhd|hdr10?|""" +
+            """web[\s._-]?dl|webrip|bluray|brrip|hdrip|dvdrip|hdtv|""" +
+            """x26[45]|h\.?26[45]|hevc|avc|aac|ac3|dts|remux|proper|""" +
+            """repack|internal|limited|amzn|nf|dsnp|hmax|atvp)(?![a-z0-9])""",
+    )
+
+    private val extensionRegex = Regex("""(?i)\.(mkv|mp4|avi|ts|m4v|webm)$""")
+
+    /** True when [title] carries no clean real episode name. */
     fun needsTitle(title: String): Boolean {
         val clean = title.trim()
         if (clean.isBlank()) return true
         if (placeholderRegex.matches(clean)) return true
+        if (embeddedRegex.containsMatchIn(clean)) return true
+        if (junkRegex.containsMatchIn(clean)) return true
         // Dotted/underscored release filename: no spaces, several
         // separators ("The.Lord.of.the.Rings.The.Rings.of.Power").
         if (!clean.contains(' ') &&
@@ -69,18 +92,36 @@ object EpisodeTitles {
     }
 
     /**
-     * Display-safe form of a dotted filename title, used only when
-     * no real title could be fetched: separators become spaces so
-     * the card can wrap it instead of running behind Play.
+     * Display-safe form of a filename-style title, used when no
+     * real title could be fetched: the SxxExx token and release
+     * junk are stripped and separators become spaces, so the card
+     * shows the episode name part instead of "Show S01E01 ...".
+     * Text after the token wins ("... S01E01 Chapter 1" ->
+     * "Chapter 1"); text before it is the fallback
+     * ("Chapter 1 S01E01" -> "Chapter 1").
      */
     fun displayTitle(title: String): String {
-        val clean = title.trim()
-        if (clean.contains(' ') ||
-            clean.count { it == '.' || it == '_' } < 2
-        ) return clean
-        return clean.replace('.', ' ').replace('_', ' ')
-            .replace(Regex("\\s+"), " ").trim()
-            .ifBlank { clean }
+        var clean = title.trim().replace(extensionRegex, "")
+        if (!needsTitle(clean)) return clean
+        val embedded = embeddedRegex.find(clean)
+        if (embedded != null) {
+            val after = stripJunk(clean.substring(embedded.range.last + 1))
+            val before = stripJunk(clean.substring(0, embedded.range.first))
+            clean = after.ifBlank { before }
+        } else {
+            clean = stripJunk(clean)
+        }
+        return clean.ifBlank { title.trim() }
+    }
+
+    /** Separators to spaces, junk/bracket tokens out, tidy edges. */
+    private fun stripJunk(text: String): String {
+        var out = text
+            .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace('.', ' ').replace('_', ' ')
+        out = junkRegex.replace(out, " ")
+        return out.replace(Regex("\s+"), " ")
+            .trim(' ', '-', '–', '—', ':', '|', '·', ',')
     }
 
     /**
@@ -93,14 +134,15 @@ object EpisodeTitles {
         val titles = withTimeoutOrNull(15_000) {
             runCatching { fetchTitles(detail.item) }.getOrNull()
         }.orEmpty()
-        if (titles.isEmpty()) return detail
         return detail.copy(
             episodes = detail.episodes.map { episode ->
                 if (!needsTitle(episode.title)) episode
                 else titles[episode.season to episode.episodeNum]
                     ?.takeIf { !needsTitle(it) }
                     ?.let { episode.copy(title = it) }
-                    ?: episode
+                    // No real title fetched: at least strip the
+                    // SxxExx filename junk for display.
+                    ?: episode.copy(title = displayTitle(episode.title))
             },
         )
     }

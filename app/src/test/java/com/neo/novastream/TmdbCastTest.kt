@@ -48,7 +48,10 @@ class TmdbCastTest {
             CastMember("Randeep Hooda"),
         )
         val merged = TmdbCast.mergeCast(server, tmdb)
-        assertEquals(3, merged.size)
+        // Server 3 first (filled), enriched Sam Hargrave appended:
+        // a short server list must not hide the rest of the cast.
+        assertEquals(4, merged.size)
+        assertEquals("Sam Hargrave", merged[3].name)
         assertTrue(merged.all { it.photoUrl.isNotBlank() })
         assertEquals("Saju", merged[2].character)
         assertTrue(TmdbCast.photoFor("Sam Hargrave", tmdb).isNotBlank())

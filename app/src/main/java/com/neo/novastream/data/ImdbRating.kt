@@ -104,10 +104,19 @@ object ImdbRatings {
     fun mergeGenres(serverGenre: String, extra: List<String>): String {
         val seen = HashSet<String>()
         val out = ArrayList<String>()
-        for (label in CatalogQuery.splitGenres(serverGenre) + extra) {
+        // Every source label is split too: combined TMDB TV genres
+        // ("Action & Adventure", "Sci-Fi & Fantasy") expand to their
+        // components so they dedupe against Cinemeta/server labels
+        // instead of stacking beside them (The Mandalorian showed
+        // 7 genres incl. a bogus "amp", Mohammed 2026-12-18).
+        // Display cap 4: hero meta + chips stay premium-simple.
+        val labels = CatalogQuery.splitGenres(serverGenre) +
+            extra.flatMap { CatalogQuery.splitGenres(it) }
+        for (label in labels) {
             val clean = label.trim()
             if (clean.isBlank()) continue
             if (seen.add(CatalogQuery.normalizeGenre(clean))) out.add(clean)
+            if (out.size == 4) break
         }
         return out.joinToString(" / ")
     }

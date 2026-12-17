@@ -85,11 +85,27 @@ object TmdbCast {
             val tmdb = metaId?.let {
                 getJson("https://tmdb.elfhosted.com/meta/$type/$it.json")
             }?.let { parseCast(it) }.orEmpty()
-            if (item.type != ContentType.SERIES) return@withContext tmdb
+            if (item.type != ContentType.SERIES) {
+                return@withContext if (tmdb.size >= 8) tmdb
+                else combineCast(tmdb, fetchCinemetaCast(imdbId, type))
+            }
             // TMDB series cast = current season only; TVmaze carries
             // every season's regulars with character names, so merge
             // it in (TMDB order/photos win, TVmaze fills + appends).
-            combineCast(tmdb, fetchTvmazeCast(item, imdbId))
+            var cast = combineCast(tmdb, fetchTvmazeCast(item, imdbId))
+            // Sparse cast (The Mandalorian: TMDB + TVmaze list only
+            // Pedro Pascal + Katee Sackhoff, server only Pedro —
+            // Mohammed 2026-12-18 "where's the rest of the cast"):
+            // TVmaze episode guest cast carries the wider ensemble
+            // (S1E1 alone lists Carl Weathers, Nick Nolte, Werner
+            // Herzog...), Cinemeta names fill any remaining gaps.
+            if (cast.size < 8) {
+                cast = combineCast(cast, fetchTvmazeGuestCast(item, imdbId))
+            }
+            if (cast.size < 8) {
+                cast = combineCast(cast, fetchCinemetaCast(imdbId, type))
+            }
+            cast
         }
 
     private fun cleanTitle(item: StreamItem): String =
@@ -106,12 +122,8 @@ object TmdbCast {
         return matchSearch(root, item.name, CatalogQuery.yearOf(item))
     }
 
-    /**
-     * TVmaze all-seasons cast for a series. Show resolved by IMDb ID
-     * lookup (redirects to the show, OkHttp follows), else exact
-     * title + premiere year ±1 singlesearch. Empty when unresolved.
-     */
-    private fun fetchTvmazeCast(item: StreamItem, imdbId: String?): List<CastMember> {
+    /** Resolve the TVmaze show id for a series, or null. */
+    private fun resolveTvmazeShowId(item: StreamItem, imdbId: String?): Int? {
         val show = imdbId?.takeIf { it.startsWith("tt") }?.let {
             getJson("https://api.tvmaze.com/lookup/shows?imdb=$it")
         }?.takeIf { show ->
@@ -128,12 +140,55 @@ object TmdbCast {
             CatalogQuery.titleKey(name) == CatalogQuery.titleKey(item.name) &&
                 (year == null || premieredYear == null ||
                     kotlin.math.abs(premieredYear - year) <= 1)
-        } ?: return emptyList()
-        val showId = (show["id"] as? JsonPrimitive)?.content?.toIntOrNull()
-            ?: return emptyList()
+        } ?: return null
+        return (show["id"] as? JsonPrimitive)?.content?.toIntOrNull()
+    }
+
+    /**
+     * TVmaze all-seasons cast for a series. Show resolved by IMDb ID
+     * lookup (redirects to the show, OkHttp follows), else exact
+     * title + premiere year ±1 singlesearch. Empty when unresolved.
+     */
+    private fun fetchTvmazeCast(item: StreamItem, imdbId: String?): List<CastMember> {
+        val showId = resolveTvmazeShowId(item, imdbId) ?: return emptyList()
         val cast = getJsonElement("https://api.tvmaze.com/shows/$showId/cast")
             as? JsonArray ?: return emptyList()
         return parseTvmazeCast(cast)
+    }
+
+    /**
+     * TVmaze episode guest cast, aggregated from the first episode
+     * of each season (max 4 seasons). Only called when the regular
+     * cast is sparse — some shows list 2 regulars on TVmaze/TMDB
+     * while the ensemble sits in guest cast (The Mandalorian S1E1
+     * guest cast = 15 names, verified live 2026-12-18).
+     */
+    private fun fetchTvmazeGuestCast(
+        item: StreamItem,
+        imdbId: String?,
+    ): List<CastMember> {
+        val showId = resolveTvmazeShowId(item, imdbId) ?: return emptyList()
+        val episodes = getJsonElement(
+            "https://api.tvmaze.com/shows/$showId/episodes",
+        ) as? JsonArray ?: return emptyList()
+        val firstPerSeason = firstEpisodeIdsPerSeason(episodes)
+        val out = ArrayList<CastMember>()
+        for (episodeId in firstPerSeason) {
+            val guest = getJsonElement(
+                "https://api.tvmaze.com/episodes/$episodeId/guestcast",
+            ) as? JsonArray ?: continue
+            out += parseTvmazeCast(guest)
+            if (out.size >= 40) break
+        }
+        return out
+    }
+
+    /** Cinemeta meta cast[] names (no photo/character) as last fill. */
+    private fun fetchCinemetaCast(imdbId: String?, type: String): List<CastMember> {
+        val id = imdbId?.takeIf { it.startsWith("tt") } ?: return emptyList()
+        val root = getJson("https://v3-cinemeta.strem.io/meta/$type/$id.json")
+            ?: return emptyList()
+        return parseCinemetaCast(root)
     }
 
     // ---- Pure parsers / merging (unit-tested) ----
@@ -170,6 +225,36 @@ object TmdbCast {
                 ?.trim().orEmpty()
             CastMember(name = name, character = character, photoUrl = photo)
         }
+
+    /** First episode id of each season (season > 0), max 4 seasons. */
+    fun firstEpisodeIdsPerSeason(root: JsonArray): List<Int> {
+        val bySeason = sortedMapOf<Int, Pair<Int, Int>>() // season -> (number, id)
+        for (el in root) {
+            val obj = el as? JsonObject ?: continue
+            val season = (obj["season"] as? JsonPrimitive)?.content
+                ?.toIntOrNull() ?: continue
+            val number = (obj["number"] as? JsonPrimitive)?.content
+                ?.toIntOrNull() ?: continue
+            val id = (obj["id"] as? JsonPrimitive)?.content
+                ?.toIntOrNull() ?: continue
+            if (season <= 0 || number <= 0) continue
+            val current = bySeason[season]
+            if (current == null || number < current.first) {
+                bySeason[season] = number to id
+            }
+        }
+        return bySeason.values.take(4).map { it.second }
+    }
+
+    /** Cinemeta meta.cast[] (plain names) -> CastMembers. */
+    fun parseCinemetaCast(root: JsonObject): List<CastMember> {
+        val cast = ((root["meta"] as? JsonObject)?.get("cast") as? JsonArray)
+            ?: return emptyList()
+        return cast.mapNotNull { el ->
+            val name = (el as? JsonPrimitive)?.content?.trim().orEmpty()
+            if (name.isBlank()) null else CastMember(name = name)
+        }
+    }
 
     /**
      * Primary (TMDB) cast first, blanks filled from [extra] (TVmaze),
@@ -235,14 +320,16 @@ object TmdbCast {
 
     /**
      * Merge enriched cast into the server cast row: server order/names
-     * win, enrichment fills photo + character by fuzzy name match.
-     * When the server gave no cast at all, enriched cast (top 40,
-     * matching the persisted cache cap) becomes the row.
+     * win, enrichment fills photo + character by fuzzy name match,
+     * and enriched members the server never listed are appended —
+     * a server listing ONE actor (The Mandalorian: Pedro Pascal
+     * only) must not hide the rest of the cast (Mohammed
+     * 2026-12-18). Capped at 40, matching the persisted cache cap.
      */
     fun mergeCast(server: List<CastMember>, tmdb: List<CastMember>): List<CastMember> {
         if (tmdb.isEmpty()) return server
         if (server.isEmpty()) return tmdb.take(40)
-        return server.map { member ->
+        val filled = server.map { member ->
             if (member.photoUrl.isNotBlank() && member.character.isNotBlank()) member
             else {
                 val match = tmdb.firstOrNull {
@@ -254,6 +341,10 @@ object TmdbCast {
                 )
             }
         }
+        val appended = tmdb.filter { candidate ->
+            server.none { CatalogQuery.personMatches(candidate.name, it.name) }
+        }
+        return (filled + appended).take(40)
     }
 
     /** Photo for a director (often present in the TMDB cast list). */

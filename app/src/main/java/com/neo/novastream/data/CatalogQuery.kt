@@ -555,6 +555,9 @@ object CatalogQuery {
         "scifi" to setOf("science fiction"),
         "science fiction" to setOf("science fiction"),
         "sci-fi & fantasy" to setOf("science fiction", "fantasy"),
+        "science-fiction" to setOf("science fiction"),
+        "action & adventure" to setOf("action", "adventure"),
+        "war & politics" to setOf("war", "politics"),
         "science fiction & fantasy" to setOf("science fiction", "fantasy"),
         "sci-fi and fantasy" to setOf("science fiction", "fantasy"),
         "خيال علمي" to setOf("science fiction"),
@@ -610,11 +613,42 @@ object CatalogQuery {
         return out
     }
 
+    /**
+     * Decode HTML entities some panels embed in genre text
+     * ("Sci-Fi &amp; Fantasy" showed a bogus "amp" genre chip,
+     * Mohammed 2026-12-18). Numeric entities included.
+     */
+    fun decodeHtmlEntities(text: String): String {
+        if (!text.contains('&')) return text
+        var out = text
+            .replace("&amp;", "&", ignoreCase = true)
+            .replace("&quot;", "\"", ignoreCase = true)
+            .replace("&apos;", "'", ignoreCase = true)
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ", ignoreCase = true)
+            .replace("&lt;", "<", ignoreCase = true)
+            .replace("&gt;", ">", ignoreCase = true)
+        out = Regex("&#(\d+);").replace(out) { m ->
+            m.groupValues[1].toIntOrNull()
+                ?.takeIf { it in 32..0x10FFFF }
+                ?.let { String(Character.toChars(it)) } ?: m.value
+        }
+        out = Regex("&#[xX]([0-9a-fA-F]+);").replace(out) { m ->
+            m.groupValues[1].toIntOrNull(16)
+                ?.takeIf { it in 32..0x10FFFF }
+                ?.let { String(Character.toChars(it)) } ?: m.value
+        }
+        return out
+    }
+
+    // Entity fragments left by broken encoding; never real genres.
+    private val genreJunk = setOf("amp", "quot", "apos", "nbsp", "lt", "gt")
+
     /** Split a multi-genre string ("Drama / Thriller, Crime") into labels. */
-    fun splitGenres(text: String): List<String> = text
+    fun splitGenres(text: String): List<String> = decodeHtmlEntities(text)
         .split(',', ';', '|', '/', '&')
         .map { it.trim() }
-        .filter { it.length > 1 }
+        .filter { it.length > 1 && it.lowercase() !in genreJunk }
         .distinctBy { it.lowercase() }
 
     /**
