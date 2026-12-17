@@ -2207,6 +2207,19 @@ fun BrowseScreen(
             }.take(visibleCount)
         }
 
+        // Rating ahead-prefetch (v1.2.122): resolve the next
+        // windows of THIS grid order (category/sort/search) before
+        // they scroll into view, front of the prefetch queue, so
+        // chips are instant instead of loading on the poster.
+        LaunchedEffect(sorted, visibleCount) {
+            if (type != ContentType.LIVE) {
+                com.neo.novastream.data.RatingPrefetch.enqueue(
+                    sorted.drop(visibleCount).take(450),
+                    front = true,
+                )
+            }
+        }
+
         val browseHeader: @Composable (Int) -> Unit = { insetDp ->
             Column(modifier = Modifier.fillMaxWidth()) {
                 browseTopBar(insetDp)

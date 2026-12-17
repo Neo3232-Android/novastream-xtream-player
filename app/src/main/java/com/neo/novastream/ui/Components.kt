@@ -1566,7 +1566,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     val tmdb = tmdbRaw?.takeUnless { it.startsWith("!") }
         ?.substringBefore('|')?.toDoubleOrNull()
         ?.takeIf { TmdbRatings.plausible(it) }
-    // Only cards with no cached answer get a settle-delay coroutine;
+    // Only cards with no cached answer get a resolve effect;
     // known hits/misses compose with zero effects.
     // Also resolve when the TMDB hit is old-format (rating only,
     // no genre segment) and IMDb gave no rating: that refetch
@@ -1576,9 +1576,11 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
         (imdb == null && (tmdbRaw == null ||
             (!tmdbRaw.startsWith("!") && '|' !in tmdbRaw)))) {
         LaunchedEffect(imdbKey) {
-            // Scroll perf (v1.2.29): wait until the card settles;
-            // scrolling away cancels before any network fires.
-            kotlinx.coroutines.delay(400)
+            // No settle delay (v1.2.122): Mohammed wants chips
+            // instant. Prefetch covers most titles before they
+            // scroll into view; anything still unknown resolves
+            // the moment its poster composes. Visible resolves
+            // pause the prefetch queue, so these win the network.
             ImdbRatings.resolve(item)
             if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
         }

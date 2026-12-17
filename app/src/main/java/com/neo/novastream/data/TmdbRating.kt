@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit
  * its TMDB score), so that field here IS the TMDB rating.
  *
  * Displayed titles only, exact normalized title + year ±1 match,
- * cached persistently incl. misses (30-day retry), 4 concurrent.
+ * cached persistently incl. misses (30-day retry), 6 concurrent.
+ * Prefetched with IMDb ratings so chips are instant (v1.2.122).
  *
  * Low-vote guard (v1.2.118): the addon exposes vote_average but NOT
  * vote_count, so a brand-new title with a single 10 vote shows a
@@ -48,10 +49,15 @@ object TmdbRatings {
      *  ("6.8") and backfill genres once on display (v1.2.121). */
     val resolved = mutableStateMapOf<String, String>()
 
-    @Volatile var persist: ((Map<String, String>) -> Unit)? = null
+    /** Lazy persist signal (see ImdbRatings.persist, v1.2.122). */
+    @Volatile var persist: (() -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val gate = Semaphore(4)
+    // Community addon: stay polite at 6 concurrent (was 4).
+    private val gate = Semaphore(6)
+
+    /** Visible-card resolves in flight; prefetch yields to these. */
+    val visiblePending = java.util.concurrent.atomic.AtomicInteger(0)
     private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private val client = OkHttpClient.Builder()
@@ -101,39 +107,54 @@ object TmdbRatings {
      *  Exactly 9.5 is real (Breaking Bad) and must show. */
     fun plausible(rating: Double): Boolean = rating > 0 && rating <= 9.5
 
-    /** Kick off resolution for a displayed title (no-op if known). */
+    /** True when this title still needs a network resolution. */
+    fun needsResolve(item: StreamItem): Boolean {
+        if (item.type == ContentType.LIVE) return false
+        val cached = resolved[cacheKey(item)] ?: return true
+        // Hit with genre segment = done. Old rating-only hit
+        // refetches once to backfill TMDB genres.
+        if (!cached.startsWith("!") && '|' in cached) return false
+        if (!cached.startsWith("!")) return true
+        val missDay = cached.drop(1).toLongOrNull() ?: 0L
+        val today = System.currentTimeMillis() / 86_400_000L
+        return today - missDay >= 30
+    }
+
+    /** Kick off resolution for a displayed title (no-op if known).
+     *  Visible work: prefetch pauses while any of these run. */
     fun resolve(item: StreamItem) {
-        if (item.type == ContentType.LIVE) return
-        val key = cacheKey(item)
-        val cached = resolved[key]
-        if (cached != null) {
-            // Hit with genre segment = done. Old rating-only hit
-            // refetches once to backfill TMDB genres.
-            if (!cached.startsWith("!") && '|' in cached) return
-            if (cached.startsWith("!")) {
-                val missDay = cached.drop(1).toLongOrNull() ?: 0L
-                val today = System.currentTimeMillis() / 86_400_000L
-                if (today - missDay < 30) return
-            }
-        }
-        if (!inFlight.add(key)) return
+        if (!needsResolve(item)) return
+        visiblePending.incrementAndGet()
         scope.launch {
             try {
-                gate.withPermit {
-                    // Network failure must NOT cache as a 30-day miss
-                    // (v1.2.119, same fix as IMDb).
-                    val result = runCatching { fetchRating(item) }
-                    if (result.isSuccess) {
-                        val today = System.currentTimeMillis() / 86_400_000L
-                        resolved[key] = result.getOrNull()?.let { (rating, genres) ->
-                            encodeCache(rating, genres)
-                        } ?: "!$today"
-                        persist?.invoke(resolved.toMap())
-                    }
-                }
+                resolveNow(item)
             } finally {
-                inFlight.remove(key)
+                visiblePending.decrementAndGet()
             }
+        }
+    }
+
+    /** Resolve one title now (prefetch + visible share this path;
+     *  deduped by cache key while in flight). */
+    suspend fun resolveNow(item: StreamItem) {
+        if (!needsResolve(item)) return
+        val key = cacheKey(item)
+        if (!inFlight.add(key)) return
+        try {
+            gate.withPermit {
+                // Network failure must NOT cache as a 30-day miss
+                // (v1.2.119, same fix as IMDb).
+                val result = runCatching { fetchRating(item) }
+                if (result.isSuccess) {
+                    val today = System.currentTimeMillis() / 86_400_000L
+                    resolved[key] = result.getOrNull()?.let { (rating, genres) ->
+                        encodeCache(rating, genres)
+                    } ?: "!$today"
+                    persist?.invoke()
+                }
+            }
+        } finally {
+            inFlight.remove(key)
         }
     }
 

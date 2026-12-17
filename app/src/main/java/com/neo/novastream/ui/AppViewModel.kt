@@ -26,6 +26,7 @@ import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.HomeSnapshot
 import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.RatingPrefetch
 import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
@@ -426,19 +427,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Lazy rating persist (v1.2.122): prefetch resolves
+        // thousands of titles; snapshot the map only when the
+        // debounced write actually runs, and never let a
+        // continuous prefetch stream postpone the write forever
+        // (max wait 20s, so a kill loses at most that much).
+        fun debouncedPersistLazy(
+            save: suspend () -> Unit,
+        ): () -> Unit {
+            var job: kotlinx.coroutines.Job? = null
+            var firstPendingMs = 0L
+            return {
+                val now = System.currentTimeMillis()
+                if (job?.isActive != true) firstPendingMs = now
+                val waitMs = minOf(2_000L, 20_000L - (now - firstPendingMs))
+                    .coerceAtLeast(0L)
+                job?.cancel()
+                job = viewModelScope.launch(Dispatchers.IO) {
+                    delay(waitMs)
+                    save()
+                }
+            }
+        }
         ChannelLogos.persist = debouncedPersist { store.saveChannelLogos(it) }
-        ImdbRatings.persist = debouncedPersist { store.saveImdbRatings(it) }
+        ImdbRatings.persist = debouncedPersistLazy {
+            store.saveImdbRatings(ImdbRatings.resolved.toMap())
+        }
         viewModelScope.launch {
             delay(900)
             store.channelLogos.collect { map -> ChannelLogos.loadCached(map) }
         }
+        // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
+        // delay meant even cached chips popped in after launch.
         viewModelScope.launch {
-            delay(900)
             store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
         }
-        TmdbRatings.persist = debouncedPersist { store.saveTmdbRatings(it) }
+        TmdbRatings.persist = debouncedPersistLazy {
+            store.saveTmdbRatings(TmdbRatings.resolved.toMap())
+        }
         viewModelScope.launch {
-            delay(900)
             store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
         }
         com.neo.novastream.data.BackdropArt.persist =
@@ -1076,6 +1103,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     // Else keep displayed Featured; retry next launch.
+                }
+            }
+            // Rating prefetch (v1.2.122): Home rows first, then
+            // most-recent catalog titles, so poster chips are
+            // already cached when Mohammed scrolls to them
+            // instead of loading on the poster. Background,
+            // deduped, capped per session; visible posters win.
+            launch {
+                val priority = displayedFeatured + home.recentlyAdded +
+                    home.topRated + home.spotlightItems +
+                    smartCollections.flatMap { it.items }
+                val plan = withContext(Dispatchers.Default) {
+                    RatingPrefetch.plan(
+                        priority = priority,
+                        vod = catalog.vod,
+                        series = catalog.series,
+                        visible = {
+                            Visibility.isVisible(it, hideAdult, hiddenKeys)
+                        },
+                    )
+                }
+                if (_state.value.catalog === catalog) {
+                    RatingPrefetch.enqueue(plan)
                 }
             }
             buildIndexesAsync(catalog)

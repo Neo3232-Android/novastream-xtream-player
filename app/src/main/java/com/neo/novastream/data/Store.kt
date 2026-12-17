@@ -423,13 +423,16 @@ class Store(private val context: Context) {
     suspend fun saveChannelLogos(map: Map<String, String>) =
         saveStringMap(Keys.CHANNEL_LOGOS, map, 5000)
 
+    // 20k cap (v1.2.122): rating prefetch caches Home + recent
+    // catalog titles so chips are instant while scrolling; the
+    // old 5k cap evicted prefetched ratings before they were seen.
     suspend fun saveImdbRatings(map: Map<String, String>) =
-        saveStringMap(Keys.IMDB_RATINGS, map, 5000)
+        saveStringMap(Keys.IMDB_RATINGS, map, 20_000)
 
     val tmdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_RATINGS)
 
     suspend fun saveTmdbRatings(map: Map<String, String>) =
-        saveStringMap(Keys.TMDB_RATINGS, map, 5000)
+        saveStringMap(Keys.TMDB_RATINGS, map, 20_000)
 
     /** "imdbId|s|e" -> intro/credits timestamps (see SkipSegments). */
     val skipSegments: Flow<Map<String, String>> get() = stringMapFlow(Keys.SKIP_SEGMENTS)
