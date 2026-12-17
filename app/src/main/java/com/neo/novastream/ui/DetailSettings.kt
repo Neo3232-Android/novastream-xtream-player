@@ -774,31 +774,64 @@ fun ItemDetailScreen(
                                 size = 76.dp,
                             )
                             Spacer(Modifier.height(8.dp))
-                            // Pin every cast card to the same height:
-                            // avatar is fixed-size, and both text slots
-                            // always reserve two lines. A long name or
-                            // character therefore cannot make this row
-                            // taller and push Director down (the same
-                            // variable-height bug Featured had).
-                            Text(
-                                CatalogQuery.canonicalPersonName(member.name),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                minLines = 2,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
-                            Text(
-                                member.character.ifBlank { " " },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                minLines = 2,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                            // Fixed TOTAL text height, dynamic text:
+                            // name takes only the lines it needs and
+                            // character sits directly under it (no
+                            // reserved-line gap between them); any
+                            // leftover space falls below the character,
+                            // so the row height never changes and
+                            // Director is never pushed down.
+                            Column(
+                                modifier = Modifier.height(88.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    CatalogQuery.canonicalPersonName(member.name),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.onSurface,
+                                                Color(0xFFFFB3C7),
+                                                Color(0xFF9BE7FF),
+                                            ),
+                                        ),
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                                if (member.character.isNotBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                            )
+                                            .border(
+                                                0.5.dp,
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        Color(0xFFFF416C).copy(alpha = 0.55f),
+                                                        Color(0xFF38BDF8).copy(alpha = 0.55f),
+                                                    ),
+                                                ),
+                                                RoundedCornerShape(50),
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            member.character,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -831,16 +864,26 @@ fun ItemDetailScreen(
                                 size = 64.dp,
                             )
                             Spacer(Modifier.height(8.dp))
+                            // Dynamic name in a fixed-height slot so
+                            // the section below never moves.
+                            Box(modifier = Modifier.height(44.dp), contentAlignment = Alignment.TopCenter) {
                             Text(
                                 CatalogQuery.canonicalPersonName(director),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    brush = Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.onSurface,
+                                            Color(0xFFFFB3C7),
+                                            Color(0xFF9BE7FF),
+                                        ),
+                                    ),
+                                ),
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                minLines = 2,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
+                            }
                         }
                     }
                 }
