@@ -4260,7 +4260,7 @@ fun HeroCarousel(
                     )
                     val meta = listOf(
                         item.releaseDate.take(4),
-                        item.genre,
+                        com.neo.novastream.data.ImdbRatings.mergedGenre(item),
                         formatDuration(item.durationSecs),
                     ).filter { it.isNotBlank() }.joinToString("  ·  ")
                     Spacer(Modifier.height(5.dp))

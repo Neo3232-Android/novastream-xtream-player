@@ -149,4 +149,24 @@ class LogoImdbRemoveTest {
             CatalogQuery.clearContinueForProfile(listOf(c1, c2), "p1"),
         )
     }
+
+    @Test
+    fun `cinemeta genres merge with server primary genre`() {
+        // Grey's Anatomy: server/TMDB list only Drama, Cinemeta
+        // (IMDb) lists Drama + Romance — Featured showed one genre.
+        val meta = JsonUtil.json.parseToJsonElement(
+            """{"meta":{"imdbRating":"7.6","genre":["Drama","Romance"]}}"""
+        ) as JsonObject
+        assertEquals(
+            listOf("Drama", "Romance"), ImdbRatings.parseGenres(meta),
+        )
+        assertEquals(
+            "Drama / Romance",
+            ImdbRatings.mergeGenres("Drama", listOf("Drama", "Romance")),
+        )
+        assertEquals(
+            "دراما / Romance",
+            ImdbRatings.mergeGenres("دراما", listOf("Drama", "Romance")),
+        )
+    }
 }

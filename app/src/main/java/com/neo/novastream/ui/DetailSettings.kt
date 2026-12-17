@@ -409,7 +409,7 @@ private fun PersonDisplayName(name: String, maxWidth: androidx.compose.ui.unit.D
 private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
     val meta = listOf(
         detail.releaseDate.take(4),
-        detail.genre,
+        com.neo.novastream.data.ImdbRatings.mergedGenre(detail),
         formatDuration(detail.durationSecs),
     ).filter { it.isNotBlank() }.joinToString(" · ")
     // No solid background here (v1.2.27): the ambient backdrop behind
@@ -949,7 +949,9 @@ fun ItemDetailScreen(
                 }
             }
         }
-        if (detail.genre.isNotBlank()) {
+        val mergedGenre =
+            com.neo.novastream.data.ImdbRatings.mergedGenre(detail)
+        if (mergedGenre.isNotBlank()) {
             item(key = "genres", contentType = "genres") {
                 Row(
                     modifier = Modifier
@@ -957,9 +959,9 @@ fun ItemDetailScreen(
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    remember(detail.genre) {
+                    remember(mergedGenre) {
                         com.neo.novastream.data.CatalogQuery
-                            .splitGenres(detail.genre).take(6)
+                            .splitGenres(mergedGenre).take(6)
                     }.forEach { genre ->
                             NovaChip(genre, false, neonGlow = true) { onSearch(genre) }
                         }

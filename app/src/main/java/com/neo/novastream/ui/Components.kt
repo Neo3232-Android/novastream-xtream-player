@@ -1533,7 +1533,8 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
         ?.takeIf { TmdbRatings.plausible(it) }
     // Only cards with no cached answer get a settle-delay coroutine;
     // known hits/misses compose with zero effects.
-    if (imdbRaw == null || (imdb == null && tmdbRaw == null)) {
+    if (imdbRaw == null || (imdb != null && imdbRaw.count { it == '|' } < 2) ||
+        (imdb == null && tmdbRaw == null)) {
         LaunchedEffect(imdbKey) {
             // Scroll perf (v1.2.29): wait until the card settles;
             // scrolling away cancels before any network fires.

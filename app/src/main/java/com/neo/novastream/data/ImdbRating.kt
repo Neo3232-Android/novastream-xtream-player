@@ -26,7 +26,9 @@ import java.util.concurrent.TimeUnit
  */
 object ImdbRatings {
 
-    /** "type|titleKey|year" -> "8.0|tt1234567" (rating|imdbId), or "!epochDay" miss. */
+    /** "type|titleKey|year" -> "8.0|tt1234567|Drama/Romance"
+     *  (rating|imdbId|Cinemeta genres), or "!epochDay" miss.
+     *  Old entries lack the genre segment and backfill on display. */
     val resolved = mutableStateMapOf<String, String>()
 
     @Volatile var persist: ((Map<String, String>) -> Unit)? = null
@@ -65,7 +67,39 @@ object ImdbRatings {
     /** Cached IMDb ID for an item, null when unknown (old cache entries). */
     fun imdbIdFor(item: StreamItem): String? =
         resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
-            ?.substringAfter('|', "")?.takeIf { it.startsWith("tt") }
+            ?.split('|')?.getOrNull(1)?.takeIf { it.startsWith("tt") }
+
+    /** Cinemeta genres cached for an item (empty when unknown). */
+    fun genresFor(item: StreamItem): List<String> =
+        resolved[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+            ?.split('|')?.getOrNull(2)
+            ?.split('/')?.map { it.trim() }?.filter { it.isNotBlank() }
+            .orEmpty()
+
+    /**
+     * Server genre merged with Cinemeta genres, deduped by
+     * canonical key (Arabic/English aliases fold together).
+     * Server/TMDB often list only the primary genre (Grey's
+     * Anatomy = "Drama"); Cinemeta/IMDb also has "Romance", so
+     * Featured/detail showed one genre only (v1.2.120).
+     */
+    fun mergedGenre(item: StreamItem): String =
+        mergeGenres(item.genre, genresFor(item))
+
+    fun mergeGenres(serverGenre: String, extra: List<String>): String {
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (label in CatalogQuery.splitGenres(serverGenre) + extra) {
+            val clean = label.trim()
+            if (clean.isBlank()) continue
+            if (seen.add(CatalogQuery.normalizeGenre(clean))) out.add(clean)
+        }
+        return out.joinToString(" / ")
+    }
+
+    private fun encode(rating: Double, imdbId: String, genres: List<String>): String =
+        "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId + "|" +
+            genres.joinToString("/")
 
     /**
      * Rating to sort/filter by: IMDb when cached, else TMDB when
@@ -92,7 +126,9 @@ object ImdbRatings {
         val key = cacheKey(item)
         val cached = resolved[key]
         if (cached != null) {
-            if (!cached.startsWith("!")) return
+            // Hit with genre segment = done. Old hit without it
+            // refetches once to backfill Cinemeta genres.
+            if (!cached.startsWith("!") && cached.count { it == '|' } >= 2) return
             val missDay = cached.drop(1).toLongOrNull() ?: 0L
             val today = System.currentTimeMillis() / 86_400_000L
             if (today - missDay < 30) return
@@ -107,8 +143,8 @@ object ImdbRatings {
                     val result = runCatching { fetchRating(item) }
                     if (result.isSuccess) {
                         val today = System.currentTimeMillis() / 86_400_000L
-                        resolved[key] = result.getOrNull()?.let { (rating, imdbId) ->
-                            "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
+                        resolved[key] = result.getOrNull()?.let { (rating, imdbId, genres) ->
+                            encode(rating, imdbId, genres)
                         } ?: "!$today"
                         persist?.invoke(resolved.toMap())
                     }
@@ -156,14 +192,14 @@ object ImdbRatings {
         if (result.isFailure) return null
         val found = result.getOrNull()
         val today = System.currentTimeMillis() / 86_400_000L
-        resolved[key] = found?.let { (rating, imdbId) ->
-            "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId
+        resolved[key] = found?.let { (rating, imdbId, genres) ->
+            encode(rating, imdbId, genres)
         } ?: "!$today"
         persist?.invoke(resolved.toMap())
         return found?.second
     }
 
-    private fun fetchRating(item: StreamItem): Pair<Double, String>? {
+    private fun fetchRating(item: StreamItem): Triple<Double, String, List<String>>? {
         val cleanTitle = CatalogQuery.titleKey(item.name)
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
@@ -181,7 +217,7 @@ object ImdbRatings {
             "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
         ) ?: throw java.io.IOException("Cinemeta meta failed")
         val rating = parseImdbRating(meta) ?: return null
-        return rating to imdbId
+        return Triple(rating, imdbId, parseGenres(meta))
     }
 
     // ---- Pure parsers / matching (unit-tested) ----
@@ -215,6 +251,16 @@ object ImdbRatings {
         // a single exact-title result is that title regardless.
         // Multiple exact titles (remakes) still require the year.
         return if (exact.size == 1) exact.first().first else null
+    }
+
+    /** Cinemeta meta genres ("genre"/"genres" string array). */
+    fun parseGenres(metaRoot: JsonObject): List<String> {
+        val meta = metaRoot["meta"] as? JsonObject ?: return emptyList()
+        val arr = (meta["genre"] as? JsonArray)
+            ?: (meta["genres"] as? JsonArray) ?: return emptyList()
+        return arr.mapNotNull { (it as? JsonPrimitive)?.content?.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
     }
 
     fun parseImdbRating(metaRoot: JsonObject): Double? {
