@@ -948,7 +948,13 @@ class XtreamApi(private val userAgent: String) {
                             ext = o.str("container_extension").ifBlank { "mp4" },
                             plot = epInfo?.str("plot").orEmpty(),
                             durationSecs = epInfo?.long("duration_secs") ?: 0L,
-                            icon = epInfo?.firstStr("movie_image", "cover_big").orEmpty(),
+                            icon = normalizeStillUrl(
+                                epInfo?.firstStr(
+                                    "movie_image", "cover_big", "cover",
+                                    "stream_icon", "backdrop_path",
+                                    "still_path", "thumbnail", "image",
+                                ).orEmpty(),
+                            ),
                             releaseDate = epInfo?.firstStr("releasedate", "release_date").orEmpty(),
                             rating = CatalogQuery.normalizeRating(epInfo?.double("rating") ?: 0.0),
                         )
@@ -969,6 +975,19 @@ class XtreamApi(private val userAgent: String) {
 
 
     // ---- Cast / director parsing (every shape Xtream panels return) ----
+
+    /** Episode still URL: TMDB paths ("/abc.jpg") get the CDN host. */
+    internal fun normalizeStillUrl(raw: String): String {
+        val url = raw.trim()
+        return when {
+            url.isBlank() || url.equals("null", ignoreCase = true) -> ""
+            url.startsWith("http://", true) ||
+                url.startsWith("https://", true) -> url
+            url.startsWith("//") -> "https:$url"
+            url.startsWith("/") -> "https://image.tmdb.org/t/p/w780$url"
+            else -> ""
+        }
+    }
 
     private fun normalizePhotoUrl(raw: String): String {
         val url = raw.trim()

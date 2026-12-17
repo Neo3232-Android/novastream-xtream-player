@@ -97,4 +97,29 @@ class GenreCastEpisodeFixTest {
         )
         assertEquals("Adar", EpisodeTitles.displayTitle("Adar"))
     }
+
+    @Test
+    fun `episode stills parse from tvmaze and cinemeta`() {
+        val tvmaze = JsonUtil.json.parseToJsonElement(
+            """[{"season":1,"number":1,"name":"Chapter 1",
+                 "image":{"medium":"https://static.tvmaze.com/m.jpg",
+                          "original":"https://static.tvmaze.com/o.jpg"}},
+                {"season":1,"number":2,"name":"Chapter 2","image":null}]""",
+        ) as JsonArray
+        val meta = EpisodeTitles.parseTvmazeEpisodeMeta(tvmaze)
+        assertEquals("https://static.tvmaze.com/m.jpg", meta[1 to 1]?.still)
+        assertEquals("", meta[1 to 2]?.still)
+        val cinemeta = JsonUtil.json.parseToJsonElement(
+            """{"meta":{"videos":[
+                {"season":1,"episode":1,"name":"Chapter 1",
+                 "thumbnail":"https://episodes.metahub.space/x/w780.jpg"},
+                {"season":0,"episode":1,"name":"Special",
+                 "thumbnail":"https://episodes.metahub.space/s.jpg"}]}}""",
+        ) as JsonObject
+        val videos = EpisodeTitles.parseMetaVideoMeta(cinemeta)
+        assertEquals(
+            "https://episodes.metahub.space/x/w780.jpg", videos[1 to 1]?.still,
+        )
+        assertEquals(1, videos.size)
+    }
 }

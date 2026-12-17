@@ -45,9 +45,12 @@ object EpisodeTitles {
         "Streamora/1.2.10 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/streamora-downloads)"
 
-    /** series key -> (season to episodeNum) to real title. */
+    /** Real title + still for one episode from an external source. */
+    data class EpisodeMeta(val title: String = "", val still: String = "")
+
+    /** series key -> (season to episodeNum) to real title/still. */
     private val cache = java.util.Collections.synchronizedMap(
-        HashMap<String, Map<Pair<Int, Int>, String>>(),
+        HashMap<String, Map<Pair<Int, Int>, EpisodeMeta>>(),
     )
 
     private val placeholderRegex = Regex(
@@ -130,26 +133,39 @@ object EpisodeTitles {
      * source resolves. Bounded so detail opening never hangs.
      */
     suspend fun enrich(detail: SeriesDetail): SeriesDetail {
-        if (detail.episodes.none { needsTitle(it.title) }) return detail
-        val titles = withTimeoutOrNull(15_000) {
+        // Fetch when a title is placeholder/filename-style OR an
+        // episode still is missing (server gave no movie_image —
+        // "?" placeholder cards, Mohammed 2026-12-18).
+        if (detail.episodes.none {
+                needsTitle(it.title) || it.icon.isBlank()
+            }
+        ) return detail
+        val metas = withTimeoutOrNull(15_000) {
             runCatching { fetchTitles(detail.item) }.getOrNull()
         }.orEmpty()
         return detail.copy(
             episodes = detail.episodes.map { episode ->
-                if (!needsTitle(episode.title)) episode
-                else titles[episode.season to episode.episodeNum]
-                    ?.takeIf { !needsTitle(it) }
-                    ?.let { episode.copy(title = it) }
-                    // No real title fetched: at least strip the
-                    // SxxExx filename junk for display.
-                    ?: episode.copy(title = displayTitle(episode.title))
+                val meta = metas[episode.season to episode.episodeNum]
+                var out = episode
+                if (needsTitle(episode.title)) {
+                    out = out.copy(
+                        title = meta?.title?.takeIf { !needsTitle(it) }
+                            // No real title fetched: at least strip
+                            // the SxxExx filename junk for display.
+                            ?: displayTitle(episode.title),
+                    )
+                }
+                if (out.icon.isBlank() && !meta?.still.isNullOrBlank()) {
+                    out = out.copy(icon = meta.still)
+                }
+                out
             },
         )
     }
 
     private suspend fun fetchTitles(
         item: StreamItem,
-    ): Map<Pair<Int, Int>, String> {
+    ): Map<Pair<Int, Int>, EpisodeMeta> {
         val key = CatalogQuery.titleKey(item.name) + "|" +
             (CatalogQuery.yearOf(item)?.toString() ?: "")
         cache[key]?.let { return it }
@@ -192,7 +208,7 @@ object EpisodeTitles {
     private fun fetchTvmazeTitles(
         item: StreamItem,
         imdbId: String?,
-    ): Map<Pair<Int, Int>, String> {
+    ): Map<Pair<Int, Int>, EpisodeMeta> {
         val show = imdbId?.takeIf { it.startsWith("tt") }?.let {
             getJson("https://api.tvmaze.com/lookup/shows?imdb=$it")
         }?.takeIf { show ->
@@ -215,24 +231,24 @@ object EpisodeTitles {
         val episodes = getJsonElement(
             "https://api.tvmaze.com/shows/$showId/episodes",
         ) as? JsonArray ?: return emptyMap()
-        return parseTvmazeEpisodes(episodes)
+        return parseTvmazeEpisodeMeta(episodes)
     }
 
     // ---- Cinemeta / TMDB addon (Stremio meta videos[]) ----
 
     private fun fetchCinemetaTitles(
         imdbId: String?,
-    ): Map<Pair<Int, Int>, String> {
+    ): Map<Pair<Int, Int>, EpisodeMeta> {
         val id = imdbId?.takeIf { it.startsWith("tt") } ?: return emptyMap()
         val root = getJson("https://v3-cinemeta.strem.io/meta/series/$id.json")
             ?: return emptyMap()
-        return parseMetaVideos(root)
+        return parseMetaVideoMeta(root)
     }
 
     private fun fetchTmdbTitles(
         item: StreamItem,
         imdbId: String?,
-    ): Map<Pair<Int, Int>, String> {
+    ): Map<Pair<Int, Int>, EpisodeMeta> {
         val metaId = imdbId?.takeIf { it.startsWith("tt") } ?: run {
             val search = getJson(
                 "https://tmdb.elfhosted.com/catalog/series/tmdb.top/search=" +
@@ -242,14 +258,14 @@ object EpisodeTitles {
         } ?: return emptyMap()
         val root = getJson("https://tmdb.elfhosted.com/meta/series/$metaId.json")
             ?: return emptyMap()
-        return parseMetaVideos(root)
+        return parseMetaVideoMeta(root)
     }
 
     // ---- Pure parsers (unit-tested) ----
 
-    /** TVmaze /shows/{id}/episodes[] -> (season, number) to name. */
-    fun parseTvmazeEpisodes(root: JsonArray): Map<Pair<Int, Int>, String> {
-        val out = HashMap<Pair<Int, Int>, String>()
+    /** TVmaze /shows/{id}/episodes[] -> (season, number) to title+still. */
+    fun parseTvmazeEpisodeMeta(root: JsonArray): Map<Pair<Int, Int>, EpisodeMeta> {
+        val out = HashMap<Pair<Int, Int>, EpisodeMeta>()
         for (el in root) {
             val obj = el as? JsonObject ?: continue
             val season = (obj["season"] as? JsonPrimitive)?.content
@@ -258,22 +274,33 @@ object EpisodeTitles {
                 ?.toIntOrNull() ?: continue
             val name = (obj["name"] as? JsonPrimitive)?.content
                 ?.trim().orEmpty()
-            if (season > 0 && number > 0 && name.isNotBlank()) {
-                out.putIfAbsent(season to number, name)
+            val image = obj["image"] as? JsonObject
+            val still = ((image?.get("medium") as? JsonPrimitive)?.content
+                ?: (image?.get("original") as? JsonPrimitive)?.content)
+                ?.trim().orEmpty()
+            if (season > 0 && number > 0 &&
+                (name.isNotBlank() || still.isNotBlank())
+            ) {
+                out.putIfAbsent(season to number, EpisodeMeta(name, still))
             }
         }
         return out
     }
 
+    /** TVmaze episodes -> (season, number) to name only. */
+    fun parseTvmazeEpisodes(root: JsonArray): Map<Pair<Int, Int>, String> =
+        parseTvmazeEpisodeMeta(root).mapValues { it.value.title }
+            .filterValues { it.isNotBlank() }
+
     /**
      * Stremio meta videos[] (Cinemeta + TMDB addon share the shape)
-     * -> (season, episode) to name. Season 0 specials/featurettes
-     * are skipped: server episode lists start at season 1.
+     * -> (season, episode) to title+thumbnail. Season 0 specials/
+     * featurettes are skipped: server lists start at season 1.
      */
-    fun parseMetaVideos(root: JsonObject): Map<Pair<Int, Int>, String> {
+    fun parseMetaVideoMeta(root: JsonObject): Map<Pair<Int, Int>, EpisodeMeta> {
         val videos = ((root["meta"] as? JsonObject)?.get("videos")
             as? JsonArray) ?: return emptyMap()
-        val out = HashMap<Pair<Int, Int>, String>()
+        val out = HashMap<Pair<Int, Int>, EpisodeMeta>()
         for (el in videos) {
             val obj = el as? JsonObject ?: continue
             val season = (obj["season"] as? JsonPrimitive)?.content
@@ -284,10 +311,19 @@ object EpisodeTitles {
             val name = ((obj["name"] as? JsonPrimitive)?.content
                 ?: (obj["title"] as? JsonPrimitive)?.content)
                 ?.trim().orEmpty()
-            if (season > 0 && number > 0 && name.isNotBlank()) {
-                out.putIfAbsent(season to number, name)
+            val still = (obj["thumbnail"] as? JsonPrimitive)?.content
+                ?.trim().orEmpty()
+            if (season > 0 && number > 0 &&
+                (name.isNotBlank() || still.isNotBlank())
+            ) {
+                out.putIfAbsent(season to number, EpisodeMeta(name, still))
             }
         }
         return out
     }
+
+    /** Stremio meta videos[] -> (season, episode) to name only. */
+    fun parseMetaVideos(root: JsonObject): Map<Pair<Int, Int>, String> =
+        parseMetaVideoMeta(root).mapValues { it.value.title }
+            .filterValues { it.isNotBlank() }
 }
