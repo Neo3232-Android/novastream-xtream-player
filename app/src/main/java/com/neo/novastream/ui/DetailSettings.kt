@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -635,7 +634,9 @@ fun ItemDetailScreen(
             }
         }
 
-        // Description slot (audit v1.2.83): ONE stable item whose
+        // Description slot: dynamic height (v1.2.107, short plot =
+        // short box) but NO layout animation (v1.2.108 stutter fix,
+        // see plotAlpha below). Originally (v1.2.83) ONE stable item whose
         // height is reserved from the first frame. Before, a 52dp
         // "Loading details…" row was swapped for a variable-height
         // plot card when enrichment landed, shoving genres/cast/
@@ -649,6 +650,22 @@ fun ItemDetailScreen(
         // instead of collapsing. No animation added or changed.
         if (detail.type != ContentType.LIVE) {
             item(key = "plot", contentType = "plot") {
+                // v1.2.108 stutter fix: NO layout animation here.
+                // animateContentSize (v1.2.107) re-measured/re-laid
+                // out every LazyColumn item below the plot on every
+                // frame for 300ms during entry = the stutter.
+                // Height is dynamic but set instantly in ONE frame;
+                // only the text fades, via graphicsLayer alpha
+                // (draw phase, zero relayout). Cached plot = alpha
+                // starts at 1, no fade, no height change at all.
+                val plotAlpha = remember(item.id) {
+                    Animatable(if (detail.plot.isNotBlank()) 1f else 0f)
+                }
+                LaunchedEffect(detail.plot.isNotBlank()) {
+                    if (detail.plot.isNotBlank()) {
+                        plotAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+                    }
+                }
                 val plotContent: @Composable () -> Unit = {
                     when {
                         detail.plot.isNotBlank() -> Text(
@@ -659,7 +676,9 @@ fun ItemDetailScreen(
                             } else {
                                 androidx.compose.ui.text.style.TextAlign.Start
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = plotAlpha.value },
                         )
                         loadingDetail -> Column(
                             modifier = Modifier
@@ -696,16 +715,13 @@ fun ItemDetailScreen(
                 if (DesignPrefs.aurora) {
                     GlassCard(
                         modifier = Modifier
-                            .animateContentSize(tween(300, easing = FastOutSlowInEasing))
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 14.dp),
                         cornerRadius = 20.dp,
                     ) { plotContent() }
                 } else {
                     Box(
-                        Modifier
-                            .animateContentSize(tween(300, easing = FastOutSlowInEasing))
-                            .padding(
+                        Modifier.padding(
                             start = 16.dp, end = 16.dp, top = 14.dp,
                         )
                     ) { plotContent() }
