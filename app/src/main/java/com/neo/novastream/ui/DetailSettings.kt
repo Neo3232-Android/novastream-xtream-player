@@ -1532,11 +1532,13 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
     // circle; description full-width below the row. Restyled
     // 2026-12-17 without making the card bigger: the title was
     // squeezed into a narrow column between thumbnail and the
-    // two action buttons, so names stacked 3 lines tall. Now the
-    // episode number is a gradient badge on the thumbnail (out
-    // of the title text), the name gets the cast-name gradient,
-    // and slimmer thumbnail/action widths give the title room
-    // to sit on 1-2 lines at the same card height.
+    // two action buttons, so names stacked 3 lines tall. The
+    // name gets the cast-name gradient and slimmer thumbnail/
+    // action widths give it room on 1-2 lines. Mohammed then
+    // asked for the episode number beside the name (not on the
+    // thumbnail) and the description in full, never cut off:
+    // a compact gradient E-badge sits inline before the title,
+    // and the plot below has no line cap.
     GlassCard(
         onClick = onPlay,
         // Episode cards were the one card type never wired to the
@@ -1557,56 +1559,57 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
-                PosterImage(
-                    url = episode.icon,
-                    type = ContentType.SERIES,
-                    thumb = true,
-                    modifier = Modifier
-                        .size(width = 88.dp, height = 52.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                )
-                // Episode number stands out as a gradient badge on
-                // the thumbnail instead of plain "3." in the title.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(NovaColors.accentGradientDiagonal)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        "E${episode.episodeNum}",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                        ),
-                        maxLines = 1,
-                    )
-                }
-            }
+            PosterImage(
+                url = episode.icon,
+                type = ContentType.SERIES,
+                thumb = true,
+                modifier = Modifier
+                    .size(width = 88.dp, height = 52.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    episode.title,
-                    // Same gradient treatment as cast names
-                    // (white -> pink -> cyan), bold, 2 lines max.
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.onSurface,
-                                Color(0xFFFFB3C7),
-                                Color(0xFF9BE7FF),
+                Row(verticalAlignment = Alignment.Top) {
+                    // Episode number beside the name, not on the
+                    // thumbnail: compact gradient badge inline.
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(NovaColors.accentGradientDiagonal)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            "E${episode.episodeNum}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        episode.title,
+                        // Same gradient treatment as cast names
+                        // (white -> pink -> cyan), bold, 2 lines max.
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.onSurface,
+                                    Color(0xFFFFB3C7),
+                                    Color(0xFF9BE7FF),
+                                ),
                             ),
                         ),
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 val meta = listOf(
                     formatDuration(episode.durationSecs),
                     episode.releaseDate.take(10),
@@ -1644,10 +1647,9 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
         if (episode.plot.isNotBlank()) {
             Text(
                 episode.plot.trim(),
+                // Full description, never cut off (Mohammed).
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
