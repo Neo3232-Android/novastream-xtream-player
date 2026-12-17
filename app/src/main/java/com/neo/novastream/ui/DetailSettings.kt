@@ -62,6 +62,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -176,6 +179,70 @@ import coil3.request.crossfade
 
 // ---------------------------------------------------------------- Detail
 
+/**
+ * Character-name pill that always shows the FULL name.
+ *
+ * The old pill lived inside a fixed 92dp cast card, so a name like
+ * "Peter Parker" ran out of room and ellipsized. Now the pill sizes
+ * to its text (the cast card widens with it — width only, the fixed
+ * text-slot height keeps Director from moving), and only when a name
+ * is too long for the widest sensible pill does the font scale down
+ * to fit, instead of truncating.
+ */
+@Composable
+private fun CharacterPill(character: String) {
+    val baseStyle = MaterialTheme.typography.bodySmall
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // Widest pill we want in the cast row; text area excludes the
+    // 8dp horizontal padding on each side.
+    val maxTextWidthPx = with(density) { 152.dp.toPx() }
+    val fontSize = remember(character, baseStyle, density) {
+        val measured = measurer.measure(
+            text = character,
+            style = baseStyle,
+            maxLines = 1,
+            softWrap = false,
+        ).size.width.toFloat()
+        val base = baseStyle.fontSize.value
+        if (measured <= maxTextWidthPx || measured == 0f) {
+            baseStyle.fontSize
+        } else {
+            // Scale down just enough to fit; floor keeps it readable
+            // and the pill may then grow past the cap rather than
+            // ever ellipsizing the name.
+            (base * maxTextWidthPx / measured).coerceAtLeast(7.5f).sp
+        }
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+            )
+            .border(
+                0.5.dp,
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFFFF416C).copy(alpha = 0.55f),
+                        Color(0xFF38BDF8).copy(alpha = 0.55f),
+                    ),
+                ),
+                RoundedCornerShape(50),
+            )
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            character,
+            style = baseStyle.copy(fontSize = fontSize),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
 
 /**
  * Detail header (v1.2.26, approved preview): small centered poster
@@ -762,7 +829,12 @@ fun ItemDetailScreen(
                     items(castMembers, key = { CatalogQuery.personKey(it.name) }, contentType = { "cast" }) { member ->
                         Column(
                             modifier = Modifier
-                                .width(92.dp)
+                                // At least the usual card width, but a
+                                // character pill may widen its own card
+                                // so the full character name fits. This
+                                // is width only: the fixed text-slot
+                                // height below keeps Director unmoved.
+                                .widthIn(min = 92.dp)
                                 .clickable { onOpenActor(member) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -790,6 +862,7 @@ fun ItemDetailScreen(
                             ) {
                                 Text(
                                     CatalogQuery.canonicalPersonName(member.name),
+                                    modifier = Modifier.widthIn(max = 116.dp),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         brush = Brush.horizontalGradient(
                                             listOf(
@@ -806,33 +879,7 @@ fun ItemDetailScreen(
                                 )
                                 if (member.character.isNotBlank()) {
                                     Spacer(Modifier.height(3.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(
-                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                            )
-                                            .border(
-                                                0.5.dp,
-                                                Brush.horizontalGradient(
-                                                    listOf(
-                                                        Color(0xFFFF416C).copy(alpha = 0.55f),
-                                                        Color(0xFF38BDF8).copy(alpha = 0.55f),
-                                                    ),
-                                                ),
-                                                RoundedCornerShape(50),
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            member.character,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        )
-                                    }
+                                    CharacterPill(member.character)
                                 }
                             }
                         }
