@@ -73,8 +73,8 @@ object EpisodeTitles {
     private val junkRegex = Regex(
         """(?i)(?<![a-z0-9])(2160p|1080p|720p|480p|4k|uhd|hdr10?|""" +
             """web[\s._-]?dl|webrip|bluray|brrip|hdrip|dvdrip|hdtv|""" +
-            """x26[45]|h\.?26[45]|hevc|avc|aac|ac3|dts|remux|proper|""" +
-            """repack|internal|limited|amzn|nf|dsnp|hmax|atvp)(?![a-z0-9])""",
+            """x26[45]|h\.?26[45]|hevc|avc|aac|ac3|dts|remux|""" +
+            """repack|amzn|dsnp|hmax|atvp)(?![a-z0-9])""",
     )
 
     private val extensionRegex = Regex("""(?i)\.(mkv|mp4|avi|ts|m4v|webm)$""")

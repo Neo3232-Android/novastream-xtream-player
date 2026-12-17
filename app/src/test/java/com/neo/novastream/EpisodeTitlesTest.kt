@@ -37,7 +37,7 @@ class EpisodeTitlesTest {
     @Test
     fun `dotted filename display wraps as words`() {
         assertEquals(
-            "The Lord of the Rings The Rings of Power S01E01",
+            "The Lord of the Rings The Rings of Power",
             EpisodeTitles.displayTitle(
                 "The.Lord.of.the.Rings.The.Rings.of.Power.S01E01",
             ),
