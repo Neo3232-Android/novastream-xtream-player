@@ -1626,7 +1626,7 @@ private fun EpisodeTitleText(
     val badgeLabel = "E$episodeNum"
     // Badge width grows with the number so E10+ never clips;
     // the 6sp gap after it is part of the placeholder.
-    val badgeWidth = (34 + (badgeLabel.length - 2).coerceAtLeast(0) * 8).sp
+    val badgeWidth = 34 + (badgeLabel.length - 2).coerceAtLeast(0) * 8
     val annotated = remember(title, badgeLabel) {
         buildAnnotatedString {
             appendInlineContent("badge", badgeLabel)
@@ -1651,7 +1651,7 @@ private fun EpisodeTitleText(
                     placeholders = listOf(
                         AnnotatedString.Range(
                             Placeholder(
-                                width = badgeWidth + 6.sp,
+                                width = (badgeWidth + 6).sp,
                                 height = 22.sp,
                                 placeholderVerticalAlign =
                                     PlaceholderVerticalAlign.Center,
@@ -1678,7 +1678,7 @@ private fun EpisodeTitleText(
             inlineContent = mapOf(
                 "badge" to InlineTextContent(
                     Placeholder(
-                        width = badgeWidth + 6.sp,
+                        width = (badgeWidth + 6).sp,
                         height = 22.sp,
                         placeholderVerticalAlign =
                             PlaceholderVerticalAlign.Center,
@@ -1686,7 +1686,7 @@ private fun EpisodeTitleText(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(badgeWidth.value.dp)
+                            .width(badgeWidth.dp)
                             .height(22.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(NovaColors.accentGradientDiagonal),
