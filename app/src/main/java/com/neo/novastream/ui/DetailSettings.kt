@@ -1920,7 +1920,6 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
                 }
             }
         }
-        }
     }
 }
 
