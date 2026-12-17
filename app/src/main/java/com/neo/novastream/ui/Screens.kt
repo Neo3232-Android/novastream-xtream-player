@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -529,13 +530,30 @@ fun NovaApp(vm: AppViewModel) {
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (state.catalogUpdating) {
+                            // v1.2.107: float above the bottom bar instead
+                            // of TopCenter, where it overlapped the
+                            // Movies/Series header title and icons.
                             Row(
                                 modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 10.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .zIndex(10f)
+                                    .padding(bottom = if (wide) 24.dp else 104.dp)
+                                    .shadow(12.dp, RoundedCornerShape(50))
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xE61B1035),
+                                                Color(0xE63A1450),
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp,
+                                        NovaColors.Magenta.copy(alpha = 0.55f),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 LinearProgressIndicator(
