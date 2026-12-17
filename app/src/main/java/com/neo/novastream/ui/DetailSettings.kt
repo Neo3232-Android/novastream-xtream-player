@@ -180,14 +180,67 @@ import coil3.request.crossfade
 // ---------------------------------------------------------------- Detail
 
 /**
- * Character-name pill that always shows the FULL name.
- *
- * The old pill lived inside a fixed 92dp cast card, so a name like
- * "Peter Parker" ran out of room and ellipsized. Now the pill sizes
- * to its text (the cast card widens with it — width only, the fixed
- * text-slot height keeps Director from moving), and only when a name
- * is too long for the widest sensible pill does the font scale down
- * to fit, instead of truncating.
+ * First name for the character pill when the full character name is
+ * too long for one row: "Dr. Meredith Grey" falls back to
+ * "Meredith" instead of wrapping into an ugly two-row pill.
+ */
+internal fun characterFirstName(character: String): String {
+    val primaryRole = character
+        .substringBefore('/')
+        .substringBefore('•')
+        .substringBefore('|')
+        .trim()
+    val tokens = primaryRole
+        .split(Regex("\\s+"))
+        .map { it.trim(' ', ',', ';', ':', '(', ')', '[', ']', '{', '}') }
+        .filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return ""
+
+    val honorifics = setOf(
+        "dr", "doctor", "mr", "mrs", "ms", "miss", "mx", "prof",
+        "professor", "sir", "madam", "madame", "dame", "lord", "lady",
+        "prince", "princess", "king", "queen", "captain", "capt",
+        "lieutenant", "lt", "colonel", "col", "general", "gen",
+        "sergeant", "sgt", "officer", "detective", "inspector", "agent",
+        "father", "sister", "brother", "rabbi", "imam", "sheikh",
+        "دكتور", "الدكتور", "أستاذ", "الأستاذ",
+    )
+    fun cleaned(token: String): String =
+        token.trim('"', '\'', '“', '”', '‘', '’', ',', ';', ':', '(', ')')
+    fun normalized(token: String): String =
+        cleaned(token).lowercase().trimEnd('.')
+
+    val first = tokens.firstOrNull { token ->
+        val value = normalized(token)
+        value.isNotBlank() &&
+            value !in honorifics &&
+            value != "the" &&
+            !(value.length == 1 && tokens.size > 1)
+    } ?: tokens.lastOrNull { normalized(it) != "the" } ?: tokens.first()
+    return cleaned(first).trimEnd(',')
+}
+
+/**
+ * Pill label rule: keep the FULL character name when it fits on one
+ * row; only when it is too long (and would wrap to two rows) fall
+ * back to the first name.
+ */
+internal fun characterPillName(
+    character: String,
+    fitsOneRow: (String) -> Boolean,
+): String {
+    val full = character.trim()
+    return if (full.isNotBlank() && fitsOneRow(full)) {
+        full
+    } else {
+        characterFirstName(full)
+    }
+}
+
+/**
+ * Character-name pill, always one row: full name when it fits the
+ * fixed cast card, otherwise first name only. A very long first
+ * name scales down to fit instead of wrapping or widening the card.
  */
 @Composable
 private fun CharacterPill(character: String) {
@@ -197,24 +250,27 @@ private fun CharacterPill(character: String) {
     // Widest pill we want in the cast row; text area excludes the
     // 8dp horizontal padding on each side.
     val maxTextWidthPx = with(density) { 86.dp.toPx() }
-    val fontSize = remember(character, baseStyle, density) {
-        // Only shrink for a single word wider than the pill; multi-word
-        // names wrap to two lines at normal size instead.
-        val measured = measurer.measure(
-            text = character.split(' ').maxByOrNull { it.length } ?: character,
+    val (displayName, fontSize) = remember(character, baseStyle, density) {
+        fun measuredWidth(text: String): Float = measurer.measure(
+            text = text,
             style = baseStyle,
             maxLines = 1,
             softWrap = false,
         ).size.width.toFloat()
+
+        val display = characterPillName(character) { full ->
+            measuredWidth(full) <= maxTextWidthPx
+        }
+        val measured = measuredWidth(display)
         val base = baseStyle.fontSize.value
-        if (measured <= maxTextWidthPx || measured == 0f) {
+        val size = if (measured <= maxTextWidthPx || measured == 0f) {
             baseStyle.fontSize
         } else {
-            // Scale down just enough to fit; floor keeps it readable
-            // and the pill may then grow past the cap rather than
-            // ever ellipsizing the name.
+            // Only a very long first name reaches here: scale down
+            // just enough to fit one row; floor keeps it readable.
             (base * maxTextWidthPx / measured).coerceAtLeast(7.5f).sp
         }
+        display to size
     }
     Box(
         modifier = Modifier
@@ -235,13 +291,13 @@ private fun CharacterPill(character: String) {
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
-            character,
+            displayName,
             style = baseStyle.copy(fontSize = fontSize),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.widthIn(max = 86.dp),
-            maxLines = 2,
-            softWrap = true,
-            overflow = TextOverflow.Visible,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
@@ -833,10 +889,10 @@ fun ItemDetailScreen(
                         Column(
                             modifier = Modifier
                                 // Every cast card is the SAME width so
-                                // avatar spacing stays consistent; a long
-                                // character name wraps inside its pill
-                                // (full name, never truncated) instead of
-                                // widening its card and opening a gap.
+                                // avatar spacing stays consistent; the
+                                // character pill is one row — full name
+                                // when it fits, first name only when
+                                // the full name would wrap.
                                 .width(102.dp)
                                 .clickable { onOpenActor(member) },
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -858,9 +914,10 @@ fun ItemDetailScreen(
                             // Director is never pushed down.
                             Column(
                                 // Tight fixed slot: enough for a
-                                // two-line name + character pill, with
-                                // no large leftover gap before Director.
-                                modifier = Modifier.height(82.dp),
+                                // two-line actor name + one-row
+                                // character pill, with no large
+                                // leftover gap before Director.
+                                modifier = Modifier.height(68.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
