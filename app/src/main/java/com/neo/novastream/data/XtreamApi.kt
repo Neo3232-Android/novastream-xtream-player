@@ -900,6 +900,28 @@ class XtreamApi(private val userAgent: String) {
     suspend fun seriesInfo(profile: Profile, password: String, item: StreamItem): SeriesDetail {
         val root = apiJson(profile, password, "get_series_info", mapOf("series_id" to item.id)).obj()
             ?: throw ApiException("Could not load series info")
+        return parseSeriesDetail(root, item)
+    }
+
+    /**
+     * Parse get_series_info tolerantly (v1.2.133). Panels return
+     * episodes in several shapes and the old parser only handled
+     * season -> array, so a 4K copy whose episodes arrived as
+     * season -> {episodeId -> episode} (or a flat list, or season
+     * groups) showed "Season 1 · 0 episodes". Shapes handled:
+     *  - "episodes": {"1": [ep, ...], "2": [...]}        (classic)
+     *  - "episodes": {"1": {"101": ep, ...}, ...}        (id-keyed)
+     *  - "episodes": {"101": ep, ...}                    (flat id-keyed)
+     *  - "episodes": [ep, ...]                           (flat list)
+     *  - "episodes": [{"season_number":1,"episodes":[...]}]
+     *  - episodes nested under "info" instead of the root.
+     * Episode fields accept the alias spellings panels use
+     * (episode_id/stream_id, episode_number, season_number...),
+     * and season/episode fall back to an SxxExx token in the title.
+     * Seasons with no episodes are only listed when NO episode
+     * parsed at all, so metadata can't invent empty seasons.
+     */
+    internal fun parseSeriesDetail(root: JsonObject, item: StreamItem): SeriesDetail {
         val info = root["info"].obj()
         val seriesMembers = if (info != null) parseCast(info) else emptyList()
         val enriched = if (info != null) item.copy(
@@ -921,56 +943,129 @@ class XtreamApi(private val userAgent: String) {
         ) else item
 
         val episodes = mutableListOf<Episode>()
-        val seasonsSet = sortedSetOf<Int>()
-        val episodesObj = root["episodes"].obj()
-        val episodeGroups: List<Pair<Int, JsonArray>> = when {
-            episodesObj != null -> episodesObj.entries.mapNotNull { (seasonKey, seasonEl) ->
-                val seasonNum = seasonKey.filter { it.isDigit() }.toIntOrNull()
-                    ?: return@mapNotNull null
-                seasonNum to seasonEl.arr()
-            }
-            root["episodes"] is JsonArray -> listOf(1 to root["episodes"].arr())
-            else -> emptyList()
+        val seenIds = HashSet<String>()
+        fun addEpisode(o: JsonObject, groupSeason: Int?) {
+            val id = o.firstStr("id", "episode_id", "stream_id", "episodeId")
+            if (id.isBlank() || !seenIds.add(id)) return
+            val title = o.firstStr("title", "name", "episode_title")
+            val code = Regex("""(?i)\bS(\d{1,2})[\s._-]*E(\d{1,3})\b""")
+                .find(title)
+            val season = listOf("season", "season_number", "season_num")
+                .firstNotNullOfOrNull { o.int(it).takeIf { n -> n > 0 } }
+                ?: groupSeason?.takeIf { it > 0 }
+                ?: code?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1
+            val episodeNum = listOf(
+                "episode_num", "episode_number", "episode", "ep_num", "number",
+            ).firstNotNullOfOrNull { o.int(it).takeIf { n -> n > 0 } }
+                ?: code?.groupValues?.get(2)?.toIntOrNull()
+                ?: 0
+            val epInfo = o["info"].obj()
+            episodes.add(
+                Episode(
+                    id = id,
+                    title = title.ifBlank { "Episode $episodeNum" },
+                    season = season,
+                    episodeNum = episodeNum,
+                    ext = o.firstStr("container_extension", "extension")
+                        .ifBlank { "mp4" },
+                    plot = epInfo?.str("plot").orEmpty()
+                        .ifBlank { o.str("plot") },
+                    durationSecs = (epInfo?.long("duration_secs") ?: 0L)
+                        .takeIf { it > 0 } ?: o.long("duration_secs"),
+                    icon = normalizeStillUrl(
+                        epInfo?.firstStr(
+                            "movie_image", "cover_big", "cover",
+                            "stream_icon", "backdrop_path",
+                            "still_path", "thumbnail", "image",
+                        ).orEmpty().ifBlank {
+                            o.firstStr(
+                                "movie_image", "cover_big", "cover",
+                                "stream_icon", "backdrop_path",
+                                "still_path", "thumbnail", "image",
+                            )
+                        },
+                    ),
+                    releaseDate = epInfo?.firstStr("releasedate", "release_date")
+                        .orEmpty()
+                        .ifBlank { o.firstStr("releasedate", "release_date") },
+                    rating = CatalogQuery.normalizeRating(
+                        (epInfo?.double("rating") ?: 0.0)
+                            .takeIf { it > 0 } ?: o.double("rating"),
+                    ),
+                )
+            )
         }
-        run {
-            for ((seasonNum, seasonArr) in episodeGroups) {
-                seasonsSet.add(seasonNum)
-                for (epEl in seasonArr) {
-                    val o = epEl.obj() ?: continue
-                    if (o.str("id").isBlank()) continue
-                    val epInfo = o["info"].obj()
-                    episodes.add(
-                        Episode(
-                            id = o.str("id"),
-                            title = o.str("title").ifBlank { "Episode ${o.int("episode_num")}" },
-                            season = o.int("season").takeIf { it > 0 } ?: seasonNum,
-                            episodeNum = o.int("episode_num"),
-                            ext = o.str("container_extension").ifBlank { "mp4" },
-                            plot = epInfo?.str("plot").orEmpty(),
-                            durationSecs = epInfo?.long("duration_secs") ?: 0L,
-                            icon = normalizeStillUrl(
-                                epInfo?.firstStr(
-                                    "movie_image", "cover_big", "cover",
-                                    "stream_icon", "backdrop_path",
-                                    "still_path", "thumbnail", "image",
-                                ).orEmpty(),
-                            ),
-                            releaseDate = epInfo?.firstStr("releasedate", "release_date").orEmpty(),
-                            rating = CatalogQuery.normalizeRating(epInfo?.double("rating") ?: 0.0),
-                        )
-                    )
+
+        fun looksLikeEpisode(o: JsonObject): Boolean =
+            o.firstStr("id", "episode_id", "stream_id", "episodeId")
+                .isNotBlank() &&
+                (o.str("title").isNotBlank() || o.str("name").isNotBlank() ||
+                    o.int("episode_num") > 0 || o.int("episode_number") > 0 ||
+                    o["info"] != null || o.str("container_extension").isNotBlank())
+
+        fun seasonFromKey(key: String): Int? {
+            Regex("""(?i)season[\s._-]*(\d{1,2})""").find(key)
+                ?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+            val digits = key.filter { it.isDigit() }
+            // A bare key is a season only when small; long numeric
+            // keys are episode ids in the flat id-keyed shape.
+            return digits.toIntOrNull()?.takeIf {
+                digits.length <= 2 && it in 1..99
+            }
+        }
+
+        fun walk(node: JsonElement?, groupSeason: Int?) {
+            when (node) {
+                is JsonArray -> node.forEach { walk(it, groupSeason) }
+                is JsonObject -> {
+                    val nested = node["episodes"]
+                    when {
+                        nested != null && !looksLikeEpisode(node) -> {
+                            val season = listOf(
+                                "season_number", "season", "season_num", "number",
+                            ).firstNotNullOfOrNull {
+                                node.int(it).takeIf { n -> n > 0 }
+                            } ?: groupSeason
+                            walk(nested, season)
+                        }
+                        looksLikeEpisode(node) -> addEpisode(node, groupSeason)
+                        else -> node.entries.forEach { (key, value) ->
+                            walk(value, seasonFromKey(key) ?: groupSeason)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        walk(root["episodes"] ?: info?.get("episodes"), null)
+
+        val sorted = episodes.sortedWith(
+            compareBy({ it.season }, { it.episodeNum }, { it.title }),
+        )
+        val seasons = if (sorted.isNotEmpty()) {
+            sorted.map { it.season }.distinct().sorted()
+        } else {
+            // No episodes parsed: keep the panel's season metadata
+            // so the picker still reflects what the server claims.
+            val meta = sortedSetOf<Int>()
+            fun collectSeasons(node: JsonElement?) {
+                when (node) {
+                    is JsonArray -> node.forEach { collectSeasons(it) }
+                    is JsonObject -> {
+                        listOf("season_number", "season", "number")
+                            .firstNotNullOfOrNull {
+                                node.int(it).takeIf { n -> n > 0 }
+                            }?.let { meta.add(it) }
+                        node.values.forEach { collectSeasons(it) }
+                    }
+                    else -> Unit
                 }
             }
+            collectSeasons(root["seasons"] ?: info?.get("seasons"))
+            meta.toList()
         }
-        // Some panels return seasons metadata without episode groupings.
-        root["seasons"].arr().forEach { el ->
-            el.obj()?.int("season_number")?.takeIf { it > 0 }?.let { seasonsSet.add(it) }
-        }
-        return SeriesDetail(
-            item = enriched,
-            seasons = seasonsSet.toList(),
-            episodes = episodes.sortedWith(compareBy({ it.season }, { it.episodeNum })),
-        )
+        return SeriesDetail(item = enriched, seasons = seasons, episodes = sorted)
     }
 
 

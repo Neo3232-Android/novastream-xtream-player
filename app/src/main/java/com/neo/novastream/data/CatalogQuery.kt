@@ -92,6 +92,65 @@ object CatalogQuery {
     }
 
     /**
+     * Quality-duplicate candidates for a series whose own
+     * get_series_info returned no episodes (v1.2.133: "Stranger
+     * Things 4K" showed Season 1 · 0 episodes while a lighter copy
+     * of the same show carries the episode list). Same normalized
+     * title, different id, best quality first (FHD before 4K).
+     * Year-compatible copies always qualify. A year mismatch still
+     * qualifies when it looks like a quality twin rather than a
+     * remake: one copy is tagged 4K/UHD and the other is lighter
+     * (panels stamp the 4K copy with the latest season's year), or
+     * the copies share cast/genre/category evidence. Two untagged
+     * same-title series from different years stay separate.
+     */
+    fun seriesEpisodeFallbackCandidates(
+        item: StreamItem,
+        pool: List<StreamItem>,
+    ): List<StreamItem> {
+        if (item.type != ContentType.SERIES) return emptyList()
+        val key = titleKey(item.name)
+        if (key.isBlank()) return emptyList()
+        val itemYear = yearOf(item)
+        val itemRank = qualityRank(item.name)
+        fun tokens(raw: String): Set<String> =
+            personKey(raw).split(' ').filter { it.length >= 3 }.toSet()
+        val itemCast = tokens(item.cast)
+        val itemGenre = tokens(item.genre)
+        return pool.asSequence()
+            .filter {
+                it.type == ContentType.SERIES && it.id != item.id &&
+                    titleKey(it.name) == key
+            }
+            .mapNotNull { candidate ->
+                val year = yearOf(candidate)
+                val yearCompatible = itemYear == null || year == null ||
+                    itemYear == year
+                val rank = qualityRank(candidate.name)
+                val qualityTwin = (itemRank == 4) != (rank == 4)
+                val sharedEvidence =
+                    (itemCast.isNotEmpty() &&
+                        tokens(candidate.cast).any { it in itemCast }) ||
+                        (itemGenre.isNotEmpty() &&
+                            tokens(candidate.genre).any { it in itemGenre }) ||
+                        (item.categoryId.isNotBlank() &&
+                            candidate.categoryId == item.categoryId)
+                when {
+                    yearCompatible -> 0 to candidate
+                    qualityTwin || sharedEvidence -> 1 to candidate
+                    else -> null
+                }
+            }
+            .sortedWith(
+                compareBy<Pair<Int, StreamItem>> { it.first }
+                    .thenBy { qualityRank(it.second.name) }
+                    .thenByDescending { it.second.added },
+            )
+            .map { it.second }
+            .toList()
+    }
+
+    /**
      * Generation guard for catalog loads: every new load / cancel /
      * profile delete invalidates the previous generation, so a stale
      * load's progress callbacks, error/cancel handlers and cache

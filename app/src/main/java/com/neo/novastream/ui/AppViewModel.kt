@@ -2295,19 +2295,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 fallback, passwordFor(profile), item,
                             )
                         }
+                        // Quality-duplicate fallback (v1.2.133): a
+                        // copy whose own info has no episodes (the
+                        // "Stranger Things 4K" Season 1 · 0 case)
+                        // borrows the episode list from its lighter
+                        // twin in the same catalog, FHD first. The
+                        // opened title/poster stay the copy he tapped;
+                        // episode ids/streams come from the twin.
+                        val withEpisodes =
+                            if (result.getOrNull()?.episodes?.isNotEmpty() == true) {
+                                result
+                            } else {
+                                val fallback = runCatching {
+                                    seriesEpisodeFallback(
+                                        item, profile, result.getOrNull(),
+                                    )
+                                }.recoverCatching {
+                                    if (it is CancellationException) throw it
+                                    null
+                                }.getOrNull()
+                                if (fallback != null) {
+                                    Result.success(fallback)
+                                } else result
+                            }
                         // Real episode-title fallback: panels that
                         // return "S01E03" / dotted filenames get real
                         // names fetched once (TVmaze/Cinemeta/TMDB)
                         // before caching, so every open shows them.
-                        val enriched = result.getOrNull()?.let { detail ->
+                        val enriched = withEpisodes.getOrNull()?.let { detail ->
                             Result.success(
                                 runCatching { EpisodeTitles.enrich(detail) }
                                     .getOrDefault(detail),
                             )
-                        } ?: result
+                        } ?: withEpisodes
                         enriched.onSuccess {
-                            synchronized(seriesCache) {
-                                seriesCache[key] = it
+                            // Never cache an empty-episode detail:
+                            // the next open must retry (panel fixed,
+                            // catalog refreshed, twin now present)
+                            // instead of serving 0 episodes forever.
+                            if (it.episodes.isNotEmpty()) {
+                                synchronized(seriesCache) {
+                                    seriesCache[key] = it
+                                }
                             }
                             synchronized(detailCache) {
                                 detailCache[key] = it.item
@@ -2324,6 +2353,57 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return deferred.await()
+    }
+
+    /**
+     * Borrow episodes from a quality-duplicate twin (v1.2.133).
+     * Tries at most 4 same-title copies, best quality first, and
+     * returns the first detail that actually has episodes, merged
+     * onto the opened copy's item. Null when no twin helps.
+     */
+    private suspend fun seriesEpisodeFallback(
+        item: StreamItem,
+        profile: Profile,
+        primary: SeriesDetail?,
+    ): SeriesDetail? {
+        if (profile.type != ProfileType.XTREAM) return null
+        val pool = _state.value.catalog?.series ?: return null
+        val candidates = CatalogQuery
+            .seriesEpisodeFallbackCandidates(item, pool)
+            .take(4)
+        for (candidate in candidates) {
+            val detail = runCatching {
+                api().seriesInfo(
+                    effectiveProfile(profile),
+                    passwordFor(profile), candidate,
+                )
+            }.recoverCatching {
+                if (it is CancellationException) throw it
+                val fallback = fallbackProfile(profile) ?: throw it
+                api().seriesInfo(fallback, passwordFor(profile), candidate)
+            }.recoverCatching {
+                if (it is CancellationException) throw it
+                null
+            }.getOrNull()
+            if (detail != null && detail.episodes.isNotEmpty()) {
+                return if (primary != null) {
+                    primary.copy(
+                        seasons = detail.seasons,
+                        episodes = detail.episodes,
+                    )
+                } else {
+                    detail.copy(
+                        item = detail.item.copy(
+                            id = item.id,
+                            name = item.name,
+                            icon = item.icon.ifBlank { detail.item.icon },
+                            categoryId = item.categoryId,
+                        ),
+                    )
+                }
+            }
+        }
+        return null
     }
 
     // ---- More Like This (v1.2.52): v1.2.50/51 prefetch + index
