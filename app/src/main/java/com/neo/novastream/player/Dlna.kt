@@ -64,6 +64,41 @@ object Dlna {
             (parts[0] == 169 && parts[1] == 254)
     }
 
+    /**
+     * True when [url] embeds account credentials: userinfo, a
+     * sensitive query key, or an Xtream-style credential path
+     * (/live|movie|series|timeshift/<user>/<pass>/...). Such
+     * a URL must NEVER be handed to the TV as the DLNA direct
+     * fallback — the phone relay exists precisely so the TV
+     * only ever sees a LAN token URL. If the relay cannot
+     * start, the cast fails honestly instead of leaking the
+     * account login into TV history/logs. Pure, unit-tested.
+     */
+    fun urlCarriesCredentials(url: String): Boolean {
+        val parsed = runCatching { URL(url) }.getOrNull()
+            ?: return true
+        if (!parsed.userInfo.isNullOrBlank()) return true
+        val query = parsed.query.orEmpty().lowercase()
+        val sensitiveKeys = listOf(
+            "password=", "passwd=", "token=", "auth=",
+            "apikey=", "api_key=", "secret=", "username=",
+        )
+        if (sensitiveKeys.any { it in query }) return true
+        val segments = parsed.path.orEmpty()
+            .split('/').filter { it.isNotBlank() }
+        val credentialRoots = setOf(
+            "live", "movie", "series", "timeshift",
+        )
+        for (i in segments.indices) {
+            if (segments[i].lowercase() in credentialRoots &&
+                segments.size - i >= 4
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     private fun sameHost(a: String, b: String): Boolean =
         runCatching { URL(a).host.equals(URL(b).host, ignoreCase = true) }
             .getOrDefault(false)
@@ -483,8 +518,22 @@ object Dlna {
         // playback and serves proper DLNA ranges. Direct URL is
         // the last resort (e.g. router AP-isolation blocks the
         // TV reaching the phone).
-        val fetchUrls = listOf(relayUrl, url)
+        // Direct fallback ONLY when the URL carries no account
+        // credentials (see urlCarriesCredentials): an Xtream
+        // credential URL never reaches the TV, even when the
+        // relay is unavailable — the cast fails honestly.
+        val directUrl = url.takeUnless { urlCarriesCredentials(it) }
+            .orEmpty()
+        val fetchUrls = listOf(relayUrl, directUrl)
             .filter { it.isNotBlank() }.distinct()
+        if (fetchUrls.isEmpty()) {
+            throw IllegalStateException(
+                "TV relay unavailable and the direct stream " +
+                    "URL carries your account login, so it was " +
+                    "not sent to the TV. Check phone and TV " +
+                    "are on the same Wi-Fi and try again."
+            )
+        }
         // With an Arabic sidecar (opt-in) the relay attempt
         // carries CaptionInfoEx first; if this TV generation
         // rejects caption metadata, the same relay URL is retried

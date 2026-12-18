@@ -151,6 +151,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -304,6 +305,12 @@ private fun formatTime(ms: Long): String {
 fun PlayerScreen(
     request: PlayRequest,
     settings: AppSettings,
+    /**
+     * Hosted player reused across zap/episode/title changes
+     * (structural phase). Null = legacy self-owned player
+     * created and released by this screen.
+     */
+    playerHost: PlayerHost<ExoPlayer>? = null,
     onBack: () -> Unit,
     onPlayRequest: (PlayRequest) -> Unit,
     onZap: (Int) -> Unit,
@@ -376,9 +383,15 @@ fun PlayerScreen(
     var useSubtitleDelayRenderer by remember(request.url) {
         mutableStateOf(subtitleDelayMs != 0L)
     }
-    val subtitleDelayHolder = remember(request.url) {
+    // Host-scoped when hosted: the DelayedTextRenderer captured
+    // this instance at build time, so a reused player must keep
+    // reading the SAME holder while per-title delay values are
+    // written into it (below + setSubtitleDelay).
+    val localSubtitleDelayHolder = remember {
         SubtitleDelayHolder(subtitleDelayMs)
     }
+    val subtitleDelayHolder =
+        playerHost?.subtitleDelayHolder ?: localSubtitleDelayHolder
 
     // One player instance reused across titles/zaps (released only when
     // the player screen leaves) + shared pooled HTTP client, so starting
@@ -406,18 +419,35 @@ fun PlayerScreen(
     // Position to restore when the player rebuilds (delay toggled
     // on/off, or automatic fallback after an audio-chain error).
     var rebuildResumeMs by remember(request.url) { mutableLongStateOf(-1L) }
-    val audioDelayProcessor = remember(useDelayProcessor) {
+    // Host-scoped when hosted for the same reason as the
+    // subtitle holder: the audio sink captured this instance.
+    // Per-title delay is written in LaunchedEffect(request.url).
+    val localAudioDelayProcessor = remember(useDelayProcessor) {
         // Seed from prefs so first enabling from 0 applies the delay
         // on the NEW processor, not only the discarded old one.
         AudioDelayProcessor().apply {
             delayMs = delayPrefsEarly.getLong(delayKeyEarly, 0L)
         }
     }
+    val audioDelayProcessor =
+        playerHost?.audioDelayProcessor ?: localAudioDelayProcessor
     val player = remember(
         settings.bufferProfile, settings.effectiveUserAgent(),
         useDelayProcessor, useSubtitleDelayRenderer, request.httpHeaders,
         settings.backgroundAudio,
     ) {
+        // Host reuse: identical construction config returns the
+        // SAME player across zap/episode (no codec/session cold
+        // start); any config change releases and rebuilds.
+        val hostConfig = PlayerHostConfig(
+            bufferProfile = settings.bufferProfile,
+            userAgent = settings.effectiveUserAgent(),
+            httpHeaders = request.httpHeaders,
+            backgroundAudio = settings.backgroundAudio,
+            useDelayProcessor = useDelayProcessor,
+            useSubtitleDelayRenderer = useSubtitleDelayRenderer,
+        )
+        fun createPlayer(): ExoPlayer {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -525,6 +555,9 @@ fun PlayerScreen(
                 }
             }
             .build()
+        }
+        playerHost?.obtain(hostConfig) { createPlayer() }
+            ?: createPlayer()
     }
 
     var isPlaying by remember { mutableStateOf(false) }
@@ -674,6 +707,29 @@ fun PlayerScreen(
     // Watching must persist the CAST position, never the paused
     // phone player's stale spot.
     var castActive by remember(request.url) { mutableStateOf(false) }
+    // Cast generation gate (structural phase): identity this
+    // screen would claim, the token it currently owns (if
+    // any), and mismatch flags when a DIFFERENT title's cast
+    // was adopted for transport/stop only — its progress must
+    // never persist into this title, and local autoplay is
+    // blocked while it owns the single connection.
+    val castIdentity = remember(request.url, request.title) {
+        listOf(
+            request.type.name,
+            request.seriesId.ifBlank { request.itemId },
+            request.episodeIndex.toString(),
+            request.title,
+        ).joinToString("|")
+    }
+    var castToken by remember(request.url) {
+        mutableStateOf<CastGate.Token?>(null)
+    }
+    var castTitleMismatch by remember(request.url) {
+        mutableStateOf(false)
+    }
+    var dlnaTitleMismatch by remember(request.url) {
+        mutableStateOf(false)
+    }
     var showCastDialog by remember { mutableStateOf(false) }
     var castStatus by remember { mutableStateOf("") }
     var castVolume by remember { mutableFloatStateOf(0.5f) }
@@ -704,6 +760,84 @@ fun PlayerScreen(
         mutableStateOf(session.subtitleLanguage)
     }
     var sessionTracksApplied by remember(request.url) { mutableStateOf(false) }
+    var audioUnsupportedHintShown by remember(request.url) {
+        mutableStateOf(false)
+    }
+
+    /** Claim the cast gate for this title; supersedes any
+     *  previous cast (its async completions go stale). */
+    fun claimCast(
+        owner: CastOwnership.Owner,
+        mismatch: Boolean = false,
+    ): CastGate.Token {
+        val token = CastGate.claim(owner, castIdentity)
+        castToken = token
+        castTitleMismatch = mismatch &&
+            owner == CastOwnership.Owner.CHROMECAST
+        dlnaTitleMismatch = mismatch &&
+            owner == CastOwnership.Owner.DLNA
+        return token
+    }
+
+    /** Adopt an already-live cast without superseding its
+     *  generation when the gate already holds it. A different
+     *  title keeps its original identity in the gate; this
+     *  screen only gets transport/stop and mismatch guards. */
+    fun adoptCast(
+        owner: CastOwnership.Owner,
+        mismatch: Boolean,
+    ): CastGate.Token {
+        val held = CastGate.currentToken()
+        val token = if (held != null && held.owner == owner &&
+            (mismatch || held.identity == castIdentity)
+        ) {
+            held
+        } else {
+            CastGate.claim(owner, castIdentity)
+        }
+        castToken = token
+        castTitleMismatch = mismatch &&
+            owner == CastOwnership.Owner.CHROMECAST
+        dlnaTitleMismatch = mismatch &&
+            owner == CastOwnership.Owner.DLNA
+        return token
+    }
+
+    /** Mark an explicit episode/channel transition as cast-led
+     *  so the next screen re-casts instead of autoplaying the
+     *  phone beside the TV. Different-title casts are never
+     *  silently switched: navigation stays blocked by the gate
+     *  until that cast is stopped. */
+    fun markPendingCastNav() {
+        if (dlnaDevice != null && !dlnaTitleMismatch) {
+            pendingDlnaEpisodeNav = true
+        } else if (castActive && !castTitleMismatch) {
+            pendingCastNextEpisode = true
+        }
+    }
+
+    fun navEpisode(delta: Int) {
+        markPendingCastNav()
+        onEpisodeNav(delta)
+    }
+
+    fun navZap(delta: Int) {
+        markPendingCastNav()
+        onZap(delta)
+    }
+
+    fun navZapIndex(index: Int) {
+        markPendingCastNav()
+        onZapIndex(index)
+    }
+
+    /** Release only this screen's own generation. */
+    fun releaseCast(token: CastGate.Token? = castToken) {
+        if (CastGate.release(token) && castToken == token) {
+            castToken = null
+        }
+    }
+
     val wtSession by WatchTogetherSession.state.collectAsState()
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
@@ -817,7 +951,10 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(request.url) {
+        // Per-title delay values into the host-scoped
+        // processor/holder the reused player's renderers read.
         audioDelayProcessor.delayMs = audioDelayMs
+        subtitleDelayHolder.delayMs = subtitleDelayMs
         if (pendingDlnaEpisodeNav) {
             // Series Next/Prev from the cast controls: re-cast
             // the new episode to the same TV at its resume spot;
@@ -827,9 +964,14 @@ fun PlayerScreen(
                 !request.isCatchup
             val device = DlnaRelay.castDevice
             if (device != null) {
+                val token = claimCast(CastOwnership.Owner.DLNA)
                 // Arabic sidecar first (not the stream
                 // connection), then free max-1 for the TV.
                 val srtBytes = dlnaArabicSrtBytes()
+                if (!CastGate.isCurrent(token)) {
+                    dlnaBusy = false
+                    return@LaunchedEffect
+                }
                 player.pause()
                 player.stop()
                 val relay = DlnaRelay.start(
@@ -867,6 +1009,12 @@ fun PlayerScreen(
                         subtitleUrl = DlnaRelay.subtitleUrl(),
                     )
                 }.onSuccess {
+                    // Stale generation: a newer cast/phone
+                    // claim owns playback; touch nothing.
+                    if (!CastGate.isCurrent(token)) {
+                        dlnaBusy = false
+                        return@LaunchedEffect
+                    }
                     DlnaRelay.markCastLive()
                     dlnaDevice = device
                     dlnaPlaying = true
@@ -875,6 +1023,11 @@ fun PlayerScreen(
                         request.resumePositionMs
                     dlnaStatus = ""
                 }.onFailure { error ->
+                    if (!CastGate.isCurrent(token)) {
+                        dlnaBusy = false
+                        return@LaunchedEffect
+                    }
+                    releaseCast(token)
                     DlnaRelay.stop(preserveEnded = true)
                     DlnaCastService.stop(context)
                     dlnaStatus = error.message
@@ -890,10 +1043,14 @@ fun PlayerScreen(
         }
         if (pendingCastNextEpisode) {
             pendingCastNextEpisode = false
-            delay(800)
-            CastSupport.currentSession(context)?.let { session ->
-                // Stop (not pause): a paused player can retain the
-                // max-1 connection while TV fetches directly.
+            val session = CastSupport.currentSession(context)
+            if (session != null) {
+                // Claim before load and stop local immediately:
+                // the old 800ms delay was a window where the load
+                // effect could autoplay the phone beside the TV.
+                val token = claimCast(
+                    CastOwnership.Owner.CHROMECAST,
+                )
                 player.pause(); player.stop()
                 CastSupport.load(
                     session = session,
@@ -901,13 +1058,27 @@ fun PlayerScreen(
                     title = request.title,
                     posterUrl = request.icon,
                     ext = request.ext,
-                    isLive = false,
-                    startMs = 0L,
+                    isLive = isLive,
+                    startMs = if (isLive) 0L
+                    else request.resumePositionMs,
                     subtitleUrl = lastSubtitleUrl,
                     subtitleLanguage = lastSubtitleLanguage,
                 ) { ok, message ->
+                    if (!CastGate.isCurrent(token)) {
+                        return@load
+                    }
                     castActive = ok
                     castStatus = message
+                    if (!ok) {
+                        releaseCast(token)
+                        player.prepare()
+                        if (!isLive &&
+                            request.resumePositionMs > 0L
+                        ) {
+                            player.seekTo(request.resumePositionMs)
+                        }
+                        player.play()
+                    }
                 }
             }
         }
@@ -922,6 +1093,9 @@ fun PlayerScreen(
     val dlnaActiveState = rememberUpdatedState(dlnaDevice != null)
     val dlnaPositionState = rememberUpdatedState(dlnaPositionMs)
     val dlnaDurationState = rememberUpdatedState(dlnaDurationMs)
+    val castTokenState = rememberUpdatedState(castToken)
+    val castMismatchState = rememberUpdatedState(castTitleMismatch)
+    val dlnaMismatchState = rememberUpdatedState(dlnaTitleMismatch)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
 
     /**
@@ -973,7 +1147,9 @@ fun PlayerScreen(
                                 DlnaRelay.lastDurationMs = du
                             }
                         }
-                    if (!isLive && t > 0L) {
+                    if (!isLive && t > 0L &&
+                        !dlnaMismatchState.value
+                    ) {
                         saveContinueState.value(t, d)
                     }
                 }
@@ -1320,21 +1496,45 @@ fun PlayerScreen(
         }
     }
 
-    // Re-entering this title while its cast may still be live
-    // on the TV (quit player, replay): VERIFY with the TV
-    // before adopting (v1.2.98). Adopting blindly re-attached
-    // the controls to a cast the user had already quit on the
-    // TV while the phone player autoplayed too — both playing
-    // unsynced, phone controls dead. One owner only: TV live
-    // -> controls to TV, phone stopped; TV terminal -> clear
-    // the cast, phone resumes exactly where the TV left off.
+    // Re-entering while a cast may still be live on the TV:
+    // VERIFY before adopting. Same title adopts transport and
+    // phone stays stopped. A different title also adopts only
+    // transport/stop, blocks local autoplay (max-1), and its
+    // progress never persists into this title. Terminal/stale
+    // casts release their generation and phone resumes at its
+    // own exact spot.
     LaunchedEffect(Unit) {
+        val held = CastGate.currentToken()
         val device = DlnaRelay.castDevice
-        if (device != null && DlnaRelay.castTitle == request.title &&
-            dlnaDevice == null &&
+        val dlnaLive = device != null &&
             DlnaRelay.castState != DlnaRelay.CastState.IDLE &&
             DlnaRelay.castState != DlnaRelay.CastState.STOPPING
+        val castSession = CastSupport.currentSession(context)
+        val castMediaTitle = castSession?.let {
+            CastSupport.mediaTitle(it)
+        }.orEmpty()
+
+        // Stale gate cleanup: cast ended/disconnected while no
+        // player screen was composed. Release only that exact
+        // generation, then start this title if load was blocked.
+        if (held != null && !pendingDlnaEpisodeNav &&
+            !pendingCastNextEpisode &&
+            ((held.owner == CastOwnership.Owner.DLNA && !dlnaLive) ||
+                (held.owner == CastOwnership.Owner.CHROMECAST &&
+                    castMediaTitle.isBlank()))
         ) {
+            if (CastGate.release(held)) {
+                player.prepare()
+                if (!isLive && request.resumePositionMs > 0L) {
+                    player.seekTo(request.resumePositionMs)
+                }
+                player.play()
+            }
+            return@LaunchedEffect
+        }
+
+        if (dlnaLive && device != null && dlnaDevice == null) {
+            val mismatch = DlnaRelay.castTitle != request.title
             val starting = DlnaRelay.castState ==
                 DlnaRelay.CastState.STARTING &&
                 System.currentTimeMillis() -
@@ -1345,37 +1545,87 @@ fun PlayerScreen(
                 runCatching { Dlna.transportState(device) }
                     .getOrNull()
             }
+            // A newer claim during verification owns playback.
+            val heldNow = CastGate.currentToken()
+            if (heldNow != null && held != null &&
+                heldNow != held
+            ) {
+                return@LaunchedEffect
+            }
             if (transport != null &&
                 DlnaRelay.isTerminalTransport(transport)
             ) {
-                // Quit on the TV: clear everything, phone owns
-                // playback again at the exact saved spot.
-                val pos = DlnaRelay.lastPositionMs
+                val castPos = DlnaRelay.lastPositionMs
                     .takeIf { it > 0L } ?: request.resumePositionMs
-                val dur = DlnaRelay.lastDurationMs
+                val castDur = DlnaRelay.lastDurationMs
+                val token = adoptCast(
+                    CastOwnership.Owner.DLNA, mismatch,
+                )
+                if (!CastGate.isCurrent(token)) {
+                    return@LaunchedEffect
+                }
+                releaseCast(token)
                 DlnaRelay.stop(preserveEnded = true)
                 DlnaCastService.stop(context)
-                if (!isLive && pos > 0L) {
-                    saveContinueState.value(pos, dur)
+                if (!mismatch && !isLive && castPos > 0L) {
+                    saveContinueState.value(castPos, castDur)
+                }
+                val ownPos = if (mismatch) {
+                    request.resumePositionMs
+                } else {
+                    castPos
                 }
                 player.prepare()
-                if (!isLive && pos > 0L) player.seekTo(pos)
+                if (!isLive && ownPos > 0L) player.seekTo(ownPos)
                 player.play()
                 dlnaStatus = "Casting ended — back on your phone"
             } else {
-                // Live (or unreachable: benefit of the doubt,
-                // the service poll clears it if it is dead).
                 if (transport != null) DlnaRelay.markCastLive()
+                adoptCast(CastOwnership.Owner.DLNA, mismatch)
                 player.pause()
                 player.stop()
                 dlnaDevice = device
                 dlnaPlaying = transport != "PAUSED_PLAYBACK"
                 dlnaPositionMs = DlnaRelay.lastPositionMs
                 dlnaDurationMs = DlnaRelay.lastDurationMs
-                if (dlnaPositionMs > 0L) positionMs = dlnaPositionMs
-                DlnaRelay.progressSaver = { pos, dur ->
-                    saveContinueState.value(pos, dur)
+                if (!mismatch && dlnaPositionMs > 0L) {
+                    positionMs = dlnaPositionMs
                 }
+                if (!mismatch) {
+                    DlnaRelay.progressSaver = { pos, dur ->
+                        saveContinueState.value(pos, dur)
+                    }
+                }
+                if (mismatch) {
+                    dlnaStatus =
+                        "Another title is casting — stop it to " +
+                            "play this one"
+                    gestureHint = dlnaStatus
+                }
+            }
+            return@LaunchedEffect
+        }
+
+        if (castSession != null && castMediaTitle.isNotBlank() &&
+            !castActive
+        ) {
+            val mismatch = castMediaTitle != request.title
+            adoptCast(CastOwnership.Owner.CHROMECAST, mismatch)
+            player.pause()
+            player.stop()
+            castActive = true
+            castPlaying = CastSupport.isPlaying(castSession)
+            if (!mismatch) {
+                val pos = CastSupport.positionMs(castSession)
+                val dur = CastSupport.durationMs(castSession)
+                if (pos > 0L) positionMs = pos
+                if (dur > 0L) durationMs = dur
+            }
+            if (mismatch) {
+                castStatus =
+                    "Another title is casting — stop it to " +
+                        "play this one"
+                gestureHint = castStatus
             }
         }
     }
@@ -1389,6 +1639,12 @@ fun PlayerScreen(
         val localPos = runCatching { player.currentPosition }
             .getOrDefault(0L)
         val localDur = runCatching { player.duration }.getOrDefault(0L)
+        if (dlnaMismatchState.value || castMismatchState.value) {
+            // Other title's cast progress must never overwrite
+            // this title's resume spot.
+            return request.resumePositionMs to
+                lastDurationState.value
+        }
         if (dlnaActiveState.value && dlnaPositionState.value > 0L) {
             return dlnaPositionState.value to
                 dlnaDurationState.value.coerceAtLeast(lastDurationState.value)
@@ -1438,11 +1694,13 @@ fun PlayerScreen(
             // the TV playing; only tear the relay down when no
             // cast owns playback. Checking dlnaDevice alone
             // killed a cast whose adoption was still verifying.
-            val castOwns = DlnaRelay.castDevice != null &&
-                (DlnaRelay.castState ==
-                    DlnaRelay.CastState.LIVE ||
-                    DlnaRelay.castState ==
-                    DlnaRelay.CastState.STARTING)
+            val castOwns = CastGate.currentToken()?.owner ==
+                CastOwnership.Owner.DLNA ||
+                (DlnaRelay.castDevice != null &&
+                    (DlnaRelay.castState ==
+                        DlnaRelay.CastState.LIVE ||
+                        DlnaRelay.castState ==
+                        DlnaRelay.CastState.STARTING))
             if (!dlnaActiveState.value && !castOwns) {
                 DlnaRelay.stop()
                 DlnaCastService.stop(context)
@@ -1450,7 +1708,10 @@ fun PlayerScreen(
         }
     }
     DisposableEffect(player) {
-        onDispose { player.release() }
+        // Hosted: the host owns release (zap/episode dispose is
+        // a transition, not an exit; config rebuilds release
+        // inside obtain). Self-owned: release as before.
+        onDispose { if (playerHost == null) player.release() }
     }
     DisposableEffect(Unit) {
         val window = activity?.window
@@ -1598,6 +1859,66 @@ fun PlayerScreen(
 
             override fun onTracksChanged(newTracks: Tracks) {
                 tracks = newTracks
+                // Silent-title rescue: if the selected audio is
+                // unsupported (or none selected) while a supported
+                // track exists, force the supported one. Healthy
+                // selection is untouched, so normal playback and
+                // user track choices never change.
+                runCatching {
+                    val audioGroups = newTracks.groups.filter {
+                        it.type == C.TRACK_TYPE_AUDIO
+                    }
+                    val flat = audioGroups.flatMap { group ->
+                        (0 until group.length).map { i ->
+                            Triple(group, i, group.getTrackFormat(i))
+                        }
+                    }
+                    if (flat.isNotEmpty() &&
+                        flat.none { (group, i, _) ->
+                            group.isTrackSupported(i)
+                        } && !audioUnsupportedHintShown
+                    ) {
+                        audioUnsupportedHintShown = true
+                        gestureHint =
+                            "This copy's audio format isn't " +
+                                "supported — try another version"
+                    }
+                    val candidates = flat.mapIndexed { index, entry ->
+                        val (group, i, format) = entry
+                        PlaybackRecovery.AudioCandidate(
+                            index = index,
+                            supported = group.isTrackSupported(i),
+                            selected = group.isTrackSelected(i),
+                            language = format.language,
+                            channelCount = format.channelCount,
+                            isDefault = format.selectionFlags and
+                                C.SELECTION_FLAG_DEFAULT != 0,
+                        )
+                    }
+                    val rescue = PlaybackRecovery.audioRescueIndex(
+                        candidates,
+                        session.audioTrackLanguage.ifBlank {
+                            settings.preferredAudioLanguage
+                        },
+                    )
+                    if (rescue >= 0) {
+                        val (group, i, _) = flat[rescue]
+                        player.trackSelectionParameters =
+                            player.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(
+                                    C.TRACK_TYPE_AUDIO, false,
+                                )
+                                .setOverrideForType(
+                                    TrackSelectionOverride(
+                                        group.mediaTrackGroup, i,
+                                    ),
+                                )
+                                .build()
+                        gestureHint =
+                            "Audio switched to a supported track"
+                    }
+                }
                 // Re-apply the episode-session track choices once
                 // the new episode's tracks are known: match by
                 // language, never by index (track order differs
@@ -1655,7 +1976,12 @@ fun PlayerScreen(
         player.addListener(listener)
         val mediaItem = mediaItemFor(activePlaybackUrl)
         runCatching {
-            val builder = player.trackSelectionParameters.buildUpon()
+            // Host reuse: rebuild track parameters from DEFAULT
+            // so the previous title's audio/text/quality
+            // overrides, disabled types and max video size can
+            // never leak into this title. Session/settings
+            // preferences are then applied exactly as before.
+            val builder = TrackSelectionParameters.DEFAULT.buildUpon()
             // Session track choices outrank settings preferences
             // for this series/title; settings remain the default
             // for everything else.
@@ -1680,15 +2006,26 @@ fun PlayerScreen(
         // player must not prepare/autoplay — that consumed the
         // max-1 connection and played unsynced alongside the
         // TV. It prepares when the cast ends (poll/stop paths).
-        val castOwnsPlayback = DlnaRelay.castDevice != null &&
-            (DlnaRelay.castTitle == request.title ||
-                pendingDlnaEpisodeNav) &&
-            DlnaRelay.castState != DlnaRelay.CastState.IDLE &&
-            DlnaRelay.castState != DlnaRelay.CastState.STOPPING
+        val gateDecision = CastGate.localStart(
+            castIdentity,
+            pendingNav = pendingDlnaEpisodeNav ||
+                pendingCastNextEpisode,
+        )
+        val castOwnsPlayback =
+            gateDecision != CastGate.LocalStart.ALLOW ||
+                pendingCastNextEpisode ||
+                (DlnaRelay.castDevice != null &&
+                    DlnaRelay.castState !=
+                    DlnaRelay.CastState.IDLE &&
+                    DlnaRelay.castState !=
+                    DlnaRelay.CastState.STOPPING)
         if (!castOwnsPlayback) player.prepare()
-        // Preserve chosen speed across episodes (1f default is a
-        // no-op, so default playback is untouched).
-        if (speed != 1f) player.setPlaybackSpeed(speed)
+        // Session speed applied unconditionally: on a reused
+        // player the previous title's 1.5x must not leak into
+        // a title whose session speed is 1x. Volume likewise
+        // (sleep-timer fade may have left it lowered).
+        player.setPlaybackSpeed(speed)
+        player.volume = 1f
         // Rebuild position (audit v1.2.83): explicit capture wins
         // once and is consumed; a buffer/UA/headers rebuild resumes
         // at the ticker's current position, not the title's
@@ -1742,10 +2079,13 @@ fun PlayerScreen(
                     ({ episodeNavState.value(-1) })
                 else -> null
             }
-            BackgroundAudio.attach(context, player, next, previous)
-        }
-        onDispose {
-            BackgroundAudio.detach(context, player)
+            val attachGeneration =
+                BackgroundAudio.attach(context, player, next, previous)
+            onDispose {
+                BackgroundAudio.detach(context, player, attachGeneration)
+            }
+        } else {
+            onDispose { }
         }
     }
 
@@ -1916,7 +2256,9 @@ fun PlayerScreen(
                 } ?: 0L
                 if (!scrubbing && castPos > 0L) positionMs = castPos
                 if (castDur > 0L) durationMs = castDur
-                if (tick % 20 == 0 && castPos > 0L) {
+                if (tick % 20 == 0 && castPos > 0L &&
+                    !castMismatchState.value
+                ) {
                     saveContinueState.value(
                         castPos,
                         CastSupport.persistDurationMs(
@@ -2095,6 +2437,15 @@ fun PlayerScreen(
         while (true) {
             delay(5_000L)
             tick++
+            val pollToken = castTokenState.value
+            if (pollToken != null &&
+                !CastGate.isCurrent(pollToken)
+            ) {
+                // Newer cast/phone claim owns playback; this
+                // stale poll must not save, stop or resume.
+                dlnaDevice = null
+                break
+            }
             // Cast ended outside this screen (quit on the TV,
             // notification Stop): the service cleared the relay.
             // Phone takes over at the exact ended spot — before
@@ -2131,20 +2482,30 @@ fun PlayerScreen(
                 }
             }
             if (DlnaRelay.castDevice == null) {
-                val pos = DlnaRelay.endedPositionMs
+                val mismatch = dlnaMismatchState.value ||
+                    (DlnaRelay.endedTitle.isNotBlank() &&
+                        DlnaRelay.endedTitle != request.title)
+                val castPos = DlnaRelay.endedPositionMs
                     .takeIf {
                         it > 0L &&
                             DlnaRelay.endedTitle == request.title
                     } ?: dlnaPositionMs
                 val dur = DlnaRelay.endedDurationMs
                     .coerceAtLeast(dlnaDurationMs)
+                releaseCast(pollToken)
                 dlnaDevice = null
+                dlnaTitleMismatch = false
                 dlnaStatus = "Casting ended — back on your phone"
-                if (!isLive && pos > 0L) {
-                    saveContinueState.value(pos, dur)
+                if (!mismatch && !isLive && castPos > 0L) {
+                    saveContinueState.value(castPos, dur)
+                }
+                val ownPos = if (mismatch) {
+                    request.resumePositionMs
+                } else {
+                    castPos
                 }
                 player.prepare()
-                if (!isLive && pos > 0L) player.seekTo(pos)
+                if (!isLive && ownPos > 0L) player.seekTo(ownPos)
                 player.play()
                 break
             }
@@ -2155,15 +2516,19 @@ fun PlayerScreen(
                 DlnaRelay.lastPositionMs = pos
                 if (!dlnaSeekBusy) {
                     dlnaPositionMs = pos
-                    if (!scrubbing) positionMs = pos
+                    if (!scrubbing && !dlnaMismatchState.value) {
+                        positionMs = pos
+                    }
                 }
             }
             if (dur > 0L) {
                 dlnaDurationMs = dur
-                durationMs = dur
+                if (!dlnaMismatchState.value) durationMs = dur
                 DlnaRelay.lastDurationMs = dur
             }
-            if (!isLive && pos > 0L) {
+            if (!isLive && pos > 0L &&
+                !dlnaMismatchState.value
+            ) {
                 saveContinueState.value(
                     pos, dur.coerceAtLeast(lastDurationState.value),
                 )
@@ -2183,8 +2548,13 @@ fun PlayerScreen(
 
     // Persisted EQ preset + dialogue boost: applied when the audio
     // session exists (tracks known), restored every title/episode.
-    LaunchedEffect(player, tracks, eqPreset, dialogueBoost) {
-        if (tracks == null) return@LaunchedEffect
+    LaunchedEffect(
+        player, tracks, eqPreset, dialogueBoost,
+        player.audioSessionId,
+    ) {
+        if (tracks == null || player.audioSessionId == 0) {
+            return@LaunchedEffect
+        }
         runCatching {
             if (eqPreset == "Off") {
                 equalizer?.enabled = false
@@ -2323,7 +2693,7 @@ fun PlayerScreen(
             if (autoNextCountdown > 0) autoNextCountdown -= 1
         } else if (autoNextCountdown == 0) {
             autoNextCountdown = -1
-            onEpisodeNav(1)
+            navEpisode(1)
         }
     }
     LaunchedEffect(sleepEndsAt) {
@@ -3234,7 +3604,7 @@ fun PlayerScreen(
             creditsSeg != null && hasNextEpisode &&
                 positionMs >= creditsSeg.startMs && !playbackEnded -> {
                 TextButton(
-                    onClick = { onEpisodeNav(1) },
+                    onClick = { navEpisode(1) },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(
@@ -3281,7 +3651,7 @@ fun PlayerScreen(
                         }
                         TextButton(onClick = {
                             autoNextCountdown = -1
-                            onEpisodeNav(1)
+                            navEpisode(1)
                         }) { Text("Play now") }
                     }
                 }
@@ -3480,7 +3850,7 @@ fun PlayerScreen(
                     GlassIconButton(
                         icon = Icons.Filled.SkipPrevious,
                         contentDescription = "Previous episode",
-                        onClick = { onEpisodeNav(-1) },
+                        onClick = { navEpisode(-1) },
                         size = if (landscape) 42.dp else 48.dp,
                         iconSize = 28.dp,
                     )
@@ -3568,7 +3938,7 @@ fun PlayerScreen(
                     GlassIconButton(
                         icon = Icons.Filled.SkipNext,
                         contentDescription = "Next episode",
-                        onClick = { onEpisodeNav(1) },
+                        onClick = { navEpisode(1) },
                         size = if (landscape) 42.dp else 48.dp,
                         iconSize = 28.dp,
                     )
@@ -3587,7 +3957,7 @@ fun PlayerScreen(
                     GlassIconButton(
                         icon = Icons.Filled.KeyboardArrowUp,
                         contentDescription = "Next channel",
-                        onClick = { onZap(1) },
+                        onClick = { navZap(1) },
                         size = 48.dp,
                         iconSize = 26.dp,
                     )
@@ -3605,7 +3975,7 @@ fun PlayerScreen(
                     GlassIconButton(
                         icon = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Previous channel",
-                        onClick = { onZap(-1) },
+                        onClick = { navZap(-1) },
                         size = 48.dp,
                         iconSize = 26.dp,
                     )
@@ -4439,6 +4809,7 @@ fun PlayerScreen(
                                 Icons.Filled.History, "Last channel", "",
                             ) {
                                 showMoreDialog = false
+                                markPendingCastNav()
                                 onLastChannel()
                             }
                         }
@@ -4474,6 +4845,7 @@ fun PlayerScreen(
                 if (channel.id != request.itemId ||
                     request.isCatchup
                 ) {
+                    markPendingCastNav()
                     onSelectChannel(channel)
                 }
             },
@@ -4494,6 +4866,7 @@ fun PlayerScreen(
             isCurrentCatchup = request.isCatchup &&
                 request.itemId == channel.id,
             onPlayProgram = { program ->
+                markPendingCastNav()
                 if (onCatchupProgram(channel, program)) {
                     catchupChannel = null
                 } else {
@@ -4942,14 +5315,12 @@ fun PlayerScreen(
                                             request.episodes
                                                 .lastIndex,
                                     onPrevEpisode = {
-                                        pendingDlnaEpisodeNav = true
                                         showCastDialog = false
-                                        onEpisodeNav(-1)
+                                        navEpisode(-1)
                                     },
                                     onNextEpisode = {
-                                        pendingDlnaEpisodeNav = true
                                         showCastDialog = false
-                                        onEpisodeNav(1)
+                                        navEpisode(1)
                                     },
                                     channelNames = if (isLive) {
                                         request.liveSiblings
@@ -4963,22 +5334,26 @@ fun PlayerScreen(
                                                 it.id == request.itemId
                                             },
                                     onPrevChannel = {
-                                        pendingDlnaEpisodeNav = true
                                         showCastDialog = false
-                                        onZap(-1)
+                                        navZap(-1)
                                     },
                                     onNextChannel = {
-                                        pendingDlnaEpisodeNav = true
                                         showCastDialog = false
-                                        onZap(1)
+                                        navZap(1)
                                     },
                                     onSelectChannel = { index ->
-                                        pendingDlnaEpisodeNav = true
                                         showCastDialog = false
-                                        onZapIndex(index + 1)
+                                        navZapIndex(index + 1)
                                     },
                                     onStop = {
-                                        DlnaRelay.markCastStopping()
+                                        val stopToken = castToken
+                                        val stopMismatch =
+                                            dlnaTitleMismatch
+                                        if (stopToken == null ||
+                                            CastGate.isCurrent(stopToken)
+                                        ) {
+                                            DlnaRelay.markCastStopping()
+                                        }
                                         playerScope.launch {
                                             val (pos, dur) = runCatching {
                                                 Dlna.effectivePositionInfo(
@@ -4988,19 +5363,32 @@ fun PlayerScreen(
                                                 DlnaRelay.lastPositionMs to
                                                     DlnaRelay.lastDurationMs,
                                             )
+                                            if (stopToken != null &&
+                                                !CastGate.isCurrent(
+                                                    stopToken,
+                                                )
+                                            ) {
+                                                // Stale stop: a newer
+                                                // cast owns the TV.
+                                                return@launch
+                                            }
                                             runCatching {
                                                 Dlna.stop(connected)
                                             }
+                                            releaseCast(stopToken)
                                             // Clear the UI owner
                                             // first so the progress
                                             // poll cannot also try
                                             // to resume the phone.
                                             dlnaDevice = null
+                                            dlnaTitleMismatch = false
                                             DlnaRelay.stop(
                                                 preserveEnded = true,
                                             )
                                             DlnaCastService.stop(context)
-                                            if (!isLive && pos > 0) {
+                                            if (!stopMismatch &&
+                                                !isLive && pos > 0
+                                            ) {
                                                 saveContinueState.value(
                                                     pos,
                                                     dur.coerceAtLeast(
@@ -5008,9 +5396,16 @@ fun PlayerScreen(
                                                     ),
                                                 )
                                             }
+                                            val ownPos = if (
+                                                stopMismatch
+                                            ) {
+                                                request.resumePositionMs
+                                            } else {
+                                                pos
+                                            }
                                             player.prepare()
-                                            if (!isLive && pos > 0) {
-                                                player.seekTo(pos)
+                                            if (!isLive && ownPos > 0) {
+                                                player.seekTo(ownPos)
                                             }
                                             player.play()
                                             dlnaPositionMs = 0L
@@ -5218,6 +5613,11 @@ fun PlayerScreen(
                                                 ).takeIf { it > 0L }
                                                     ?: request
                                                         .resumePositionMs
+                                                val castClaim =
+                                                    claimCast(
+                                                        CastOwnership
+                                                            .Owner.DLNA,
+                                                    )
                                                 // One cast owner:
                                                 // Chromecast stops
                                                 // before DLNA starts.
@@ -5283,6 +5683,14 @@ fun PlayerScreen(
                                                     // casts without it.
                                                     val srtBytes =
                                                         dlnaArabicSrtBytes()
+                                                    if (!CastGate
+                                                            .isCurrent(
+                                                                castClaim,
+                                                            )
+                                                    ) {
+                                                        dlnaBusy = false
+                                                        return@launch
+                                                    }
                                                     DlnaRelay.setSubtitle(
                                                         srtBytes
                                                     )
@@ -5316,6 +5724,15 @@ fun PlayerScreen(
                                                                     .subtitleUrl(),
                                                         )
                                                     }.onSuccess { resumed ->
+                                                        if (!CastGate
+                                                                .isCurrent(
+                                                                    castClaim,
+                                                                )
+                                                        ) {
+                                                            dlnaBusy =
+                                                                false
+                                                            return@launch
+                                                        }
                                                         DlnaRelay
                                                             .markCastLive()
                                                         dlnaDiagnostics =
@@ -5348,6 +5765,18 @@ fun PlayerScreen(
                                                                     }
                                                             }
                                                     }.onFailure { error ->
+                                                        if (!CastGate
+                                                                .isCurrent(
+                                                                    castClaim,
+                                                                )
+                                                        ) {
+                                                            dlnaBusy =
+                                                                false
+                                                            return@launch
+                                                        }
+                                                        releaseCast(
+                                                            castClaim,
+                                                        )
                                                         dlnaDiagnostics =
                                                             DlnaRelay
                                                                 .diagnostics()
@@ -5518,6 +5947,10 @@ fun PlayerScreen(
                                                     .stop(context)
                                                 dlnaDevice = null
                                             }
+                                            val castClaim = claimCast(
+                                                CastOwnership.Owner
+                                                    .CHROMECAST,
+                                            )
                                             val castStartMs =
                                                 player.currentPosition
                                             player.pause(); player.stop()
@@ -5534,8 +5967,28 @@ fun PlayerScreen(
                                                 subtitleLanguage =
                                                     lastSubtitleLanguage,
                                             ) { ok, message ->
+                                                if (!CastGate.isCurrent(
+                                                        castClaim,
+                                                    )
+                                                ) {
+                                                    return@load
+                                                }
                                                 castActive = ok
                                                 castStatus = message
+                                                if (!ok) {
+                                                    releaseCast(
+                                                        castClaim,
+                                                    )
+                                                    player.prepare()
+                                                    if (!isLive &&
+                                                        castStartMs > 0
+                                                    ) {
+                                                        player.seekTo(
+                                                            castStartMs,
+                                                        )
+                                                    }
+                                                    player.play()
+                                                }
                                             }
                                             castStatus = "Sending to " +
                                                 CastSupport
@@ -5625,24 +6078,56 @@ fun PlayerScreen(
                                                 }
                                         },
                                         onStop = {
-                                            val session = CastSupport
-                                                .currentSession(context)
-                                            val pos = session?.let {
-                                                CastSupport.positionMs(it)
-                                            } ?: 0L
-                                            session?.let {
-                                                CastSupport.stop(it)
-                                            }
-                                            if (!isLive && pos > 0) {
-                                                saveContinueState.value(
-                                                    pos, durationMs,
+                                            val stopToken = castToken
+                                            val stopMismatch =
+                                                castTitleMismatch
+                                            if (stopToken != null &&
+                                                !CastGate.isCurrent(
+                                                    stopToken,
                                                 )
-                                                player.seekTo(pos)
+                                            ) {
+                                                castActive = false
+                                            } else {
+                                                val session = CastSupport
+                                                    .currentSession(
+                                                        context,
+                                                    )
+                                                val pos = session?.let {
+                                                    CastSupport
+                                                        .positionMs(it)
+                                                } ?: 0L
+                                                session?.let {
+                                                    CastSupport.stop(it)
+                                                }
+                                                releaseCast(stopToken)
+                                                castTitleMismatch = false
+                                                if (!stopMismatch &&
+                                                    !isLive && pos > 0
+                                                ) {
+                                                    saveContinueState
+                                                        .value(
+                                                            pos, durationMs,
+                                                        )
+                                                }
+                                                val ownPos = if (
+                                                    stopMismatch
+                                                ) {
+                                                    request
+                                                        .resumePositionMs
+                                                } else {
+                                                    pos
+                                                }
+                                                player.prepare()
+                                                if (!isLive &&
+                                                    ownPos > 0
+                                                ) {
+                                                    player.seekTo(ownPos)
+                                                }
                                                 player.play()
+                                                castActive = false
+                                                castStatus =
+                                                    "Back on your phone"
                                             }
-                                            castActive = false
-                                            castStatus =
-                                                "Back on your phone"
                                         },
                                     )
                                     Row(
@@ -5656,24 +6141,50 @@ fun PlayerScreen(
                                             request.episodes.lastIndex
                                         ) {
                                             TextButton(onClick = {
-                                                pendingCastNextEpisode = true
                                                 showCastDialog = false
-                                                onEpisodeNav(1)
+                                                navEpisode(1)
                                             }) {
                                                 Text("Cast next episode")
                                             }
                                         }
                                         TextButton(onClick = {
-                                            val (pos, dur) =
-                                                currentPersistProgress()
-                                            if (!isLive && pos > 0) {
-                                                saveContinueState.value(
-                                                    pos, dur,
+                                            val stopToken = castToken
+                                            val stopMismatch =
+                                                castTitleMismatch
+                                            if (stopToken == null ||
+                                                CastGate.isCurrent(
+                                                    stopToken,
                                                 )
+                                            ) {
+                                                val (pos, dur) =
+                                                    currentPersistProgress()
+                                                if (!stopMismatch &&
+                                                    !isLive && pos > 0
+                                                ) {
+                                                    saveContinueState
+                                                        .value(pos, dur)
+                                                }
+                                                releaseCast(stopToken)
+                                                castTitleMismatch = false
+                                                CastSupport
+                                                    .disconnect(context)
+                                                val ownPos = if (
+                                                    stopMismatch
+                                                ) {
+                                                    request
+                                                        .resumePositionMs
+                                                } else {
+                                                    pos
+                                                }
+                                                player.prepare()
+                                                if (!isLive &&
+                                                    ownPos > 0
+                                                ) {
+                                                    player.seekTo(ownPos)
+                                                }
+                                                player.play()
                                             }
                                             castActive = false
-                                            CastSupport
-                                                .disconnect(context)
                                             castStatus = "Disconnected"
                                         }) { Text("Disconnect") }
                                     }
@@ -5802,7 +6313,7 @@ fun PlayerScreen(
                                                 entered.toIntOrNull()?.let { number ->
                                                     if (number in 1..request.liveSiblings.size) {
                                                         showKeypad = false
-                                                        onZapIndex(number)
+                                                        navZapIndex(number)
                                                     }
                                                 }
                                             }

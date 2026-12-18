@@ -38,6 +38,13 @@ class DlnaCastService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Current DLNA generation, or null when another owner /
+     *  a newer cast has superseded this service's cast. */
+    private fun currentDlnaToken(): CastGate.Token? =
+        CastGate.currentToken()?.takeIf {
+            it.owner == CastOwnership.Owner.DLNA
+        }
+
     // Auto-reconnect bookkeeping (bounded: max 3 attempts,
     // >=20s apart, reset whenever the TV answers live).
     @Volatile
@@ -66,6 +73,8 @@ class DlnaCastService : Service() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 scope.launch {
+                    val token = currentDlnaToken()
+                        ?: return@launch
                     if (DlnaRelay.castState !=
                         DlnaRelay.CastState.LIVE
                     ) {
@@ -81,7 +90,9 @@ class DlnaCastService : Service() {
                             "Network back"
                         },
                     )
-                    if (moved || unreachablePolls >= 2) {
+                    if ((moved || unreachablePolls >= 2) &&
+                        CastGate.isCurrent(token)
+                    ) {
                         attemptReconnect("network change")
                     }
                 }
@@ -114,6 +125,7 @@ class DlnaCastService : Service() {
      * Capped and backed off so a dead TV is never hammered.
      */
     private suspend fun attemptReconnect(reason: String) {
+        val token = currentDlnaToken() ?: return
         val device = DlnaRelay.castDevice ?: return
         if (DlnaRelay.castState != DlnaRelay.CastState.LIVE) return
         val now = System.currentTimeMillis()
@@ -145,6 +157,7 @@ class DlnaCastService : Service() {
                 subtitleUrl = DlnaRelay.subtitleUrl(),
             )
         }.isSuccess
+        if (!CastGate.isCurrent(token)) return
         DlnaRelay.noteEvent(
             if (ok) "Auto-reconnect OK, resumed on TV"
             else "Auto-reconnect failed",
@@ -168,9 +181,15 @@ class DlnaCastService : Service() {
             // startForeground first — a startForegroundService that
             // stops without it crashes the app on Android 12+.
             startForegroundCompat(buildNotification("", ""))
-            DlnaRelay.markCastStopping()
+            val token = currentDlnaToken()
+            if (token != null) DlnaRelay.markCastStopping()
             val device = DlnaRelay.castDevice
             scope.launch {
+                if (token == null || !CastGate.isCurrent(token)) {
+                    // Stale notification Stop for a superseded
+                    // cast: never kill the newer cast/service.
+                    return@launch
+                }
                 // Save the exact TV spot before stopping so
                 // replaying the title resumes there.
                 if (device != null) {
@@ -185,6 +204,8 @@ class DlnaCastService : Service() {
                     }
                     runCatching { Dlna.stop(device) }
                 }
+                if (!CastGate.isCurrent(token)) return@launch
+                CastGate.release(token)
                 DlnaRelay.stop(preserveEnded = true)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -215,17 +236,20 @@ class DlnaCastService : Service() {
             var terminalPolls = 0
             while (isActive) {
                 delay(5_000L)
+                val token = currentDlnaToken() ?: continue
                 val device = DlnaRelay.castDevice ?: continue
                 if (DlnaRelay.isStuckStarting()) {
                     // STARTING never confirmed within the timeout:
                     // clear it so replay/phone playback is not
                     // blocked by a dead cast forever.
+                    if (!CastGate.isCurrent(token)) continue
                     DlnaRelay.noteEvent("Cast stuck STARTING; clearing")
                     val pos = DlnaRelay.lastPositionMs
                     val dur = DlnaRelay.lastDurationMs
                     if (pos > 0L) {
                         DlnaRelay.progressSaver?.invoke(pos, dur)
                     }
+                    CastGate.release(token)
                     DlnaRelay.stop(preserveEnded = true)
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -246,6 +270,7 @@ class DlnaCastService : Service() {
                 val transport = runCatching {
                     Dlna.transportState(device)
                 }.getOrNull()
+                if (!CastGate.isCurrent(token)) continue
                 if (transport == null) {
                     // TV unreachable (Wi-Fi blip / TV sleep):
                     // after ~15s, try to resume it in place.
@@ -267,6 +292,7 @@ class DlnaCastService : Service() {
                         if (pos > 0L) {
                             DlnaRelay.progressSaver?.invoke(pos, dur)
                         }
+                        CastGate.release(token)
                         DlnaRelay.stop(preserveEnded = true)
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -282,6 +308,7 @@ class DlnaCastService : Service() {
                 val (pos, dur) = runCatching {
                     Dlna.effectivePositionInfo(device)
                 }.getOrNull() ?: continue
+                if (!CastGate.isCurrent(token)) continue
                 if (pos > 0L) {
                     DlnaRelay.lastPositionMs = pos
                     if (dur > 0L) DlnaRelay.lastDurationMs = dur

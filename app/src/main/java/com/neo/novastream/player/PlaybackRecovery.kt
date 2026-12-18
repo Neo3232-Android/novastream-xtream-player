@@ -367,6 +367,43 @@ object PlaybackRecovery {
         }
     }
 
+    data class AudioCandidate(
+        val index: Int,
+        val supported: Boolean,
+        val selected: Boolean,
+        val language: String?,
+        val channelCount: Int,
+        val isDefault: Boolean,
+    )
+
+    /**
+     * Rescue choice when no supported audio track is selected
+     * (a preferred/session language can point at an unsupported
+     * codec and leave a title silent). Returns candidate index
+     * or -1 when selection is already healthy / nothing can
+     * play. Language match first, then stream default, then
+     * stereo (safest on phone speakers), then first supported.
+     */
+    fun audioRescueIndex(
+        candidates: List<AudioCandidate>,
+        preferredLanguage: String,
+    ): Int {
+        if (candidates.any { it.selected && it.supported }) {
+            return -1
+        }
+        val supported = candidates.filter { it.supported }
+        if (supported.isEmpty()) return -1
+        val wanted = preferredLanguage.trim().lowercase()
+        val languageMatch = supported.firstOrNull {
+            wanted.isNotBlank() &&
+                it.language?.lowercase()?.startsWith(wanted) == true
+        }
+        return (languageMatch
+            ?: supported.firstOrNull { it.isDefault }
+            ?: supported.firstOrNull { it.channelCount == 2 }
+            ?: supported.first()).index
+    }
+
     fun channelLayout(channelCount: Int): String = when (channelCount) {
         1 -> "Mono"
         2 -> "Stereo"

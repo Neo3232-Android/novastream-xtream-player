@@ -886,7 +886,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // when the network becomes unmetered. Rating prefetch
         // waits with its queue intact (see RatingPrefetch.gateOpen).
         NetworkMonitor.ensureStarted(application)
-        RatingPrefetch.gateOpen = { gateAllowed(GateAction.PREFETCH) }
+        // Playback wins over every background metadata request:
+        // while the player is open there are no posters/scroll,
+        // so the old poster-quiet gate looked "idle" and rating
+        // prefetch drained thousands of titles against the
+        // stream's bandwidth/CPU. Queue stays intact and resumes
+        // on exit to browse.
+        RatingPrefetch.gateOpen = {
+            !watchingNow && gateAllowed(GateAction.PREFETCH)
+        }
         val listener: (NetSnapshot) -> Unit = { snapshot ->
             if (snapshot.connected && !snapshot.metered &&
                 _state.value.pendingAutoRefresh
@@ -2161,11 +2169,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // paints, gated on scroll-idle + poster-quiet.
             launch {
                 var waitedMs = 0
-                while ((ScrollGate.scrolling ||
+                // Watching is a hard gate, not part of the 20s
+                // scroll/poster cap: deferred catalog passes and
+                // the rating plan must never land mid-playback
+                // just because the user pressed Play quickly.
+                while (watchingNow ||
+                    ((ScrollGate.scrolling ||
                         com.neo.novastream.data.PosterLoads
-                            .shouldYieldNow()) && waitedMs < 20_000
+                            .shouldYieldNow()) && waitedMs < 20_000)
                 ) {
-                    delay(250); waitedMs += 250
+                    delay(250)
+                    if (!watchingNow) waitedMs += 250
                 }
                 var effectiveSmart = smartCollections
                 if (effectiveSmart.isEmpty()) {
@@ -2254,12 +2268,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 for (warmItem in warm) {
                     if (_state.value.catalog !== catalog) break
                     var gateWaitMs = 0
-                    while ((ScrollGate.scrolling ||
+                    while (watchingNow ||
+                        ((ScrollGate.scrolling ||
                             com.neo.novastream.data.PosterLoads
                                 .shouldYieldNow()) &&
-                        gateWaitMs < 10_000
+                            gateWaitMs < 10_000)
                     ) {
-                        delay(250); gateWaitMs += 250
+                        delay(250)
+                        if (!watchingNow) gateWaitMs += 250
                     }
                     if (cachedSimilar(warmItem) == null) {
                         runCatching { similarFor(warmItem) }
@@ -2280,6 +2296,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         indexJob?.cancel()
         indexJob = viewModelScope.launch {
             delay(250)
+            // Index builds are browse warmth. If Play was pressed
+            // immediately after publish, wait until browse again
+            // instead of competing with initial buffering.
+            while (watchingNow) delay(250)
+            if (_state.value.catalog !== catalog) return@launch
             val startNs = System.nanoTime()
             // SQLite cast index instead of the in-memory people map:
             // chunked off-main build, only when the catalog changed.
@@ -3648,7 +3669,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Yield to scroll + posters (v1.2.135): dwell fetches
             // are background warmth, never a reason to miss a
             // frame. Press/open bypasses this queue entirely.
-            while (ScrollGate.scrolling ||
+            while (watchingNow || ScrollGate.scrolling ||
                 com.neo.novastream.data.PosterLoads.shouldYieldNow()
             ) delay(150)
             if (cachedSeriesDetail(item) != null) continue

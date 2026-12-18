@@ -175,6 +175,7 @@ import com.neo.novastream.data.SmartCollections
 import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.data.WatchTogetherSession
 import androidx.compose.material.icons.filled.Groups
+import com.neo.novastream.player.PlayerHost
 import com.neo.novastream.player.PlayerScreen
 
 enum class Section(
@@ -349,6 +350,23 @@ fun NovaApp(vm: AppViewModel) {
     var detailItem by remember { mutableStateOf<StreamItem?>(null) }
     var detailSiblings by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var playRequest by remember { mutableStateOf<PlayRequest?>(null) }
+    // Player-host reuse (structural phase): ONE ExoPlayer
+    // survives zap/episode/title transitions. The host lives
+    // OUTSIDE the per-title key below, so PlayerScreen still
+    // remounts per title (every per-title state resets and
+    // animation replays exactly as before) while the player,
+    // codecs and audio session are reused when construction
+    // config is unchanged. Released exactly once when the
+    // player leaves for good or this composition dies.
+    val playerHost = remember {
+        PlayerHost<androidx.media3.exoplayer.ExoPlayer> { it.release() }
+    }
+    androidx.compose.runtime.DisposableEffect(playerHost) {
+        onDispose { playerHost.release() }
+    }
+    LaunchedEffect(playRequest == null) {
+        if (playRequest == null) playerHost.release()
+    }
     var showProfiles by remember { mutableStateOf(false) }
     var showViewers by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide"
@@ -625,6 +643,7 @@ fun NovaApp(vm: AppViewModel) {
                 PlayerScreen(
                     request = currentPlay,
                     settings = state.settings,
+                    playerHost = playerHost,
                     onBack = { playRequest = null },
                     onPlayRequest = { playRequest = it },
                     onZap = { delta ->

@@ -31,6 +31,15 @@ import android.database.sqlite.SQLiteOpenHelper
 class CacheDb(context: Context) :
     SQLiteOpenHelper(context, "disposable_cache.db", null, 1) {
 
+    // Last known rows per cache in this process. replaceAll used
+    // to re-read every row (ratings: up to 20k) from SQLite just
+    // to plan a handful of diff writes; a debounced persist could
+    // land during playback and compete for CPU/IO. This process
+    // is the only writer, so the cached rows stay exact; any
+    // failure invalidates them and the next save re-reads.
+    private val rowsLock = Any()
+    private val lastRows = HashMap<String, List<CacheDbLogic.Row>>()
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         runCatching { db.enableWriteAheadLogging() }
@@ -86,7 +95,11 @@ class CacheDb(context: Context) :
 
     /** All rows for [cacheName] in insertion (eviction) order. */
     fun readAll(cacheName: String): LinkedHashMap<String, String> =
-        LinkedHashMap(readRows(cacheName).associate { it.key to it.value })
+        synchronized(rowsLock) {
+            val rows = readRows(cacheName)
+            lastRows[cacheName] = rows
+            LinkedHashMap(rows.associate { it.key to it.value })
+        }
 
     private fun readRows(cacheName: String): List<CacheDbLogic.Row> {
         val out = ArrayList<CacheDbLogic.Row>()
@@ -125,37 +138,52 @@ class CacheDb(context: Context) :
     fun replaceAll(
         cacheName: String,
         entries: Map<String, String>,
-    ): Boolean = runCatching {
-        val db = writableDatabase
-        val plan = CacheDbLogic.planReplace(readRows(cacheName), entries)
-        db.beginTransaction()
-        try {
-            for (key in plan.deletes) {
-                db.delete(
-                    "cache_entries", "cache_name=? AND entry_key=?",
-                    arrayOf(cacheName, key),
-                )
-            }
-            for ((key, value, seq) in plan.upserts) {
-                val values = ContentValues().apply {
-                    put("cache_name", cacheName)
-                    put("entry_key", key)
-                    put("value", value)
-                    put("seq", seq)
+    ): Boolean = synchronized(rowsLock) {
+        runCatching {
+            val db = writableDatabase
+            val oldRows = lastRows[cacheName] ?: readRows(cacheName)
+            val plan = CacheDbLogic.planReplace(oldRows, entries)
+            db.beginTransaction()
+            try {
+                for (key in plan.deletes) {
+                    db.delete(
+                        "cache_entries",
+                        "cache_name=? AND entry_key=?",
+                        arrayOf(cacheName, key),
+                    )
                 }
-                db.insertWithOnConflict(
-                    "cache_entries", null, values,
-                    SQLiteDatabase.CONFLICT_REPLACE,
-                )
+                for ((key, value, seq) in plan.upserts) {
+                    val values = ContentValues().apply {
+                        put("cache_name", cacheName)
+                        put("entry_key", key)
+                        put("value", value)
+                        put("seq", seq)
+                    }
+                    db.insertWithOnConflict(
+                        "cache_entries", null, values,
+                        SQLiteDatabase.CONFLICT_REPLACE,
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+            val updated = LinkedHashMap<String, CacheDbLogic.Row>()
+            for (row in oldRows) updated[row.key] = row
+            for (key in plan.deletes) updated.remove(key)
+            for ((key, value, seq) in plan.upserts) {
+                updated[key] = CacheDbLogic.Row(key, value, seq)
+            }
+            lastRows[cacheName] = updated.values.toList()
+            true
+        }.getOrElse {
+            lastRows.remove(cacheName)
+            false
         }
-        true
-    }.getOrDefault(false)
+    }
 
     fun clear(cacheName: String) {
+        synchronized(rowsLock) { lastRows.remove(cacheName) }
         runCatching {
             writableDatabase.delete(
                 "cache_entries", "cache_name=?", arrayOf(cacheName),

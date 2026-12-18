@@ -82,6 +82,114 @@ object CastOwnership {
     }
 }
 
+/**
+ * Global cast generation gate (structural phase).
+ *
+ * [CastOwnership] decides routing from two booleans, but it
+ * cannot tell a CURRENT cast from a STALE async completion:
+ * a slow DLNA send, Chromecast load callback, service poll
+ * or notification Stop belonging to cast A could land after
+ * cast B (or phone playback) already took over and stop the
+ * relay, clear the UI owner, or resume the phone over B —
+ * double playback / dead controls. Every cast claim now
+ * takes a monotonically increasing generation token; async
+ * completions must check [isCurrent] before mutating shared
+ * state, and [release] only frees the gate for its own
+ * generation, so a stale stop can never kill a newer cast.
+ *
+ * The gate also remembers WHICH title the cast owns
+ * ([identity]), so opening a different title while a cast is
+ * live blocks local autoplay instead of consuming the max-1
+ * connection alongside the TV (different-title blocking),
+ * while re-opening the same title adopts the cast.
+ *
+ * Pure/synchronized, unit-tested. Identity is an opaque
+ * caller-built key (type/series/item/episode/title) — never
+ * a stream URL or credential.
+ */
+object CastGate {
+
+    data class Token(
+        val owner: CastOwnership.Owner,
+        val generation: Long,
+        val identity: String,
+    )
+
+    enum class LocalStart {
+        /** No cast owns playback: phone may play. */
+        ALLOW,
+
+        /** Same title is casting: adopt, phone stays stopped. */
+        ADOPT,
+
+        /** Another title is casting: block local autoplay. */
+        BLOCK_DIFFERENT_TITLE,
+    }
+
+    private var generation = 0L
+    private var current: Token? = null
+
+    /** Claim ownership for [owner]/[identity]; supersedes any
+     *  previous claim (its token immediately goes stale). */
+    @Synchronized
+    fun claim(
+        owner: CastOwnership.Owner,
+        identity: String,
+    ): Token {
+        val token = Token(owner, ++generation, identity)
+        current = token
+        return token
+    }
+
+    @Synchronized
+    fun currentToken(): Token? = current
+
+    @Synchronized
+    fun isCurrent(token: Token?): Boolean =
+        token != null && current == token
+
+    /**
+     * Free the gate only when [token] still owns it. Returns
+     * true when this call actually released ownership; a
+     * stale token releases nothing.
+     */
+    @Synchronized
+    fun release(token: Token?): Boolean {
+        if (token == null || current != token) return false
+        current = null
+        generation++
+        return true
+    }
+
+    /** Decision for starting LOCAL playback of [identity]
+     *  while the gate may be held by a cast. [pendingNav] is
+     *  an explicit cast episode/channel transition: the new
+     *  identity is about to claim the gate, so local stays
+     *  stopped (ADOPT) instead of blocking or autoplaying. */
+    @Synchronized
+    fun localStart(
+        identity: String,
+        pendingNav: Boolean = false,
+    ): LocalStart {
+        val held = current ?: return LocalStart.ALLOW
+        if (held.owner == CastOwnership.Owner.PHONE) {
+            return LocalStart.ALLOW
+        }
+        return if (pendingNav || held.identity == identity) {
+            LocalStart.ADOPT
+        } else {
+            LocalStart.BLOCK_DIFFERENT_TITLE
+        }
+    }
+
+    /** Test-only reset so unit tests stay independent. */
+    @Synchronized
+    internal fun resetForTest() {
+        current = null
+        generation = 0L
+    }
+}
+
 object CastSupport {
 
     /**
@@ -265,6 +373,12 @@ object CastSupport {
         } else {
             localDurationMs.coerceAtLeast(0L)
         }
+
+    /** Title of media already loaded on the receiver, if any. */
+    fun mediaTitle(session: CastSession): String = runCatching {
+        session.remoteMediaClient?.mediaInfo?.metadata
+            ?.getString(MediaMetadata.KEY_TITLE).orEmpty()
+    }.getOrDefault("")
 
     fun positionMs(session: CastSession): Long = runCatching {
         session.remoteMediaClient?.approximateStreamPosition ?: 0L

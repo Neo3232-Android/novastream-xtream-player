@@ -63,28 +63,38 @@ object BackgroundAudio {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingStop: Runnable? = null
 
+    // Attach generation: with player-host reuse the SAME
+    // player is attached by the new title's screen and
+    // detached by the old screen's dispose, in either order.
+    // Identity alone cannot tell those apart, so detach only
+    // applies to its own attach generation.
+    private var attachGeneration = 0L
+
     /**
      * Attach [player] (idempotent; a rebuilt player replaces the
      * session's player in place) and start the service. Must be
      * called while the app is in the foreground — PlayerScreen
      * composition guarantees that.
      */
+    /** Returns the attach generation for [detach]. */
     fun attach(
         context: Context,
         player: ExoPlayer,
         onNext: (() -> Unit)?,
         onPrevious: (() -> Unit)?,
-    ) {
+    ): Long {
         pendingStop?.let { mainHandler.removeCallbacks(it) }
         pendingStop = null
         this.player = player
         this.onNext = onNext
         this.onPrevious = onPrevious
+        val generation = ++attachGeneration
         val intent = Intent(context, BackgroundAudioService::class.java)
             .setAction(BackgroundAudioService.ACTION_ATTACH)
         runCatching {
             ContextCompat.startForegroundService(context, intent)
         }
+        return generation
     }
 
     /**
@@ -93,8 +103,15 @@ object BackgroundAudio {
      * player disposed, new one attached a frame later) does not
      * flicker the notification or drop the foreground service.
      */
-    fun detach(context: Context, player: ExoPlayer) {
+    fun detach(
+        context: Context,
+        player: ExoPlayer,
+        generation: Long = attachGeneration,
+    ) {
         if (this.player !== player) return
+        // Stale detach from the previous title's screen after
+        // the reused player was re-attached: ignore.
+        if (generation != attachGeneration) return
         this.player = null
         onNext = null
         onPrevious = null
