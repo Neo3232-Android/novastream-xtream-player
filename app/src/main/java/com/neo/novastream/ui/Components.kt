@@ -2483,18 +2483,28 @@ fun ItemGridCard(
                             else Modifier.aspectRatio(if (isLive) 16f / 10f else 2f / 3f)
                         ),
                 )
+                // Long badge ("NEW EPISODE") sits BELOW the heart
+                // corner at full card width: reserving the heart's
+                // 54dp beside it squeezed the pill until its text
+                // clipped on 3-column cards, and labels read as
+                // missing (v1.2.143). Short "NEW" stays top-start
+                // with the heart corner reserved. Either way the
+                // pill can never overlap the heart. Static layout
+                // only — animation v2 untouched.
+                val longBadge = (badgeLabel?.length ?: 0) > 3
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
                         .padding(
                             start = 8.dp,
-                            // Reserve the heart's 48dp corner so a
-                            // wide NEW EPISODE pill can never slide
-                            // under it (v1.2.139).
-                            end = 54.dp,
-                            // Clear the dismiss X in the corner.
-                            top = if (onRemove != null) 50.dp else 8.dp,
+                            end = if (longBadge) 8.dp else 54.dp,
+                            // Clear the dismiss X / heart corner.
+                            top = when {
+                                onRemove != null -> 50.dp
+                                longBadge -> 54.dp
+                                else -> 8.dp
+                            },
                         ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

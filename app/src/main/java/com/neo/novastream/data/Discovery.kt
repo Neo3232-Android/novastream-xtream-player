@@ -861,10 +861,60 @@ object Discovery {
             items = row,
             newTitleCount = newItems.size,
             updatedSeriesCount = updatedItems.size,
-            newEpisodeSeriesKeys = updatedItems
-                .map { Taste.itemKey(it) }.toSet(),
-            newTitleKeys = newItems.map { Taste.itemKey(it) }.toSet(),
+            // Every copy's key, not just the representative: a
+            // Home/browse card showing the 4K copy must badge
+            // exactly like the FHD representative (v1.2.143).
+            newEpisodeSeriesKeys = updatedGroups
+                .flatMap { group -> group.versions.map { Taste.itemKey(it) } }
+                .toSet(),
+            newTitleKeys = newGroups
+                .flatMap { group -> group.versions.map { Taste.itemKey(it) } }
+                .toSet(),
         )
+    }
+
+    /** How long a server `added` stamp keeps its NEW badge. */
+    const val NEW_BADGE_WINDOW_SECS = 4L * 24 * 3600
+
+    /**
+     * Poster badge for one title: "NEW EPISODE" beats "NEW".
+     *
+     * The catalog diff (new since last visit) is authoritative
+     * when it has run, but it only exists after an in-session
+     * refresh — on a fresh launch the baseline IS the current
+     * catalog, the diff is empty, and every label vanished
+     * (Mohammed, v1.2.142). So a recent server `added` stamp is
+     * the fallback: added within [NEW_BADGE_WINDOW_SECS] badges
+     * NEW, and for a series from an earlier year that stamp
+     * moving means new episodes landed, so NEW EPISODE.
+     * O(1) per card; no scan, no allocation beyond the label.
+     */
+    fun badgeLabel(
+        item: StreamItem,
+        diff: CatalogDiff,
+        hasExactNewEpisodes: Boolean = false,
+        nowSecs: Long = System.currentTimeMillis() / 1000,
+    ): String? {
+        if (item.type == ContentType.LIVE) return null
+        val key = Taste.itemKey(item)
+        return when {
+            hasExactNewEpisodes ||
+                key in diff.newEpisodeSeriesKeys -> "NEW EPISODE"
+            key in diff.newTitleKeys -> "NEW"
+            item.added in (nowSecs - NEW_BADGE_WINDOW_SECS)..nowSecs -> {
+                val year = CatalogQuery.yearOf(item)
+                val currentYear = java.util.Calendar.getInstance()
+                    .get(java.util.Calendar.YEAR)
+                if (item.type == ContentType.SERIES &&
+                    year != null && year < currentYear
+                ) {
+                    "NEW EPISODE"
+                } else {
+                    "NEW"
+                }
+            }
+            else -> null
+        }
     }
 
     /**

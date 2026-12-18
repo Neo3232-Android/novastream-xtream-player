@@ -3846,6 +3846,55 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Franchise row (v1.2.143): complete same-franchise
+    // titles from the whole catalog, not just the similar list.
+    // One prefiltered off-main pass (MediumLater.franchiseTitles),
+    // LRU-cached per catalog/profile/viewer so reopening a title
+    // paints the row instantly.
+    private val franchiseCache =
+        object : LinkedHashMap<String, List<StreamItem>>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, List<StreamItem>>,
+            ) = size > 100
+        }
+
+    private fun franchiseKey(item: StreamItem, hideAdult: Boolean): String {
+        val catalog = _state.value.catalog
+        return "${_state.value.activeProfileId}|${catalog?.fetchedAt ?: 0L}|" +
+            "${item.type}|${item.id}|$hideAdult|" +
+            "${Visibility.hiddenKey(hiddenKeysNow())}|${viewerKey()}|" +
+            // Cast arrival can confirm more siblings (F9 rescue).
+            "${item.cast.hashCode()}"
+    }
+
+    fun cachedFranchise(item: StreamItem): List<StreamItem>? {
+        if (item.type == ContentType.LIVE) return null
+        return synchronized(franchiseCache) {
+            franchiseCache[franchiseKey(item, adultHiddenNow())]
+        }
+    }
+
+    suspend fun franchiseFor(item: StreamItem): List<StreamItem> {
+        if (item.type == ContentType.LIVE) return emptyList()
+        cachedFranchise(item)?.let { return it }
+        val catalog = _state.value.catalog ?: return emptyList()
+        val hideAdult = adultHiddenNow()
+        val hiddenKeys = hiddenKeysNow()
+        val pool = catalog.vod + catalog.series
+        val result = withContext(Dispatchers.Default) {
+            com.neo.novastream.data.MediumLater.franchiseTitles(
+                item, pool,
+                hideAdult = hideAdult, hiddenKeys = hiddenKeys,
+            )
+        }
+        if (_state.value.catalog === catalog) {
+            synchronized(franchiseCache) {
+                franchiseCache[franchiseKey(item, hideAdult)] = result
+            }
+        }
+        return result
+    }
+
     suspend fun similarFor(item: StreamItem): List<ExplainedItem> {
         if (item.type == ContentType.LIVE) return emptyList()
         cachedSimilar(item)?.let { return it }

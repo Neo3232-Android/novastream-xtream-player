@@ -212,6 +212,43 @@ class MediumLaterTest {
             listOf("3", "2"),
             MediumLater.franchiseTitles(heat, similar).map { it.id },
         )
+        // Complete franchise from the whole pool (v1.2.143):
+        // Fast X must find every Fast entry, including the ones
+        // whose core lost "fast" (Furious 7, Fate) and F9 via
+        // cast, dedupe copies, and reject Fast Food.
+        val fastCast = "Vin Diesel, Michelle Rodriguez, " +
+            "Tyrese Gibson, Ludacris"
+        fun fast(id: String, name: String, year: String, cast: String = fastCast) =
+            item(id, name, genre = "Action", year = year)
+                .copy(cast = cast)
+        val fastX = fast("fx", "Fast X 2023", "2023-05-17")
+        val pool = listOf(
+            fastX,
+            fast("fx4k", "Fast X 4K", "2023-05-17"),
+            fast("f1", "The Fast and the Furious", "2001-06-22"),
+            fast("f2", "2 Fast 2 Furious", "2003-06-06"),
+            fast("f5", "Fast Five", "2011-04-29"),
+            fast("f6", "Fast & Furious 6", "2013-05-24"),
+            fast("f6c", "Fast & Furious 6 4K", "2013-05-24"),
+            fast("f7", "Furious 7", "2015-04-03"),
+            fast("f8", "The Fate of the Furious", "2017-04-14"),
+            fast("f9", "F9", "2021-06-25"),
+            fast(
+                "hs",
+                "Fast & Furious Presents: Hobbs & Shaw",
+                "2019-08-02",
+                cast = "Dwayne Johnson, Jason Statham",
+            ),
+            item(
+                "food", "Fast Food Nation", genre = "Drama",
+                year = "2006-11-17",
+            ).copy(cast = "Greg Kinnear, Bruce Willis"),
+            item("other", "Nobody", genre = "Action", year = "2021-03-26"),
+        )
+        assertEquals(
+            listOf("f1", "f2", "f5", "f6", "f7", "f8", "hs", "f9"),
+            MediumLater.franchiseTitles(fastX, pool).map { it.id },
+        )
         val facts = MediumLater.detailFacts(
             item = item(
                 "9", "Dune 4K", genre = "Sci-Fi",

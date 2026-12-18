@@ -1027,19 +1027,21 @@ fun hiddenKeys(state: UiState): Set<String> = Visibility.hiddenKeys(
     state.hiddenCategories, state.activeProfileId,
 )
 
-/** Batch C poster badge: NEW EPISODE beats NEW, else none. */
-fun browseBadgeLabel(state: UiState, item: StreamItem): String? {
-    val key = Taste.itemKey(item)
-    val exactNewEpisodes = state.newEpisodeIds[
-        "${state.activeProfileId}_${item.type}_${item.id}"
-    ].orEmpty()
-    return when {
-        exactNewEpisodes.isNotEmpty() ||
-            key in state.catalogDiff.newEpisodeSeriesKeys -> "NEW EPISODE"
-        key in state.catalogDiff.newTitleKeys -> "NEW"
-        else -> null
-    }
-}
+/**
+ * Poster badge: NEW EPISODE beats NEW, else none. Diff/exact
+ * flags win; a recent server `added` stamp keeps labels visible
+ * on a fresh launch before any in-session refresh (v1.2.143).
+ * The badge pill reserves the heart's corner in the card, so
+ * the two can never overlap.
+ */
+fun browseBadgeLabel(state: UiState, item: StreamItem): String? =
+    com.neo.novastream.data.Discovery.badgeLabel(
+        item = item,
+        diff = state.catalogDiff,
+        hasExactNewEpisodes = state.newEpisodeIds[
+            "${state.activeProfileId}_${item.type}_${item.id}"
+        ].orEmpty().isNotEmpty(),
+    )
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1882,13 +1884,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier.width(130.dp),
                             watched = cardKey in state.watchedKeys,
-                            badgeLabel = when {
-                                cardKey in state.catalogDiff
-                                    .newEpisodeSeriesKeys -> "NEW EPISODE"
-                                cardKey in state.catalogDiff
-                                    .newTitleKeys -> "NEW"
-                                else -> null
-                            },
+                            badgeLabel = browseBadgeLabel(state, item),
                             versionsCount = state.versionsByItemKey[cardKey]
                                 ?.size ?: 0,
                             onVersionsClick = remember(item) {
@@ -1951,10 +1947,9 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     watched = "${item.type}_${item.id}" in
                                         state.watchedKeys,
-                                    badgeLabel = if (
-                                        Taste.itemKey(item) in
-                                        state.catalogDiff.newTitleKeys
-                                    ) "NEW" else null,
+                                    badgeLabel = browseBadgeLabel(
+                                        state, item,
+                                    ),
                                     versionsCount = state
                                         .versionsByItemKey[
                                             Taste.itemKey(item)
@@ -1999,6 +1994,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
+                            badgeLabel = browseBadgeLabel(state, item),
                         )
                     }
                 }
@@ -2032,6 +2028,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
+                            badgeLabel = browseBadgeLabel(state, item),
                         )
                     }
                 }
@@ -2075,6 +2072,7 @@ fun HomeScreen(
                                 modifier = Modifier.width(130.dp),
                                 watched = "${item.type}_${item.id}" in
                                     state.watchedKeys,
+                                badgeLabel = browseBadgeLabel(state, item),
                             )
                             Box(
                                 modifier = Modifier
@@ -2130,6 +2128,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
+                            badgeLabel = browseBadgeLabel(state, item),
                         )
                     }
                 }
@@ -2169,6 +2168,7 @@ fun HomeScreen(
                             },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
+                            badgeLabel = browseBadgeLabel(state, item),
                         )
                     }
                 }

@@ -90,6 +90,59 @@ class DiscoveryTest {
     }
 
     @Test
+    fun badgeLabelRecencyFallbackAndDiffPrecedence() {
+        val now = 1_800_000_000L
+        val day = 24L * 3600
+        val empty = Discovery.CatalogDiff()
+        // Fresh launch (empty diff): recent stamp still badges.
+        assertEquals(
+            "NEW",
+            Discovery.badgeLabel(
+                item("1", "New Film", added = now - day),
+                empty, nowSecs = now,
+            ),
+        )
+        // Older series with a fresh stamp = new episodes.
+        assertEquals(
+            "NEW EPISODE",
+            Discovery.badgeLabel(
+                item(
+                    "2", "Old Show", ContentType.SERIES,
+                    release = "2020", added = now - day,
+                ),
+                empty, nowSecs = now,
+            ),
+        )
+        // Stale stamp: no badge.
+        assertEquals(
+            null,
+            Discovery.badgeLabel(
+                item("3", "Old Film", added = now - 30 * day),
+                empty, nowSecs = now,
+            ),
+        )
+        // Diff wins over recency.
+        assertEquals(
+            "NEW EPISODE",
+            Discovery.badgeLabel(
+                item("4", "Show", ContentType.SERIES, added = 0),
+                Discovery.CatalogDiff(
+                    newEpisodeSeriesKeys = setOf("SERIES_4"),
+                ),
+                nowSecs = now,
+            ),
+        )
+        // Live never badges.
+        assertEquals(
+            null,
+            Discovery.badgeLabel(
+                item("5", "Channel", ContentType.LIVE, added = now),
+                empty, nowSecs = now,
+            ),
+        )
+    }
+
+    @Test
     fun diffOfSameCatalogIsEmpty() {
         val catalog = Catalog(
             vod = listOf(item("1", "Movie", added = 5)),

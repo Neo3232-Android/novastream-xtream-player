@@ -43,14 +43,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -222,7 +219,6 @@ fun VersionsDialog(
     // Warm every other copy while the picker is open (detail,
     // episodes, cast, similar) so switching is not a cold open.
     LaunchedEffect(versions) { onWarm() }
-    val pickScope = rememberCoroutineScope()
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Layers,
@@ -264,14 +260,17 @@ fun VersionsDialog(
                         if (version.id == currentItemId) {
                             onDismiss()
                         } else {
-                            // Dismiss and paint one frame before the
-                            // heavy detail navigation, so the tap
-                            // never looks frozen on the dialog.
-                            pickScope.launch {
-                                onDismiss()
-                                withFrameNanos { }
-                                onPick(version)
-                            }
+                            // Pick FIRST, then dismiss. The old
+                            // dismiss-then-yield-a-frame coroutine
+                            // lived in this dialog's composition:
+                            // dismissing removed the dialog, which
+                            // cancelled the scope before onPick ever
+                            // ran, so switching copies did nothing
+                            // (v1.2.142 regression). Copies are
+                            // warmed while the picker is open, so
+                            // the synchronous switch stays smooth.
+                            onPick(version)
+                            onDismiss()
                         }
                     }
                 }

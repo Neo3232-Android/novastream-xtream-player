@@ -969,13 +969,21 @@ fun ItemDetailScreen(
         }
     }
 
-    // Franchise derivation memoized (polish pass): it ran inside
-    // the LazyColumn DSL on every recomposition (every photo /
-    // rating state update while scrolling details).
-    val franchise = remember(detail, similar) {
-        MediumLater.franchiseTitles(
-            detail, similar.orEmpty().map { it.item },
-        )
+    // Franchise row (v1.2.143): complete same-franchise titles
+    // from the whole catalog (it used to filter only the similar
+    // list, so Fast X showed one entry). Cached rows paint on
+    // the first frame; a miss computes once off-main. Re-runs
+    // when cast lands, since cast confirms siblings like F9.
+    var franchise by remember(item.id) {
+        mutableStateOf(vm.cachedFranchise(detail) ?: emptyList())
+    }
+    LaunchedEffect(item.id, detail.cast.isNotBlank()) {
+        val cached = vm.cachedFranchise(detail)
+        if (cached != null) {
+            franchise = cached
+        } else {
+            franchise = vm.franchiseFor(detail)
+        }
     }
 
     // Report detail scrolling to the same gate browse/Home use
@@ -1902,8 +1910,8 @@ fun ItemDetailScreen(
             }
         }
 
-        // Franchise: sequels/prequels/spin-offs from the already
-        // computed similar list, in year order. No extra scan.
+        // Franchise: complete sequels/prequels/spin-offs from
+        // the whole catalog, in release order (v1.2.143).
         if (detail.type != ContentType.LIVE && franchise.isNotEmpty()) {
             item(key = "franchiseHeader", contentType = "header") {
                 SectionHeader("Franchise")
@@ -1928,6 +1936,7 @@ fun ItemDetailScreen(
                             onToggleFavorite = { vm.toggleFavorite(entry) },
                             modifier = Modifier.width(130.dp),
                             watched = entryKey in state.watchedKeys,
+                            badgeLabel = browseBadgeLabel(state, entry),
                         )
                     }
                 }
