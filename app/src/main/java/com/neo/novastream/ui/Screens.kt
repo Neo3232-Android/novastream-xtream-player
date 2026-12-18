@@ -746,6 +746,17 @@ fun NovaApp(vm: AppViewModel) {
                             it.copy(dlnaArabicSubtitles = enabled)
                         }
                     },
+                    onPersistSubtitleStyle = { size, color, bg, bold, outline ->
+                        vm.updateSettings {
+                            it.copy(
+                                subtitleSizeSp = size,
+                                subtitleColor = color,
+                                subtitleBackground = bg,
+                                subtitleBold = bold,
+                                subtitleOutline = outline,
+                            )
+                        }
+                    },
                     onPersistAudio = { preset, boost ->
                         vm.updateSettings {
                             it.copy(
@@ -1953,53 +1964,6 @@ fun HomeScreen(
             }
         }
 
-        if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        SectionHeader("Recently watched")
-                    }
-                    GlassButton(
-                        text = "Clear all", small = true, compact = true,
-                        onClick = { confirmClear = "Recently Watched" },
-                    )
-                }
-            }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }, contentType = { "card" }) { hist ->
-                        val streamItem = state.itemIndex["${hist.type}_${hist.itemId}"]
-                            ?: StreamItem(
-                                id = hist.itemId, name = hist.name, icon = hist.icon,
-                                type = hist.type, ext = hist.ext, directUrl = hist.directUrl,
-                            )
-                        ItemGridCard(
-                            item = streamItem,
-                            isFavorite = vm.isFavorite(streamItem),
-                            onClick = remember(streamItem.id) {
-                                { onOpenItem(streamItem, emptyList()) }
-                            },
-                            onToggleFavorite = remember(streamItem.id) {
-                                { vm.toggleFavorite(streamItem) }
-                            },
-                            modifier = Modifier.width(130.dp),
-                            watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
-                            onRemove = {
-                                vm.removeHistory(hist)
-                                undoSnackbar("Removed from Recently Watched") {
-                                    vm.restoreHistory(hist)
-                                }
-                            },
-                            removeLabel = "Remove from Recently Watched",
-                        )
-                    }
-                }
-            }
-        }
-
         // Batch C: new since your last visit — diff of the current
         // catalog against the visit-start baseline, precomputed
         // off-main in publishCatalog. NEW = brand-new title,
@@ -2248,6 +2212,59 @@ fun HomeScreen(
                 }
             }
         }
+                }
+                "recent" -> {
+        // Recently watched: moved down here (after Top 10 by
+        // default) so it no longer sits directly under Continue
+        // watching repeating the same posters (v1.2.156). It is a
+        // discovery row now: hideable/reorderable in Customize Home.
+        if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader("Recently watched")
+                    }
+                    GlassButton(
+                        text = "Clear all", small = true, compact = true,
+                        onClick = { confirmClear = "Recently Watched" },
+                    )
+                }
+            }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }, contentType = { "card" }) { hist ->
+                        val streamItem = state.itemIndex["${hist.type}_${hist.itemId}"]
+                            ?: StreamItem(
+                                id = hist.itemId, name = hist.name, icon = hist.icon,
+                                type = hist.type, ext = hist.ext, directUrl = hist.directUrl,
+                            )
+                        ItemGridCard(
+                            item = streamItem,
+                            isFavorite = vm.isFavorite(streamItem),
+                            onClick = remember(streamItem.id) {
+                                { onOpenItem(streamItem, emptyList()) }
+                            },
+                            onToggleFavorite = remember(streamItem.id) {
+                                { vm.toggleFavorite(streamItem) }
+                            },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
+                            onRemove = {
+                                vm.removeHistory(hist)
+                                undoSnackbar("Removed from Recently Watched") {
+                                    vm.restoreHistory(hist)
+                                }
+                            },
+                            removeLabel = "Remove from Recently Watched",
+                        )
+                    }
+                }
+            }
+        }
+
                 }
                 "smart" -> {
         // Smart collections (v1.2.63): auto rows from catalog metadata
@@ -2560,8 +2577,9 @@ fun HomeScreen(
                     }
                 }
                 NovaDialogText(
-                    "Continue watching, My List and Recently watched " +
-                        "keep their place; discovery rows move with " +
+                    "Continue watching and My List keep their " +
+                        "place; discovery rows (including Recently " +
+                        "watched) move with " +
                         "the arrows. Order and hidden rows are saved."
                 )
                 // Keep `order` referenced so the dialog recomposes

@@ -2488,11 +2488,78 @@ object CatalogQuery {
             it.itemId == target.itemId && it.watchedAt == target.watchedAt
     }
 
+    /**
+     * One Continue Watching card per series: watching S1E1 then
+     * S1E2 used to leave two identical Breaking Bad posters,
+     * because identity is per-episode. Keep only the most
+     * recently updated episode per series (tie: first, the list
+     * is newest-first). Non-series and blank-id rows are never
+     * collapsed. Pure/display-safe: stored history is untouched,
+     * so SeriesPlay resume and watched marks keep working.
+     */
+    fun dedupeContinueLatest(
+        rows: List<ContinueItem>,
+    ): List<ContinueItem> {
+        val winners = HashMap<String, ContinueItem>()
+        for (row in rows) {
+            if (row.type != ContentType.SERIES ||
+                row.itemId.isBlank()
+            ) continue
+            val identity = "${row.profileId}|${row.type}|${row.itemId}"
+            val current = winners[identity]
+            if (current == null || row.updatedAt > current.updatedAt) {
+                winners[identity] = row
+            }
+        }
+        if (winners.isEmpty()) return rows
+        return rows.filter { row ->
+            if (row.type != ContentType.SERIES ||
+                row.itemId.isBlank()
+            ) {
+                true
+            } else {
+                winners["${row.profileId}|${row.type}|${row.itemId}"] === row
+            }
+        }
+    }
+
+    /**
+     * One Recently Watched card per title (latest episode wins),
+     * display-only: stored per-episode history rows stay intact
+     * for resume/watched tracking.
+     */
+    fun dedupeHistoryLatest(
+        rows: List<HistoryItem>,
+    ): List<HistoryItem> {
+        val winners = HashMap<String, HistoryItem>()
+        for (row in rows) {
+            if (row.itemId.isBlank()) continue
+            val identity = "${row.profileId}|${row.type}|${row.itemId}"
+            val current = winners[identity]
+            if (current == null || row.watchedAt > current.watchedAt) {
+                winners[identity] = row
+            }
+        }
+        if (winners.isEmpty()) return rows
+        return rows.filter { row ->
+            row.itemId.isBlank() ||
+                winners["${row.profileId}|${row.type}|${row.itemId}"] === row
+        }
+    }
+
     fun removeContinueEntry(
         continueWatching: List<ContinueItem>,
         target: ContinueItem,
     ): List<ContinueItem> = continueWatching.filterNot {
-        it.profileId == target.profileId && it.key == target.key
+        // Removing the visible series card removes its hidden
+        // older-episode siblings too, so an older episode can
+        // never resurrect in its place.
+        it.profileId == target.profileId &&
+            (it.key == target.key ||
+                (target.type == ContentType.SERIES &&
+                    target.itemId.isNotBlank() &&
+                    it.type == target.type &&
+                    it.itemId == target.itemId))
     }
 
     fun clearHistoryForProfile(
@@ -2542,6 +2609,26 @@ object CatalogQuery {
     fun playerBottomStripDp(landscape: Boolean): Int =
         if (landscape) 6 + 4 + 38 + 20 + 40 + 4 + 6 else 12 + 10 + 52 + 20 + 48 + 10 + 12
     fun playerCenterOffsetDp(landscape: Boolean): Int = if (landscape) -36 else 0
+
+    /**
+     * Aspect-ratio tap cycle (v1.2.156): Fit -> Fill -> Zoom -> Fit.
+     * Values are Media3 AspectRatioFrameLayout resize modes
+     * (FIT=0, FILL=3, ZOOM=4); any unknown/legacy mode (fixed
+     * width/height) cycles back to Fit. No list/sheet any more:
+     * one tap changes it and a stylish toast says what it became.
+     */
+    fun nextAspectMode(current: Int): Int = when (current) {
+        0 -> 3
+        3 -> 4
+        else -> 0
+    }
+
+    /** (label, description) for an aspect resize mode toast. */
+    fun aspectModeLabel(mode: Int): Pair<String, String> = when (mode) {
+        3 -> "Fill" to "Stretch to fill the screen"
+        4 -> "Zoom" to "Crop edges, no bars"
+        else -> "Fit" to "Whole picture, bars if needed"
+    }
     fun playerPlayButtonDp(landscape: Boolean): Int = if (landscape) 72 else 90
     fun playerSkipIntroBottomDp(landscape: Boolean): Int =
         playerBottomStripDp(landscape) - if (landscape) 14 else 16

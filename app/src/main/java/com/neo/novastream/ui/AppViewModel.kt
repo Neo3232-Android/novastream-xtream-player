@@ -5170,7 +5170,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateContinue(
         transform: (List<ContinueItem>) -> List<ContinueItem>,
     ) {
-        val next = transform(_progressState.value.continueWatching)
+        // One card per series, latest episode wins — every
+        // mutation (remove/restore/clear-undo) converges storage
+        // to that, so a hidden older episode never resurrects.
+        val next = CatalogQuery.dedupeContinueLatest(
+            transform(_progressState.value.continueWatching),
+        )
         if (next == _progressState.value.continueWatching) return
         allContinue = ViewerProfiles.replaceSlice(
             allContinue, _state.value.activeProfileId, currentViewer(),
@@ -5321,6 +5326,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             val current = _progressState.value.continueWatching.toMutableList()
             current.removeAll { it.profileId == pid && it.key == key }
+            // One Continue card per series (v1.2.156): inserting
+            // this episode (or finishing it) prunes older-episode
+            // siblings of the same show. Merely starting an
+            // episode and backing out before 5s must NOT delete
+            // the previous episode's resume, so siblings are only
+            // pruned on insert/finish.
+            val willInsert = positionMs >= 5_000L && !finished0
+            if ((willInsert || finished0) &&
+                request.type == ContentType.SERIES &&
+                request.itemId.isNotBlank()
+            ) {
+                current.removeAll {
+                    it.profileId == pid &&
+                        it.type == ContentType.SERIES &&
+                        it.itemId == request.itemId
+                }
+            }
             // Keep the entry from 5s in — even when the stream
             // reports no duration, and even under the old 2%
             // floor (a long episode left at 9:08 could fall under

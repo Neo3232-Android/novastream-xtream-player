@@ -203,6 +203,9 @@ import com.neo.novastream.ui.GlassIconButton
 import com.neo.novastream.ui.GradientButton
 import com.neo.novastream.ui.LiveBadge
 import com.neo.novastream.ui.NovaChip
+import com.neo.novastream.ui.NovaSlider
+import com.neo.novastream.ui.SubtitleStylePreview
+import com.neo.novastream.ui.subtitleComposeColor
 import com.neo.novastream.ui.NovaLogo
 import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.NovaColors
@@ -361,6 +364,11 @@ fun PlayerScreen(
     /** Persist EQ preset + dialogue boost to settings. */
     onPersistAudio: (eqPreset: String, dialogueBoost: Boolean) -> Unit =
         { _, _ -> },
+    /** Persist subtitle look (size/colour/background/bold/outline). */
+    onPersistSubtitleStyle: (
+        sizeSp: Int, color: String, background: Boolean,
+        bold: Boolean, outline: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -688,7 +696,10 @@ fun PlayerScreen(
     var scrubValue by remember { mutableFloatStateOf(0f) }
     var bufferedMs by remember { mutableLongStateOf(0L) }
     var playbackEnded by remember { mutableStateOf(false) }
-    var showAspectDialog by remember { mutableStateOf(false) }
+    // Aspect-ratio toast (tap cycles Fit/Fill/Zoom, no list).
+    var aspectToast by remember {
+        mutableStateOf<Pair<String, String>?>(null)
+    }
     // v1.2.63 batch state
     val playerScope = rememberCoroutineScope()
     val delayPrefs = remember {
@@ -709,6 +720,28 @@ fun PlayerScreen(
         mutableIntStateOf(
             if (session.subtitleSizeSp > 0) session.subtitleSizeSp
             else settings.subtitleSizeSp
+        )
+    }
+    // Subtitle look, editable in-player with a live preview
+    // (v1.2.156). Local state drives the overlay + embedded
+    // CaptionStyle instantly; every change persists to settings
+    // (per-viewer) so Settings and the next title match.
+    var subtitleColorName by remember {
+        mutableStateOf(settings.subtitleColor)
+    }
+    var subtitleBackgroundOn by remember {
+        mutableStateOf(settings.subtitleBackground)
+    }
+    var subtitleBoldOn by remember {
+        mutableStateOf(settings.subtitleBold)
+    }
+    var subtitleOutlineOn by remember {
+        mutableStateOf(settings.subtitleOutline)
+    }
+    fun persistSubtitleStyle() {
+        onPersistSubtitleStyle(
+            subtitleSizeSp, subtitleColorName, subtitleBackgroundOn,
+            subtitleBoldOn, subtitleOutlineOn,
         )
     }
     var showSubtitleSearch by remember { mutableStateOf(false) }
@@ -772,6 +805,16 @@ fun PlayerScreen(
     var appliedSubtitleUri by remember(request.url) { mutableStateOf("") }
     var appliedSubtitleMime by remember(request.url) { mutableStateOf("") }
     var appliedSubtitleLanguage by remember(request.url) {
+        mutableStateOf("")
+    }
+    // What the selector shows for the applied external subtitle.
+    // Searched/local subtitles are overlay cues, not ExoPlayer
+    // tracks, so without this row the chosen subtitle vanished
+    // from the selector the moment it was picked (v1.2.156).
+    var appliedSubtitleLabel by remember(request.url) {
+        mutableStateOf("")
+    }
+    var appliedSubtitleSource by remember(request.url) {
         mutableStateOf("")
     }
     var subtitleAutoAttempted by remember(request.url) {
@@ -1667,6 +1710,8 @@ fun PlayerScreen(
             else -> MimeTypes.APPLICATION_SUBRIP
         }
         appliedSubtitleLanguage = result.language
+        appliedSubtitleLabel = result.label
+        appliedSubtitleSource = "Online subtitle"
         externalCues = cues
         externalCueText = ""
         // Embedded text off so two subtitle lines never stack.
@@ -2196,7 +2241,9 @@ fun PlayerScreen(
                             }
                         }
                         applyChoice(C.TRACK_TYPE_AUDIO, session.audioTrackLanguage)
-                        if (!session.subtitlesOff) {
+                        if (!session.subtitlesOff &&
+                            externalCues.isEmpty()
+                        ) {
                             applyChoice(
                                 C.TRACK_TYPE_TEXT, session.subtitleTrackLanguage,
                             )
@@ -2552,6 +2599,26 @@ fun PlayerScreen(
             val newInPip =
                 activity?.isInPictureInPictureMode == true
             if (newInPip != inPip) inPip = newInPip
+        }
+    }
+
+    // One subtitle source only: while overlay cues are active the
+    // embedded text track stays disabled AND its SubtitleView is
+    // hidden, so the same line can never render twice (overlay +
+    // embedded) after a track/session re-apply.
+    LaunchedEffect(externalCues.isNotEmpty()) {
+        if (externalCues.isNotEmpty()) {
+            runCatching {
+                player.trackSelectionParameters =
+                    player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+            }
+            playerViewRef?.subtitleView?.visibility =
+                android.view.View.GONE
+        } else {
+            playerViewRef?.subtitleView?.visibility =
+                android.view.View.VISIBLE
         }
     }
 
@@ -3051,6 +3118,12 @@ fun PlayerScreen(
             gestureHint = null
         }
     }
+    LaunchedEffect(aspectToast) {
+        if (aspectToast != null) {
+            delay(1500)
+            aspectToast = null
+        }
+    }
 
     // ---- Watch Together sync (v1.2.63) ----
     // Host-authoritative, scheduled resume, pause-on-buffer, hard
@@ -3317,6 +3390,11 @@ fun PlayerScreen(
                 appliedSubtitleMime = mime
                 appliedSubtitleLanguage =
                     settings.preferredSubtitleLanguage.ifBlank { "und" }
+                appliedSubtitleLabel = uri.lastPathSegment
+                    ?.substringAfterLast('/')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Subtitle file"
+                appliedSubtitleSource = "Subtitle file"
                 externalCues = cues
                 externalCueText = ""
                 saveSession { it.copy(autoApplySubtitles = false) }
@@ -3430,22 +3508,39 @@ fun PlayerScreen(
                 if (view.player !== player) view.player = player
                 view.resizeMode = resizeMode
                 runCatching {
-                    val fg = when (settings.subtitleColor) {
+                    val fg = when (subtitleColorName) {
                         "Yellow" -> android.graphics.Color.YELLOW
                         "Cyan" -> android.graphics.Color.CYAN
                         "Green" -> android.graphics.Color.GREEN
+                        "Pink" -> android.graphics.Color.rgb(255, 122, 198)
                         else -> android.graphics.Color.WHITE
                     }
+                    view.subtitleView?.visibility =
+                        if (externalCues.isNotEmpty()) {
+                            android.view.View.GONE
+                        } else {
+                            android.view.View.VISIBLE
+                        }
                     view.subtitleView?.setStyle(
                         androidx.media3.ui.CaptionStyleCompat(
                             fg,
-                            if (settings.subtitleBackground) {
+                            if (subtitleBackgroundOn) {
                                 android.graphics.Color.argb(160, 0, 0, 0)
                             } else android.graphics.Color.TRANSPARENT,
                             android.graphics.Color.TRANSPARENT,
-                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            if (subtitleOutlineOn) {
+                                androidx.media3.ui.CaptionStyleCompat
+                                    .EDGE_TYPE_OUTLINE
+                            } else {
+                                androidx.media3.ui.CaptionStyleCompat
+                                    .EDGE_TYPE_NONE
+                            },
                             android.graphics.Color.BLACK,
-                            null,
+                            if (subtitleBoldOn) {
+                                android.graphics.Typeface.DEFAULT_BOLD
+                            } else {
+                                android.graphics.Typeface.DEFAULT
+                            },
                         )
                     )
                     view.subtitleView?.setFixedTextSize(
@@ -3747,12 +3842,7 @@ fun PlayerScreen(
         // subtitles; sits above the gesture layer, below
         // controls, and never intercepts touches.
         if (externalCueText.isNotBlank() && !inPip) {
-            val cueColor = when (settings.subtitleColor) {
-                "Yellow" -> Color.Yellow
-                "Cyan" -> Color.Cyan
-                "Green" -> Color.Green
-                else -> Color.White
-            }
+            val cueColor = subtitleComposeColor(subtitleColorName)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -3767,20 +3857,28 @@ fun PlayerScreen(
                     externalCueText,
                     color = cueColor,
                     fontSize = subtitleSizeSp.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (subtitleBoldOn) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Normal
+                    },
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black,
-                            offset = androidx.compose.ui.geometry
-                                .Offset(1.5f, 1.5f),
-                            blurRadius = 3f,
-                        ),
+                        shadow = if (subtitleOutlineOn) {
+                            androidx.compose.ui.graphics.Shadow(
+                                color = Color.Black,
+                                offset = androidx.compose.ui.geometry
+                                    .Offset(1.5f, 1.5f),
+                                blurRadius = 3f,
+                            )
+                        } else {
+                            null
+                        },
                     ),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            if (settings.subtitleBackground) {
+                            if (subtitleBackgroundOn) {
                                 Color.Black.copy(alpha = 0.63f)
                             } else {
                                 Color.Transparent
@@ -3909,6 +4007,66 @@ fun PlayerScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Stylish aspect-ratio toast: gradient-rimmed glass pill
+        // naming the mode the tap just changed to (Fit/Fill/Zoom).
+        AnimatedVisibility(
+            visible = aspectToast != null && !inPip,
+            enter = fadeIn(tween(180)) + scaleIn(
+                tween(260, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+                initialScale = 0.88f,
+            ),
+            exit = fadeOut(tween(160)) + scaleOut(
+                tween(160), targetScale = 0.94f,
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 92.dp),
+        ) {
+            val toast = aspectToast
+            if (toast != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(
+                            1.dp, NovaColors.accentGradient,
+                            RoundedCornerShape(50),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(NovaColors.accentGradient),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.AspectRatio,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            "Aspect ratio · ${toast.first}",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            toast.second,
+                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
         }
@@ -4125,7 +4283,29 @@ fun PlayerScreen(
         // size animation, no neighbour movement, Animation v2
         // elsewhere untouched. Reduce-motion/data-saver (bouncy
         // off) gets a calm fade only.
-        val controlsPremium = AnimationPrefs.bouncy
+        // Rotation settling (v1.2.156): for ~0.5s after the
+        // orientation flips, controls use a calm fade only. The
+        // staggered slide/scale transforms were being clipped
+        // mid-rotation (center row cut in half for a second)
+        // while window bounds/insets caught up with the new
+        // orientation. Normal show/hide keeps the premium
+        // choreography exactly as before.
+        val configLandscape = LocalConfiguration.current
+            .let { it.screenWidthDp > it.screenHeightDp }
+        var lastConfigLandscape by remember {
+            mutableStateOf(configLandscape)
+        }
+        var rotationSettling by remember { mutableStateOf(false) }
+        LaunchedEffect(configLandscape) {
+            if (configLandscape != lastConfigLandscape) {
+                lastConfigLandscape = configLandscape
+                rotationSettling = true
+                delay(500)
+                rotationSettling = false
+            }
+        }
+        val controlsPremium = AnimationPrefs.bouncy &&
+            !rotationSettling
         val controlsEnterEasing =
             CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
         val controlsExitEasing =
@@ -4233,9 +4413,13 @@ fun PlayerScreen(
             exit = ExitTransition.None,
             modifier = Modifier.fillMaxSize(),
         ) {
-          Box(modifier = Modifier.fillMaxSize()) {
-            val configuration = LocalConfiguration.current
-            val landscape = configuration.screenWidthDp > configuration.screenHeightDp
+          // Layout from the ACTUAL window constraints, not
+          // LocalConfiguration: during rotation the configuration
+          // can flip before/after the window bounds, which sized
+          // and offset the center row for the wrong orientation
+          // and clipped it until the bounds caught up.
+          BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val landscape = maxWidth > maxHeight
             // Top bar: cinematic scrim + glass controls
             Column(
                 modifier = Modifier
@@ -4641,9 +4825,32 @@ fun PlayerScreen(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showAspectDialog = true }, modifier = Modifier.size(48.dp)) {
+                            IconButton(
+                                onClick = {
+                                    // Tap cycles Fit -> Fill -> Zoom
+                                    // (no list); stylish toast below
+                                    // says what it changed to.
+                                    val next = CatalogQuery
+                                        .nextAspectMode(resizeMode)
+                                    resizeMode = next
+                                    pinchZoom = 1f
+                                    pinchPanX = 0f
+                                    pinchPanY = 0f
+                                    saveSession {
+                                        it.copy(resizeMode = next)
+                                    }
+                                    aspectToast = CatalogQuery
+                                        .aspectModeLabel(next)
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
                                 Icon(
-                                    Icons.Filled.AspectRatio, "Aspect ratio",
+                                    Icons.Filled.AspectRatio,
+                                    "Aspect ratio: " +
+                                        CatalogQuery
+                                            .aspectModeLabel(resizeMode)
+                                            .first +
+                                        ". Tap to change",
                                     tint = Color.White,
                                 )
                             }
@@ -4671,45 +4878,6 @@ fun PlayerScreen(
             }
           }
         }
-    }
-
-    if (showAspectDialog) {
-        PlayerSheet(
-            onDismissRequest = { showAspectDialog = false },
-            title = { Text(stringResource(R.string.player_aspect_ratio)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        Triple(
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                            "Fit", "Whole picture, bars if needed",
-                        ),
-                        Triple(
-                            AspectRatioFrameLayout.RESIZE_MODE_FILL,
-                            "Fill", "Stretch to fill the screen",
-                        ),
-                        Triple(
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-                            "Zoom", "Crop edges, no bars",
-                        ),
-                    ).forEach { (mode, label, sub) ->
-                        SheetOption(
-                            label = label,
-                            subtitle = sub,
-                            selected = resizeMode == mode,
-                        ) {
-                            resizeMode = mode
-                            saveSession { it.copy(resizeMode = mode) }
-                            gestureHint = label
-                            showAspectDialog = false
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAspectDialog = false }) { Text(stringResource(R.string.action_close)) }
-            },
-        )
     }
 
     if (showSpeedDialog) {
@@ -4775,6 +4943,8 @@ fun PlayerScreen(
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
                             appliedSubtitleUri = ""
+                            appliedSubtitleLabel = ""
+                            appliedSubtitleSource = ""
                             externalCues = emptyList()
                             externalCueText = ""
                             saveSession {
@@ -4786,7 +4956,34 @@ fun PlayerScreen(
                             showSubtitleDialog = false
                         }
                     }
-                    if (groups.isEmpty()) {
+                    if (!showAudioDialog &&
+                        appliedSubtitleUri.isNotBlank()
+                    ) {
+                        // The chosen searched/local subtitle stays
+                        // in the selector, marked selected — it is
+                        // overlay cues, not a stream track, so it
+                        // used to disappear from here once picked.
+                        SheetOption(
+                            label = appliedSubtitleLabel.ifBlank {
+                                "Downloaded subtitle"
+                            },
+                            subtitle = listOf(
+                                appliedSubtitleSource,
+                                "Selected · now showing",
+                            ).filter { it.isNotBlank() }
+                                .joinToString(" · "),
+                            icon = Icons.Filled.ClosedCaption,
+                            selected = true,
+                        ) {
+                            // Already showing; keep the sheet open
+                            // so the look controls below can be
+                            // adjusted against the live preview.
+                        }
+                    }
+                    if (groups.isEmpty() &&
+                        (showAudioDialog ||
+                            appliedSubtitleUri.isBlank())
+                    ) {
                         Text(
                             "No ${if (showAudioDialog) "audio" else "subtitle"} tracks in this stream.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -4839,7 +5036,9 @@ fun PlayerScreen(
                                 } else {
                                     ""
                                 },
-                                selected = group.isTrackSelected(i),
+                                selected = group.isTrackSelected(i) &&
+                                    (showAudioDialog ||
+                                        appliedSubtitleUri.isBlank()),
                                 // Unsupported tracks render grey
                                 // and cannot be selected — picking
                                 // one used to silence the title.
@@ -4864,6 +5063,8 @@ fun PlayerScreen(
                                     // Embedded choice replaces any
                                     // online auto-apply intent.
                                     appliedSubtitleUri = ""
+                                    appliedSubtitleLabel = ""
+                                    appliedSubtitleSource = ""
                                     externalCues = emptyList()
                                     externalCueText = ""
                                 }
@@ -4893,13 +5094,100 @@ fun PlayerScreen(
                         }
                     }
                     if (!showAudioDialog) {
-                        // Embedded subtitle controls in the sheet
-                        // (Batch A): size + delay apply live to
-                        // embedded and downloaded subtitles.
-                        Spacer(Modifier.height(4.dp))
+                        // Subtitle look editor with LIVE preview
+                        // (v1.2.156): every change re-renders the
+                        // preview stage instantly and applies to
+                        // the real subtitle (overlay + embedded)
+                        // at the same time. Persisted per viewer.
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            "Subtitle size: ${subtitleSizeSp}sp · " +
-                                "delay: " +
+                            "Subtitle look",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        SubtitleStylePreview(
+                            sizeSp = subtitleSizeSp,
+                            colorName = subtitleColorName,
+                            background = subtitleBackgroundOn,
+                            bold = subtitleBoldOn,
+                            outline = subtitleOutlineOn,
+                            previewText = externalCueText,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement =
+                                Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Size ${subtitleSizeSp}sp",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            NovaSlider(
+                                value = subtitleSizeSp.toFloat(),
+                                onValueChange = { v ->
+                                    subtitleSizeSp = v.toInt()
+                                        .coerceIn(12, 32)
+                                },
+                                onValueChangeFinished = {
+                                    saveSession {
+                                        it.copy(
+                                            subtitleSizeSp =
+                                                subtitleSizeSp,
+                                        )
+                                    }
+                                    persistSubtitleStyle()
+                                },
+                                valueRange = 12f..32f,
+                                steps = 19,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AppSettings.SUBTITLE_COLORS.forEach { color ->
+                                NovaChip(
+                                    label = color,
+                                    selected = subtitleColorName == color,
+                                    modifier = Modifier.weight(1f),
+                                    fillWidth = true,
+                                ) {
+                                    subtitleColorName = color
+                                    persistSubtitleStyle()
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            NovaChip(
+                                label = "Background",
+                                selected = subtitleBackgroundOn,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                subtitleBackgroundOn =
+                                    !subtitleBackgroundOn
+                                persistSubtitleStyle()
+                            }
+                            NovaChip(
+                                label = "Bold",
+                                selected = subtitleBoldOn,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                subtitleBoldOn = !subtitleBoldOn
+                                persistSubtitleStyle()
+                            }
+                            NovaChip(
+                                label = "Outline",
+                                selected = subtitleOutlineOn,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                subtitleOutlineOn = !subtitleOutlineOn
+                                persistSubtitleStyle()
+                            }
+                        }
+                        Text(
+                            "Delay: " +
                                 PlaybackRecovery.subtitleDelayLabel(
                                     subtitleDelayMs
                                 ) +
@@ -4915,22 +5203,6 @@ fun PlayerScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NovaChip(
-                                label = "Size -", selected = false,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                subtitleSizeSp = (subtitleSizeSp - 2).coerceAtLeast(12)
-                                saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
-                            }
-                            NovaChip(
-                                label = "Size +", selected = false,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                subtitleSizeSp = (subtitleSizeSp + 2).coerceAtMost(32)
-                                saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
-                            }
-                            NovaChip(
                                 label = "Delay -", selected = false,
                                 modifier = Modifier.weight(1f),
                                 fillWidth = true,
@@ -4944,13 +5216,13 @@ fun PlayerScreen(
                             ) {
                                 setSubtitleDelay(subtitleDelayMs + 250L)
                             }
-                        }
-                        if (subtitleDelayMs != 0L) {
-                            NovaChip(
-                                label = "Reset delay", selected = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                fillWidth = true,
-                            ) { setSubtitleDelay(0L) }
+                            if (subtitleDelayMs != 0L) {
+                                NovaChip(
+                                    label = "Reset", selected = false,
+                                    modifier = Modifier.weight(1f),
+                                    fillWidth = true,
+                                ) { setSubtitleDelay(0L) }
+                            }
                         }
                     }
                 }
@@ -5695,9 +5967,18 @@ fun PlayerScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     subtitleResults.forEach { result ->
+                        val isApplied =
+                            appliedSubtitleUri.isNotBlank() &&
+                                result.downloadUrl == lastSubtitleUrl
                         SheetOption(
                             label = result.label,
+                            subtitle = if (isApplied) {
+                                "Selected · now showing"
+                            } else {
+                                ""
+                            },
                             icon = Icons.Filled.ClosedCaption,
+                            selected = isApplied,
                             enabled = !subtitleBusy,
                         ) {
                             subtitleBusy = true

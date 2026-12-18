@@ -84,26 +84,41 @@ object MediumLater {
     val HOME_ROWS: List<Pair<String, String>> = listOf(
         "continue" to "Continue watching",
         "mylist" to "My List",
-        "recent" to "Recently watched",
         "recommended" to "Recommended for you",
         "recentAdded" to "Recently Added",
         "topRated" to "Top Rated",
         "top10" to "Top 10 today",
+        // Recently watched lives down here, far from Continue
+        // watching: directly under it the same posters repeated
+        // visually (Mohammed, v1.2.156).
+        "recent" to "Recently watched",
         "smart" to "Smart collections",
         "spotlight" to "Spotlight",
     )
 
     /** Discovery rows whose relative order the user can change. */
     val HOME_DISCOVERY_ROWS = listOf(
-        "recommended", "recentAdded", "topRated", "top10", "smart",
-        "spotlight",
+        "recommended", "recentAdded", "topRated", "top10", "recent",
+        "smart", "spotlight",
     )
 
-    /** Saved order sanitised: known discovery ids first (saved
-     *  order), then any missing ones in default order. */
+    /**
+     * Saved order sanitised: known discovery ids keep their saved
+     * order; ids missing from an older saved order (e.g. "recent",
+     * added as a discovery row in v1.2.156) are merged in at their
+     * DEFAULT position instead of dumped at the end, so an existing
+     * user's Recently watched lands after Top 10, not after
+     * Spotlight.
+     */
     fun homeDiscoveryOrder(saved: List<String>): List<String> {
-        val known = saved.filter { it in HOME_DISCOVERY_ROWS }.distinct()
-        return known + HOME_DISCOVERY_ROWS.filter { it !in known }
+        val result = saved.filter { it in HOME_DISCOVERY_ROWS }
+            .distinct().toMutableList()
+        HOME_DISCOVERY_ROWS.forEachIndexed { index, id ->
+            if (id !in result) {
+                result.add(index.coerceAtMost(result.size), id)
+            }
+        }
+        return result
     }
 
     fun moveRow(order: List<String>, id: String, delta: Int): List<String> {

@@ -380,6 +380,11 @@ data class AppSettings(
     val subtitleSizeSp: Int = 18,
     val subtitleColor: String = "White",
     val subtitleBackground: Boolean = true,
+    /** Subtitle look (v1.2.156): bold text + dark outline/shadow,
+     *  editable in-player with a live preview. Defaults match the
+     *  look subtitles already had. */
+    val subtitleBold: Boolean = true,
+    val subtitleOutline: Boolean = true,
     val preferredAudioLanguage: String = "",
     val preferredSubtitleLanguage: String = "",
     val statsOverlay: Boolean = false,
@@ -459,7 +464,7 @@ data class AppSettings(
         val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Crimson", "Royal", "Mono")
         val DESIGN_THEMES = listOf("Nebula Silk", "Aurora", "Classic")
-        val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green")
+        val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green", "Pink")
         val AUTO_REFRESH_OPTIONS = listOf("Manual only", "Every 12 hours", "Daily", "Every 3 days", "Weekly")
         val LANGUAGES = listOf("", "en", "ar", "fr", "es", "de", "tr", "hi", "ur")
         /** Download speed caps offered in Settings (KB/s, 0 = unlimited). */

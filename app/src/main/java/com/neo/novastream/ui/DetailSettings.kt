@@ -5340,6 +5340,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     vm.updateSettings { it.copy(dlnaArabicSubtitles = v) }
                 },
             )
+            Text("Subtitle look", style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold)
             var subSizeLocal by remember(settings.subtitleSizeSp) {
                 mutableFloatStateOf(settings.subtitleSizeSp.toFloat())
             }
@@ -5352,6 +5354,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     vm.updateSettings { it.copy(subtitleSizeSp = subSizeLocal.toInt()) }
                 },
                 valueRange = 12f..32f,
+            )
+            SubtitleStylePreview(
+                sizeSp = subSizeLocal.toInt(),
+                colorName = settings.subtitleColor,
+                background = settings.subtitleBackground,
+                bold = settings.subtitleBold,
+                outline = settings.subtitleOutline,
             )
             Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
             Row(
@@ -5370,6 +5379,22 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 checked = settings.subtitleBackground,
                 onChecked = { v ->
                     vm.updateSettings { it.copy(subtitleBackground = v) }
+                },
+            )
+            SettingsSwitch(
+                title = "Bold subtitles",
+                subtitle = "Thicker subtitle text",
+                checked = settings.subtitleBold,
+                onChecked = { v ->
+                    vm.updateSettings { it.copy(subtitleBold = v) }
+                },
+            )
+            SettingsSwitch(
+                title = "Subtitle outline",
+                subtitle = "Dark edge/shadow so text reads over bright scenes",
+                checked = settings.subtitleOutline,
+                onChecked = { v ->
+                    vm.updateSettings { it.copy(subtitleOutline = v) }
                 },
             )
             Text("Preferred audio language",

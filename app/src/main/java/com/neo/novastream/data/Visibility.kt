@@ -108,7 +108,8 @@ object Visibility {
         index: Map<String, StreamItem>,
         hideAdult: Boolean,
         hiddenKeys: Set<String>,
-    ): List<HistoryItem> = history.filter { row ->
+    ): List<HistoryItem> = CatalogQuery.dedupeHistoryLatest(
+        history.filter { row ->
         if (row.profileId != profileId) return@filter false
         val item = index["${row.type}_${row.itemId}"]
         if (item != null) isVisible(item, hideAdult, hiddenKeys)
@@ -116,7 +117,8 @@ object Visibility {
             row.type, row.categoryId, row.isAdult, row.name,
             hideAdult, hiddenKeys,
         )
-    }
+        },
+    )
 
     fun visibleContinue(
         rows: List<ContinueItem>,
@@ -124,7 +126,8 @@ object Visibility {
         index: Map<String, StreamItem>,
         hideAdult: Boolean,
         hiddenKeys: Set<String>,
-    ): List<ContinueItem> = rows.filter { row ->
+    ): List<ContinueItem> = CatalogQuery.dedupeContinueLatest(
+        rows.filter { row ->
         if (row.profileId != profileId) return@filter false
         val item = index["${row.type}_${row.itemId}"]
         if (item != null) isVisible(item, hideAdult, hiddenKeys)
@@ -132,7 +135,8 @@ object Visibility {
             row.type, row.categoryId, row.isAdult, row.title,
             hideAdult, hiddenKeys,
         )
-    }
+        },
+    )
 
     /**
      * Downloads: rows stamped with another profile are not shown.

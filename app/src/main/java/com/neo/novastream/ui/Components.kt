@@ -96,6 +96,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.ColumnScope
@@ -3136,4 +3137,90 @@ fun NovaSlider(
             }
         },
     )
+}
+
+/** Compose colour for a stored subtitle colour name. */
+fun subtitleComposeColor(name: String): Color = when (name) {
+    "Yellow" -> Color.Yellow
+    "Cyan" -> Color.Cyan
+    "Green" -> Color.Green
+    "Pink" -> Color(0xFFFF7AC6)
+    else -> Color.White
+}
+
+/**
+ * Live subtitle-look preview (v1.2.156): a mini cinema stage that
+ * re-renders instantly as size/colour/background/bold/outline
+ * change, using exactly the same rendering choices as the player
+ * overlay. Shown in the player subtitle sheet and in Settings.
+ */
+@Composable
+fun SubtitleStylePreview(
+    sizeSp: Int,
+    colorName: String,
+    background: Boolean,
+    bold: Boolean,
+    outline: Boolean,
+    previewText: String = "هذه ترجمة تجريبية · Subtitle preview",
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(104.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF1B1035),
+                        Color(0xFF3B1154),
+                        Color(0xFF062A3A),
+                    ),
+                ),
+            )
+            .border(
+                1.dp, Color.White.copy(alpha = 0.16f),
+                RoundedCornerShape(20.dp),
+            )
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Text(
+            "LIVE PREVIEW",
+            color = Color.White.copy(alpha = 0.55f),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.align(Alignment.TopStart),
+        )
+        Text(
+            previewText.ifBlank {
+                "هذه ترجمة تجريبية · Subtitle preview"
+            },
+            color = subtitleComposeColor(colorName),
+            fontSize = sizeSp.coerceIn(12, 32).sp,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                shadow = if (outline) {
+                    androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black,
+                        offset = Offset(1.5f, 1.5f),
+                        blurRadius = 3f,
+                    )
+                } else {
+                    null
+                },
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (background) {
+                        Color.Black.copy(alpha = 0.63f)
+                    } else {
+                        Color.Transparent
+                    },
+                )
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
 }

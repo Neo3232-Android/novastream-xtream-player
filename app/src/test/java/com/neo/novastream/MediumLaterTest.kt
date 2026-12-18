@@ -94,10 +94,25 @@ class MediumLaterTest {
         val saved = listOf("top10", "bogus", "recommended")
         assertEquals(
             listOf(
-                "top10", "recommended", "recentAdded", "topRated",
-                "smart", "spotlight",
+                "top10", "recentAdded", "topRated", "recommended",
+                "recent", "smart", "spotlight",
             ),
             MediumLater.homeDiscoveryOrder(saved),
+        )
+        // Saved order from before Recently watched became a
+        // discovery row: it merges at its default slot (after
+        // Top 10), never dumped at the end.
+        assertEquals(
+            listOf(
+                "recommended", "recentAdded", "topRated", "top10",
+                "recent", "smart", "spotlight",
+            ),
+            MediumLater.homeDiscoveryOrder(
+                listOf(
+                    "recommended", "recentAdded", "topRated",
+                    "top10", "smart", "spotlight",
+                ),
+            ),
         )
         val moved = MediumLater.moveRow(emptyList(), "top10", -1)
         assertEquals("top10", moved[2])
