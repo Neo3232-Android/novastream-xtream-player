@@ -1860,7 +1860,6 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-                                }
                             }
                         }
                     }
