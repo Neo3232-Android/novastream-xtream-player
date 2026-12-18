@@ -42,7 +42,7 @@ class BaselineProfileGenerator {
         ) {
             pressHome()
             startActivityAndWait()
-            waitForText("Baseline Movie")
+            waitForHome()
             scrollDown()
             scrollDown()
         }
@@ -58,7 +58,7 @@ class BaselineProfileGenerator {
         ) {
             pressHome()
             startActivityAndWait()
-            waitForText("Baseline Movie")
+            waitForHome()
             scrollDown()
             scrollDown()
             device.swipe(
@@ -82,7 +82,7 @@ class BaselineProfileGenerator {
             waitForText("Baseline Series")
             scrollDown()
             tapText("Baseline Series 0001")
-            waitForText("Baseline Episode")
+            waitForTextScrolling("Baseline Episode")
             scrollDown()
             device.pressBack()
             waitForText("Baseline Series")
@@ -135,6 +135,35 @@ class BaselineProfileGenerator {
         )
         assertNotNull("expected text not found: $text", obj)
         return obj
+    }
+
+    /** Home hero may feature a series/channel; any seeded title
+     *  proves the logged-in Home painted. Scrolls if rows are
+     *  below the fold (lazy items are not in the hierarchy). */
+    private fun MacrobenchmarkScope.waitForHome() {
+        repeat(4) {
+            val found = device.wait(
+                Until.findObject(By.textContains("Baseline ")),
+                8_000L,
+            )
+            if (found != null) return
+            scrollDown()
+        }
+        throw AssertionError("seeded Home did not paint")
+    }
+
+    private fun MacrobenchmarkScope.waitForTextScrolling(
+        text: String,
+    ) {
+        repeat(5) {
+            val found = device.wait(
+                Until.findObject(By.textContains(text)),
+                6_000L,
+            )
+            if (found != null) return
+            scrollDown()
+        }
+        throw AssertionError("expected text not found: $text")
     }
 
     private fun MacrobenchmarkScope.tapText(text: String) {
