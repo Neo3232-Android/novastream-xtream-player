@@ -52,8 +52,12 @@ class BaselineSeedActivity : Activity() {
         val label = TextView(this).apply { text = "SEEDING" }
         setContentView(label)
         CoroutineScope(Dispatchers.Main).launch {
-            withContext(Dispatchers.IO) { seed() }
-            label.text = "SEEDED"
+            runCatching { withContext(Dispatchers.IO) { seed() } }
+                .onSuccess { label.text = "SEEDED" }
+                .onFailure {
+                    android.util.Log.e("BaselineSeed", "seed failed", it)
+                    label.text = "SEED-ERROR ${it.javaClass.simpleName}: ${it.message}"
+                }
         }
     }
 

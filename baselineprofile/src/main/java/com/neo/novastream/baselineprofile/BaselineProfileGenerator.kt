@@ -105,15 +105,24 @@ class BaselineProfileGenerator {
             InstrumentationRegistry.getInstrumentation(),
         )
         device.executeShellCommand("am force-stop $PACKAGE")
-        device.executeShellCommand(
-            "am start -n $PACKAGE/" +
+        val startOut = device.executeShellCommand(
+            "am start -W -n $PACKAGE/" +
                 "com.neo.novastream.baseline.BaselineSeedActivity",
         )
         val seeded = device.wait(
             Until.findObject(By.text("SEEDED")),
             SEED_TIMEOUT_MS,
         )
-        assertNotNull("baseline seed did not finish", seeded)
+        if (seeded == null) {
+            val error = device.findObject(By.textContains("SEED-ERROR"))
+            val top = device.executeShellCommand(
+                "dumpsys activity top | head -40",
+            )
+            throw AssertionError(
+                "baseline seed did not finish; am start: $startOut; " +
+                    "seed error: ${error?.text}; top: $top",
+            )
+        }
         device.executeShellCommand("am force-stop $PACKAGE")
     }
 
