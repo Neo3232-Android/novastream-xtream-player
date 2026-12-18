@@ -802,7 +802,7 @@ class Store(rawContext: Context) {
             ),
         )
         context.dataStore.edit { prefs ->
-            for (pair in encoded) prefs[pair.key] = pair.value
+            prefs.putAll(*encoded.toTypedArray())
             if (!activeProfileId.isNullOrBlank()) {
                 prefs[Keys.ACTIVE_PROFILE] = activeProfileId
             }
