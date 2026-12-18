@@ -3086,7 +3086,7 @@ private fun ProfileEditorDialog(
     }
     var m3uUrl by remember { mutableStateOf(existing?.m3uUrl ?: "") }
     var backupServer by remember { mutableStateOf(existing?.backupServer ?: "") }
-    var showPassword by remember { mutableStateOf(false) }
+    var showPassword by remember(existing?.id) { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var testOk by remember { mutableStateOf<Boolean?>(null) }
@@ -3203,7 +3203,7 @@ private fun ProfileEditorDialog(
                 modifier = Modifier.weight(1f), compact = true,
             )
             GradientButton(
-                text = "Save", fitText = true,
+                text = if (existing == null) "Add profile" else "Save changes", fitText = true,
                 modifier = Modifier.weight(1.15f),
                 enabled = valid,
                 onClick = {
@@ -3216,6 +3216,11 @@ private fun ProfileEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Cap the form, not the whole dialog: without this
+                    // the tall editor pushed Cancel/Add below the
+                    // screen, so a successful test looked like there
+                    // was no way to save the new server.
+                    .heightIn(max = 640.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -3319,6 +3324,10 @@ private fun ProfileEditorDialog(
                         onValueChange = { password = it },
                         label = { Text("Password") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                        ),
                         visualTransformation = if (showPassword) VisualTransformation.None
                         else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -3326,7 +3335,7 @@ private fun ProfileEditorDialog(
                                 Icon(
                                     if (showPassword) Icons.Filled.VisibilityOff
                                     else Icons.Filled.Visibility,
-                                    contentDescription = "Show password",
+                                    contentDescription = if (showPassword) "Hide password" else "Show password",
                                 )
                             }
                         },
@@ -3469,6 +3478,35 @@ private fun ProfileEditorDialog(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         compact = true,
+                    )
+                }
+                // The action Mohammed asked for, right where the
+                // test result lands: no hunting for a footer that
+                // used to sit below the screen. Same save path as
+                // the dialog footer.
+                GradientButton(
+                    text = if (existing == null) "Add profile"
+                    else "Save changes",
+                    icon = Icons.Filled.Check,
+                    onClick = {
+                        vm.saveProfile(
+                            buildProfile(), password,
+                            makeActive = true,
+                        )
+                        onSaved()
+                    },
+                    enabled = valid && !testing,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!valid) {
+                    Text(
+                        if (type == ProfileType.XTREAM) {
+                            "Fill server, username and password to add it."
+                        } else {
+                            "Add a playlist URL or file to add it."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
