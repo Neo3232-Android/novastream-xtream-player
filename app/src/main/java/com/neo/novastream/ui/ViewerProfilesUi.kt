@@ -216,8 +216,9 @@ fun ViewerSwitcherDialog(
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Groups,
-        title = "Who's watching?",
-        subtitle = state.activeProfile?.name ?: "Viewer profiles",
+        title = "Profiles",
+        subtitle = "Who's watching? • " +
+            (state.activeProfile?.name ?: "this server"),
         buttons = {
             GlassButton(
                 text = "Server profiles",

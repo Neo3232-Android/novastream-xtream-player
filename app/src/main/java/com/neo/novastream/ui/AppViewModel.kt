@@ -1050,16 +1050,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun tryApplyHomeSnapshot() {
         val snapshot = lastHomeSnapshot ?: return
         val st = _state.value
+        // Instant snapshot paint (v1.2.139): Home sometimes sat
+        // empty because paint was gated on exact hideAdult /
+        // hidden-set / viewer matches, and any startup race or
+        // settings change silently skipped it forever. Only the
+        // server profile must match now; every row is re-filtered
+        // below with the CURRENT adult/maturity/hidden rules, so
+        // a kids viewer still never sees adult titles.
         if (snapshot.profileId.isBlank() ||
-            snapshot.profileId != st.activeProfileId ||
-            snapshot.hideAdult != adultHiddenNow() ||
-            snapshot.hiddenKey != Visibility.hiddenKey(hiddenKeysNow()) ||
-            // Another viewer's rows (taste/maturity) never paint;
-            // unresolved viewer (startup) paints nothing either.
-            !snapshotViewerMatches(snapshot)
+            snapshot.profileId != st.activeProfileId
         ) {
             return
         }
+        val hideNow = adultHiddenNow()
+        val hiddenNow = hiddenKeysNow()
         // Cached Featured paints instantly, even if stale/day-old and
         // even if the catalog already published (v1.2.10: previously
         // a catalog!=null gate here plus a catalog-gated hero slot in
@@ -1083,7 +1087,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     row.title,
                                     row.items.filter {
                                         Visibility.isVisible(
-                                            it, snapshot.hideAdult, hiddenKeysNow(),
+                                            it, hideNow, hiddenNow,
                                         )
                                     },
                                 )
@@ -1134,17 +1138,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // repeated across rows; clean before first paint (v1.2.125).
         val snapRecent = CatalogQuery.dedupeByTitle(
             snapshot.recentlyAdded.filter {
-                Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+                Visibility.isVisible(it, hideNow, hiddenNow)
             }
         )
         val snapTop = CatalogQuery.dedupeByTitle(
             snapshot.topRated.filter {
-                Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+                Visibility.isVisible(it, hideNow, hiddenNow)
             }
         )
         val snapSpot = CatalogQuery.dedupeByTitle(
             snapshot.spotlight.filter {
-                Visibility.isVisible(it, snapshot.hideAdult, hiddenKeysNow())
+                Visibility.isVisible(it, hideNow, hiddenNow)
             }
         )
         val snapSmart = SmartCollections.limitRepeats(
@@ -1153,7 +1157,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     row.title,
                     row.items.filter {
                         Visibility.isVisible(
-                            it, snapshot.hideAdult, hiddenKeysNow(),
+                            it, hideNow, hiddenNow,
                         )
                     },
                 )
@@ -1704,14 +1708,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     visibleCounts = home.visibleCounts,
                     homeAccount = catalog.account ?: it.homeAccount,
                     itemIndex = itemIndex,
-                    recentlyAdded = if (keepRows) it.recentlyAdded
-                        else home.recentlyAdded,
-                    topRated = if (keepRows) it.topRated
-                        else home.topRated,
-                    spotlightTitle = if (keepRows) it.spotlightTitle
-                        else home.spotlightTitle,
-                    spotlightItems = if (keepRows) it.spotlightItems
-                        else home.spotlightItems,
+                    // Empty derivation never blanks a painted Home.
+                    recentlyAdded = if (keepRows ||
+                        (home.recentlyAdded.isEmpty() &&
+                            it.recentlyAdded.isNotEmpty())
+                    ) {
+                        it.recentlyAdded
+                    } else {
+                        home.recentlyAdded
+                    },
+                    topRated = if (keepRows ||
+                        (home.topRated.isEmpty() && it.topRated.isNotEmpty())
+                    ) {
+                        it.topRated
+                    } else {
+                        home.topRated
+                    },
+                    spotlightTitle = if (keepRows ||
+                        (home.spotlightItems.isEmpty() &&
+                            it.spotlightItems.isNotEmpty())
+                    ) {
+                        it.spotlightTitle
+                    } else {
+                        home.spotlightTitle
+                    },
+                    spotlightItems = if (keepRows ||
+                        (home.spotlightItems.isEmpty() &&
+                            it.spotlightItems.isNotEmpty())
+                    ) {
+                        it.spotlightItems
+                    } else {
+                        home.spotlightItems
+                    },
                     smartCollections = smartCollections,
                     smartCollectionsKey = key,
                     catalogDiff = catalogDiff,
@@ -1730,10 +1758,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 hiddenKey = Visibility.hiddenKey(hiddenKeys),
                 viewerKey = viewerKey(),
                 hero = hero,
-                recentlyAdded = home.recentlyAdded,
-                topRated = home.topRated,
-                spotlightTitle = home.spotlightTitle,
-                spotlight = home.spotlightItems,
+                // Never persist empty rows over a good snapshot.
+                recentlyAdded = home.recentlyAdded.ifEmpty {
+                    lastHomeSnapshot?.recentlyAdded ?: emptyList()
+                },
+                topRated = home.topRated.ifEmpty {
+                    lastHomeSnapshot?.topRated ?: emptyList()
+                },
+                spotlightTitle = home.spotlightTitle.ifBlank {
+                    lastHomeSnapshot?.spotlightTitle ?: ""
+                },
+                spotlight = home.spotlightItems.ifEmpty {
+                    lastHomeSnapshot?.spotlight ?: emptyList()
+                },
                 smartCollections = smartCollections.map { row ->
                     SmartCollectionSnapshot(row.title, row.items)
                 },

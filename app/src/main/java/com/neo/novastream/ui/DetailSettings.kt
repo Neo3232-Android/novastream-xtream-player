@@ -4159,23 +4159,18 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     (state.activeProfile?.name ?: ""),
             )
         ) {
+            // One smart Profiles entry (v1.2.139): viewers and
+            // server accounts were two confusing cards. This one
+            // opens Who's watching, with Server profiles inside.
             item(key = "profiles") {
                 SettingsGroupCard(
-                    title = stringResource(R.string.settings_manage_profiles),
-                    subtitle = state.activeProfile?.let { "${it.name} • Connected" }
-                        ?: "No profile",
-                    icon = "profile",
-                    expanded = false,
-                    onToggle = onProfiles,
-                ) {}
-            }
-            item(key = "viewers") {
-                SettingsGroupCard(
-                    title = "Viewer profiles",
-                    subtitle = state.activeViewer?.let {
-                        "${it.name} • ${maturityLabel(it.maturity)}" +
-                            " • ${state.viewerProfiles.size} on this server"
-                    } ?: "Who's watching on this server",
+                    title = "Profiles",
+                    subtitle = listOfNotNull(
+                        state.activeViewer?.let {
+                            "${it.name} • ${maturityLabel(it.maturity)}"
+                        },
+                        state.activeProfile?.let { "${it.name} • Connected" },
+                    ).joinToString("  ·  ").ifBlank { "Who's watching" },
                     icon = "profile",
                     expanded = false,
                     onToggle = { showViewers = true },

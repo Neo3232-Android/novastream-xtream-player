@@ -230,6 +230,63 @@ class BrowseUiState(initialSort: SortMode) {
     fun scrollByFilterSnapshot(): List<BrowseScroll> = scrollByFilter.values.toList()
 }
 
+/**
+ * Instant browse cache (v1.2.139): Mohammed saw Movies/Series sit
+ * on "0 items · refreshing…" while the 32k-title filter/dedupe
+ * recomputed on entry. The last computed list per exact input set
+ * is kept (keyed to the catalog object, so a refresh misses and
+ * recomputes) and prewarmed for Movies/Series when the catalog
+ * publishes, so first entry paints posters instantly.
+ */
+object BrowseResultCache {
+    private data class Entry(
+        val catalog: Any,
+        val result: Discovery.BrowseResult,
+    )
+
+    private val entries = mutableMapOf<String, Entry>()
+
+    fun key(
+        type: ContentType,
+        profileId: String,
+        viewerId: String,
+        categoryId: String?,
+        query: String,
+        sort: SortMode,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+        filters: Discovery.BrowseFilters,
+        tasteHiddenKeys: Set<String>,
+        watchedKeys: Set<String>,
+        downloadedKeys: Set<String>,
+    ): String = listOf(
+        type.name, profileId, viewerId, categoryId ?: "", query,
+        sort.name, hideAdult.toString(),
+        hiddenKeys.hashCode().toString(), filters.toString(),
+        tasteHiddenKeys.hashCode().toString(),
+        if (filters.watched != Discovery.WatchedFilter.ANY) {
+            watchedKeys.hashCode().toString()
+        } else {
+            ""
+        },
+        if (filters.downloadedOnly) {
+            downloadedKeys.hashCode().toString()
+        } else {
+            ""
+        },
+    ).joinToString("|")
+
+    @Synchronized
+    fun get(key: String, catalog: Any): Discovery.BrowseResult? =
+        entries[key]?.takeIf { it.catalog === catalog }?.result
+
+    @Synchronized
+    fun put(key: String, catalog: Any, result: Discovery.BrowseResult) {
+        if (entries.size > 24) entries.clear()
+        entries[key] = Entry(catalog, result)
+    }
+}
+
 /** Search UI state hoisted the same way (v1.2.32). */
 class SearchUiState {
     var query by mutableStateOf("")
@@ -311,6 +368,49 @@ fun NovaApp(vm: AppViewModel) {
         state.activeProfileId, state.activeViewerId,
     ) {
         ContentType.entries.associateWith { BrowseUiState(vm.sortFor(it)) }
+    }
+    // Prewarm Movies/Series browse lists off-main as soon as the
+    // catalog publishes (v1.2.139), so entering them paints from
+    // BrowseResultCache instantly instead of "0 items refreshing".
+    LaunchedEffect(
+        state.catalog, state.activeProfileId, state.activeViewerId,
+    ) {
+        val catalog = state.catalog ?: return@LaunchedEffect
+        val profileId = state.activeProfileId
+        val viewerId = state.activeViewerId
+        val hideAdult = adultHidden(state)
+        val hidden = hiddenKeys(state)
+        val tasteHidden = state.tasteByKey.entries
+            .filter { it.value == TasteSignal.HIDDEN }
+            .map { it.key }.toSet()
+        withContext(Dispatchers.Default) {
+            for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
+                val hiddenIds = state.hiddenCategories
+                    .filter { it.profileId == profileId && it.type == type }
+                    .map { it.categoryId }.toSet()
+                val items = when (type) {
+                    ContentType.VOD -> catalog.vod
+                    else -> catalog.series
+                }.filterNot { it.categoryId in hiddenIds }
+                val sort = vm.sortFor(type)
+                val key = BrowseResultCache.key(
+                    type, profileId, viewerId, null, "", sort,
+                    hideAdult, hidden, Discovery.BrowseFilters(),
+                    tasteHidden, emptySet(), emptySet(),
+                )
+                if (BrowseResultCache.get(key, catalog) == null) {
+                    BrowseResultCache.put(
+                        key, catalog,
+                        Discovery.browseList(
+                            items, null, "", sort, hideAdult,
+                            hiddenKeys = hidden,
+                            filters = Discovery.BrowseFilters(),
+                            tasteHiddenKeys = tasteHidden,
+                        ),
+                    )
+                }
+            }
+        }
     }
     val searchUiState = remember(
         state.activeProfileId, state.activeViewerId,
@@ -2882,6 +2982,8 @@ fun BrowseScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.weight(1f),
             )
             if (state.settings.parentalEnabled) {
@@ -2927,11 +3029,16 @@ fun BrowseScreen(
             IconButton(onClick = { showSortDialog = true }) {
                 Icon(Icons.Filled.Sort, contentDescription = "Sort")
             }
-            IconButton(onClick = { grid = !grid }) {
-                Icon(
-                    if (grid) Icons.Filled.ViewList else Icons.Filled.GridView,
-                    contentDescription = "Toggle layout", tint = MaterialTheme.colorScheme.onSurface,
-                )
+            // No list-style view on Movies/Series (v1.2.139):
+            // posters grid only, header gets the space back so
+            // the title never cuts off. Live keeps the toggle.
+            if (type == ContentType.LIVE) {
+                IconButton(onClick = { grid = !grid }) {
+                    Icon(
+                        if (grid) Icons.Filled.ViewList else Icons.Filled.GridView,
+                        contentDescription = "Toggle layout", tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
             IconButton(onClick = { showCategoryManager = true }) {
                 Icon(
@@ -3057,11 +3164,39 @@ fun BrowseScreen(
         // title dedupe on top of the same pipeline (posters win).
         var sorted by uiState::sorted
         var querying by uiState::querying
+        // Instant cached paint (v1.2.139): exact-input cache hit
+        // seeds the list in the first frame and skips recompute.
+        val browseCacheKey = BrowseResultCache.key(
+            type, state.activeProfileId, state.activeViewerId,
+            selectedCategory, query, sort, hideAdult,
+            browseHiddenKeys,
+            if (type == ContentType.LIVE) {
+                Discovery.BrowseFilters(dedupe = false)
+            } else {
+                filters
+            },
+            if (type == ContentType.LIVE) emptySet() else tasteHiddenKeys,
+            state.watchedKeys, downloadedKeys,
+        )
+        val cachedBrowse = remember(browseCacheKey, catalog) {
+            BrowseResultCache.get(browseCacheKey, catalog)?.also { hit ->
+                if (uiState.sorted !== hit.items) {
+                    uiState.sorted = hit.items
+                    uiState.versionCounts = hit.versionCounts
+                    uiState.totalVersions = hit.totalVersions
+                }
+                uiState.querying = false
+            }
+        }
         LaunchedEffect(
             allItems, selectedCategory, query, sort, hideAdult,
             browseHiddenKeys, filters, state.watchedKeys,
             downloadedKeys, tasteHiddenKeys,
         ) {
+            if (cachedBrowse != null) {
+                querying = false
+                return@LaunchedEffect
+            }
             querying = true
             if (query.isNotBlank()) delay(160)
             val browseJob = currentCoroutineContext()[kotlinx.coroutines.Job]
@@ -3089,6 +3224,7 @@ fun BrowseScreen(
                 sorted = result.items
                 uiState.versionCounts = result.versionCounts
                 uiState.totalVersions = result.totalVersions
+                BrowseResultCache.put(browseCacheKey, catalog, result)
             }
             querying = false
         }
@@ -3219,7 +3355,9 @@ fun BrowseScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-            (if (type != ContentType.LIVE && filters.dedupe &&
+            if (sorted.isEmpty() && (querying || state.catalogLoading)) {
+                "Loading titles…"
+            } else (if (type != ContentType.LIVE && filters.dedupe &&
                 uiState.totalVersions > sorted.size
             ) {
                 "%,d titles · %,d versions".format(
@@ -3233,8 +3371,7 @@ fun BrowseScreen(
                     " · ${filters.activeCount} filters on"
                 } else {
                     ""
-                } +
-                if (state.catalogLoading || querying) " · refreshing…" else "",
+                },
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3250,7 +3387,7 @@ fun BrowseScreen(
                     EmptyState("No items match.")
                 }
             }
-        } else if (grid && type != ContentType.LIVE) {
+        } else if (type != ContentType.LIVE) {
             // Balanced masonry: natural-aspect full posters, consistent
             // card width + title block, heights intentionally varied.
             val staggeredState = scroll.staggeredState
@@ -3308,7 +3445,7 @@ fun BrowseScreen(
                     )
                 }
             }
-        } else if (grid) {
+        } else if (grid) { // Live grid
             val gridState = scroll.gridState
             LaunchedEffect(gridState, sorted.size) {
                 snapshotFlow {
