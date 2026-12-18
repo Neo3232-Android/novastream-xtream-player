@@ -3310,16 +3310,6 @@ private fun ProfileEditorDialog(
                         colors = novaFieldColors(),
                     )
                     OutlinedTextField(
-                        value = backupServer,
-                        onValueChange = { backupServer = it },
-                        label = { Text("Backup server (optional, auto-failover)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = novaFieldColors(),
-                    )
-                    OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Password") },
@@ -3350,6 +3340,16 @@ private fun ProfileEditorDialog(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    OutlinedTextField(
+                        value = backupServer,
+                        onValueChange = { backupServer = it },
+                        label = { Text("Backup server (optional, auto-failover)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
+                    )
                 } else {
                     OutlinedTextField(
                         value = if (m3uUrl.startsWith("file://")) {
