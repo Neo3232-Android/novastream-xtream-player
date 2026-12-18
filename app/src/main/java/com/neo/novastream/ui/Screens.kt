@@ -1658,7 +1658,7 @@ fun HomeScreen(
                         GlassCard(
                             onClick = null,
                             modifier = Modifier
-                                .width(200.dp)
+                                .width(148.dp)
                                 .combinedClickable(
                                     onClick = {
                                         vm.playContinue(item, onPlay)
@@ -1686,20 +1686,80 @@ fun HomeScreen(
                                     },
                                 )
                             }
+                            // Premium poster card (v1.2.147): full
+                            // portrait poster like every Home card
+                            // (was a 200x100 box the portrait art
+                            // sat tiny inside, initials when the
+                            // stored episode icon was blank/dead),
+                            // catalog poster preferred, fetched
+                            // poster fallback, play affordance,
+                            // episode + time-left label, gradient
+                            // progress. Heading unchanged.
+                            val catalogItem = state.itemIndex[
+                                "${item.type}_${item.itemId}"
+                            ]
+                            val mainTitle = item.title
+                                .substringBefore(" — ").trim()
+                                .ifBlank { item.title }
+                            val episodeLabel = remember(item.title) {
+                                Regex("""S(\d+) E(\d+)""")
+                                    .find(item.title)
+                                    ?.let { "S${it.groupValues[1]} E${it.groupValues[2]}" }
+                            }
+                            val fraction = if (item.durationMs > 0) {
+                                (item.positionMs.toFloat() /
+                                    item.durationMs.toFloat())
+                                    .coerceIn(0f, 1f)
+                            } else 0f
+                            val leftLabel = remember(
+                                item.positionMs, item.durationMs,
+                            ) {
+                                if (item.durationMs <= 0) ""
+                                else {
+                                    val leftMin = ((item.durationMs -
+                                        item.positionMs) / 60_000L)
+                                        .coerceAtLeast(0L)
+                                    when {
+                                        leftMin < 1L -> "Almost done"
+                                        leftMin < 60L -> "$leftMin min left"
+                                        else -> "${leftMin / 60}h " +
+                                            "${leftMin % 60}m left"
+                                    }
+                                }
+                            }
                             Column {
                                 Box {
                                     PosterImage(
-                                        url = item.icon,
+                                        url = catalogItem?.icon
+                                            ?.ifBlank { item.icon }
+                                            ?: item.icon,
                                         type = item.type,
-                                        title = item.title,
-                                        fitLogo = item.type == ContentType.LIVE,
+                                        title = mainTitle,
+                                        fitLogo = item.type ==
+                                            ContentType.LIVE,
+                                        fallbackArt = true,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(100.dp),
+                                            .aspectRatio(2f / 3f),
                                     )
-                                    // Same corner X as Recently Watched
-                                    // (v1.2.64); was a bare icon squeezing
-                                    // the title row.
+                                    // Bottom scrim so play/progress
+                                    // read over any poster.
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(64.dp)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        Color.Transparent,
+                                                        Color.Black.copy(
+                                                            alpha = 0.55f,
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                    )
                                     DismissXButton(
                                         contentDescription =
                                             "Remove from Continue Watching",
@@ -1713,24 +1773,93 @@ fun HomeScreen(
                                             .align(Alignment.TopStart)
                                             .padding(6.dp),
                                     )
-                                }
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Text(
-                                        item.title,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    if (item.durationMs > 0) {
-                                        LinearProgressIndicator(
-                                            progress = {
-                                                (item.positionMs.toFloat() /
-                                                    item.durationMs.toFloat()).coerceIn(0f, 1f)
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(8.dp)
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                NovaColors.accentGradient,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                Color.White.copy(
+                                                    alpha = 0.35f,
+                                                ),
+                                                CircleShape,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.PlayArrow,
+                                            contentDescription =
+                                                "Resume $mainTitle",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp),
                                         )
                                     }
+                                }
+                                Column(
+                                    modifier = Modifier.padding(
+                                        horizontal = 10.dp,
+                                        vertical = 9.dp,
+                                    ),
+                                ) {
+                                    Text(
+                                        mainTitle,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography
+                                            .titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp),
+                                    )
+                                    val subLabel = listOfNotNull(
+                                        episodeLabel,
+                                        leftLabel.ifBlank { null },
+                                    ).joinToString(" · ")
+                                    Text(
+                                        subLabel.ifBlank { " " },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    // Gradient progress, reserved
+                                    // height so cards never jump.
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                Color.White.copy(
+                                                    alpha = 0.14f,
+                                                ),
+                                            ),
+                                    ) {
+                                        if (fraction > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(fraction)
+                                                    .fillMaxHeight()
+                                                    .clip(
+                                                        RoundedCornerShape(50),
+                                                    )
+                                                    .background(
+                                                        NovaColors
+                                                            .accentGradient,
+                                                    ),
+                                            )
+                                        }
+                                    }
+                                }
                                 }
                             }
                         }

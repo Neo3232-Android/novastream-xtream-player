@@ -2049,9 +2049,13 @@ fun PosterImage(
     fitLogo: Boolean = false,
     naturalAspect: Boolean = false,
     thumb: Boolean = false,
+    // Continue Watching: blank/dead server art resolves fetched
+    // poster art by title instead of initials ("MH") placeholder.
+    fallbackArt: Boolean = false,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
     var serverFailed by remember(url, title) { mutableStateOf(false) }
+    var fetchedFailed by remember(url, title) { mutableStateOf(false) }
     // Channel logo resolver: server icon first; on missing/error, the
     // iptv-org/Wikidata logo; monogram art as the final fallback.
     if (isLive && title.isNotBlank() && (url.isBlank() || serverFailed)) {
@@ -2060,9 +2064,21 @@ fun PosterImage(
     val resolvedLogo = if (isLive && title.isNotBlank()) {
         ChannelLogos.logoFor(title)
     } else ""
+    val fetchedPoster = if (fallbackArt && !isLive &&
+        title.isNotBlank() && (url.isBlank() || serverFailed)
+    ) {
+        val probe = remember(title, type) {
+            StreamItem(id = "", name = title, type = type)
+        }
+        LaunchedEffect(probe) {
+            com.neo.novastream.data.BackdropArt.resolve(probe)
+        }
+        com.neo.novastream.data.BackdropArt.artFor(probe).poster
+    } else ""
     val effectiveUrl = when {
         url.isNotBlank() && !serverFailed -> url
         resolvedLogo.isNotBlank() -> resolvedLogo
+        fetchedPoster.isNotBlank() && !fetchedFailed -> fetchedPoster
         else -> ""
     }
     val reservedAspect = PosterAspects.byUrl[effectiveUrl] ?: (2f / 3f)
@@ -2075,7 +2091,9 @@ fun PosterImage(
             // Fill only behind monogram/loading art: a solid fill
             // under every loaded poster is pure overdraw (v1.2.57).
             .then(
-                if (effectiveUrl.isBlank()) Modifier.background(Color(0xFF14142B))
+                if (effectiveUrl.isBlank() || serverFailed) {
+                    Modifier.background(Color(0xFF14142B))
+                }
                 else Modifier
             ),
         contentAlignment = Alignment.Center,
@@ -2106,7 +2124,11 @@ fun PosterImage(
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
                 onError = {
-                    if (effectiveUrl == url && url.isNotBlank()) serverFailed = true
+                    if (effectiveUrl == url && url.isNotBlank()) {
+                        serverFailed = true
+                    } else if (effectiveUrl.isNotBlank()) {
+                        fetchedFailed = true
+                    }
                 },
                 onSuccess = { result ->
                     val size = result.painter.intrinsicSize
