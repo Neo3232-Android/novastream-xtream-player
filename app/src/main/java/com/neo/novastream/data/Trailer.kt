@@ -122,7 +122,7 @@ object TrailerSearch {
         return runCatching {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null
-                else response.body?.string()?.takeIf { it.isNotBlank() }
+                else BoundedBody.readString(response.body, 4L * 1024 * 1024)?.takeIf { it.isNotBlank() }
             }
         }.getOrNull()
     }
@@ -545,7 +545,7 @@ object TrailerSearch {
             return runCatching {
                 streamClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) null
-                    else response.body?.string()
+                    else BoundedBody.readString(response.body, 4L * 1024 * 1024)
                 }
             }.getOrNull()
         }

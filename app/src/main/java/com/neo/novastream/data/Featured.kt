@@ -182,7 +182,7 @@ object Featured {
                             .url("https://tmdb.elfhosted.com/catalog/$type/tmdb.top/genre=$encoded.json")
                             .header("User-Agent", "Streamora/1.2.10 (Android)")
                             .build()
-                    ).execute().use { if (it.isSuccessful) it.body?.string() else null }
+                    ).execute().use { if (it.isSuccessful) BoundedBody.readString(it.body, BoundedBody.METADATA_BYTES) else null }
                 }.getOrNull()
             }
             val keys = body?.let {
@@ -220,7 +220,7 @@ object Featured {
                     Request.Builder().url(url)
                         .header("User-Agent", "Streamora/1.2.10 (Android)")
                         .build()
-                ).execute().use { if (it.isSuccessful) it.body?.string() else null }
+                ).execute().use { if (it.isSuccessful) BoundedBody.readString(it.body, BoundedBody.METADATA_BYTES) else null }
             }.getOrNull() ?: continue
             for (t in parseCatalog(body, isSeries)) {
                 if (seen.add("${t.isSeries}|${CatalogQuery.titleKey(t.name)}")) all.add(t)

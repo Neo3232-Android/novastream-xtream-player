@@ -189,7 +189,7 @@ object EpisodeTitles {
         return runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null
-                else response.body?.string()?.takeIf { it.isNotBlank() }
+                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }
                     ?.let { JsonUtil.json.parseToJsonElement(it) }
             }
         }.getOrNull()

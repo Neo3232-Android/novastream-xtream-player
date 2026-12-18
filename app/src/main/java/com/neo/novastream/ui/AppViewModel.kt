@@ -19,6 +19,7 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.BackupCrypto
 import com.neo.novastream.data.BackupData
 import com.neo.novastream.data.BackupMerge
+import com.neo.novastream.data.BackupLimits
 import com.neo.novastream.data.BackupPreview
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.DeepLink
@@ -6609,6 +6610,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         passphrase: String = "",
     ): Result<BackupPreview> = withContext(Dispatchers.Default) {
         try {
+            require(text.length <= BackupLimits.MAX_TEXT_CHARS) {
+                "backup too large"
+            }
             val encrypted = BackupCrypto.isEncrypted(text)
             val plain = if (encrypted) {
                 val envelope = JsonUtil.json.decodeFromString(
@@ -6626,9 +6630,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ) { "not a backup" }
                 text
             }
+            require(plain.length <= BackupLimits.MAX_TEXT_CHARS) {
+                "backup too large"
+            }
             val backup = JsonUtil.json.decodeFromString(
                 BackupData.serializer(), plain,
             )
+            BackupLimits.validate(backup)?.let { reason ->
+                return@withContext Result.failure(
+                    Exception("That backup is too large: $reason"),
+                )
+            }
             // A plain file claiming to include passwords is not
             // trusted: only the encrypted envelope proves it.
             val trusted = if (encrypted) {
@@ -6910,29 +6922,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ensureViewerDefaults()
                 publishViewerState()
                 if (_state.value.catalog != null) refreshDerived()
-                store.saveProfiles(merge.profiles)
-                if (restoredActiveId != current.activeProfileId &&
-                    restoredActiveId.isNotBlank()
-                ) {
-                    store.setActiveProfile(restoredActiveId)
-                }
-                store.saveSettings(mergedSettings)
-                store.saveViewerProfiles(allViewers)
-                store.saveActiveViewers(rememberedViewers)
-                store.saveTasteSignals(mergedTaste)
-                store.saveFavorites(mergedFavorites)
                 invalidateContinueHistoryPersist(
                     mergedContinue, mergedHistory,
                 )
-                store.saveContinueAndHistory(
-                    mergedContinue, mergedHistory,
+                // One atomic edit for the whole import: a failure
+                // or process death mid-import can no longer leave
+                // half the backup applied (structural phase).
+                store.saveImportBatch(
+                    profiles = merge.profiles,
+                    activeProfileId = restoredActiveId.takeIf {
+                        it != current.activeProfileId && it.isNotBlank()
+                    },
+                    settings = mergedSettings,
+                    viewerProfiles = allViewers,
+                    activeViewers = rememberedViewers,
+                    tasteSignals = mergedTaste,
+                    favorites = mergedFavorites,
+                    continueWatching = mergedContinue,
+                    history = mergedHistory,
+                    watched = mergedWatched,
+                    favGroups = mergedGroups,
+                    hiddenCategories = mergedHidden,
+                    searchHistory = mergedSearch,
+                    reminders = mergedReminders,
+                    downloads = mergedDownloads,
                 )
-                store.saveWatched(mergedWatched)
-                store.saveFavGroups(mergedGroups)
-                store.saveHiddenCategories(mergedHidden)
-                store.saveSearchHistory(mergedSearch)
-                store.saveReminders(mergedReminders)
-                store.saveDownloads(mergedDownloads)
                 // Restored reminders need their alarms armed now,
                 // not after the next reboot.
                 ReminderScheduler.rearmAll(

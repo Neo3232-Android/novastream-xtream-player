@@ -75,6 +75,46 @@ data class BackupData(
     val tasteSignals: List<TasteEntry> = emptyList(),
 )
 
+/**
+ * Import caps (structural phase): a crafted backup must not
+ * exhaust memory/disk through gigantic lists. Caps are far above
+ * any real user's data; exceeding one rejects the whole import
+ * at preview time instead of silently truncating user rows.
+ */
+object BackupLimits {
+    const val MAX_TEXT_CHARS = 16 * 1024 * 1024
+    const val MAX_PROFILES = 100
+    const val MAX_VIEWERS = 800
+    const val MAX_ROWS = 50_000
+    const val MAX_DOWNLOADS = 1_000
+    const val MAX_REMINDERS = 1_000
+    const val MAX_GROUPS = 1_000
+    const val MAX_HIDDEN = 10_000
+    const val MAX_SEARCH_HISTORY = 1_000
+    const val MAX_ACTIVE_VIEWERS = 100
+
+    /** Null when within caps, else a user-safe rejection reason. */
+    fun validate(backup: BackupData): String? = when {
+        backup.profiles.size > MAX_PROFILES -> "too many profiles"
+        backup.viewerProfiles.size > MAX_VIEWERS -> "too many viewers"
+        backup.favorites.size > MAX_ROWS ||
+            backup.history.size > MAX_ROWS ||
+            backup.continueWatching.size > MAX_ROWS ||
+            backup.watched.size > MAX_ROWS ||
+            backup.tasteSignals.size > MAX_ROWS -> "too many rows"
+        backup.downloads.size > MAX_DOWNLOADS -> "too many downloads"
+        backup.reminders.size > MAX_REMINDERS -> "too many reminders"
+        backup.favGroups.size > MAX_GROUPS -> "too many groups"
+        backup.hiddenCategories.size > MAX_HIDDEN ->
+            "too many hidden categories"
+        backup.searchHistory.size > MAX_SEARCH_HISTORY ->
+            "too much search history"
+        backup.activeViewers.size > MAX_ACTIVE_VIEWERS ->
+            "too many active viewers"
+        else -> null
+    }
+}
+
 /** Encrypted envelope written to disk instead of [BackupData]. */
 @Serializable
 data class EncryptedBackup(
@@ -142,7 +182,14 @@ object BackupCrypto {
 
     /** Decrypt, or null on wrong passphrase / corrupt envelope. */
     fun decrypt(envelope: EncryptedBackup, passphrase: String): String? {
-        if (envelope.format != FORMAT || passphrase.isEmpty()) return null
+        if (envelope.format != FORMAT || passphrase.isEmpty() ||
+            passphrase.length > 1_024 ||
+            envelope.iterations !in 10_000..2_000_000 ||
+            envelope.salt.length > 128 || envelope.iv.length > 128 ||
+            envelope.ciphertext.length > BackupLimits.MAX_TEXT_CHARS
+        ) {
+            return null
+        }
         return runCatching {
             val decoder = Base64.getDecoder()
             val salt = decoder.decode(envelope.salt)

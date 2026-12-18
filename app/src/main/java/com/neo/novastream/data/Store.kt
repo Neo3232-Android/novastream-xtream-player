@@ -735,6 +735,93 @@ class Store(rawContext: Context) {
             it[Keys.HISTORY] = historyJson
         }
     }
+    /**
+     * Whole backup import in ONE DataStore edit (structural
+     * phase): the old sequential saves could half-apply an
+     * import if the process died or a later save failed.
+     * Everything is encoded BEFORE the edit, so a serialization
+     * failure writes nothing. Caps mirror the individual saves.
+     */
+    suspend fun saveImportBatch(
+        profiles: List<Profile>,
+        activeProfileId: String?,
+        settings: AppSettings,
+        viewerProfiles: List<ViewerProfile>,
+        activeViewers: Map<String, String>,
+        tasteSignals: List<TasteEntry>,
+        favorites: List<FavItem>,
+        continueWatching: List<ContinueItem>,
+        history: List<HistoryItem>,
+        watched: List<FavItem>,
+        favGroups: List<FavGroup>,
+        hiddenCategories: List<HiddenCategory>,
+        searchHistory: List<String>,
+        reminders: List<EpgReminder>,
+        downloads: List<DownloadEntry>,
+    ) {
+        fun <T> encodeList(
+            list: List<T>,
+            serializer: kotlinx.serialization.KSerializer<T>,
+        ): String = json.encodeToString(ListSerializer(serializer), list)
+        val stringMap = kotlinx.serialization.builtins.MapSerializer(
+            kotlinx.serialization.serializer<String>(),
+            kotlinx.serialization.serializer<String>(),
+        )
+        val encoded = listOf(
+            Keys.PROFILES to encodeList(
+                profiles.map { it.storedForm() }, Profile.serializer(),
+            ),
+            Keys.SETTINGS to json.encodeToString(
+                AppSettings.serializer(),
+                settings.copy(schemaVersion = 2),
+            ),
+            Keys.VIEWER_PROFILES to encodeList(
+                viewerProfiles.take(200), ViewerProfile.serializer(),
+            ),
+            Keys.ACTIVE_VIEWERS to json.encodeToString(
+                stringMap,
+                trimStringCacheBytes(activeViewers, 200, 256L * 1024),
+            ),
+            Keys.TASTE_SIGNALS to encodeList(
+                tasteSignals.takeLast(10_000), TasteEntry.serializer(),
+            ),
+            Keys.FAVORITES to encodeList(
+                favorites.map { it.storedForm() }, FavItem.serializer(),
+            ),
+            Keys.CONTINUE to encodeList(
+                continueWatching.map { it.storedForm() },
+                ContinueItem.serializer(),
+            ),
+            Keys.HISTORY to encodeList(
+                history.map { it.storedForm() }, HistoryItem.serializer(),
+            ),
+            Keys.WATCHED to encodeList(
+                watched.map { it.storedForm() }, FavItem.serializer(),
+            ),
+            Keys.FAV_GROUPS to encodeList(
+                favGroups, FavGroup.serializer(),
+            ),
+            Keys.HIDDEN_CATEGORIES to encodeList(
+                hiddenCategories, HiddenCategory.serializer(),
+            ),
+            Keys.SEARCH_HISTORY to encodeList(
+                searchHistory, kotlinx.serialization.serializer<String>(),
+            ),
+            Keys.REMINDERS to encodeList(
+                reminders, EpgReminder.serializer(),
+            ),
+            Keys.DOWNLOADS to encodeList(
+                downloads, DownloadEntry.serializer(),
+            ),
+        )
+        context.dataStore.edit { prefs ->
+            for ((key, value) in encoded) prefs[key] = value
+            if (!activeProfileId.isNullOrBlank()) {
+                prefs[Keys.ACTIVE_PROFILE] = activeProfileId
+            }
+        }
+    }
+
     suspend fun saveDownloads(list: List<DownloadEntry>) = saveList(Keys.DOWNLOADS, list, DownloadEntry.serializer())
     suspend fun saveWatchlist(list: List<FavItem>) = saveList(Keys.WATCHLIST, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveFavGroups(list: List<FavGroup>) = saveList(Keys.FAV_GROUPS, list, FavGroup.serializer())

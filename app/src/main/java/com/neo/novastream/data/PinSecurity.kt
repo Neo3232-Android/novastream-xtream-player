@@ -17,11 +17,23 @@ import javax.crypto.spec.PBEKeySpec
  */
 object PinSecurity {
     const val ITERATIONS = 120_000
+    // Bounds (structural phase): a tampered stored hash must not
+    // turn verify into a PBKDF2 denial-of-service, and PIN input
+    // length is capped before hashing. Existing PINs (4-8 digits
+    // in the UI) are unaffected.
+    const val MAX_PIN_LENGTH = 64
+    const val MIN_ITERATIONS = 10_000
+    const val MAX_ITERATIONS = 2_000_000
+    private const val MAX_SALT_BYTES = 64
+    private const val MAX_HASH_BYTES = 64
     private const val SALT_BYTES = 16
     private const val KEY_BITS = 256
     private const val PREFIX = "pbkdf2:v1:"
 
     fun hashPin(pin: String): String {
+        require(pin.isNotEmpty() && pin.length <= MAX_PIN_LENGTH) {
+            "invalid PIN length"
+        }
         val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
         val hash = derive(pin, salt, ITERATIONS)
         val enc = Base64.getEncoder()
@@ -37,7 +49,11 @@ object PinSecurity {
      * ("novastream" parental, "novastream-lock" app lock).
      */
     fun verify(pin: String, stored: String, legacyDomain: String): Boolean {
-        if (stored.isBlank()) return false
+        if (stored.isBlank() || pin.isEmpty() ||
+            pin.length > MAX_PIN_LENGTH
+        ) {
+            return false
+        }
         if (!stored.startsWith(PREFIX)) {
             val legacy = sha256Hex("$legacyDomain:$pin")
             return MessageDigest.isEqual(
@@ -48,16 +64,22 @@ object PinSecurity {
         val parts = stored.removePrefix(PREFIX).split(":")
         if (parts.size != 3) return false
         val iterations = parts[0].toIntOrNull() ?: return false
-        if (iterations <= 0) return false
+        if (iterations !in MIN_ITERATIONS..MAX_ITERATIONS) return false
         val dec = Base64.getDecoder()
         val salt = runCatching { dec.decode(parts[1]) }.getOrNull() ?: return false
         val expected = runCatching { dec.decode(parts[2]) }.getOrNull() ?: return false
+        if (salt.isEmpty() || salt.size > MAX_SALT_BYTES ||
+            expected.isEmpty() || expected.size > MAX_HASH_BYTES
+        ) {
+            return false
+        }
         val actual = derive(pin, salt, iterations)
         return MessageDigest.isEqual(actual, expected)
     }
 
     fun confirmMatches(pin: String, confirm: String): Boolean =
-        pin.isNotBlank() && pin == confirm
+        pin.isNotBlank() && pin.length <= MAX_PIN_LENGTH &&
+            pin == confirm
 
     private fun derive(pin: String, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_BITS)
@@ -91,7 +113,7 @@ object PinSecurity {
     }
 
     fun onFailure(state: AttemptState, nowMs: Long): AttemptState {
-        val count = state.failCount + 1
+        val count = (state.failCount + 1).coerceAtMost(1_000)
         val lock = lockoutMs(count)
         return AttemptState(
             failCount = count,

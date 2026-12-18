@@ -116,7 +116,7 @@ object SubtitleSearch {
             if (!response.isSuccessful) {
                 throw IllegalStateException("Subtitle provider HTTP ${response.code}")
             }
-            parseResults(response.body?.string().orEmpty())
+            parseResults(BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES).orEmpty())
         }
     }
 

@@ -178,7 +178,7 @@ object PersonPhoto {
         if (accept != null) builder.header("Accept", accept)
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-            val body = response.body?.string().orEmpty()
+            val body = BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES).orEmpty()
             if (body.isBlank()) return null
             return runCatching {
                 JsonUtil.json.parseToJsonElement(body) as? JsonObject
@@ -254,7 +254,7 @@ object PersonPhoto {
             .header("User-Agent", UA).build()
         val body = client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-            response.body?.string().orEmpty()
+            BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES).orEmpty()
         }
         if (body.isBlank()) return ""
         val root = runCatching {

@@ -379,7 +379,7 @@ object Dlna {
                     runCatching {
                         val request = Request.Builder().url(location).build()
                         val xml = PlaybackNetClient.newCall(request)
-                            .execute().use { it.body?.string().orEmpty().take(512_000) }
+                            .execute().use { com.neo.novastream.data.BoundedBody.readString(it.body, com.neo.novastream.data.BoundedBody.SMALL_BYTES).orEmpty() }
                         parseDeviceDescription(location, xml)
                     }.getOrNull()
                 }.distinctBy { it.avTransportUrl }
@@ -411,7 +411,7 @@ object Dlna {
             ?.invokeOnCompletion { cause -> if (cause != null) runCatching { call.cancel() } }
         try {
             call.execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = com.neo.novastream.data.BoundedBody.readString(response.body, com.neo.novastream.data.BoundedBody.SMALL_BYTES).orEmpty()
                 if (!response.isSuccessful || text.contains("Fault", ignoreCase = true) &&
                     text.contains("faultstring", ignoreCase = true)
                 ) {

@@ -58,7 +58,7 @@ object TmdbCast {
         return runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null
-                else response.body?.string()?.takeIf { it.isNotBlank() }?.let { body ->
+                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.let { body ->
                     JsonUtil.json.parseToJsonElement(body)
                 }
             }

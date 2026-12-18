@@ -53,7 +53,7 @@ object PersonBio {
                     .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use ""
-                    val body = response.body?.string().orEmpty()
+                    val body = BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES).orEmpty()
                     parseSummaryExtract(body)
                 }
             }.getOrDefault("")
