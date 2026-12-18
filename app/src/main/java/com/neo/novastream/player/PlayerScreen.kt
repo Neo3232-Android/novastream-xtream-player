@@ -531,7 +531,7 @@ fun PlayerScreen(
             // Exactly the v1.2.62 construction.
             ExoPlayer.Builder(context)
         }
-        builder
+        return builder
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
@@ -1058,8 +1058,11 @@ fun PlayerScreen(
                     title = request.title,
                     posterUrl = request.icon,
                     ext = request.ext,
-                    isLive = isLive,
-                    startMs = if (isLive) 0L
+                    isLive = request.type == ContentType.LIVE &&
+                        !request.isCatchup,
+                    startMs = if (request.type ==
+                        ContentType.LIVE && !request.isCatchup
+                    ) 0L
                     else request.resumePositionMs,
                     subtitleUrl = lastSubtitleUrl,
                     subtitleLanguage = lastSubtitleLanguage,
