@@ -378,6 +378,11 @@ fun NovaApp(vm: AppViewModel) {
                 appUnlocked = false
                 kidsUnlocked = false
                 vm.lockAdult()
+                // Exact resume after backgrounding: flush any
+                // coalesced Continue/History snapshot now.
+                // PiP does not fire ON_STOP, so PiP playback
+                // keeps its steady-state coalescing.
+                vm.flushContinuePersist()
             }
         }
         lifecycle?.addObserver(observer)

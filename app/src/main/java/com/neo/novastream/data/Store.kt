@@ -593,6 +593,31 @@ class Store(rawContext: Context) {
     suspend fun saveFavorites(list: List<FavItem>) = saveList(Keys.FAVORITES, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveHistory(list: List<HistoryItem>) = saveList(Keys.HISTORY, list.map { it.storedForm() }, HistoryItem.serializer())
     suspend fun saveContinue(list: List<ContinueItem>) = saveList(Keys.CONTINUE, list.map { it.storedForm() }, ContinueItem.serializer())
+
+    /**
+     * Continue + History in ONE DataStore edit (structural
+     * polish): playback ticks mirror progress into both lists,
+     * and two sequential edits rewrote the whole preferences
+     * file twice per tick. Encoding happens before the edit so
+     * a serialization failure cannot half-write either key.
+     */
+    suspend fun saveContinueAndHistory(
+        continueWatching: List<ContinueItem>,
+        history: List<HistoryItem>,
+    ) {
+        val continueJson = json.encodeToString(
+            ListSerializer(ContinueItem.serializer()),
+            continueWatching.map { it.storedForm() },
+        )
+        val historyJson = json.encodeToString(
+            ListSerializer(HistoryItem.serializer()),
+            history.map { it.storedForm() },
+        )
+        context.dataStore.edit {
+            it[Keys.CONTINUE] = continueJson
+            it[Keys.HISTORY] = historyJson
+        }
+    }
     suspend fun saveDownloads(list: List<DownloadEntry>) = saveList(Keys.DOWNLOADS, list, DownloadEntry.serializer())
     suspend fun saveWatchlist(list: List<FavItem>) = saveList(Keys.WATCHLIST, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveFavGroups(list: List<FavGroup>) = saveList(Keys.FAV_GROUPS, list, FavGroup.serializer())

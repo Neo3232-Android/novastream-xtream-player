@@ -30,6 +30,7 @@ import com.neo.novastream.data.NetworkGate
 import com.neo.novastream.data.NetworkMonitor
 import com.neo.novastream.data.ReminderScheduler
 import com.neo.novastream.data.ContinueItem
+import com.neo.novastream.data.ContinuePersistPolicy
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastIndexEntry
 import com.neo.novastream.data.CastIndexDb
@@ -287,6 +288,144 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var allFavorites: List<FavItem> = emptyList()
     private var allHistory: List<HistoryItem> = emptyList()
     private var allContinue: List<ContinueItem> = emptyList()
+
+    // ---- Continue/History persistence coalescer (phase 1) ----
+    // In-memory lists above are always exact and synchronous.
+    // Disk writes are single-writer and latest-snapshot-wins:
+    // a pending snapshot can never be overwritten by a stale
+    // DataStore collector echo, and remove/restore/delete/import
+    // either flush immediately or invalidate the pending write.
+    private var pendingContinueHistory:
+        Pair<List<ContinueItem>, List<HistoryItem>>? = null
+    private var inFlightContinueHistory:
+        Pair<List<ContinueItem>, List<HistoryItem>>? = null
+    private var lastPersistedContinueHistory:
+        Pair<List<ContinueItem>, List<HistoryItem>>? = null
+    private var continuePersistJob: Job? = null
+    private var continueDirtySinceMs = 0L
+    private var lastContinuePersistMs = 0L
+
+    private fun authoritativeContinue(
+        stored: List<ContinueItem>,
+    ): List<ContinueItem> =
+        pendingContinueHistory?.first
+            ?: inFlightContinueHistory?.first
+            ?: stored
+
+    private fun authoritativeHistory(
+        stored: List<HistoryItem>,
+    ): List<HistoryItem> =
+        pendingContinueHistory?.second
+            ?: inFlightContinueHistory?.second
+            ?: stored
+
+    /**
+     * Queue the current full lists for persistence. Steady
+     * playback ticks coalesce (see [ContinuePersistPolicy]);
+     * [immediate] flushes now for exit/background/explicit
+     * mutations so resume stays exact on every normal path.
+     */
+    private fun queueContinueHistoryPersist(immediate: Boolean = false) {
+        val snapshot = allContinue to allHistory
+        if (pendingContinueHistory == null &&
+            inFlightContinueHistory == null &&
+            snapshot == lastPersistedContinueHistory
+        ) {
+            return
+        }
+        if (pendingContinueHistory == null) {
+            continueDirtySinceMs = System.currentTimeMillis()
+        }
+        pendingContinueHistory = snapshot
+        if (immediate) {
+            continuePersistJob?.cancel()
+            continuePersistJob = viewModelScope.launch {
+                drainContinueHistoryPersist(forceFirst = true)
+            }
+            return
+        }
+        if (continuePersistJob?.isActive == true) return
+        continuePersistJob = viewModelScope.launch {
+            drainContinueHistoryPersist(forceFirst = false)
+        }
+    }
+
+    private suspend fun drainContinueHistoryPersist(forceFirst: Boolean) {
+        var force = forceFirst
+        while (true) {
+            val snapshot = pendingContinueHistory ?: return
+            val decision = ContinuePersistPolicy.decide(
+                nowMs = System.currentTimeMillis(),
+                lastWriteMs = lastContinuePersistMs,
+                dirtySinceMs = continueDirtySinceMs,
+                immediate = force,
+            )
+            if (decision is ContinuePersistPolicy.Decision.Wait) {
+                delay(decision.delayMs)
+                continue
+            }
+            // A newer snapshot may have replaced this one while
+            // waiting; always write the latest, never the stale.
+            val latest = pendingContinueHistory ?: return
+            pendingContinueHistory = null
+            continueDirtySinceMs = 0L
+            inFlightContinueHistory = latest
+            try {
+                store.saveContinueAndHistory(latest.first, latest.second)
+                lastPersistedContinueHistory = latest
+                lastContinuePersistMs = System.currentTimeMillis()
+            } catch (e: CancellationException) {
+                // An immediate flush cancelled this drain; the
+                // newest snapshot is already pending (or is this
+                // one — restore it so it cannot be lost).
+                if (pendingContinueHistory == null) {
+                    pendingContinueHistory = latest
+                    continueDirtySinceMs = System.currentTimeMillis()
+                }
+                throw e
+            } catch (e: Exception) {
+                // Keep the snapshot pending for the next flush
+                // instead of silently losing resume progress.
+                if (pendingContinueHistory == null) {
+                    pendingContinueHistory = latest
+                    continueDirtySinceMs = System.currentTimeMillis()
+                }
+                AppLog.w("continue-persist") { "save failed: ${e.javaClass.simpleName}" }
+                return
+            } finally {
+                if (inFlightContinueHistory == latest) {
+                    inFlightContinueHistory = null
+                }
+            }
+            force = false
+        }
+    }
+
+    /** Flush pending Continue/History now (exit/background). */
+    fun flushContinuePersist() {
+        if (pendingContinueHistory != null) {
+            queueContinueHistoryPersist(immediate = true)
+        }
+    }
+
+    /**
+     * A direct replacement path (viewer/profile delete, backup
+     * import) is about to persist its own lists: cancel any
+     * coalesced write so it cannot resurrect deleted rows, and
+     * record the replacement as the persisted baseline.
+     */
+    private fun invalidateContinueHistoryPersist(
+        continueWatching: List<ContinueItem>,
+        history: List<HistoryItem>,
+    ) {
+        continuePersistJob?.cancel()
+        continuePersistJob = null
+        pendingContinueHistory = null
+        inFlightContinueHistory = null
+        continueDirtySinceMs = 0L
+        lastPersistedContinueHistory = continueWatching to history
+        lastContinuePersistMs = System.currentTimeMillis()
+    }
     private var allWatched: List<FavItem> = emptyList()
     private var allFavGroups: List<FavGroup> = emptyList()
     private var allTaste: List<TasteEntry> = emptyList()
@@ -350,6 +489,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        // viewModelScope is being cancelled; hand any pending
+        // resume snapshot to a short-lived IO scope so clearing
+        // the ViewModel cannot drop the exact position.
+        pendingContinueHistory?.let { snapshot ->
+            pendingContinueHistory = null
+            kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+            ).launch {
+                runCatching {
+                    store.saveContinueAndHistory(
+                        snapshot.first, snapshot.second,
+                    )
+                }
+            }
+        }
         networkListener?.let { NetworkMonitor.removeListener(it) }
         networkListener = null
         RatingPrefetch.gateOpen = { true }
@@ -573,11 +727,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { store.saveActiveViewers(map) }
         }
         val viewers = allViewers
+        invalidateContinueHistoryPersist(continueWatching, history)
         viewModelScope.launch {
             store.saveViewerProfiles(viewers)
             store.saveFavorites(favorites)
-            store.saveHistory(history)
-            store.saveContinue(continueWatching)
+            store.saveContinueAndHistory(continueWatching, history)
             store.saveWatched(watched)
             store.saveFavGroups(groups)
             store.saveTasteSignals(taste)
@@ -720,7 +874,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Full lists stay private; UiState gets only the
                 // active viewer's slice (publishViewerState).
                 allFavorites = q.d
-                allHistory = q.e
+                allHistory = authoritativeHistory(q.e)
                 globalSettings = q.c
                 coreReady = true
                 _state.update {
@@ -766,7 +920,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.continueWatching.collect { list ->
-                allContinue = list
+                allContinue = authoritativeContinue(list)
                 publishViewerState()
             }
         }
@@ -1376,8 +1530,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveFavorites(cleaned.favorites)
             store.saveWatchlist(cleaned.watchlist)
             store.saveWatched(cleaned.watched)
-            store.saveHistory(cleaned.history)
-            store.saveContinue(cleaned.continueWatching)
+            invalidateContinueHistoryPersist(
+                cleaned.continueWatching, cleaned.history,
+            )
+            store.saveContinueAndHistory(
+                cleaned.continueWatching, cleaned.history,
+            )
             store.saveFavGroups(cleaned.groups)
             store.saveHiddenCategories(cleaned.hiddenCategories)
             store.saveReminders(cleaned.reminders)
@@ -2327,6 +2485,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPlayerExited() {
         watchingNow = false
+        flushContinuePersist()
         if (_state.value.pendingAutoRefresh &&
             gateAllowed(GateAction.AUTO_REFRESH)
         ) {
@@ -4798,8 +4957,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             { it.profileId }, { it.viewerId }, next,
         )
         _state.update { it.copy(history = next) }
-        val full = allHistory
-        viewModelScope.launch { store.saveHistory(full) }
+        // Explicit mutation (remove/restore/clear): flush now.
+        queueContinueHistoryPersist(immediate = true)
     }
 
     private fun updateContinue(
@@ -4812,8 +4971,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             { it.profileId }, { it.viewerId }, next,
         )
         _state.update { it.copy(continueWatching = next) }
-        val full = allContinue
-        viewModelScope.launch { store.saveContinue(full) }
+        // Explicit mutation (remove/restore/clear): flush now.
+        queueContinueHistoryPersist(immediate = true)
     }
 
     private fun updateHiddenCategories(
@@ -4915,8 +5074,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 { it.profileId }, { it.viewerId }, updated,
             )
             _state.update { it.copy(history = updated) }
-            val full = allHistory
-            viewModelScope.launch { store.saveHistory(full) }
+            queueContinueHistoryPersist(immediate = true)
         }
     }
 
@@ -4930,6 +5088,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         run {
             val pid = _state.value.activeProfileId
             val key = "${request.type}_${request.itemId}_$episodeId"
+            val fraction0 = if (durationMs > 0L) {
+                positionMs.toFloat() / durationMs.toFloat()
+            } else 0f
+            val finished0 = durationMs > 0L && fraction0 > 0.95f
+            val front = _state.value.continueWatching.firstOrNull()
+            val historyEntry = _state.value.history.firstOrNull {
+                it.profileId == pid && it.type == request.type &&
+                    it.itemId == request.itemId && it.name == request.title
+            }
+            if (ContinuePersistPolicy.isUnchangedTick(
+                    continueFrontKey = front?.key,
+                    continueFrontPositionMs = front?.positionMs ?: -1L,
+                    continueFrontDurationMs = front?.durationMs ?: -1L,
+                    historyMatches = historyEntry != null,
+                    historyPositionMs = historyEntry?.positionMs ?: -1L,
+                    historyDurationMs = historyEntry?.durationMs ?: -1L,
+                    historyFinished = historyEntry?.finished,
+                    key = key,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    finished = finished0,
+                )
+            ) {
+                return
+            }
             val current = _state.value.continueWatching.toMutableList()
             current.removeAll { it.profileId == pid && it.key == key }
             // Keep the entry from 5s in — even when the stream
@@ -4991,12 +5174,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update {
                 it.copy(continueWatching = continueList, history = historyList)
             }
-            val fullContinue = allContinue
-            val fullHistory = allHistory
-            viewModelScope.launch {
-                store.saveContinue(fullContinue)
-                store.saveHistory(fullHistory)
-            }
+            // Steady ticks coalesce; the finished transition
+            // flushes immediately so a completed title can
+            // never resurrect after a kill.
+            queueContinueHistoryPersist(immediate = finished)
             if (request.url.startsWith("file://")) {
                 updateDownloads { downloads ->
                     downloads.map { entry ->
@@ -6695,8 +6876,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 store.saveActiveViewers(rememberedViewers)
                 store.saveTasteSignals(mergedTaste)
                 store.saveFavorites(mergedFavorites)
-                store.saveHistory(mergedHistory)
-                store.saveContinue(mergedContinue)
+                invalidateContinueHistoryPersist(
+                    mergedContinue, mergedHistory,
+                )
+                store.saveContinueAndHistory(
+                    mergedContinue, mergedHistory,
+                )
                 store.saveWatched(mergedWatched)
                 store.saveFavGroups(mergedGroups)
                 store.saveHiddenCategories(mergedHidden)
