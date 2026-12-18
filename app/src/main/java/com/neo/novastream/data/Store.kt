@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -174,7 +173,10 @@ class Store(rawContext: Context) {
     private suspend fun migrateCredentialUrls() {
         runCatching {
             val prefs = context.safeData.first()
-            if (CredentialUrls.needsMigration(prefs[Keys.PROFILES], "m3uUrl")) {
+            if (CredentialUrls.needsMigration(prefs[Keys.PROFILES], "m3uUrl") ||
+                CredentialUrls.needsMigration(prefs[Keys.PROFILES], "server") ||
+                CredentialUrls.needsMigration(prefs[Keys.PROFILES], "backupServer")
+            ) {
                 saveProfiles(
                     StoreRecovery.salvageList<Profile>(json, prefs[Keys.PROFILES])
                         .map { it.plainForm() },
@@ -235,7 +237,8 @@ class Store(rawContext: Context) {
                             if (read < 0) break
                             val chunk = tail + String(buf, 0, read)
                             if (CredentialUrls.needsMigration(chunk, "directUrl") ||
-                                CredentialUrls.needsMigration(chunk, "epgUrl")
+                                CredentialUrls.needsMigration(chunk, "epgUrl") ||
+                                CredentialUrls.needsMigration(chunk, "catchupSource")
                             ) {
                                 found = true
                                 break
@@ -265,11 +268,17 @@ class Store(rawContext: Context) {
     private fun decUrl(value: String): String =
         CredentialUrls.decrypt(value, Crypto::decryptValue)
 
-    private fun Profile.storedForm(): Profile =
-        if (m3uUrl.isBlank()) this else copy(m3uUrl = encUrl(m3uUrl))
+    private fun Profile.storedForm(): Profile = copy(
+        server = encUrl(server),
+        m3uUrl = encUrl(m3uUrl),
+        backupServer = encUrl(backupServer),
+    )
 
-    private fun Profile.plainForm(): Profile =
-        if (m3uUrl.isBlank()) this else copy(m3uUrl = decUrl(m3uUrl))
+    private fun Profile.plainForm(): Profile = copy(
+        server = decUrl(server),
+        m3uUrl = decUrl(m3uUrl),
+        backupServer = decUrl(backupServer),
+    )
 
     private fun FavItem.storedForm(): FavItem =
         if (directUrl.isBlank()) this else copy(directUrl = encUrl(directUrl))
@@ -290,9 +299,12 @@ class Store(rawContext: Context) {
         if (directUrl.isBlank()) this else copy(directUrl = decUrl(directUrl))
 
     private fun StreamItem.storedForm(): StreamItem {
-        if (directUrl.isBlank() && httpHeaders.isEmpty()) return this
+        if (directUrl.isBlank() && catchupSource.isBlank() &&
+            httpHeaders.isEmpty()
+        ) return this
         return copy(
             directUrl = encUrl(directUrl),
+            catchupSource = encUrl(catchupSource),
             httpHeaders = CredentialUrls.encryptHeaders(
                 httpHeaders, Crypto::encryptValue,
             ),
@@ -300,9 +312,12 @@ class Store(rawContext: Context) {
     }
 
     private fun StreamItem.plainForm(): StreamItem {
-        if (directUrl.isBlank() && httpHeaders.isEmpty()) return this
+        if (directUrl.isBlank() && catchupSource.isBlank() &&
+            httpHeaders.isEmpty()
+        ) return this
         return copy(
             directUrl = decUrl(directUrl),
+            catchupSource = decUrl(catchupSource),
             httpHeaders = CredentialUrls.decryptHeaders(
                 httpHeaders, Crypto::decryptValue,
             ),
@@ -664,9 +679,11 @@ class Store(rawContext: Context) {
             BufferedInputStream(file.inputStream(), 64 * 1024).use { input ->
                 CatalogCacheCodec.decode(input).plainForm()
             }
-        } catch (e: Throwable) {
-            // Corrupt cache (or OOM while decoding) must never crash launch;
-            // caller falls back to a network load.
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Corrupt cache must never crash launch; caller falls
+            // back to a network load. Errors (OOM) propagate.
             null
         }
     }
@@ -674,7 +691,6 @@ class Store(rawContext: Context) {
     // Serializes cache commit vs delete/clear: a load cancelled or
     // a profile deleted while its cache was still encoding must not
     // rename the tmp file in afterwards and resurrect the cache.
-    private val catalogCacheLock = Any()
 
     suspend fun saveCatalogCache(
         profileId: String,
@@ -683,15 +699,20 @@ class Store(rawContext: Context) {
     ) {
         withContext(Dispatchers.IO) {
             val target = cacheFile(profileId)
-            val tmp = File(context.filesDir, target.name + ".tmp")
+            // Unique tmp: concurrent saves from different Store
+            // instances must never share/interleave one file.
+            val tmp = File(
+                context.filesDir,
+                target.name + "." + java.util.UUID.randomUUID() + ".tmp",
+            )
             try {
                 // Stream-encode straight to disk; encodeToString built a
                 // second copy of the entire catalog in memory.
                 BufferedOutputStream(tmp.outputStream(), 64 * 1024).use { output ->
                     CatalogCacheCodec.encode(catalog.storedForm(), output)
                 }
-                synchronized(catalogCacheLock) {
-                    if (!shouldCommit()) {
+                synchronized(CATALOG_CACHE_LOCK) {
+                    if (!shouldCommit() || tmp.length() > MAX_CACHE_BYTES) {
                         runCatching { tmp.delete() }
                         return@withContext
                     }
@@ -705,8 +726,11 @@ class Store(rawContext: Context) {
                     // LRU-trim oldest other profiles (v1.2.50).
                     trimCatalogCaches(keepName = target.name)
                 }
-            } catch (e: Throwable) {
-                // Cache write failure (incl. OOM) is non-fatal: the fresh
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                runCatching { tmp.delete() }
+                throw e
+            } catch (e: Exception) {
+                // Cache write failure is non-fatal: the fresh
                 // catalog is already in memory and usable.
                 runCatching { tmp.delete() }
             }
@@ -714,7 +738,7 @@ class Store(rawContext: Context) {
     }
 
     fun deleteCatalogCache(profileId: String) {
-        synchronized(catalogCacheLock) {
+        synchronized(CATALOG_CACHE_LOCK) {
             runCatching { cacheFile(profileId).delete() }
             runCatching {
                 File(context.filesDir, cacheFile(profileId).name + ".tmp").delete()
@@ -723,7 +747,7 @@ class Store(rawContext: Context) {
     }
 
     fun clearCatalogCaches() {
-        synchronized(catalogCacheLock) {
+        synchronized(CATALOG_CACHE_LOCK) {
             context.filesDir.listFiles { f -> f.name.startsWith("catalog_") }
                 ?.forEach { runCatching { it.delete() } }
         }
@@ -815,6 +839,10 @@ class Store(rawContext: Context) {
         // Single-catalog sanity cap; the 50 MB total budget above is
         // the real limit, this only rejects a corrupt/huge file.
         private const val MAX_CACHE_BYTES = 96L * 1024 * 1024
+
+        // Process-wide: Store instances are constructed freely, so
+        // an instance lock cannot serialize cache commit/delete.
+        private val CATALOG_CACHE_LOCK = Any()
 
         // Process-lifetime scope for the once-only backup
         // collector + credential migration (see init). Never

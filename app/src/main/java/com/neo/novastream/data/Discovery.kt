@@ -667,15 +667,6 @@ object Discovery {
         val versions: List<StreamItem>,
     )
 
-    private fun betterCopy(a: StreamItem, b: StreamItem): Boolean {
-        val rankA = CatalogQuery.qualityRank(a.name)
-        val rankB = CatalogQuery.qualityRank(b.name)
-        if (rankA != rankB) return rankA < rankB
-        val ratingA = CatalogQuery.knownRating(a)
-        val ratingB = CatalogQuery.knownRating(b)
-        if (ratingA != ratingB) return ratingA > ratingB
-        return a.added > b.added
-    }
 
     /**
      * Group quality copies of one title (same identity, compatible

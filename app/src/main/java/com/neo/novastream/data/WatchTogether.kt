@@ -1,12 +1,7 @@
 package com.neo.novastream.data
 
 import java.util.Base64
-import com.neo.novastream.data.JsonUtil.arr
-import com.neo.novastream.data.JsonUtil.bool
-import com.neo.novastream.data.JsonUtil.int
 import com.neo.novastream.data.JsonUtil.long
-import com.neo.novastream.data.JsonUtil.obj
-import com.neo.novastream.data.JsonUtil.str
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -738,6 +733,21 @@ class WatchTogetherRoomGuard(
     val memberCount: Int
         @Synchronized get() = pins.size + 1
 
+    /** Free a departed guest's slot; pinned host pin is retained
+     *  so nobody can re-claim host after the host leaves. */
+    @Synchronized
+    fun forget(memberId: String) {
+        if (memberId == pinnedHostMemberId) {
+            limiters.remove(memberId)
+            return
+        }
+        pins.remove(memberId)
+        roles.remove(memberId)
+        names.remove(memberId)
+        lastSeq.remove(memberId)
+        limiters.remove(memberId)
+    }
+
     @Synchronized
     fun accept(
         raw: WatchTogether.Message,
@@ -795,8 +805,9 @@ class WatchTogetherRoomGuard(
             return null
         }
 
-        // Replay: sequence numbers are monotonic per member
-        // (session-stamped). Legacy seq=0 messages are exempt.
+        // Replay: signed messages must carry a positive monotonic
+        // seq; only legacy unsigned seq=0 is exempt.
+        if (signed && raw.seq <= 0L) return null
         if (raw.seq > 0 && raw.seq <= (lastSeq[raw.memberId] ?: 0L)) {
             return null
         }
@@ -815,9 +826,9 @@ class WatchTogetherRoomGuard(
         if (establishingHost) {
             pinnedHostMemberId = raw.memberId
             roles[raw.memberId] = Role.HOST
-        } else if (raw.kind == "hello" && !raw.isHost &&
-            roles[raw.memberId] != Role.HOST
-        ) {
+        } else if (!raw.isHost && roles[raw.memberId] != Role.HOST) {
+            // Any accepted non-host message marks a guest, so a
+            // chat-first member cannot later claim host.
             roles[raw.memberId] = Role.GUEST
         }
         if (raw.seq > 0) lastSeq[raw.memberId] = raw.seq
@@ -1031,11 +1042,16 @@ class MqttPublishQueue(
     @Synchronized
     fun drain(
         nowMs: Long = System.currentTimeMillis(),
-    ): List<ByteArray> {
+    ): List<ByteArray> = drainEntries(nowMs).map { it.second }
+
+    @Synchronized
+    fun drainEntries(
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<Pair<String, ByteArray>> {
         val out = queue.filter { (kind, _, enqueuedAtMs) ->
             kind == "hello" || kind == "state" ||
                 nowMs - enqueuedAtMs <= EPHEMERAL_TTL_MS
-        }.map { it.second }
+        }.map { it.first to it.second }
         queue.clear()
         totalBytes = 0
         return out
@@ -1241,14 +1257,18 @@ class WatchTogetherClient(
                 // mid-flush keep queueing so sequence order holds.
                 while (true) {
                     val frames = synchronized(lock) {
-                        val drained = cloudflarePublishQueue.drain()
+                        val drained = cloudflarePublishQueue.drainEntries()
                         if (drained.isEmpty()) cloudflareFlushing = false
                         drained
                     }
                     if (frames.isEmpty()) break
-                    for (frame in frames) {
+                    for ((index, entry) in frames.withIndex()) {
+                        val (kind, frame) = entry
                         if (!ws.send(String(frame, Charsets.UTF_8))) {
-                            cloudflarePublishQueue.enqueue("state", frame)
+                            // Requeue failed + all unsent, kinds intact.
+                            frames.drop(index).forEach { (k, f) ->
+                                cloudflarePublishQueue.enqueue(k, f)
+                            }
                             runCatching { ws.cancel() }
                             scheduleCloudflareReconnect(gen)
                             return
@@ -1498,14 +1518,17 @@ class WatchTogetherClient(
                 // flushing flag) so sequence order is preserved.
                 while (true) {
                     val packets = synchronized(lock) {
-                        val drained = mqttPublishQueue.drain()
+                        val drained = mqttPublishQueue.drainEntries()
                         if (drained.isEmpty()) mqttFlushing = false
                         drained
                     }
                     if (packets.isEmpty()) break
-                    for (packet in packets) {
+                    for ((index, entry) in packets.withIndex()) {
+                        val (kind, packet) = entry
                         if (!ws.send(packet.toByteString())) {
-                            mqttPublishQueue.enqueue("state", packet)
+                            packets.drop(index).forEach { (k, f) ->
+                                mqttPublishQueue.enqueue(k, f)
+                            }
                             runCatching { ws.cancel() }
                             scheduleMqttReconnect(gen)
                             return
@@ -1753,6 +1776,12 @@ object WatchTogetherSession {
     private var ownIsHost = false
     private var ownMemberName = ""
     private var lastOutboundSeq = 0L
+    private val sessionScope =
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() +
+                kotlinx.coroutines.Dispatchers.Default,
+        )
+    private var bufferingTimeoutJob: kotlinx.coroutines.Job? = null
 
     fun start(code: String, isHost: Boolean, memberName: String) {
         synchronized(lock) {
@@ -1835,6 +1864,7 @@ object WatchTogetherSession {
             // messages may touch session state.
             val accepted = roomGuard.accept(raw) ?: return
             val message = accepted.message
+            if (message.kind == "leave") roomGuard.forget(message.memberId)
             val current = _state.value
             fun withMember(
                 members: Map<String, String>,
@@ -1906,6 +1936,22 @@ object WatchTogetherSession {
             // learns/pins the guest even if their first hello was
             // sent while the host was disconnected. Both terminate:
             // replies are not from new members / do not re-establish.
+            if (_state.value.bufferingMembers.isNotEmpty()) {
+                bufferingTimeoutJob?.cancel()
+                bufferingTimeoutJob = sessionScope.launch {
+                    delay(30_000L)
+                    synchronized(lock) {
+                        if (_state.value.bufferingMembers.isNotEmpty()) {
+                            _state.value = _state.value.copy(
+                                bufferingMembers = emptySet(),
+                                roomPausedForBuffering = false,
+                            )
+                        }
+                    }
+                }
+            } else {
+                bufferingTimeoutJob?.cancel()
+            }
             replyHello =
                 (ownIsHost && message.kind == "hello" &&
                     accepted.isNewMember) ||

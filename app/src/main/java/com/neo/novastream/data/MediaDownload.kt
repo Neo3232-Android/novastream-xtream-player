@@ -297,6 +297,7 @@ object SegmentedDownloader {
         .build()
 
     private const val BUFFER = 256 * 1024
+    private const val MAX_DOWNLOAD_BYTES = 64L * 1024 * 1024 * 1024
     private const val MIN_PARALLEL_BYTES = 16L * 1024 * 1024
 
     /** Segments for a file of [total] bytes; pure + unit-tested. */
@@ -727,17 +728,40 @@ object SegmentedDownloader {
         }
     }
 
+    internal fun contentRangeMatches(
+        header: String?,
+        expectedStart: Long,
+    ): Boolean {
+        if (header.isNullOrBlank()) return false
+        val match = Regex(
+            """bytes\s+(\d+)-(\d+)/(\d+|\*)""",
+            RegexOption.IGNORE_CASE,
+        ).matchEntire(header.trim()) ?: return false
+        return match.groupValues[1].toLongOrNull() == expectedStart
+    }
+
     private fun finalizePart(
         part: File,
         dest: File,
         total: Long,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
-        if (dest.exists()) dest.delete()
-        if (!part.renameTo(dest)) {
-            part.copyTo(dest, overwrite = true)
-            part.delete()
+        // Never destroy a previous complete file until the new
+        // one is safely in place.
+        val backup = File(dest.parentFile, dest.name + ".old")
+        runCatching { backup.delete() }
+        val hadDest = dest.exists() && dest.renameTo(backup)
+        try {
+            if (!part.renameTo(dest)) {
+                part.copyTo(dest, overwrite = false)
+                part.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { dest.delete() }
+            if (hadDest) runCatching { backup.renameTo(dest) }
+            throw e
         }
+        if (hadDest) runCatching { backup.delete() }
         runCatching { metaFile(part).delete() }
         onProgress(dest.length(), total)
         return DownloadOutcome.SUCCESS
@@ -870,6 +894,12 @@ object SegmentedDownloader {
                     }
                     if (response.code != 206) {
                         throw IOException("range refused: ${response.code}")
+                    }
+                    if (!contentRangeMatches(
+                            response.header("Content-Range"), start,
+                        )
+                    ) {
+                        throw IOException("range mismatch")
                     }
                     val body = response.body ?: throw IOException("no body")
                     RandomAccessFile(part, "rw").use { raf ->
@@ -1010,6 +1040,13 @@ object SegmentedDownloader {
                     if (!response.isSuccessful) {
                         throw IOException("http ${response.code}")
                     }
+                    if (resumeFrom > 0 && response.code == 206 &&
+                        !contentRangeMatches(
+                            response.header("Content-Range"), resumeFrom,
+                        )
+                    ) {
+                        throw IOException("range mismatch")
+                    }
                     val append = resumeFrom > 0 && response.code == 206
                     if (!append) done.set(0)
                     val body = response.body ?: throw IOException("no body")
@@ -1031,8 +1068,21 @@ object SegmentedDownloader {
                                             throw HtmlResponseException()
                                         }
                                     }
-                                    output.write(buffer, 0, read)
-                                    done.addAndGet(read.toLong())
+                                    // Cap at declared total (or a
+                                    // hard ceiling when unknown): a
+                                    // lying server must not fill disk.
+                                    val ceiling = if (total > 0) total
+                                        else MAX_DOWNLOAD_BYTES
+                                    val allowed = (ceiling - done.get())
+                                        .coerceAtLeast(0L)
+                                    val toWrite = minOf(
+                                        read.toLong(), allowed,
+                                    ).toInt()
+                                    if (toWrite > 0) {
+                                        output.write(buffer, 0, toWrite)
+                                    }
+                                    done.addAndGet(toWrite.toLong())
+                                    if (done.get() >= ceiling) break
                                     report()
                                     // Batch D gate + speed cap.
                                     gate?.invoke()
@@ -1041,7 +1091,7 @@ object SegmentedDownloader {
                             }
                         }
                 }
-                if (total <= 0 || part.length() >= total) return true
+                if (total <= 0 || part.length() == total) return true
                 throw IOException("short download")
             } catch (e: CancellationException) {
                 throw e

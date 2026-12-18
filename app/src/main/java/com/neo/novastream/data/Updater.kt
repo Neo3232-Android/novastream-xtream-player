@@ -149,8 +149,12 @@ object Updater {
             fun assetStr(key: String): String =
                 (asset[key] as? JsonPrimitive)?.content.orEmpty()
             val url = assetStr("browser_download_url")
-            if (!url.startsWith("https://github.com/") &&
-                !url.contains("githubusercontent.com")
+            val host = runCatching {
+                java.net.URI(url).host?.lowercase()
+            }.getOrNull()
+            if (!url.startsWith("https://") || host == null ||
+                !(host == "github.com" ||
+                    host.endsWith(".githubusercontent.com"))
             ) continue
             out += ReleaseInfo(
                 versionName = tag.removePrefix("v").removePrefix("V"),
@@ -170,7 +174,7 @@ object Updater {
 
     /** Fetch releases; empty list on any failure (offline degrades silently). */
     suspend fun fetchReleases(): List<ReleaseInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val request = Request.Builder()
                 .url(RELEASES_URL)
                 .header("User-Agent", UA)
@@ -178,9 +182,26 @@ object Updater {
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use emptyList()
-                parseReleases(response.body?.string().orEmpty())
+                val bytes = response.body?.byteStream()?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (out.size() + read > 4 * 1024 * 1024) {
+                            return@use emptyList()
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                } ?: return@use emptyList()
+                parseReleases(bytes.toString(Charsets.UTF_8))
             }
-        }.getOrDefault(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     /** Byte ranges for a parallel download; pure + unit-tested. */
@@ -355,16 +376,30 @@ object Updater {
                                                         val read =
                                                             input.read(buffer)
                                                         if (read < 0) break
-                                                        output.write(
-                                                            buffer, 0, read
-                                                        )
+                                                        val segLen = range.last -
+                                                            range.first + 1
+                                                        val allowed = (
+                                                            segLen -
+                                                                segReceived.get()
+                                                            ).coerceAtLeast(0L)
+                                                        val toWrite = minOf(
+                                                            read.toLong(), allowed,
+                                                        ).toInt()
+                                                        if (toWrite > 0) {
+                                                            output.write(
+                                                                buffer, 0, toWrite,
+                                                            )
+                                                        }
                                                         segReceived
                                                             .addAndGet(
-                                                                read.toLong()
+                                                                toWrite.toLong()
                                                             )
                                                         received.addAndGet(
-                                                            read.toLong()
+                                                            toWrite.toLong()
                                                         )
+                                                        if (segReceived.get() >=
+                                                            segLen
+                                                        ) break
                                                         report()
                                                     }
                                                 }
@@ -425,9 +460,18 @@ object Updater {
                         currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
-                        output.write(buffer, 0, read)
-                        received.addAndGet(read.toLong())
+                        val ceiling = if (release.apkSize > 0) {
+                            release.apkSize
+                        } else {
+                            256L * 1024 * 1024
+                        }
+                        val allowed = (ceiling - received.get())
+                            .coerceAtLeast(0L)
+                        val toWrite = minOf(read.toLong(), allowed).toInt()
+                        if (toWrite > 0) output.write(buffer, 0, toWrite)
+                        received.addAndGet(toWrite.toLong())
                         report()
+                        if (received.get() >= ceiling) break
                     }
                 }
             }

@@ -31,6 +31,8 @@ internal object CatalogStreamParser {
     private const val MAX_LEADING_JUNK = 16_384
     private const val MAX_STRING = 8_192
     private const val MAX_DEPTH = 64
+    private const val MAX_ITEMS = 250_000
+    private const val MAX_CATEGORIES = 20_000
 
     fun parseCategories(input: InputStream, type: ContentType): List<Category> {
         val out = ArrayList<Category>()
@@ -38,8 +40,10 @@ internal object CatalogStreamParser {
         readObjects(input) { fields, _ ->
             val id = fields["category_id"].orEmpty().ifBlank { fields["id"].orEmpty() }
             val name = fields["category_name"].orEmpty().ifBlank { fields["name"].orEmpty() }
-            if (id.isNotBlank() && name.isNotBlank() && seen.add(id)) {
-                out.add(Category(id, name.take(MAX_NAME), type))
+            if (out.size < MAX_CATEGORIES && id.isNotBlank() &&
+                name.isNotBlank() && seen.add(id.take(128))
+            ) {
+                out.add(Category(id.take(128), name.take(MAX_NAME), type))
             }
         }
         return out
@@ -60,7 +64,9 @@ internal object CatalogStreamParser {
                 else -> f["stream_id"].orEmpty().ifBlank { f["id"].orEmpty() }
             }
             val name = f["name"].orEmpty().ifBlank { f["title"].orEmpty() }
-            if (id.isBlank() || name.isBlank() || !seen.add(id)) return@readObjects
+            if (out.size >= MAX_ITEMS || id.isBlank() || name.isBlank() ||
+                !seen.add(id.take(128))
+            ) return@readObjects
             // Cast/director NAMES stay in list items (capped 8, interned)
             // so the people index can answer actor taps instantly.
             val cast = CatalogQuery.parseCastNames(
@@ -68,7 +74,7 @@ internal object CatalogStreamParser {
             ).take(12).joinToString(", ") { intern(it) }
             out.add(
                 StreamItem(
-                    id = id,
+                    id = id.take(128),
                     name = name.take(MAX_NAME),
                     icon = (f["stream_icon"].orEmpty()
                         .ifBlank { f["cover"].orEmpty() }
@@ -78,7 +84,7 @@ internal object CatalogStreamParser {
                         f["category_id"].orEmpty().ifBlank { f["category_ids"].orEmpty() }
                     ),
                     type = type,
-                    ext = intern(f["container_extension"].orEmpty()),
+                    ext = intern(f["container_extension"].orEmpty().take(16)),
                     rating = CatalogQuery.normalizeRating(
                         parseDoubleLoose(f["rating"])
                             ?: parseDoubleLoose(f["rating_5based"])?.times(2)
@@ -95,13 +101,13 @@ internal object CatalogStreamParser {
                     backdrop = normalizeBackdrop(f["backdrop_path"].orEmpty()),
                     genre = intern(f["genre"].orEmpty().take(200)),
                     releaseDate = intern(
-                        f["releaseDate"].orEmpty().ifBlank { f["release_date"].orEmpty() }
+                        f["releaseDate"].orEmpty().ifBlank { f["release_date"].orEmpty() }.take(32)
                     ),
                     trailer = f["youtube_trailer"].orEmpty().take(MAX_URL),
                     tvArchive = isTruthy(f["tv_archive"]),
                     archiveDurationDays = parseLongLoose(f["tv_archive_duration"])
                         ?.toInt() ?: 0,
-                    epgChannelId = f["epg_channel_id"].orEmpty(),
+                    epgChannelId = f["epg_channel_id"].orEmpty().take(256),
                     isAdult = isTruthy(f["is_adult"]),
                 )
             )
@@ -263,19 +269,21 @@ internal object CatalogStreamParser {
         /** Array of items; separators are tolerated loosely. */
         fun readItemArray(
             onObject: (Map<String, String>, List<String>) -> Unit,
+            depth: Int = 0,
         ) {
+            if (depth > MAX_DEPTH) { skipValue(depth); return }
             next() // '['
             while (true) {
                 skipWhitespace()
                 when (peek()) {
                     ']'.code -> { next(); return }
-                    -1 -> return
+                    -1 -> throw InvalidCatalogDataException("truncated body")
                     ','.code, ';'.code -> next()
                     '{'.code -> {
-                        val item = readObjectBody(topLevel = false, onObject = onObject)
+                        val item = readObjectBody(false, onObject, depth + 1)
                         onObject(item.first, item.second)
                     }
-                    '['.code -> readItemArray(onObject) // nested array wrapper
+                    '['.code -> readItemArray(onObject, depth + 1) // nested array wrapper
                     else -> skipValue()
                 }
             }
@@ -290,7 +298,12 @@ internal object CatalogStreamParser {
         fun readObjectBody(
             topLevel: Boolean,
             onObject: (Map<String, String>, List<String>) -> Unit,
+            depth: Int = 0,
         ): Pair<Map<String, String>, List<String>> {
+            if (depth > MAX_DEPTH) {
+                skipValue(depth)
+                return emptyMap<String, String>() to emptyList()
+            }
             val fields = HashMap<String, String>(24)
             var castNames: List<String> = emptyList()
             next() // '{'
@@ -298,7 +311,7 @@ internal object CatalogStreamParser {
                 skipWhitespace()
                 when (peek()) {
                     '}'.code -> { next(); return fields to castNames }
-                    -1 -> return fields to castNames
+                    -1 -> throw InvalidCatalogDataException("truncated body")
                     ','.code, ';'.code -> { next(); continue }
                 }
                 val key = readKey()
@@ -313,9 +326,9 @@ internal object CatalogStreamParser {
                 when {
                     lowerKey in WRAPPER_KEYS && topLevel -> {
                         when (peek()) {
-                            '['.code -> readItemArray(onObject)
+                            '['.code -> readItemArray(onObject, depth + 1)
                             '{'.code -> {
-                                val nested = readObjectBody(true, onObject)
+                                val nested = readObjectBody(true, onObject, depth + 1)
                                 if (nested.looksLikeItem()) {
                                     onObject(nested.first, nested.second)
                                 }
@@ -349,10 +362,10 @@ internal object CatalogStreamParser {
                     topLevel && peek() == '{'.code -> {
                         // Keyed-by-id response (or metadata): emit only if
                         // it actually looks like a catalog item.
-                        val nested = readObjectBody(false, onObject)
+                        val nested = readObjectBody(false, onObject, depth + 1)
                         if (nested.looksLikeItem()) onObject(nested.first, nested.second)
                     }
-                    topLevel && peek() == '['.code -> readItemArray(onObject)
+                    topLevel && peek() == '['.code -> readItemArray(onObject, depth + 1)
                     else -> skipValue()
                 }
             }
@@ -371,7 +384,8 @@ internal object CatalogStreamParser {
                             c == ','.code || c == '}'.code || c == ' '.code ||
                             c == '\t'.code || c == '\n'.code || c == '\r'.code
                         ) break
-                        sb.append(next().toChar())
+                        val ch = next().toChar()
+                        if (sb.length < 256) sb.append(ch)
                     }
                     sb.toString().trim()
                 }
@@ -507,7 +521,8 @@ internal object CatalogStreamParser {
                             c == ';'.code || c == ' '.code || c == '\n'.code ||
                             c == '\r'.code || c == '\t'.code
                         ) break
-                        sb.append(next().toChar())
+                        val ch = next().toChar()
+                        if (sb.length < MAX_STRING) sb.append(ch)
                     }
                     val raw = sb.toString().trim()
                     when {
@@ -548,8 +563,8 @@ internal object CatalogStreamParser {
                             .take(MAX_CAST_NAMES).map { it.take(80) }
                     }
                 }
-                '['.code -> readCastArray()
-                '{'.code -> readCastObject()
+                '['.code -> readCastArray(depth + 1)
+                '{'.code -> readCastObject(depth + 1)
                 else -> {
                     skipValue()
                     emptyList()
@@ -557,7 +572,8 @@ internal object CatalogStreamParser {
             }
         }
 
-        private fun readCastArray(): List<String> {
+        private fun readCastArray(depth: Int = 0): List<String> {
+            if (depth > MAX_DEPTH) { skipValue(depth); return emptyList() }
             next() // '['
             val names = ArrayList<String>()
             while (true) {
@@ -572,8 +588,8 @@ internal object CatalogStreamParser {
                             names.add(name.take(80))
                         }
                     }
-                    '{'.code -> names.addAll(readCastObject())
-                    '['.code -> names.addAll(readCastArray())
+                    '{'.code -> names.addAll(readCastObject(depth + 1))
+                    '['.code -> names.addAll(readCastArray(depth + 1))
                     else -> skipValue()
                 }
                 while (names.size > MAX_CAST_NAMES) names.removeAt(names.lastIndex)
@@ -581,7 +597,8 @@ internal object CatalogStreamParser {
         }
 
         /** {"name":"…"} or {"cast":[…]} style cast object. */
-        private fun readCastObject(): List<String> {
+        private fun readCastObject(depth: Int = 0): List<String> {
+            if (depth > MAX_DEPTH) { skipValue(depth); return emptyList() }
             var name = ""
             var nested: List<String> = emptyList()
             next() // '{'
@@ -602,7 +619,7 @@ internal object CatalogStreamParser {
                     key in NAME_KEYS && name.isBlank() ->
                         name = readScalarCoerced().orEmpty()
                     key in CAST_KEYS || key in DIRECTOR_KEYS -> {
-                        val found = readCastNames()
+                        val found = readCastNames(depth + 1)
                         if (nested.isEmpty()) nested = found
                     }
                     else -> skipValue()

@@ -185,15 +185,15 @@ class BackgroundAudioService : MediaSessionService() {
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
+        // Foreground FIRST: if detach raced us and player is
+        // already null, stopSelf without startForeground throws
+        // ForegroundServiceDidNotStartInTimeException (API 31+).
+        runCatching { startForegroundPlaceholder() }
         val player = BackgroundAudio.player
         if (player == null) {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Foreground immediately (startForegroundService deadline);
-        // Media3's provider replaces this placeholder with the
-        // real media notification under the same id (1001).
-        runCatching { startForegroundPlaceholder() }
         ensureSession(player)
         return START_NOT_STICKY
     }

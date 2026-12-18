@@ -80,40 +80,27 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -124,14 +111,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -168,7 +153,6 @@ import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
-import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.SeriesPlay
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamFormat
@@ -187,9 +171,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 
 // ---------------------------------------------------------------- Detail
 
@@ -721,41 +702,44 @@ fun ItemDetailScreen(
         androidx.compose.runtime.rememberUpdatedState(onOpenActor)
     val onOpenItemState =
         androidx.compose.runtime.rememberUpdatedState(onOpenItem)
+    // Profile+type+id: numeric ids collide across VOD/SERIES and
+    // profiles; id-only remembers reused stale detail/episodes.
+    val detailStateKey = "${state.activeProfileId}_${item.type}_${item.id}"
     // Instant description: cached detail (prefetched / previously
     // opened) or catalog plot shows on first frame, no "Loading".
-    var detail by remember(item.id) { mutableStateOf(vm.cachedDetail(item) ?: item) }
-    var seriesDetail by remember(item.id) { mutableStateOf(vm.cachedSeriesDetail(item)) }
-    var seriesError by remember(item.id) { mutableStateOf<String?>(null) }
-    var loadingDetail by remember(item.id) {
+    var detail by remember(detailStateKey) { mutableStateOf(vm.cachedDetail(item) ?: item) }
+    var seriesDetail by remember(detailStateKey) { mutableStateOf(vm.cachedSeriesDetail(item)) }
+    var seriesError by remember(detailStateKey) { mutableStateOf<String?>(null) }
+    var loadingDetail by remember(detailStateKey) {
         mutableStateOf(
             item.type != ContentType.LIVE && detail.plot.isBlank() &&
                 vm.cachedSeriesDetail(item) == null
         )
     }
-    var similar by remember(item.id) {
+    var similar by remember(detailStateKey) {
         mutableStateOf(vm.cachedSimilar(detail))
     }
     // Cached episodes paint on the first frame, season included
     // (v1.2.133): no waiting for the fetch to pick a season.
-    var selectedSeason by remember(item.id) {
+    var selectedSeason by remember(detailStateKey) {
         mutableStateOf(seriesDetail?.seasons?.firstOrNull())
     }
-    var playPending by remember(item.id) { mutableStateOf(false) }
+    var playPending by remember(detailStateKey) { mutableStateOf(false) }
     val detailScope = rememberCoroutineScope()
-    var shortEpg by remember(item.id) { mutableStateOf<List<EpgProgram>>(emptyList()) }
-    var fullEpg by remember(item.id) { mutableStateOf<List<EpgProgram>?>(null) }
-    var loadingGuide by remember(item.id) { mutableStateOf(false) }
+    var shortEpg by remember(detailStateKey) { mutableStateOf<List<EpgProgram>>(emptyList()) }
+    var fullEpg by remember(detailStateKey) { mutableStateOf<List<EpgProgram>?>(null) }
+    var loadingGuide by remember(detailStateKey) { mutableStateOf(false) }
     val isFavorite = vm.isFavorite(detail)
     var showGroups by remember { mutableStateOf(false) }
-    var showVersions by remember(item.id) { mutableStateOf(false) }
-    var showTrailer by remember(item.id) { mutableStateOf(false) }
+    var showVersions by remember(detailStateKey) { mutableStateOf(false) }
+    var showTrailer by remember(detailStateKey) { mutableStateOf(false) }
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
 
     // Batch C: recompute only when taste signals change (a tap on
     // Like/Not for me/Hide), never on enrichment landing.
-    LaunchedEffect(item.id, state.tasteByKey) {
+    LaunchedEffect(detailStateKey, state.tasteByKey) {
         // More Like This computes ONCE per title (v1.2.133 stutter
         // fix): keying on detail.genre/cast re-ran the matcher over
         // the whole series pool the moment enrichment landed, mid
@@ -974,7 +958,7 @@ fun ItemDetailScreen(
     // list, so Fast X showed one entry). Cached rows paint on
     // the first frame; a miss computes once off-main. Re-runs
     // when cast lands, since cast confirms siblings like F9.
-    var franchise by remember(item.id) {
+    var franchise by remember(detailStateKey) {
         mutableStateOf(vm.cachedFranchise(detail) ?: emptyList())
     }
     LaunchedEffect(item.id, detail.cast.isNotBlank()) {
@@ -1283,7 +1267,7 @@ fun ItemDetailScreen(
                 // only the text fades, via graphicsLayer alpha
                 // (draw phase, zero relayout). Cached plot = alpha
                 // starts at 1, no fade, no height change at all.
-                val plotAlpha = remember(item.id) {
+                val plotAlpha = remember(detailStateKey) {
                     Animatable(if (detail.plot.isNotBlank()) 1f else 0f)
                 }
                 LaunchedEffect(detail.plot.isNotBlank()) {
@@ -1833,7 +1817,14 @@ fun ItemDetailScreen(
                         },
                         onRemind = if (program.start > System.currentTimeMillis() / 1000) {
                             {
-                                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                if (android.os.Build.VERSION.SDK_INT < 33) {
+                            NovaToast.makeText(
+                                context,
+                                "App language needs Android 13+",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
                                     notifPermission.launch(
                                         android.Manifest.permission.POST_NOTIFICATIONS
                                     )
@@ -3533,10 +3524,17 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
     var pendingDeleteAll by remember {
         mutableStateOf<Pair<List<DownloadEntry>, String>?>(null)
     }
-    val visibleDownloads = Visibility.visibleDownloads(
+    val visibleDownloads = remember(
         state.downloads, state.activeProfileId, state.itemIndex,
-        adultHidden(state), hiddenKeys(state),
-    )
+        state.settings.parentalEnabled, state.adultUnlocked,
+        state.hiddenCategories, state.activeViewerId,
+        state.viewerProfiles,
+    ) {
+        Visibility.visibleDownloads(
+            state.downloads, state.activeProfileId, state.itemIndex,
+            adultHidden(state), hiddenKeys(state),
+        )
+    }
     // Batch D storage summary (total / free / orphans), scanned
     // off-main whenever the download list changes.
     val downloadsScope = rememberCoroutineScope()

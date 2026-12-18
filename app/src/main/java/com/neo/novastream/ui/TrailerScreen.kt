@@ -102,19 +102,20 @@ fun TrailerScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    var candidates by remember(item.id) { mutableStateOf<List<TrailerCandidate>?>(null) }
-    var index by remember(item.id) { mutableIntStateOf(0) }
+    val trailerStateKey = "${item.type}_${item.id}"
+    var candidates by remember(trailerStateKey) { mutableStateOf<List<TrailerCandidate>?>(null) }
+    var index by remember(trailerStateKey) { mutableIntStateOf(0) }
     // Direct-stream attempts for the current candidate: null while
     // resolving, empty -> WebView fallback.
-    var streamAttempts by remember(item.id) {
+    var streamAttempts by remember(trailerStateKey) {
         mutableStateOf<List<TrailerStream>?>(null)
     }
-    var attemptIndex by remember(item.id) { mutableIntStateOf(0) }
-    var useWebView by remember(item.id) { mutableStateOf(false) }
+    var attemptIndex by remember(trailerStateKey) { mutableIntStateOf(0) }
+    var useWebView by remember(trailerStateKey) { mutableStateOf(false) }
     // Position preserved across quality ramp / stall fallback.
-    var startPositionMs by remember(item.id) { mutableLongStateOf(0L) }
+    var startPositionMs by remember(trailerStateKey) { mutableLongStateOf(0L) }
 
-    LaunchedEffect(item.id, item.trailer) {
+    LaunchedEffect(trailerStateKey, item.trailer) {
         candidates = vm.fetchTrailers(item)
         index = 0
     }

@@ -2,11 +2,6 @@ package com.neo.novastream.ui
 
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,11 +29,9 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
@@ -53,11 +46,9 @@ import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,8 +60,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -86,9 +75,6 @@ import com.neo.novastream.data.PersonBio
 import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.StreamItem
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.util.Locale
 
 @Composable
 private fun OverlayHeader(title: String, onBack: () -> Unit) {
@@ -146,22 +132,34 @@ fun ActorScreen(
     val personKey = CatalogQuery.personKey(person.name)
     val externalTitles = state.externalActorTitles[personKey].orEmpty()
     val filmographyLoading = personKey in state.filmographyLoading
-    val knownPhoto = person.photoUrl.ifBlank {
-        state.personPhotos[CatalogQuery.personKey(person.name)]
-            ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
-    }.ifBlank {
-        state.castIndex.firstOrNull {
-            it.personKey == CatalogQuery.personKey(person.name) && it.photoUrl.isNotBlank()
-        }?.photoUrl.orEmpty()
-    }
-    val allTitles = CatalogQuery.mergeActorTitles(titles.orEmpty(), externalTitles)
-        .filter {
-            Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+    val knownPhoto = remember(
+        person.photoUrl, personKey, state.personPhotos, state.castIndex,
+    ) {
+        person.photoUrl.ifBlank {
+            state.personPhotos[personKey]
+                ?.takeUnless { it.startsWith("!") || it.startsWith("~") }
+                .orEmpty()
+        }.ifBlank {
+            state.castIndex.firstOrNull {
+                it.personKey == personKey && it.photoUrl.isNotBlank()
+            }?.photoUrl.orEmpty()
         }
-    // Typo-tolerant like the main search (was plain substring).
-    val filtered = if (query.isBlank()) allTitles
-    else allTitles.filter {
-        CatalogQuery.smartMatchScore(query, it.name) != null
+    }
+    val allTitles = remember(
+        titles, externalTitles, state.settings.parentalEnabled,
+        state.adultUnlocked, state.hiddenCategories,
+        state.activeProfileId, state.activeViewerId, state.viewerProfiles,
+    ) {
+        CatalogQuery.mergeActorTitles(titles.orEmpty(), externalTitles)
+            .filter {
+                Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+            }
+    }
+    val filtered = remember(query, allTitles) {
+        if (query.isBlank()) allTitles
+        else allTitles.filter {
+            CatalogQuery.smartMatchScore(query, it.name) != null
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -895,11 +893,6 @@ fun FavGroupsDialog(
     }
 }
 
-fun sectionIcon(type: ContentType): ImageVector = when (type) {
-    ContentType.LIVE -> Icons.Filled.LiveTv
-    ContentType.VOD -> Icons.Filled.Movie
-    ContentType.SERIES -> Icons.Filled.Tv
-}
 
 /** Kids mode: only favorites, exit behind the parental PIN. */
 @Composable
@@ -962,6 +955,7 @@ fun KidsScreen(
                                 }
                             },
                             onToggleFavorite = { },
+                            showFavorite = false,
                         )
                     }
                 }

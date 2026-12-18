@@ -104,7 +104,6 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.collectAsState
@@ -893,7 +892,9 @@ fun PlayerScreen(
             pendingCastNextEpisode = false
             delay(800)
             CastSupport.currentSession(context)?.let { session ->
-                player.pause()
+                // Stop (not pause): a paused player can retain the
+                // max-1 connection while TV fetches directly.
+                player.pause(); player.stop()
                 CastSupport.load(
                     session = session,
                     url = activePlaybackUrl,
@@ -5411,7 +5412,9 @@ fun PlayerScreen(
                                                 "Tap the Cast icon and " +
                                                     "choose a device first."
                                         } else {
-                                            player.pause()
+                                            val castStartMs =
+                                                player.currentPosition
+                                            player.pause(); player.stop()
                                             CastSupport.load(
                                                 session = session,
                                                 url = activePlaybackUrl,
@@ -5419,8 +5422,7 @@ fun PlayerScreen(
                                                 posterUrl = request.icon,
                                                 ext = request.ext,
                                                 isLive = isLive,
-                                                startMs =
-                                                    player.currentPosition,
+                                                startMs = castStartMs,
                                                 subtitleUrl =
                                                     lastSubtitleUrl,
                                                 subtitleLanguage =

@@ -129,8 +129,6 @@ object PersonPhoto {
         }
     }
 
-    /** Back-compat wrapper. */
-    suspend fun fetchPhotoUrl(name: String): String = fetchPhoto(name).url
 
     /**
      * True when [url] loads as an image with our UA. HEAD first, then a

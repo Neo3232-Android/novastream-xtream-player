@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -49,7 +48,6 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.DropdownMenu
@@ -77,7 +75,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -92,7 +89,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -104,7 +100,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -402,31 +397,6 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
     )
 }
 
-/**
- * Coloured card glow WITHOUT Modifier.shadow (v1.2.38): a 20dp
- * coloured shadow forces a blur pass for every card entering the
- * viewport — the small scroll lag Mohammed still felt. One radial
- * gradient drawn behind the card reads as the same glow for a
- * fraction of the GPU cost. Animations unchanged.
- */
-fun Modifier.auroraGlow(color: Color, cornerRadius: Dp = 20.dp): Modifier =
-    this.drawBehind {
-        val spread = 22.dp.toPx()
-        drawRoundRect(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0f to color.copy(alpha = 0.55f),
-                    0.72f to color.copy(alpha = 0.28f),
-                    1f to Color.Transparent,
-                ),
-                center = center,
-                radius = maxOf(size.width, size.height) * 0.72f + spread,
-            ),
-            topLeft = Offset(-spread, -spread),
-            size = Size(size.width + spread * 2, size.height + spread * 2),
-            cornerRadius = CornerRadius(cornerRadius.toPx() + spread),
-        )
-    }
 
 /**
  * Backdrop bitmap cache (v1.2.55): Aurora/Nebula backdrops are
@@ -1984,8 +1954,25 @@ fun NovaSearchField(
  * many cards are loading. Refcounted; stops when none are composed.
  */
 object ShimmerClock {
-    var shift by mutableStateOf(-400f)
+    var shift by androidx.compose.runtime.mutableFloatStateOf(-400f)
     var refs by mutableIntStateOf(0)
+}
+
+/** Single root clock: a per-box `refs == 1` effect cancelled itself
+ *  as soon as a second placeholder mounted, freezing all shimmer. */
+@Composable
+fun ShimmerClockHost() {
+    val active = ShimmerClock.refs > 0
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        val anim = Animatable(-400f)
+        while (true) {
+            anim.snapTo(-400f)
+            anim.animateTo(900f, tween(durationMillis = 1200)) {
+                ShimmerClock.shift = value
+            }
+        }
+    }
 }
 
 @Composable
@@ -1994,31 +1981,24 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
         ShimmerClock.refs++
         onDispose { ShimmerClock.refs-- }
     }
-    if (ShimmerClock.refs == 1) {
-        LaunchedEffect(Unit) {
-            val anim = Animatable(-400f)
-            while (true) {
-                anim.snapTo(-400f)
-                anim.animateTo(900f, tween(durationMillis = 1200)) {
-                    ShimmerClock.shift = value
-                }
-            }
-        }
-    }
-    val shift = ShimmerClock.shift
     val dark = LocalNovaDark.current
     val base = if (dark) MaterialTheme.colorScheme.surfaceContainer else NovaColors.lightSurfaceVariant
     val highlight = if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(base, highlight, base),
-                    startX = shift,
-                    endX = shift + 500f,
+            // Read phase in draw, not composition: no per-frame
+            // recomposition of every placeholder.
+            .drawBehind {
+                val shift = ShimmerClock.shift
+                drawRect(
+                    Brush.horizontalGradient(
+                        colors = listOf(base, highlight, base),
+                        startX = shift,
+                        endX = shift + 500f,
+                    )
                 )
-            )
+            }
     )
 }
 
@@ -2457,6 +2437,7 @@ fun ItemGridCard(
     // area below the poster, so it never covers poster art or the
     // rating chip in the meta row.
     rank: Int? = null,
+    showFavorite: Boolean = true,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -2597,6 +2578,7 @@ fun ItemGridCard(
                     }
                 }
                 // 48dp labelled touch target; 42dp visual circle.
+                if (showFavorite) {
                 val favoriteLabel = stringResource(
                     if (isFavorite) R.string.a11y_remove_favorite
                     else R.string.a11y_add_favorite,
@@ -2624,6 +2606,7 @@ fun ItemGridCard(
                     ) {
                         FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
                     }
+                }
                 }
                 if (onRemove != null) {
                     // Top-start corner, opposite the heart (top-end),

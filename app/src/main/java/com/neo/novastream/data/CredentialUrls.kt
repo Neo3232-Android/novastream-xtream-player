@@ -87,6 +87,8 @@ object CredentialUrls {
             Regex("/(live|movie|series|timeshift)/[^/\\s]+/[^/\\s]+/"),
             "/$1/***/***/",
         )
+        // fragment can carry tokens too
+        out = out.substringBefore('#')
         // query values (any of them could be a token)
         val q = out.indexOf('?')
         if (q >= 0) {

@@ -113,7 +113,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
@@ -354,6 +353,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         networkListener?.let { NetworkMonitor.removeListener(it) }
         networkListener = null
         RatingPrefetch.gateOpen = { true }
+        ChannelLogos.persist = null
+        ImdbRatings.persist = null
+        TmdbRatings.persist = null
+        com.neo.novastream.data.BackdropArt.persist = null
+        SkipSegments.persist = null
+        com.neo.novastream.data.WikidataFranchise.persist = null
+        synchronized(seriesDetailListeners) { seriesDetailListeners.clear() }
         super.onCleared()
     }
 
@@ -2882,10 +2888,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Cached photo URL for a person, "" when unknown/miss. */
-    fun personPhotoUrl(name: String): String =
-        _state.value.personPhotos[CatalogQuery.personKey(name)]
-            ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
 
     private val tmdbCastInFlight =
         java.util.Collections.synchronizedSet(HashSet<String>())
@@ -3130,8 +3132,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // of a screenful cannot evict the series he actually opens.
     private val seriesCacheAccessAt = HashMap<String, Long>()
     private val SERIES_DETAIL_TTL_MS = 6L * 60 * 60 * 1000
+    // Latest listener only: reopening a title replaces the stale
+    // screen callback instead of accumulating leaked listeners.
     private val seriesDetailListeners =
-        HashMap<String, MutableList<(SeriesDetail) -> Unit>>()
+        HashMap<String, (SeriesDetail) -> Unit>()
     private var seriesCacheSaveJob: kotlinx.coroutines.Job? = null
     private val seriesEncodedCache =
         HashMap<String, Pair<SeriesDetail, String>>()
@@ -3241,10 +3245,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun notifySeriesDetail(key: String, detail: SeriesDetail) {
-        val listeners = synchronized(seriesDetailListeners) {
-            seriesDetailListeners.remove(key).orEmpty()
+        val listener = synchronized(seriesDetailListeners) {
+            seriesDetailListeners.remove(key)
         }
-        listeners.forEach { runCatching { it(detail) } }
+        listener?.let { runCatching { it(detail) } }
     }
 
     private val detailInFlight = mutableSetOf<String>()
@@ -3503,8 +3507,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val key = detailKey(item)
         if (onRefreshed != null) {
             synchronized(seriesDetailListeners) {
-                seriesDetailListeners.getOrPut(key) { mutableListOf() }
-                    .add(onRefreshed)
+                seriesDetailListeners[key] = onRefreshed
             }
         }
         cachedSeriesDetail(item)?.let { cached ->
@@ -3752,7 +3755,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (detail.episodes.none {
                     EpisodeTitles.needsTitle(it.title) || it.icon.isBlank()
                 }
-            ) return@launch
+            ) {
+                // Nothing to enrich: drop listener so it cannot leak.
+                synchronized(seriesDetailListeners) {
+                    seriesDetailListeners.remove(key)
+                }
+                return@launch
+            }
             val enriched = runCatching { EpisodeTitles.enrich(detail) }
                 .getOrDefault(detail)
             if (enriched != detail) {
@@ -5366,8 +5375,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (entry.downloadId < 0) MediaDownloads.resume(entry.downloadId)
     }
 
-    fun isDownloadPaused(entry: DownloadEntry): Boolean =
-        MediaDownloads.isPaused(entry.downloadId)
 
     /**
      * Share a finished download through the system chooser.
@@ -5409,39 +5416,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-    /** Copy a finished app-folder download into the chosen SAF
-     *  folder (entries already there are left alone). */
-    suspend fun exportDownloadToFolder(entry: DownloadEntry): Boolean {
-        val folder = _state.value.settings.downloadFolderUri
-        if (folder.isBlank() || entry.storageUri.isNotBlank()) return false
-        val file = downloadFile(entry) ?: return false
-        val context = getApplication<Application>()
-        val moved = withContext(Dispatchers.IO) {
-            if (!DownloadStorage.hasFolderGrant(context, folder)) {
-                null
-            } else {
-                DownloadStorage.copyToFolder(
-                    context, folder, file, entry.fileName,
-                )
-            }
-        } ?: return false
-        val updated = _state.value.downloads.map {
-            if (it.downloadId == entry.downloadId) {
-                it.copy(
-                    storageUri = moved,
-                    sizeBytes = file.length(),
-                )
-            } else {
-                it
-            }
-        }
-        _state.update { it.copy(downloads = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            store.saveDownloads(updated)
-        }
-        withContext(Dispatchers.IO) { runCatching { file.delete() } }
-        return true
-    }
 
     /** Choose/clear the SAF download folder (persistable grant
      *  is taken by the UI before calling this). */
@@ -5906,7 +5880,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     // Heart = My List (merged v1.2.8): one list, one toggle.
-    fun isInWatchlist(item: StreamItem): Boolean = isFavorite(item)
 
     fun toggleWatchlist(item: StreamItem) = toggleFavorite(item)
 
@@ -5927,8 +5900,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Batch C taste signals ----
 
-    fun tasteSignalFor(item: StreamItem): TasteSignal? =
-        _state.value.tasteByKey[Taste.itemKey(item)]
 
     /**
      * Like / Not for me / Hide. Same synchronous-apply-then-persist
@@ -6301,18 +6272,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Import always goes through a preview first in the UI.
 
     /** Strip credential query params / userinfo from URLs before export. */
-    private fun redactUrl(url: String): String {
-        if (url.isBlank()) return url
-        var out = url.replace(Regex("^(https?://)[^/@]+@"), "$1")
-        // Xtream path credentials: /live/USER/PASS/id.ts etc.
-        out = out.replace(
-            Regex("(?i)(/(?:live|movie|series)/)[^/]+/[^/]+/"), "$1REDACTED/REDACTED/",
-        )
-        // Strip every query value (allowlist-free): tokens hide under
-        // many names (access_token, pass, auth, key, ...).
-        out = out.replace(Regex("([?&][^=&#]+)=[^&#]*"), "$1=REDACTED")
-        return out
-    }
+    private fun redactUrl(value: String): String =
+        com.neo.novastream.data.CredentialUrls.redact(value)
 
     /**
      * Build the complete backup payload. [includeSecrets] is
@@ -6343,7 +6304,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         ""
                     },
+                    server = url(profile.server),
                     m3uUrl = url(profile.m3uUrl),
+                    backupServer = url(profile.backupServer),
                 )
             },
             activeProfileId = s.activeProfileId,

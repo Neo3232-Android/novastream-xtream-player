@@ -45,6 +45,17 @@ object AppLog {
 
     /** Strip URLs and user:pass@ authorities from any message. */
     fun redact(raw: String): String = raw
-        .replace(Regex("""https?://\S+"""), "[url]")
+        .replace(Regex("""[a-zA-Z][a-zA-Z0-9+.-]*://\S+"""), "[url]")
+        .replace(
+            Regex("""(?i)/(live|movie|series|timeshift)/[^/\s]+/[^/\s]+/"""),
+            "/$1/***/***/",
+        )
+        .replace(
+            Regex(
+                """(?i)\b(password|passwd|pass|token|auth|api[_-]?key|secret)""" +
+                    """\s*[:=]\s*[^\s&,;]+""",
+            ),
+            "$1=***",
+        )
         .replace(Regex("""\S+:\S+@"""), "[credentials]@")
 }

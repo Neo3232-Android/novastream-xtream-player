@@ -68,7 +68,12 @@ class ChunkedRangeDataSource(
             .setLength(length)
             .build()
         val source = upstreamFactory.createDataSource()
-        val served = source.open(subSpec)
+        val served = try {
+            source.open(subSpec)
+        } catch (e: Exception) {
+            runCatching { source.close() }
+            throw e
+        }
         upstream = source
         remainingInChunk = if (served == C.LENGTH_UNSET.toLong()) {
             length
@@ -92,28 +97,32 @@ class ChunkedRangeDataSource(
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (remainingTotal == 0L) return C.RESULT_END_OF_INPUT
+        // Iterative with a no-progress guard: recursion on repeated
+        // immediate-EOF chunks could stack-overflow.
         var guard = 0
-        while (remainingInChunk == 0L) {
-            if (++guard > 4) return C.RESULT_END_OF_INPUT
-            openChunk()
-            if (remainingInChunk == 0L && remainingTotal == 0L) {
-                return C.RESULT_END_OF_INPUT
+        while (true) {
+            if (remainingTotal == 0L) return C.RESULT_END_OF_INPUT
+            while (remainingInChunk == 0L) {
+                if (++guard > 4) return C.RESULT_END_OF_INPUT
+                openChunk()
+                if (remainingInChunk == 0L && remainingTotal == 0L) {
+                    return C.RESULT_END_OF_INPUT
+                }
             }
+            val toRead = minOf(length.toLong(), remainingInChunk).toInt()
+            val read = upstream?.read(buffer, offset, toRead)
+                ?: return C.RESULT_END_OF_INPUT
+            if (read == C.RESULT_END_OF_INPUT || read == 0) {
+                remainingInChunk = 0L
+                if (++guard > 4) return C.RESULT_END_OF_INPUT
+                continue
+            }
+            position += read
+            remainingInChunk -= read
+            if (remainingTotal > 0) remainingTotal -= read
+            bytesTransferred(read)
+            return read
         }
-        val toRead = minOf(length.toLong(), remainingInChunk).toInt()
-        val read = upstream?.read(buffer, offset, toRead)
-            ?: return C.RESULT_END_OF_INPUT
-        if (read == C.RESULT_END_OF_INPUT) {
-            // Chunk ended early; move on to the next chunk.
-            remainingInChunk = 0L
-            return read(buffer, offset, length)
-        }
-        position += read
-        remainingInChunk -= read
-        if (remainingTotal > 0) remainingTotal -= read
-        bytesTransferred(read)
-        return read
     }
 
     override fun getUri(): Uri? = upstream?.uri ?: spec?.uri
@@ -190,7 +199,7 @@ object TrailerMediaCache {
         bytes: Long,
     ) {
         val url = if (audio) stream.audioUrl else stream.videoUrl
-        if (url.isNullOrBlank()) return
+        if (url.isNullOrBlank() || bytes <= 0L) return
         runCatching {
             val source = factory(
                 context,
@@ -210,7 +219,7 @@ object TrailerMediaCache {
                     val read = source.read(
                         buffer, 0, minOf(buffer.size.toLong(), left).toInt(),
                     )
-                    if (read == C.RESULT_END_OF_INPUT) break
+                    if (read <= 0) break
                     left -= read
                 }
             } finally {

@@ -24,7 +24,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -67,7 +66,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -76,8 +74,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Mic
@@ -96,7 +92,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -118,7 +113,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -126,7 +120,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
@@ -583,14 +576,17 @@ fun NovaApp(vm: AppViewModel) {
         }
     }
 
-    androidx.compose.runtime.SideEffect {
-        // Press warms the full detail; a 500ms dwell on a series
-        // card warms only its episodes through the bounded
-        // parallel queue (v1.2.134) so first open is instant
-        // without a visible-card request storm while scrolling.
-        DetailPrefetcher.handler = { item, pressed ->
+    ShimmerClockHost()
+    androidx.compose.runtime.DisposableEffect(vm) {
+        val handler: (StreamItem, Boolean) -> Unit = { item, pressed ->
             if (pressed) vm.prefetchDetail(item)
             else vm.prefetchEpisodes(item)
+        }
+        DetailPrefetcher.handler = handler
+        onDispose {
+            if (DetailPrefetcher.handler === handler) {
+                DetailPrefetcher.handler = null
+            }
         }
     }
     NovaStreamTheme(state.settings) {
@@ -2338,9 +2334,14 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
                             )
-                            val cacheMb = remember(state.catalog?.fetchedAt) {
-                                vm.cacheSizeBytes() / (1024 * 1024)
-                            }
+                            val cacheMb by androidx.compose.runtime
+                                .produceState(0L, state.catalog?.fetchedAt) {
+                                    value = kotlinx.coroutines.withContext(
+                                        kotlinx.coroutines.Dispatchers.IO,
+                                    ) {
+                                        vm.cacheSizeBytes() / (1024 * 1024)
+                                    }
+                                }
                             Text(
                                 "${Visibility.visibleDownloads(state.downloads, state.activeProfileId, state.itemIndex, adultHidden(state), hiddenKeys(state)).size} saved · catalog cache ${cacheMb} MB",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -4546,14 +4547,14 @@ fun SearchScreen(
             }
         }
         val (rawLive, rawVod, rawSeries) = results
-        val live = rawLive.filter {
-            Visibility.isVisible(it, hideAdult, hidden)
+        val live = remember(rawLive, hideAdult, hidden) {
+            rawLive.filter { Visibility.isVisible(it, hideAdult, hidden) }
         }
-        val vod = rawVod.filter {
-            Visibility.isVisible(it, hideAdult, hidden)
+        val vod = remember(rawVod, hideAdult, hidden) {
+            rawVod.filter { Visibility.isVisible(it, hideAdult, hidden) }
         }
-        val series = rawSeries.filter {
-            Visibility.isVisible(it, hideAdult, hidden)
+        val series = remember(rawSeries, hideAdult, hidden) {
+            rawSeries.filter { Visibility.isVisible(it, hideAdult, hidden) }
         }
         val searching = uiState.resultsKey != searchKey
         val closest = uiState.closest && !searching

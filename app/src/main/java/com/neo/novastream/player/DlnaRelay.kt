@@ -281,6 +281,10 @@ object DlnaRelay {
 
     private val lock = Any()
     private var serverSocket: ServerSocket? = null
+    private val clientSockets =
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<Socket, Boolean>(),
+        )
     private var upstream: Upstream? = null
     private var token: String = ""
     private var advertisedHostPort: String = ""
@@ -573,6 +577,8 @@ object DlnaRelay {
             val currentIp = advertisedHostPort.substringBefore(':')
             if (currentIp == lanIp) return false
             serverSocket?.let { runCatching { it.close() } }
+            clientSockets.forEach { runCatching { it.close() } }
+            clientSockets.clear()
             val socket = ServerSocket(0)
             serverSocket = socket
             advertisedHostPort = "$lanIp:${socket.localPort}"
@@ -720,6 +726,8 @@ object DlnaRelay {
                 runCatching { it.cancel() }
             }
             serverSocket?.let { runCatching { it.close() } }
+            clientSockets.forEach { runCatching { it.close() } }
+            clientSockets.clear()
             serverSocket = null
             upstream = null
             castDevice = null
@@ -833,8 +841,17 @@ object DlnaRelay {
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
             .header("Range", "bytes=$start-$endInclusive")
-        up.headers.forEach { (name, value) ->
-            runCatching { requestBuilder.header(name, value) }
+        // Custom headers (cookies/referer) only to the upstream
+        // host itself, never to a segment CDN/other host.
+        val sameHost = runCatching {
+            java.net.URI(url).host?.equals(
+                java.net.URI(up.url).host, ignoreCase = true,
+            ) == true
+        }.getOrDefault(false)
+        if (sameHost) {
+            up.headers.forEach { (name, value) ->
+                runCatching { requestBuilder.header(name, value) }
+            }
         }
         val call = relayClient.newCall(requestBuilder.build())
         activeCall.getAndSet(call)?.let { previous ->
@@ -917,6 +934,7 @@ object DlnaRelay {
         while (!socket.isClosed) {
             val client = runCatching { socket.accept() }.getOrNull()
                 ?: break
+            clientSockets += client
             try {
                 executor.execute { handle(client) }
             } catch (e: RejectedExecutionException) {
@@ -925,13 +943,15 @@ object DlnaRelay {
                 // uncaught rejection here would kill the accept
                 // loop and silently end the cast.
                 log("Relay busy; rejected extra TV connection")
+                clientSockets -= client
                 runCatching { client.close() }
             }
         }
     }
 
     private fun handle(client: Socket) {
-        client.use { socket ->
+        try {
+          client.use { socket ->
             runCatching {
                 socket.soTimeout = 30_000
                 runCatching { socket.tcpNoDelay = true }
@@ -951,6 +971,9 @@ object DlnaRelay {
             }.onFailure {
                 log("TV connection ended (${it.javaClass.simpleName})")
             }
+          }
+        } finally {
+            clientSockets -= client
         }
     }
 
@@ -967,9 +990,11 @@ object DlnaRelay {
         val method = parts[0].uppercase()
         val path = parts[1].substringBefore('?')
         val headers = mutableMapOf<String, String>()
+        var headerCount = 0
         while (true) {
             val line = readLine(input) ?: return false
             if (line.isEmpty()) break
+            if (++headerCount > 64) return false
             val colon = line.indexOf(':')
             if (colon > 0) {
                 headers[line.substring(0, colon).trim().lowercase()] =
@@ -1184,8 +1209,17 @@ object DlnaRelay {
         val requestBuilder = Request.Builder().url(url)
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
-        up.headers.forEach { (name, value) ->
-            runCatching { requestBuilder.header(name, value) }
+        // Custom headers (cookies/referer) only to the upstream
+        // host itself, never to a segment CDN/other host.
+        val sameHost = runCatching {
+            java.net.URI(url).host?.equals(
+                java.net.URI(up.url).host, ignoreCase = true,
+            ) == true
+        }.getOrDefault(false)
+        if (sameHost) {
+            up.headers.forEach { (name, value) ->
+                runCatching { requestBuilder.header(name, value) }
+            }
         }
         // Forward the TV's range; if the server ignores it we
         // slice locally below. HEAD becomes a 1-byte ranged GET
@@ -1230,7 +1264,20 @@ object DlnaRelay {
                 (url.contains(".m3u8", true) ||
                     upstreamType.contains("mpegurl", true))
             if (isPlaylist) {
-                val text = body.string()
+                val text = body.byteStream().use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (out.size() + read > 4 * 1024 * 1024) {
+                            writeSimple(output, 502, "Bad Gateway")
+                            return false
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                }
                 val host = "http://$advertisedHostPort"
                 val rewritten = rewritePlaylist(
                     text, url, "$host/s/$token/seg/",
@@ -1301,7 +1348,8 @@ object DlnaRelay {
             bytesServed.addAndGet(served)
             output.flush()
             log("Sent ${humanBytes(served)} to TV")
-            return true
+            // Truncated body: keep-alive would corrupt next reply.
+            return serveLength < 0L || served >= serveLength
         }
     }
 

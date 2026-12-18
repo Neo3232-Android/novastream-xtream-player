@@ -2,7 +2,6 @@ package com.neo.novastream.data
 
 import com.neo.novastream.data.JsonUtil.arr
 import com.neo.novastream.data.JsonUtil.bool
-import com.neo.novastream.data.JsonUtil.int
 import com.neo.novastream.data.JsonUtil.long
 import com.neo.novastream.data.JsonUtil.obj
 import com.neo.novastream.data.JsonUtil.str
