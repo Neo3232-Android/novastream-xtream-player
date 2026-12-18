@@ -50,6 +50,7 @@ data class PlayerHostConfig(
  * Generic over the player type so the reuse/release logic is
  * unit-testable without Android/ExoPlayer.
  */
+@androidx.media3.common.util.UnstableApi
 class PlayerHost<T>(
     private val releasePlayer: (T) -> Unit,
 ) {

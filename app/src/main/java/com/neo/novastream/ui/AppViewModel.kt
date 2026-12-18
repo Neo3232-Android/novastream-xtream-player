@@ -4186,8 +4186,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val imdbId = runCatching {
             ImdbRatings.ensureImdbId(item)
         }.getOrNull()
-        val metadata = imdbId?.let {
-            com.neo.novastream.data.WikidataFranchise.membersFor(it)
+        val franchiseContext = kotlin.coroutines.coroutineContext
+        val metadata = if (watchingNow) {
+            null
+        } else {
+            imdbId?.let {
+                com.neo.novastream.data.WikidataFranchise
+                    .membersFor(it) {
+                        franchiseContext[
+                            kotlinx.coroutines.Job
+                        ]?.isActive != false && !watchingNow
+                    }
+            }
         }
         val result = withContext(Dispatchers.Default) {
             com.neo.novastream.data.MediumLater.franchiseTitles(

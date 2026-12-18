@@ -518,20 +518,17 @@ object Dlna {
         // playback and serves proper DLNA ranges. Direct URL is
         // the last resort (e.g. router AP-isolation blocks the
         // TV reaching the phone).
-        // Direct fallback ONLY when the URL carries no account
-        // credentials (see urlCarriesCredentials): an Xtream
-        // credential URL never reaches the TV, even when the
-        // relay is unavailable — the cast fails honestly.
-        val directUrl = url.takeUnless { urlCarriesCredentials(it) }
-            .orEmpty()
-        val fetchUrls = listOf(relayUrl, directUrl)
+        // Relay ONLY, fail closed: the direct stream URL can
+        // carry account credentials in arbitrary M3U path/query
+        // forms no detector can prove safe, so it never reaches
+        // the TV. Relay unavailable = honest cast failure.
+        val fetchUrls = listOf(relayUrl)
             .filter { it.isNotBlank() }.distinct()
         if (fetchUrls.isEmpty()) {
             throw IllegalStateException(
-                "TV relay unavailable and the direct stream " +
-                    "URL carries your account login, so it was " +
-                    "not sent to the TV. Check phone and TV " +
-                    "are on the same Wi-Fi and try again."
+                "TV relay unavailable, so the stream was not " +
+                    "sent directly to the TV. Check phone and " +
+                    "TV are on the same Wi-Fi and try again."
             )
         }
         // With an Arabic sidecar (opt-in) the relay attempt

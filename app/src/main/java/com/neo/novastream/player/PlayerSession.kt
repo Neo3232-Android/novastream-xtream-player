@@ -84,6 +84,27 @@ object PlayerSession {
         return languages.indexOfFirst { primarySubtag(it.orEmpty()) == target }
     }
 
-    fun primarySubtag(language: String): String =
-        language.trim().lowercase().substringBefore('-').substringBefore('_')
+    fun primarySubtag(language: String): String {
+        val raw = language.trim().lowercase()
+            .substringBefore('-').substringBefore('_')
+        // ISO 639-2 track labels vs 639-1 settings/session codes.
+        return when (raw) {
+            "eng" -> "en"
+            "ara" -> "ar"
+            "fra", "fre" -> "fr"
+            "deu", "ger" -> "de"
+            "spa" -> "es"
+            "ita" -> "it"
+            "por" -> "pt"
+            "rus" -> "ru"
+            "tur" -> "tr"
+            "hin" -> "hi"
+            "urd" -> "ur"
+            "fas", "per" -> "fa"
+            "zho", "chi" -> "zh"
+            "jpn" -> "ja"
+            "kor" -> "ko"
+            else -> raw
+        }
+    }
 }

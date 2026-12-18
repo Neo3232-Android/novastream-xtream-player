@@ -108,11 +108,16 @@ object WikidataFranchise {
      * is cached then). Empty list = Wikidata knows the title and
      * it belongs to no series. Never throws.
      */
-    suspend fun membersFor(imdbId: String): List<Member>? {
+    suspend fun membersFor(
+        imdbId: String,
+        shouldContinue: () -> Boolean = { true },
+    ): List<Member>? {
         if (!imdbId.startsWith("tt")) return null
         cachedMembers(imdbId)?.let { return it }
         val members = withContext(Dispatchers.IO) {
-            runCatching { fetchMembers(imdbId) }.getOrNull()
+            runCatching {
+                fetchMembers(imdbId, shouldContinue)
+            }.getOrNull()
         } ?: return null
         val today = System.currentTimeMillis() / 86_400_000L
         val snapshot = synchronized(resolved) {
@@ -130,7 +135,11 @@ object WikidataFranchise {
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun getJson(url: String): JsonObject? {
+    private fun getJson(
+        url: String,
+        shouldContinue: () -> Boolean,
+    ): JsonObject? {
+        if (!shouldContinue()) return null
         val request = Request.Builder().url(url)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
@@ -148,15 +157,22 @@ object WikidataFranchise {
         }.getOrNull()
     }
 
-    private fun searchIds(statement: String): List<String>? {
+    private fun searchIds(
+        statement: String,
+        shouldContinue: () -> Boolean,
+    ): List<String>? {
         val root = getJson(
             "$API?action=query&list=search&format=json" +
                 "&srlimit=500&srsearch=" + enc(statement),
+            shouldContinue,
         ) ?: return null
         return parseSearchIds(root)
     }
 
-    private fun entities(ids: List<String>): Map<String, JsonObject>? {
+    private fun entities(
+        ids: List<String>,
+        shouldContinue: () -> Boolean,
+    ): Map<String, JsonObject>? {
         if (ids.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, JsonObject>()
         for (chunk in ids.distinct().chunked(50)) {
@@ -165,17 +181,21 @@ object WikidataFranchise {
                     "&props=labels|aliases|claims|sitelinks" +
                     "&languages=en&sitefilter=enwiki&ids=" +
                     enc(chunk.joinToString("|")),
+                shouldContinue,
             ) ?: return null
             out += parseEntities(root)
         }
         return out
     }
 
-    private fun fetchMembers(imdbId: String): List<Member>? {
-        val seedIds = searchIds("haswbstatement:P345=$imdbId")
+    private fun fetchMembers(
+        imdbId: String,
+        shouldContinue: () -> Boolean,
+    ): List<Member>? {
+        val seedIds = searchIds("haswbstatement:P345=$imdbId", shouldContinue)
             ?: return null
         if (seedIds.isEmpty()) return emptyList()
-        val seeds = entities(seedIds) ?: return null
+        val seeds = entities(seedIds, shouldContinue) ?: return null
         // Only entities whose P345 claim really is this IMDb ID
         // (search can also surface e.g. an "Encore" re-release).
         val seedEntities = seeds.filterValues { entity ->
@@ -189,7 +209,7 @@ object WikidataFranchise {
             // Gap fill 1: a series listing the seed as a part.
             val viaParts = ArrayList<String>()
             for (seedId in seedEntities.keys) {
-                val found = searchIds("haswbstatement:P527=$seedId")
+                val found = searchIds("haswbstatement:P527=$seedId", shouldContinue)
                     ?: return null
                 viaParts += found
             }
@@ -201,7 +221,7 @@ object WikidataFranchise {
             val neighbourIds = seedEntities.values
                 .flatMap { claimIds(it, "P155") + claimIds(it, "P156") }
                 .distinct()
-            val neighbours = entities(neighbourIds) ?: return null
+            val neighbours = entities(neighbourIds, shouldContinue) ?: return null
             seriesIds = neighbours.values
                 .flatMap { claimIds(it, "P179") }.distinct()
         }
@@ -211,15 +231,15 @@ object WikidataFranchise {
         // films, not the whole MCU).
         var best: List<Member>? = null
         for (seriesId in seriesIds) {
-            val memberIds = searchIds("haswbstatement:P179=$seriesId")
+            val memberIds = searchIds("haswbstatement:P179=$seriesId", shouldContinue)
                 ?: return null
-            val seriesEntity = entities(listOf(seriesId))
+            val seriesEntity = entities(listOf(seriesId), shouldContinue)
                 ?: return null
             val partIds = seriesEntity[seriesId]
                 ?.let { claimIds(it, "P527") }.orEmpty()
             val allIds = (memberIds + partIds).distinct()
             if (allIds.isEmpty()) continue
-            val memberEntities = entities(allIds) ?: return null
+            val memberEntities = entities(allIds, shouldContinue) ?: return null
             val members = allIds.mapNotNull { id ->
                 val entity = memberEntities[id] ?: return@mapNotNull null
                 // Verify membership on the entity itself; P527

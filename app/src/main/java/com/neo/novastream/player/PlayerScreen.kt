@@ -630,6 +630,11 @@ fun PlayerScreen(
     var audioDelayMs by remember(request.url) {
         mutableLongStateOf(delayPrefs.getLong(delayKey, 0L))
     }
+    // Synchronous per-title delay write: host-scoped processor/
+    // holder must hold THIS title's values before any effect
+    // prepares/flushes the reused player.
+    audioDelayProcessor.delayMs = audioDelayMs
+    subtitleDelayHolder.delayMs = subtitleDelayMs
     var showAudioDelayDialog by remember { mutableStateOf(false) }
     var subtitleSizeSp by remember {
         mutableIntStateOf(
@@ -837,6 +842,11 @@ fun PlayerScreen(
             castToken = null
         }
     }
+
+    fun castGateHeld(): Boolean =
+        CastGate.currentToken()?.owner?.let {
+            it != CastOwnership.Owner.PHONE
+        } == true
 
     val wtSession by WatchTogetherSession.state.collectAsState()
     var epgPrograms by remember(request.itemId) {
@@ -1220,6 +1230,10 @@ fun PlayerScreen(
 
     /** Route a relative seek to whoever owns playback. */
     fun transportSeekBy(deltaMs: Long) {
+        if (castGateHeld() && dlnaDevice == null && !castActive) {
+            gestureHint = "Sending to TV…"
+            return
+        }
         when (CastOwnership.owner(dlnaDevice != null, castActive)) {
             CastOwnership.Owner.DLNA -> requestDlnaSeekBy(deltaMs)
             CastOwnership.Owner.CHROMECAST ->
@@ -1236,6 +1250,10 @@ fun PlayerScreen(
 
     /** Route an absolute seek to whoever owns playback. */
     fun transportSeekTo(targetMs: Long) {
+        if (castGateHeld() && dlnaDevice == null && !castActive) {
+            gestureHint = "Sending to TV…"
+            return
+        }
         when (CastOwnership.owner(dlnaDevice != null, castActive)) {
             CastOwnership.Owner.DLNA -> requestDlnaSeek(targetMs)
             CastOwnership.Owner.CHROMECAST ->
@@ -1319,6 +1337,10 @@ fun PlayerScreen(
 
     /** Load [url] at [resumeMs] (live rejoins the live edge). */
     fun loadPlaybackUrl(url: String, resumeMs: Long, hint: String? = null) {
+        if (castGateHeld()) {
+            gestureHint = "Casting owns playback — stop it first"
+            return
+        }
         activePlaybackUrl = url
         localStoppedForHandoff = false
         errorText = null
@@ -1342,8 +1364,8 @@ fun PlayerScreen(
      * handoff stop, user paused).
      */
     fun attemptRecovery(reason: String): Boolean {
-        if (dlnaDevice != null || castActive || localStoppedForHandoff ||
-            !player.playWhenReady
+        if (dlnaDevice != null || castActive || castGateHeld() ||
+            localStoppedForHandoff || !player.playWhenReady
         ) {
             // Casting owns playback, a handoff stopped local, or
             // the user paused: never auto-recover over them.
@@ -1397,7 +1419,7 @@ fun PlayerScreen(
             // User may have paused, handed off, or started
             // casting during the backoff — never fight them.
             if (localStoppedForHandoff || dlnaDevice != null ||
-                castActive
+                castActive || castGateHeld()
             ) {
                 return@launch
             }
@@ -3890,6 +3912,10 @@ fun PlayerScreen(
                             if (!transportClickAllowed()) {
                                 // Tap that showed/hid controls landing
                                 // on the fading center button: ignore.
+                            } else if (castGateHeld() &&
+                                dlnaDevice == null && !castActive
+                            ) {
+                                gestureHint = "Sending to TV…"
                             } else if (dlnaDevice != null) {
                                 toggleDlnaPlayPause()
                             } else if (castActive) {
@@ -5586,7 +5612,10 @@ fun PlayerScreen(
                                                     .copy(alpha = 0.55f),
                                                 RoundedCornerShape(18.dp),
                                             )
-                                            .clickable(enabled = !dlnaBusy) {
+                                            .clickable(
+                                                enabled = !dlnaBusy &&
+                                                    castToken == null,
+                                            ) {
                                                 dlnaBusy = true
                                                 dlnaStatus =
                                                     "Sending to " +
@@ -5924,7 +5953,10 @@ fun PlayerScreen(
                                         )
                                     }
                                     CastButton()
-                                    TextButton(onClick = {
+                                    TextButton(
+                                        enabled = !dlnaBusy &&
+                                            castToken == null,
+                                        onClick = {
                                         val session = CastSupport
                                             .currentSession(context)
                                         if (session == null) {
