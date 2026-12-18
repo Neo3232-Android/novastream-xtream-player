@@ -243,11 +243,68 @@ class MediumLaterTest {
                 "food", "Fast Food Nation", genre = "Drama",
                 year = "2006-11-17",
             ).copy(cast = "Greg Kinnear, Bruce Willis"),
+            // Regression (Mohammed's screenshot): copies of an
+            // unrelated "Fast Charlie" must not invent a
+            // "charlie" expansion token that pulls in other
+            // Charlie titles.
+            item(
+                "fc", "Fast Charlie", genre = "Action",
+                year = "2023-12-08",
+            ).copy(cast = "Pierce Brosnan, Morena Baccarin"),
+            item(
+                "fc4k", "Fast Charlie 4K", genre = "Action",
+                year = "2023-12-08",
+            ).copy(cast = "Pierce Brosnan, Morena Baccarin"),
+            item(
+                "ben", "Ben & Charlie", genre = "Western",
+                year = "1972-01-01",
+            ).copy(cast = "Giuliano Gemma, George Eastman"),
+            item(
+                "angels", "Charlie's Angels", genre = "Action",
+                year = "2000-11-03",
+            ).copy(cast = "Cameron Diaz, Drew Barrymore"),
             item("other", "Nobody", genre = "Action", year = "2021-03-26"),
         )
         assertEquals(
             listOf("f1", "f2", "f5", "f6", "f7", "f8", "hs", "f9"),
             MediumLater.franchiseTitles(fastX, pool).map { it.id },
+        )
+        // Completeness from any entry point: opening the
+        // spin-off must still find every server title, incl.
+        // prequels with a different cast and renamed sequels.
+        val hobbs = pool.first { it.id == "hs" }
+        assertEquals(
+            listOf("f1", "f2", "f5", "f6", "f7", "f8", "f9", "fx"),
+            MediumLater.franchiseTitles(hobbs, pool).map { it.id },
+        )
+        // Subtitle rescue: seed word only in the subtitle,
+        // sparse cast (lead only).
+        val f9Sub = item(
+            "f9s", "F9: The Fast Saga", genre = "Action",
+            year = "2021-06-25",
+        ).copy(cast = "Vin Diesel")
+        assertEquals(
+            listOf("f9s"),
+            MediumLater.franchiseTitles(
+                fastX, listOf(fastX, f9Sub),
+            ).map { it.id },
+        )
+        // Short coined seed token is distinctive enough.
+        val dune2 = item(
+            "d2", "Dune: Part Two", genre = "Sci-Fi",
+            year = "2024-03-01",
+        )
+        val dunePool = listOf(
+            dune2,
+            item("d1", "Dune", genre = "Sci-Fi", year = "2021-10-22"),
+            item(
+                "dp", "Dune: Prophecy", type = ContentType.SERIES,
+                genre = "Sci-Fi", year = "2024-11-17",
+            ),
+        )
+        assertEquals(
+            listOf("d1", "dp"),
+            MediumLater.franchiseTitles(dune2, dunePool).map { it.id },
         )
         val facts = MediumLater.detailFacts(
             item = item(

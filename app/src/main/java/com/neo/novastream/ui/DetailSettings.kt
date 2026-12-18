@@ -1409,12 +1409,15 @@ fun ItemDetailScreen(
                     )
                 }
                 if (facts.isNotEmpty()) {
-                    // Compact collapsible Facts (v1.2.140, Mohammed:
-                    // nice but busy). Collapsed: one calm row with a
-                    // Year · Runtime · Genre summary. Expanded:
-                    // compact two-column label/value grid. Same
-                    // spring as the season picker; animation v2
-                    // definitions untouched.
+                    // Stylish collapsible Facts (v1.2.140 compact;
+                    // v1.2.144 Mohammed: more stylish, NO words cut
+                    // off). Collapsed: aurora tick + Facts + a
+                    // summary that wraps instead of ellipsizing.
+                    // Expanded: two-column cells with the label
+                    // above the value, so long genre / director /
+                    // category values wrap in full — never "…".
+                    // Same spring as the season picker; animation
+                    // v2 definitions untouched.
                     var factsExpanded by remember(detail.id) {
                         mutableStateOf(false)
                     }
@@ -1426,12 +1429,19 @@ fun ItemDetailScreen(
                         label = "factsChevron",
                     )
                     val factsSummary = remember(facts) {
-                        listOf("Year", "Runtime", "Genre")
+                        listOf("Year", "Runtime", "Seasons", "Genre")
                             .mapNotNull { label ->
                                 facts.firstOrNull {
                                     it.first == label
-                                }?.second
+                                }?.second?.let { value ->
+                                    if (label == "Seasons") {
+                                        "$value seasons"
+                                    } else {
+                                        value
+                                    }
+                                }
                             }
+                            .take(3)
                             .joinToString(" · ")
                     }
                     GlassCard(
@@ -1456,6 +1466,22 @@ fun ItemDetailScreen(
                                 verticalAlignment =
                                     Alignment.CenterVertically,
                             ) {
+                                Box(
+                                    Modifier
+                                        .width(4.dp)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    NovaColors.Violet,
+                                                    NovaColors.Magenta,
+                                                    NovaColors.Cyan,
+                                                ),
+                                            ),
+                                        ),
+                                )
+                                Spacer(Modifier.width(10.dp))
                                 Text(
                                     "Facts",
                                     style = MaterialTheme.typography
@@ -1463,7 +1489,6 @@ fun ItemDetailScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme
                                         .onSurface,
-                                    modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     softWrap = false,
                                 )
@@ -1476,30 +1501,42 @@ fun ItemDetailScreen(
                                             .bodyMedium,
                                         color = MaterialTheme.colorScheme
                                             .onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.End,
                                         modifier = Modifier
-                                            .weight(2f)
-                                            .padding(start = 12.dp),
+                                            .weight(1f)
+                                            .padding(start = 14.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
+                                } else {
+                                    Spacer(Modifier.weight(1f))
                                 }
-                                Icon(
-                                    Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = if (factsExpanded) {
-                                        "Collapse facts"
-                                    } else {
-                                        "Expand facts"
-                                    },
-                                    tint = MaterialTheme.colorScheme
-                                        .onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .graphicsLayer {
-                                            rotationZ = factsChevron
+                                Box(
+                                    Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            MaterialTheme.colorScheme
+                                                .onSurface
+                                                .copy(alpha = 0.07f),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = if (factsExpanded) {
+                                            "Collapse facts"
+                                        } else {
+                                            "Expand facts"
                                         },
-                                )
+                                        tint = MaterialTheme.colorScheme
+                                            .onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer {
+                                                rotationZ = factsChevron
+                                            },
+                                    )
+                                }
                             }
                             AnimatedVisibility(
                                 visible = factsExpanded,
@@ -1518,7 +1555,7 @@ fun ItemDetailScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(
-                                        start = 16.dp, end = 16.dp,
+                                        start = 14.dp, end = 14.dp,
                                         bottom = 14.dp,
                                     ),
                                     verticalArrangement =
@@ -1529,9 +1566,16 @@ fun ItemDetailScreen(
                                             .fillMaxWidth()
                                             .height(1.dp)
                                             .background(
-                                                MaterialTheme.colorScheme
-                                                    .outlineVariant
-                                                    .copy(alpha = 0.5f),
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        NovaColors.Violet
+                                                            .copy(alpha = 0.55f),
+                                                        NovaColors.Magenta
+                                                            .copy(alpha = 0.4f),
+                                                        NovaColors.Cyan
+                                                            .copy(alpha = 0.55f),
+                                                    ),
+                                                ),
                                             ),
                                     )
                                     facts.chunked(2).forEach { pair ->
@@ -1539,28 +1583,58 @@ fun ItemDetailScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth(),
                                             horizontalArrangement =
-                                                Arrangement.spacedBy(16.dp),
+                                                Arrangement.spacedBy(8.dp),
                                         ) {
                                             pair.forEach { (label, value) ->
-                                                Row(
+                                                Column(
                                                     modifier = Modifier
-                                                        .weight(1f),
-                                                    verticalAlignment =
-                                                        Alignment
-                                                            .CenterVertically,
+                                                        .weight(1f)
+                                                        .clip(
+                                                            RoundedCornerShape(
+                                                                14.dp,
+                                                            ),
+                                                        )
+                                                        .background(
+                                                            MaterialTheme
+                                                                .colorScheme
+                                                                .onSurface
+                                                                .copy(
+                                                                    alpha =
+                                                                        0.045f,
+                                                                ),
+                                                        )
+                                                        .border(
+                                                            0.75.dp,
+                                                            MaterialTheme
+                                                                .colorScheme
+                                                                .outlineVariant
+                                                                .copy(
+                                                                    alpha =
+                                                                        0.45f,
+                                                                ),
+                                                            RoundedCornerShape(
+                                                                14.dp,
+                                                            ),
+                                                        )
+                                                        .padding(
+                                                            horizontal = 12.dp,
+                                                            vertical = 9.dp,
+                                                        ),
                                                 ) {
                                                     Text(
-                                                        label,
+                                                        label.uppercase(),
                                                         style = MaterialTheme
                                                             .typography
-                                                            .bodySmall,
-                                                        color = MaterialTheme
-                                                            .colorScheme
-                                                            .onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier
-                                                            .width(62.dp),
+                                                            .labelSmall,
+                                                        fontWeight =
+                                                            FontWeight.Bold,
+                                                        color = NovaColors
+                                                            .Magenta
+                                                            .copy(alpha = 0.9f),
+                                                        letterSpacing = 0.8.sp,
+                                                    )
+                                                    Spacer(
+                                                        Modifier.height(3.dp),
                                                     )
                                                     Text(
                                                         value,
@@ -1573,10 +1647,6 @@ fun ItemDetailScreen(
                                                         color = MaterialTheme
                                                             .colorScheme
                                                             .onSurface,
-                                                        maxLines = 1,
-                                                        overflow =
-                                                            TextOverflow
-                                                                .Ellipsis,
                                                     )
                                                 }
                                             }

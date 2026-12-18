@@ -285,9 +285,14 @@ object MediumLater {
         "return", "rise", "fall", "last", "first", "final", "super",
         "great", "little", "secret", "mystery", "adventure",
         "chronicles", "legend", "legends", "origins", "legacy",
-        "revenge", "mission", "forever", "never", "always", "blood",
+        "revenge", "mission", "forever", "never", "always", "blood", "fate",
         "fire", "water", "earth", "wind", "star", "stars", "wars",
         "day", "days", "time", "man", "woman", "girl", "boy",
+        "fast", "heat", "cold", "wild", "black", "white", "shadow",
+        "storm", "angel", "angels", "hunter", "killer", "warrior",
+        "captain", "doctor", "magic", "royal", "island", "house",
+        "road", "town", "summer", "winter", "dragon", "ghost",
+        "wolf", "lion", "tiger", "bear", "horse", "soul",
     )
 
     private val franchiseSplit = Regex("[^\\p{L}\\p{N}]+")
@@ -314,6 +319,16 @@ object MediumLater {
             }
     }
 
+    /** Every title token incl. subtitle ("F9: The Fast Saga"). */
+    private fun allTitleTokens(name: String): List<String> =
+        cleanTitle(name).lowercase()
+            .replace(franchiseYear, " ")
+            .split(franchiseSplit)
+            .filter {
+                it.length >= 2 && it !in franchiseStop &&
+                    !it.all { c -> c.isDigit() }
+            }
+
     /** Cast/director surnames, for confirming a franchise match. */
     private fun peopleSurnames(item: StreamItem): Set<String> {
         val names = item.castMembers.map { it.name } +
@@ -337,15 +352,19 @@ object MediumLater {
      *    which rescues entries like "F9"); only those get
      *    tokenized, so a 32k pool stays fast.
      * 2. Prefix match on core tokens ("john wick" sequels,
-     *    "avengers" entries). A single short seed token ("fast")
-     *    needs confirmation — shared cast, an exact core
-     *    ("Fast Five"), or a shared expansion token — so
-     *    "Fast Food" never joins the Fast franchise.
+     *    "avengers" entries). A single short/generic seed token
+     *    ("fast") needs confirmation — exact core ("Fast Five"),
+     *    a distinctive companion token repeated by distinct
+     *    titles ("fast furious"), the lead returning, or 2+
+     *    shared people — so "Fast Food" / "Fast Charlie" never
+     *    join the Fast franchise. Copies count once, so duplicate
+     *    copies cannot invent a companion token.
      * 3. Expansion tokens: distinctive words shared by 2+
-     *    confirmed entries ("furious") pull in siblings whose
-     *    core lost the seed token ("Furious 7",
-     *    "The Fate of the Furious"), unless cast data on both
-     *    sides proves they are unrelated.
+     *    CONFIRMED distinct entries ("furious") pull in siblings
+     *    whose core lost the seed token ("Furious 7", "The Fate
+     *    of the Furious") only when cast proves it or the title
+     *    pattern is expansion + generic words. Another
+     *    distinctive name word is a different franchise.
      * 4. Cast rescue: 3+ shared cast/director surnames plus a
      *    shared genre ("F9" with the Fast cast).
      * Copies collapse to the best version (FHD first), the seed
@@ -377,6 +396,7 @@ object MediumLater {
             val item: StreamItem,
             val core: List<String>,
             val people: Set<String>,
+            val fullTokens: List<String>,
         ) {
             val sharedPeople: Int get() = people.intersect(seedPeople).size
         }
@@ -387,8 +407,18 @@ object MediumLater {
                     candidate.type == item.type) &&
                 Visibility.isVisible(candidate, hideAdult, hiddenKeys)
 
-        // Pass 1: prefiltered prefix candidates.
+        // Pass 1: prefiltered candidates. Name hit on the seed
+        // token, OR any returning cast/director surname (renamed
+        // sequels / spin-offs whose title lost the seed word must
+        // still be found — completeness, Mohammed: every server
+        // franchise title, none missing). One alternation regex
+        // over the short cast string keeps the 32k scan cheap.
         val firstToken = seed.first()
+        val surnamePattern = seedPeople
+            .filter { it.length >= 4 }
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString("|") { Regex.escape(it) }
+            ?.let { Regex(it, RegexOption.IGNORE_CASE) }
         val prefix = ArrayList<Candidate>()
         val castOnly = ArrayList<Candidate>()
         for (candidate in pool) {
@@ -396,8 +426,9 @@ object MediumLater {
             val nameHit = candidate.name.contains(
                 firstToken, ignoreCase = true,
             )
-            val castHit = !nameHit && leadSurname != null &&
-                candidate.cast.contains(leadSurname, ignoreCase = true)
+            val castHit = surnamePattern != null &&
+                (surnamePattern.containsMatchIn(candidate.cast) ||
+                    surnamePattern.containsMatchIn(candidate.director))
             if (!nameHit && !castHit) continue
             val core = franchiseTokens(candidate.name)
             if (core.isEmpty()) continue
@@ -405,57 +436,106 @@ object MediumLater {
                 candidate, core,
                 if (seedPeople.isEmpty()) emptySet()
                 else peopleSurnames(candidate),
+                allTitleTokens(candidate.name),
             )
             val isPrefix = core.take(seed.size) == seed ||
                 seed.take(core.size) == core
             when {
                 isPrefix -> prefix += entry
-                castHit -> castOnly += entry
+                // Renamed sequel: cast hit, or the seed word is
+                // in the subtitle ("F9: The Fast Saga") even
+                // though the core lost it.
+                castHit || firstToken in entry.fullTokens ->
+                    castOnly += entry
             }
         }
         if (prefix.isEmpty() && castOnly.isEmpty()) return emptyList()
 
-        // Expansion tokens from confirmed-looking prefix entries:
-        // distinctive, non-generic, in 2+ cores, not in the seed.
-        val tokenCounts = HashMap<String, Int>()
-        for (entry in prefix) {
+        // Distinctive extra tokens repeated by DISTINCT prefix
+        // titles (copies of one title count once). This is the
+        // key precision guard: two copies of "Fast Charlie" must
+        // not invent a "charlie" franchise token that then pulls
+        // in "Ben & Charlie" / "Charlie's Angels", while the many
+        // distinct "Fast & Furious" titles legitimately establish
+        // "furious" even on a panel with no cast data.
+        fun distinctKey(entry: Candidate): String =
+            entry.core.joinToString(" ") + "|" +
+                (CatalogQuery.yearOf(entry.item)?.toString() ?: "")
+        val distinctPrefix = prefix.distinctBy(::distinctKey)
+        val repeatedTokens = HashMap<String, Int>()
+        for (entry in distinctPrefix) {
             for (token in entry.core.toSet()) {
                 if (token !in seed && token.length >= 5 &&
                     token !in franchiseGeneric
                 ) {
-                    tokenCounts[token] = (tokenCounts[token] ?: 0) + 1
+                    repeatedTokens[token] =
+                        (repeatedTokens[token] ?: 0) + 1
                 }
             }
         }
-        val expansion = tokenCounts.filterValues { it >= 2 }.keys
+        val repeated = repeatedTokens.filterValues { it >= 2 }.keys
 
-        val matched = ArrayList<StreamItem>()
+        val confirmedPrefix = ArrayList<Candidate>()
         for (entry in prefix) {
-            val confirmed = when {
-                // Multi-token or distinctive seed: prefix is proof.
-                seed.size >= 2 || firstToken.length >= 5 -> true
+            // Cast disjointness only disproves a single-token
+            // seed. A multi-token prefix ("fast furious") is
+            // proof even for prequels with a different cast —
+            // opening Hobbs & Shaw must still find Fast 1.
+            val castDisproves = seed.size == 1 &&
+                seedPeople.isNotEmpty() &&
+                entry.people.isNotEmpty() &&
+                entry.sharedPeople == 0 &&
+                entry.core != seed &&
+                entry.core.none { it in repeated }
+            val confirmed = !castDisproves && when {
                 // Exact core: "Fast Five" -> [fast] == seed.
                 entry.core == seed -> true
-                // Shared cast/director surname.
-                entry.sharedPeople >= 1 -> true
-                // Shared expansion token: "fast furious".
-                entry.core.any { it in expansion } -> true
-                // No cast data anywhere to confirm with and the
-                // candidate core is exactly seed + one distinctive
-                // word: keep it rather than lose real sequels on
-                // bare panels.
-                seedPeople.isEmpty() && entry.people.isEmpty() &&
-                    entry.core.size == seed.size + 1 &&
-                    entry.core.last().length >= 5 &&
-                    entry.core.last() !in franchiseGeneric -> true
+                // Repeated distinctive companion token across
+                // distinct titles: "fast furious".
+                entry.core.any { it in repeated } -> true
+                // Strong cast proof. One shared surname is too
+                // weak (common surnames collide); the seed lead
+                // returning, or 2+ shared people, is proof.
+                leadSurname != null &&
+                    leadSurname in entry.people -> true
+                entry.sharedPeople >= 2 -> true
+                // Multi-token seed, or a long non-generic single
+                // token, is specific enough on its own. A short
+                // or generic seed ("fast", "dark", "love") is
+                // not: it needs one of the proofs above.
+                seed.size >= 2 -> true
+                firstToken.length >= 4 &&
+                    firstToken !in franchiseGeneric -> true
                 else -> false
             }
-            if (confirmed) matched += entry.item
+            if (confirmed) confirmedPrefix += entry
         }
+        val matched = confirmedPrefix.mapTo(ArrayList()) { it.item }
 
-        // Pass 2: expansion siblings ("Furious 7"). Only when an
-        // expansion token actually emerged from confirmed titles.
-        if (expansion.isNotEmpty()) {
+        // Expansion tokens come ONLY from confirmed distinct
+        // titles, never from every prefix lookalike.
+        val expansionCounts = HashMap<String, Int>()
+        for (entry in confirmedPrefix.distinctBy(::distinctKey)) {
+            for (token in entry.core.toSet()) {
+                if (token !in seed && token.length >= 5 &&
+                    token !in franchiseGeneric
+                ) {
+                    expansionCounts[token] =
+                        (expansionCounts[token] ?: 0) + 1
+                }
+            }
+        }
+        val expansion = expansionCounts.filterValues { it >= 2 }.keys
+
+        // Pass 2: expansion siblings ("Furious 7"). Sibling
+        // tokens are confirmed expansion tokens plus the seed's
+        // own later tokens, so opening "Fast & Furious Presents:
+        // Hobbs & Shaw" (seed [fast, furious]) still finds
+        // "Furious 7" / "The Fate of the Furious".
+        val siblingTokens = expansion + seed.drop(1).filter {
+            it.length >= 5 && it !in franchiseGeneric
+        }
+        if (siblingTokens.isNotEmpty()) {
             val already = matched.mapTo(HashSet()) {
                 "${it.type}_${it.id}"
             }
@@ -464,33 +544,145 @@ object MediumLater {
                 if ("${candidate.type}_${candidate.id}" in already) {
                     continue
                 }
-                if (expansion.none {
+                if (siblingTokens.none {
                         candidate.name.contains(it, ignoreCase = true)
                     }
                 ) continue
                 val core = franchiseTokens(candidate.name)
-                if (core.none { it in expansion }) continue
-                // Cast data on both sides with zero overlap means
-                // an unrelated title that shares the word.
-                if (seedPeople.isNotEmpty()) {
-                    val people = peopleSurnames(candidate)
-                    if (people.isNotEmpty() &&
-                        people.intersect(seedPeople).isEmpty()
-                    ) continue
+                if (core.none { it in siblingTokens }) continue
+                val people = if (seedPeople.isEmpty()) {
+                    emptySet()
+                } else {
+                    peopleSurnames(candidate)
                 }
+                val sharedPeople = people.intersect(seedPeople).size
+                // Without cast proof, an expansion sibling must
+                // look like one: the sibling token plus only
+                // generic/stop words ("Furious 7" -> [furious],
+                // "The Fate of the Furious" -> [fate, furious]).
+                // Another distinctive name word ("Ben & Charlie",
+                // "Charlie's Angels") is a different franchise
+                // unless cast actually proves otherwise. A clean
+                // pattern on a seed token also survives disjoint
+                // cast (spin-off seed, mainline sibling).
+                val patternOk = core.all {
+                    it in siblingTokens || it in franchiseGeneric ||
+                        it in franchiseStop
+                }
+                if (sharedPeople == 0 && !patternOk) continue
+                if (seedPeople.isNotEmpty() && people.isNotEmpty() &&
+                    sharedPeople == 0 && !patternOk
+                ) continue
                 matched += candidate
             }
         }
 
-        // Cast rescue ("F9"): heavy cast overlap + shared genre.
+        // Cast rescue: renamed sequels / spin-offs ("F9",
+        // "Hobbs & Shaw", "Furious 7" from a Hobbs seed). Any
+        // returning surname surfaced the candidate; inclusion
+        // needs genre agreement plus one of: heavy overlap,
+        // 2+ returning people on a short/seed-sharing title,
+        // the lead returning on a seed-sharing/abbreviated
+        // title ("F9"), or the seed word in the subtitle.
+        // Same ensemble alone on a long unrelated title is not
+        // a franchise (actors make other films together).
         for (entry in castOnly) {
-            if (entry.sharedPeople < 3) continue
             val genres = CatalogQuery.splitGenres(entry.item.genre)
                 .map { it.lowercase() }.toSet()
             if (seedGenres.isNotEmpty() && genres.isNotEmpty() &&
                 genres.intersect(seedGenres).isEmpty()
             ) continue
-            matched += entry.item
+            val coreShares = entry.core.any {
+                it in seed || it in expansion
+            }
+            val fullShares = entry.fullTokens.any {
+                it in seed || it in expansion
+            }
+            val abbreviated = entry.core.size == 1 &&
+                entry.core.first().length in 2..4 &&
+                entry.core.first().first() == firstToken.first() &&
+                entry.core.first().any { it.isDigit() }
+            val leadReturns = leadSurname != null &&
+                leadSurname in entry.people
+            val include = when {
+                entry.sharedPeople >= 4 -> true
+                entry.sharedPeople >= 3 &&
+                    (coreShares || entry.core.size <= 2) -> true
+                entry.sharedPeople >= 2 &&
+                    (coreShares || fullShares ||
+                        entry.core.size <= 3) -> true
+                leadReturns &&
+                    (coreShares || fullShares || abbreviated) -> true
+                entry.sharedPeople >= 1 && fullShares &&
+                    entry.core.size <= 3 -> true
+                else -> false
+            }
+            if (include) matched += entry.item
+        }
+
+        // Franchise-cast rescue: renamed entries that share no
+        // cast with the SEED title but share the franchise
+        // ensemble ("F9" opened from Hobbs & Shaw; a standalone
+        // "Hobbs & Shaw" opened from Fast X). People union comes
+        // from already-confirmed titles only.
+        if (matched.isNotEmpty()) {
+            val franchisePeople = HashSet(seedPeople)
+            for (entry in matched.distinctBy { "${it.type}_${it.id}" }) {
+                franchisePeople += peopleSurnames(entry)
+            }
+            val franchisePattern = franchisePeople
+                .filter { it.length >= 4 }
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString("|") { Regex.escape(it) }
+                ?.let { Regex(it, RegexOption.IGNORE_CASE) }
+            if (franchisePattern != null) {
+                val already = matched.mapTo(HashSet()) {
+                    "${it.type}_${it.id}"
+                }
+                for (candidate in pool) {
+                    if (!visible(candidate)) continue
+                    if ("${candidate.type}_${candidate.id}" in already) {
+                        continue
+                    }
+                    if (!franchisePattern.containsMatchIn(candidate.cast) &&
+                        !franchisePattern.containsMatchIn(
+                            candidate.director,
+                        )
+                    ) continue
+                    val genres = CatalogQuery
+                        .splitGenres(candidate.genre)
+                        .map { it.lowercase() }.toSet()
+                    if (seedGenres.isNotEmpty() &&
+                        genres.isNotEmpty() &&
+                        genres.intersect(seedGenres).isEmpty()
+                    ) continue
+                    val core = franchiseTokens(candidate.name)
+                    if (core.isEmpty()) continue
+                    val full = allTitleTokens(candidate.name)
+                    val shared = peopleSurnames(candidate)
+                        .intersect(franchisePeople).size
+                    val shares = core.any {
+                        it in seed || it in siblingTokens
+                    } || full.any {
+                        it in seed || it in siblingTokens
+                    }
+                    val abbreviated = core.size == 1 &&
+                        core.first().length in 2..4 &&
+                        core.first().first() == firstToken.first() &&
+                        core.first().any { it.isDigit() }
+                    val include = when {
+                        shared >= 5 -> true
+                        shared >= 3 &&
+                            (shares || core.size <= 2 ||
+                                abbreviated) -> true
+                        shared >= 2 &&
+                            (shares || abbreviated ||
+                                core.size <= 2) -> true
+                        else -> false
+                    }
+                    if (include) matched += candidate
+                }
+            }
         }
         if (matched.isEmpty()) return emptyList()
 
@@ -499,9 +691,16 @@ object MediumLater {
         return Discovery.groupVersions(matched)
             .map { it.representative }
             .filter { candidate ->
-                val sameTitle = franchiseTokens(candidate.name) == seed &&
-                    (seedYear == null ||
-                        CatalogQuery.yearOf(candidate) == seedYear)
+                // Exclude only copies of the seed title itself
+                // (exact identity + compatible year). Same core +
+                // same year is NOT enough: "Dune: Prophecy"
+                // (2024) is a different title from the seed
+                // "Dune: Part Two" (2024) and must stay.
+                val sameTitle =
+                    Discovery.identityKey(candidate) ==
+                        Discovery.identityKey(item) &&
+                        (seedYear == null ||
+                            CatalogQuery.yearOf(candidate) == seedYear)
                 !sameTitle
             }
             .sortedWith(
@@ -509,7 +708,7 @@ object MediumLater {
                     CatalogQuery.yearOf(it) ?: Int.MAX_VALUE
                 }.thenBy { it.name.lowercase() }
             )
-            .take(30)
+            .take(100)
     }
 
     /** Label/value facts for the detail page; blanks omitted. */

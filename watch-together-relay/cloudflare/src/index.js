@@ -12,17 +12,19 @@ import {
   MAX_FRAME_CHARS,
   MAX_MEMBERS,
   RATE_BURST,
+  echoableCloseCode,
   roomIdFromPath,
   takeToken,
 } from "./lib.js";
 
-function json(body, status = 200) {
+function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      ...extraHeaders,
     },
   });
 }
@@ -40,8 +42,12 @@ export class WatchRoom {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return json({ error: "websocket required" }, 426);
     }
-    if (this.ctx.getWebSockets().length >= MAX_MEMBERS) {
-      return json({ error: "room full" }, 429);
+    // Only OPEN sockets count toward the cap: a socket mid-close
+    // must not lock a reconnecting member out of its own room.
+    const open = this.ctx.getWebSockets()
+      .filter((peer) => peer.readyState === 1).length;
+    if (open >= MAX_MEMBERS) {
+      return json({ error: "room full" }, 429, { "retry-after": "5" });
     }
 
     const pair = new WebSocketPair();
@@ -81,7 +87,7 @@ export class WatchRoom {
     }
 
     for (const peer of this.ctx.getWebSockets()) {
-      if (peer === socket) continue;
+      if (peer === socket || peer.readyState !== 1) continue;
       try {
         peer.send(message);
       } catch {
@@ -91,7 +97,9 @@ export class WatchRoom {
   }
 
   async webSocketClose(socket, code, reason) {
-    try { socket.close(code, reason); } catch { /* already gone */ }
+    try {
+      socket.close(echoableCloseCode(code), reason);
+    } catch { /* already gone */ }
   }
 
   async webSocketError(socket) {
@@ -103,14 +111,24 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      return json({ ok: true, service: "streamora-watch", version: 1 });
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ error: "method not allowed" }, 405);
+      }
+      return json({ ok: true, service: "streamora-watch", version: 2 });
     }
     const roomId = roomIdFromPath(url.pathname);
     if (!roomId) return json({ error: "not found" }, 404);
     if (request.method !== "GET") {
       return json({ error: "method not allowed" }, 405);
     }
-    const id = env.WATCH_ROOMS.idFromName(roomId);
-    return env.WATCH_ROOMS.get(id).fetch(request);
+    try {
+      const id = env.WATCH_ROOMS.idFromName(roomId);
+      return await env.WATCH_ROOMS.get(id).fetch(request);
+    } catch {
+      // A Durable Object hiccup must read as "retry shortly", not
+      // a bare 500: clients back off and the MQTT fallback holds
+      // the room in the meantime. No internals leak in the body.
+      return json({ error: "relay busy" }, 503, { "retry-after": "2" });
+    }
   },
 };

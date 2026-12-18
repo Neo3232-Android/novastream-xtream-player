@@ -25,3 +25,13 @@ export function takeToken(state, nowMs) {
   };
 }
 
+
+/**
+ * Close codes that may legally be echoed back to a peer. Reserved
+ * codes (1005/1006/1015) and anything outside 1000 / 3000-4999
+ * must never be sent on the wire; echoing them can make the
+ * runtime throw and turn a clean close into an abnormal one.
+ */
+export function echoableCloseCode(code) {
+  return code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+}

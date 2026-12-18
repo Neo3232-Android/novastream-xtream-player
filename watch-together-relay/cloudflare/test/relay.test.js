@@ -4,6 +4,7 @@ import worker, { WatchRoom } from "../src/index.js";
 import {
   MAX_FRAME_CHARS,
   RATE_BURST,
+  echoableCloseCode,
   roomIdFromPath,
   takeToken,
 } from "../src/lib.js";
@@ -37,7 +38,7 @@ test("health endpoint does not need a room", async () => {
   assert.deepEqual(await response.json(), {
     ok: true,
     service: "streamora-watch",
-    version: 1,
+    version: 2,
   });
 });
 
@@ -49,7 +50,7 @@ test("room fan-out excludes sender and rejects oversized frames", async () => {
     }
   };
   const sent = [];
-  const peer = { send: (message) => sent.push(message) };
+  const peer = { readyState: 1, send: (message) => sent.push(message) };
   const roomObject = new WatchRoom({
     setWebSocketAutoResponse() {},
     getWebSockets: () => [sender, peer],
@@ -75,4 +76,41 @@ test("room fan-out excludes sender and rejects oversized frames", async () => {
   );
   assert.equal(closeCode, 1009);
   assert.deepEqual(sent, ["ciphertext"]);
+});
+
+test("close codes echoed to peers are always legal", () => {
+  assert.equal(echoableCloseCode(1000), 1000);
+  assert.equal(echoableCloseCode(1001), 1000);
+  assert.equal(echoableCloseCode(1005), 1000);
+  assert.equal(echoableCloseCode(1006), 1000);
+  assert.equal(echoableCloseCode(4000), 4000);
+  assert.equal(echoableCloseCode(4999), 4999);
+  assert.equal(echoableCloseCode(5000), 1000);
+});
+
+test("durable object failure is a retryable 503, not a 500", async () => {
+  const env = {
+    WATCH_ROOMS: {
+      idFromName: () => "id",
+      get: () => ({
+        fetch: async () => { throw new Error("boom"); },
+      }),
+    },
+  };
+  const response = await worker.fetch(
+    new Request(`https://example.test/v1/room/${room}`, {
+      headers: { Upgrade: "websocket" },
+    }),
+    env,
+  );
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("retry-after"), "2");
+});
+
+test("health rejects writes", async () => {
+  const response = await worker.fetch(
+    new Request("https://example.test/health", { method: "POST" }),
+    {},
+  );
+  assert.equal(response.status, 405);
 });

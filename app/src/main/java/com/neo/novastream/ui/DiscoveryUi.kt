@@ -35,6 +35,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,10 +78,11 @@ import com.neo.novastream.data.TasteSignal
 
 /**
  * Calm taste row (v1.2.140, Mohammed: the three glowing chips
- * looked busy under Play). One quiet segmented pill with a small
- * label above; only the chosen segment lights up with the
- * gradient, the rest stay muted glass. Tap again to clear.
- * Existing pressBounce only — animation v2 untouched.
+ * looked busy under Play; v1.2.144: more stylish, still calm).
+ * One quiet segmented pill with an aurora tick label, a subtle
+ * aurora rim and small icons; only the chosen segment lights up
+ * with the gradient, the rest stay muted glass. Tap again to
+ * clear. Existing pressBounce only — animation v2 untouched.
  */
 @Composable
 fun TasteSignalRow(
@@ -85,37 +91,72 @@ fun TasteSignalRow(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            "Tune recommendations",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
-        )
+        // Quiet premium label: a short aurora tick, no glow.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 2.dp, bottom = 7.dp),
+        ) {
+            Box(
+                Modifier
+                    .width(18.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Tune recommendations",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.88f),
+            )
+        }
         val shape = RoundedCornerShape(50)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(Color(0xFF141632).copy(alpha = 0.78f))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF17173A).copy(alpha = 0.92f),
+                            Color(0xFF10142E).copy(alpha = 0.92f),
+                            Color(0xFF0C2233).copy(alpha = 0.92f),
+                        ),
+                    ),
+                )
+                .border(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(
+                            NovaColors.Violet.copy(alpha = 0.45f),
+                            NovaColors.Magenta.copy(alpha = 0.28f),
+                            NovaColors.Cyan.copy(alpha = 0.45f),
+                        ),
+                    ),
+                    shape,
+                )
                 .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TasteSegment(
                 label = "Like",
+                icon = Icons.Filled.ThumbUp,
                 selected = current == TasteSignal.LIKE,
                 modifier = Modifier.weight(1f),
             ) { onSignal(TasteSignal.LIKE) }
             TasteDivider()
             TasteSegment(
                 label = "Not for me",
+                icon = Icons.Filled.ThumbDown,
                 selected = current == TasteSignal.NOT_FOR_ME,
                 modifier = Modifier.weight(1.35f),
             ) { onSignal(TasteSignal.NOT_FOR_ME) }
             TasteDivider()
             TasteSegment(
                 label = "Hide",
+                icon = Icons.Filled.VisibilityOff,
                 selected = current == TasteSignal.HIDDEN,
                 modifier = Modifier.weight(1f),
             ) { onSignal(TasteSignal.HIDDEN) }
@@ -129,13 +170,14 @@ private fun TasteDivider() {
         Modifier
             .width(1.dp)
             .height(24.dp)
-            .background(Color.White.copy(alpha = 0.12f)),
+            .background(Color.White.copy(alpha = 0.08f)),
     )
 }
 
 @Composable
 private fun TasteSegment(
     label: String,
+    icon: ImageVector,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -161,23 +203,41 @@ private fun TasteSegment(
             .padding(horizontal = 8.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) {
-                FontWeight.Bold
-            } else {
-                FontWeight.SemiBold
-            },
-            color = if (selected) {
-                Color.White
-            } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
-            },
-            maxLines = 1,
-            softWrap = false,
-            textAlign = TextAlign.Center,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (selected) {
+                    Color.White
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.62f)
+                },
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.SemiBold
+                },
+                color = if (selected) {
+                    Color.White
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.82f)
+                },
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
