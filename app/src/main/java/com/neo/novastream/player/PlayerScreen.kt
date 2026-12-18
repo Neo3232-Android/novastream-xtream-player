@@ -307,6 +307,40 @@ private fun formatTime(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
+/**
+ * Center transport row placement + fade (v1.2.160 root fix for
+ * the landscape half-cut row Mohammed reported three times).
+ *
+ * The row used to be:
+ *   Modifier.graphicsLayer { alpha = centerZone }
+ *       .align(Center).offset(y = -36.dp)   // landscape
+ * Modifier.offset shifts the CONTENT inside the layout bounds
+ * the parent measured, while the alpha graphicsLayer wraps
+ * those un-offset bounds. While alpha < 1 the layer is an
+ * offscreen buffer clipped to its bounds, so everything above
+ * the un-offset top edge was sliced off by a hard horizontal
+ * line: landscape offset -36dp on a 72dp play button = exactly
+ * the top half missing for the ~0.3s of every controls fade
+ * (rotation, tap-to-show), whole again at alpha = 1 when the
+ * layer drops. Top/bottom/side zones never had an offset after
+ * their layer, which is why only the center row sliced.
+ *
+ * Fix: the shift is the layer's own translationY. A layer
+ * translation moves the whole layer (bounds included), so
+ * nothing can clip, at any alpha, in either orientation.
+ * Internal so the instrumented regression test renders this
+ * exact modifier mid-fade in landscape and asserts the top
+ * half of the button is drawn.
+ */
+internal fun Modifier.playerCenterControls(
+    landscape: Boolean,
+    alpha: Float,
+): Modifier = graphicsLayer {
+    this.alpha = alpha
+    translationY =
+        CatalogQuery.playerCenterOffsetDp(landscape).dp.toPx()
+}
+
 @androidx.media3.common.util.UnstableApi
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -4320,18 +4354,16 @@ fun PlayerScreen(
                 rotationSettling = false
             }
         }
-        // ROOT FIX for the landscape half-cut center row
-        // (still seen on v1.2.157): AnimatedVisibility +
-        // animateEnterExit slide transitions CLIP their
-        // content to the animated bounds while running, so
-        // mid-animation / mid-rotation the center row was
-        // sliced by a hard horizontal line for ~1s. Controls
-        // now animate with graphicsLayer alpha/translation
-        // ONLY -- no AnimatedVisibility, no slide transition,
-        // nothing that can clip. Same premium stagger: top
-        // drops, center fades, side glides, bottom rises,
-        // then perfectly still; exit faster. Rotation or
-        // reduce-motion: calm fade only.
+        // Controls animate with graphicsLayer alpha/translation
+        // ONLY -- no AnimatedVisibility, no slide transition.
+        // Same premium stagger: top drops, center fades, side
+        // glides, bottom rises, then perfectly still; exit
+        // faster. Rotation or reduce-motion: calm fade only.
+        // NOTE (v1.2.160): removing AnimatedVisibility was NOT
+        // the half-cut center row fix -- the real clip was
+        // Modifier.offset after the center row's alpha layer;
+        // see playerCenterControls. Do not reintroduce an
+        // offset outside/after any zone's alpha layer.
         val controlsTarget = showControls && !locked && !inPip
         val controlsProgress by animateFloatAsState(
             targetValue = if (controlsTarget) 1f else 0f,
@@ -4485,13 +4517,15 @@ fun PlayerScreen(
                 }
             }
 
-            // Center controls
+            // Center controls. Landscape shift + fade go
+            // through playerCenterControls: NEVER put
+            // Modifier.offset after an alpha graphicsLayer
+            // here -- that clipped the top half of this row
+            // during every fade (see that function).
             Row(
                 modifier = Modifier
-                    .graphicsLayer { alpha = centerZone }
                     .align(Alignment.Center)
-                    // Landscape: sit clear above the compact bottom strip.
-                    .offset(y = CatalogQuery.playerCenterOffsetDp(landscape).dp),
+                    .playerCenterControls(landscape, centerZone),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {

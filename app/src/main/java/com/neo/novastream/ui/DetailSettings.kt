@@ -86,6 +86,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
@@ -1189,16 +1190,20 @@ fun ItemDetailScreen(
                 })
                 // Watch Together replaces Share (Mohammed:
                 // Share was useless here; Versions already has
-                // its own row below). Starts playback exactly
-                // like Play/Resume -- same episode + position
-                // for series -- with the room sheet open, so
-                // he can create/join a room right away.
-                NovaChip(
-                    label = "Watch Together",
-                    selected = false,
-                    modifier = Modifier.weight(1.3f),
+                // its own row below). Icon only (v1.2.160): the
+                // word cramped this row; the Groups icon is the
+                // same one the player top bar uses, and the
+                // content description keeps it labelled for
+                // TalkBack. Starts playback exactly like
+                // Play/Resume -- same episode + position for
+                // series -- with the room sheet open, so he
+                // can create/join a room right away.
+                GlassIconButton(
+                    icon = Icons.Filled.Groups,
+                    contentDescription = "Watch Together",
+                    size = 44.dp,
+                    iconSize = 24.dp,
                     neonGlow = true,
-                    fillWidth = true,
                     onClick = {
                         if (detail.type == ContentType.SERIES) {
                             val sd = seriesDetail
