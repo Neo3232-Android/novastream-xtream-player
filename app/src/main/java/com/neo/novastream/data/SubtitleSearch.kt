@@ -162,6 +162,138 @@ object SubtitleSearch {
         file
     }
 
+    /**
+     * Convert any supported subtitle payload to UTF-8 SRT text
+     * (Batch B DLNA sidecar: Samsung CaptionInfoEx wants SRT).
+     * Arabic CP1256 is decoded first, VTT/ASS are rewritten cue by
+     * cue, styling tags are stripped, and [delayMs] is applied.
+     * Returns "" when no cues survive — the caller then casts
+     * without a sidecar instead of sending the TV a broken file.
+     */
+    fun toSrt(bytes: ByteArray, format: String, delayMs: Long = 0L): String {
+        val text = decodeSubtitle(bytes)
+            .removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+        val srt = when (format.lowercase()) {
+            "vtt" -> vttToSrt(text)
+            "ass", "ssa" -> assToSrt(text)
+            else -> text.trim()
+        }
+        if (!srt.contains("-->")) return ""
+        val shifted = if (delayMs != 0L) {
+            shiftTimestamps(srt, delayMs)
+        } else {
+            srt
+        }
+        return shifted.trim() + "\n"
+    }
+
+    /** True for an Arabic subtitle by language code or script. */
+    fun isArabic(language: String, text: String = ""): Boolean {
+        val lang = language.trim().lowercase()
+            .substringBefore('-').substringBefore('_')
+        if (lang == "ar" || lang == "ara") return true
+        if (text.isBlank()) return false
+        var arabic = 0
+        var letters = 0
+        for (ch in text) {
+            if (ch.isLetter()) {
+                letters++
+                if (ch.code in 0x0600..0x06FF ||
+                    ch.code in 0x0750..0x077F ||
+                    ch.code in 0x08A0..0x08FF
+                ) {
+                    arabic++
+                }
+            }
+        }
+        return letters > 0 && arabic * 2 >= letters
+    }
+
+    private fun vttToSrt(text: String): String {
+        val out = StringBuilder()
+        var cue = 0
+        val blocks = text.split(Regex("\n\s*\n"))
+        for (block in blocks) {
+            val lines = block.lines().map { it.trim() }
+                .filter { it.isNotBlank() }
+            val timingIndex = lines.indexOfFirst { "-->" in it }
+            if (timingIndex < 0) continue
+            val timing = lines[timingIndex]
+                .substringBefore(" align:")
+                .substringBefore(" position:")
+                .replace('.', ',')
+            val body = lines.drop(timingIndex + 1)
+                .joinToString("\n") { stripSubtitleTags(it) }
+                .trim()
+            if (body.isBlank()) continue
+            cue++
+            out.append(cue).append('\n')
+                .append(timing.trim()).append('\n')
+                .append(body).append("\n\n")
+        }
+        return out.toString().trim()
+    }
+
+    private fun assToSrt(text: String): String {
+        data class Cue(val startMs: Long, val endMs: Long, val body: String)
+        val cues = mutableListOf<Cue>()
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (!line.startsWith("Dialogue:", ignoreCase = true)) continue
+            // Dialogue: Layer,Start,End,Style,Name,MarginL,MarginR,
+            // MarginV,Effect,Text (Text may contain commas).
+            val parts = line.substringAfter(':').split(',', limit = 10)
+            if (parts.size < 10) continue
+            val start = parseAssTime(parts[1]) ?: continue
+            val end = parseAssTime(parts[2]) ?: continue
+            val body = parts[9]
+                .replace(Regex("""\{[^}]*\}"""), "")
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\h", " ")
+                .let { stripSubtitleTags(it) }
+                .trim()
+            if (body.isBlank() || end <= start) continue
+            cues.add(Cue(start, end, body))
+        }
+        return cues.sortedBy { it.startMs }
+            .mapIndexed { index, cue ->
+                "${index + 1}\n" +
+                    "${formatSrtTime(cue.startMs)} --> " +
+                    "${formatSrtTime(cue.endMs)}\n${cue.body}"
+            }
+            .joinToString("\n\n")
+    }
+
+    private fun parseAssTime(value: String): Long? {
+        val match = Regex("""(\d+):(\d{2}):(\d{2})\.(\d{1,2})""")
+            .matchEntire(value.trim()) ?: return null
+        val (h, m, sec, centis) = match.destructured
+        return h.toLong() * 3_600_000L + m.toLong() * 60_000L +
+            sec.toLong() * 1_000L + centis.padEnd(2, '0').toLong() * 10L
+    }
+
+    private fun formatSrtTime(ms: Long): String {
+        val total = ms.coerceAtLeast(0L)
+        return "%02d:%02d:%02d,%03d".format(
+            total / 3_600_000L,
+            (total / 60_000L) % 60L,
+            (total / 1_000L) % 60L,
+            total % 1_000L,
+        )
+    }
+
+    private fun stripSubtitleTags(text: String): String = text
+        .replace(Regex("<[^>]+>"), "")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .trim()
+
     /** Arabic subtitles often arrive CP1256; decode tolerantly. */
     fun decodeSubtitle(bytes: ByteArray): String {
         val utf8 = String(bytes, Charsets.UTF_8)

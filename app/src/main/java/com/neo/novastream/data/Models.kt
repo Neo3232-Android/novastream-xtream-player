@@ -114,6 +114,12 @@ data class StreamItem(
     val directUrl: String = "",
     val tvArchive: Boolean = false,
     val archiveDurationDays: Int = 0,
+    /** M3U catch-up mode: default/append/shift/flussonic/xc ("" = none). */
+    val catchupType: String = "",
+    /** M3U catchup-source URL template (see Catchup). Never logged. */
+    val catchupSource: String = "",
+    /** M3U catchup-correction, hours subtracted from programme times. */
+    val catchupCorrectionHours: Double = 0.0,
     val epgChannelId: String = "",
     /** Server is_adult flag (parental filter must not rely on name only). */
     val isAdult: Boolean = false,
@@ -198,6 +204,9 @@ data class HomeSnapshot(
     val hideAdult: Boolean = false,
     /** Hash of the hidden-category set the rows were computed with. */
     val hiddenKey: String = "",
+    /** Viewer the rows were computed for ("viewerId|MATURITY");
+     *  another viewer's rows must never paint (taste/maturity). */
+    val viewerKey: String = "",
     val hero: List<StreamItem> = emptyList(),
     val recentlyAdded: List<StreamItem> = emptyList(),
     val topRated: List<StreamItem> = emptyList(),
@@ -237,6 +246,8 @@ data class FavItem(
      *  the title is no longer (or not yet) in the catalog index. */
     val categoryId: String = "",
     val isAdult: Boolean = false,
+    /** Owning viewer ("" = legacy row, default viewer owns it). */
+    val viewerId: String = "",
 )
 
 @Serializable
@@ -262,6 +273,8 @@ data class HistoryItem(
     val durationMs: Long = 0L,
     val categoryId: String = "",
     val isAdult: Boolean = false,
+    /** Owning viewer ("" = legacy row, default viewer owns it). */
+    val viewerId: String = "",
 )
 
 @Serializable
@@ -280,6 +293,8 @@ data class ContinueItem(
     val updatedAt: Long = 0L,
     val categoryId: String = "",
     val isAdult: Boolean = false,
+    /** Owning viewer ("" = legacy row, default viewer owns it). */
+    val viewerId: String = "",
 )
 
 @Serializable
@@ -301,6 +316,17 @@ data class DownloadEntry(
     val episodeId: String = "",
     val season: Int = 0,
     val episodeNum: Int = 0,
+    /**
+     * SAF document URI when the finished file lives in the user's
+     * chosen download folder instead of the app folder ("" = app
+     * folder file named [fileName]). Partial .part files always
+     * stay in the app folder so resume identity checks keep
+     * working; only the completed file moves.
+     */
+    val storageUri: String = "",
+    /** Finished size in bytes when known (0 = unknown); lets the
+     *  Downloads total paint without querying SAF per row. */
+    val sizeBytes: Long = 0L,
 )
 
 @Serializable
@@ -357,9 +383,67 @@ data class AppSettings(
     val preferredAudioLanguage: String = "",
     val preferredSubtitleLanguage: String = "",
     val statsOverlay: Boolean = false,
+    /**
+     * Opt-in (Batch B): keep audio playing when the app is
+     * minimized / screen locked, with a MediaSession notification
+     * and lock-screen/Bluetooth controls. Off = exact stock
+     * player construction, no service, no session.
+     */
+    val backgroundAudio: Boolean = false,
+    /**
+     * Opt-in (Batch B): when DLNA-casting a movie/episode, attach
+     * an Arabic SRT sidecar for Samsung TVs (CaptionInfoEx).
+     * Off = DIDL/relay exactly as before.
+     */
+    val dlnaArabicSubtitles: Boolean = false,
     val autoRefresh: String = "Daily",
     /** Auto (max) / 120 / 90 / 60 Hz display refresh request. */
     val refreshRate: String = "Auto",
+    // ---- Medium/later batch (all opt-in / default-off where they
+    // could change settled behaviour; animation v2 untouched) ----
+    /** My List sort: "added" / "name" / "rating" / "year". */
+    val myListSort: String = "added",
+    /** My List type filter: "all" / "live" / "movie" / "series" / "unwatched". */
+    val myListFilter: String = "all",
+    /** Pinned My List keys, profile-scoped: "profileId|TYPE_id". */
+    val myListPinnedKeys: List<String> = emptyList(),
+    /** Hidden Home row ids (see MediumLater.HOME_ROWS). */
+    val homeHiddenRows: List<String> = emptyList(),
+    /** Home discovery-row order (ids; empty = default order). */
+    val homeRowOrder: List<String> = emptyList(),
+    /** Followed people, encoded "personKey|Name|photoUrl". */
+    val followedActors: List<String> = emptyList(),
+    /** App language: "" = system, else "en" / "ar". */
+    val appLanguage: String = "",
+    /** Reduce motion: calms bouncy/ambient animation (opt-in). */
+    val reduceMotion: Boolean = false,
+    /** High contrast: stronger text/outline contrast (opt-in). */
+    val highContrast: Boolean = false,
+    /** Match display refresh rate to video fps in player (opt-in). */
+    val matchFrameRate: Boolean = false,
+    /** Extra player gestures: long-press 2x, swipe-seek, pinch zoom. */
+    val extraPlayerGestures: Boolean = false,
+    /** Persisted equalizer preset name ("Off" = none). */
+    val eqPreset: String = "Off",
+    /** Dialogue boost (loudness enhancement) persisted on/off. */
+    val dialogueBoost: Boolean = false,
+    // ---- Downloads & storage (Batch D) ----
+    /** SAF tree URI of the chosen download folder ("" = app folder).
+     *  Device-local: never imported from a backup (the persistable
+     *  permission does not travel with the file). */
+    val downloadFolderUri: String = "",
+    /** Display name of [downloadFolderUri] for Settings/Downloads. */
+    val downloadFolderName: String = "",
+    /** Downloads wait for Wi-Fi instead of using mobile data. */
+    val downloadWifiOnly: Boolean = false,
+    /** Downloads only run inside the nightly window below. */
+    val downloadScheduleEnabled: Boolean = false,
+    /** Window start hour 0..23 (inclusive). */
+    val downloadScheduleStartHour: Int = 0,
+    /** Window end hour 0..23 (exclusive); start == end = all day. */
+    val downloadScheduleEndHour: Int = 7,
+    /** Download speed cap in KB/s; 0 = unlimited. */
+    val downloadSpeedLimitKbps: Int = 0,
 ) {
     fun effectiveUserAgent(): String = when (userAgentPreset) {
         "Custom" -> userAgentCustom.ifBlank { DEFAULT_UA }
@@ -378,6 +462,8 @@ data class AppSettings(
         val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green")
         val AUTO_REFRESH_OPTIONS = listOf("Manual only", "Every 12 hours", "Daily", "Every 3 days", "Weekly")
         val LANGUAGES = listOf("", "en", "ar", "fr", "es", "de", "tr", "hi", "ur")
+        /** Download speed caps offered in Settings (KB/s, 0 = unlimited). */
+        val DOWNLOAD_SPEED_OPTIONS_KBPS = listOf(0, 256, 512, 1024, 2048, 5120)
     }
 }
 
@@ -401,6 +487,10 @@ data class PlayRequest(
     val seriesName: String = "",
     val seriesReleaseDate: String = "",
     val isCatchup: Boolean = false,
+    /** Catch-up programme identity (browser / Start Over / Go Live). */
+    val catchupProgramTitle: String = "",
+    val catchupStartEpochSec: Long = 0L,
+    val catchupEndEpochSec: Long = 0L,
     /** 1-based position inside liveSiblings, for channel-number display. */
     val channelNumber: Int = 0,
     val categoryId: String = "",
@@ -428,6 +518,8 @@ data class FavGroup(
     val profileId: String,
     val name: String,
     val itemKeys: List<String> = emptyList(),
+    /** Owning viewer ("" = legacy group, default viewer owns it). */
+    val viewerId: String = "",
 )
 
 @Serializable

@@ -2,4 +2,7 @@
 <paths>
     <!-- In-app updater downloads land in cacheDir/updates. -->
     <cache-path name="updates" path="updates/" />
+    <!-- Finished downloads in the app folder, for Share (Batch D).
+         SAF-folder downloads share by their document URI instead. -->
+    <external-files-path name="download_movies" path="Movies/" />
 </paths>

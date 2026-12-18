@@ -36,6 +36,42 @@ object RefreshRate {
         }
     }
 
+    /**
+     * Frame-rate matching (opt-in): request the display mode whose
+     * refresh rate is an exact multiple of the video [fps]
+     * (24fps film -> 120/72/48Hz, 25 -> 100/50, 30 -> 120/60),
+     * same resolution only, so motion has no pull-down judder.
+     * No-op for unknown fps or when no mode qualifies.
+     */
+    fun applyForFps(activity: Activity, fps: Float) {
+        if (fps <= 0f) return
+        runCatching {
+            val display = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                activity.display
+            } else {
+                @Suppress("DEPRECATION")
+                activity.windowManager.defaultDisplay
+            }
+            val current = display?.mode
+            val modes = display?.supportedModes.orEmpty().filter {
+                current == null ||
+                    (it.physicalWidth == current.physicalWidth &&
+                        it.physicalHeight == current.physicalHeight)
+            }
+            if (modes.isEmpty()) return
+            val target = com.neo.novastream.data.MediumLater
+                .bestRefreshForFps(fps, modes.map { it.refreshRate })
+            if (target <= 0f) return
+            val best = modes.minByOrNull {
+                kotlin.math.abs(it.refreshRate - target)
+            } ?: return
+            val attrs = activity.window.attributes
+            attrs.preferredDisplayModeId = best.modeId
+            attrs.preferredRefreshRate = best.refreshRate
+            activity.window.attributes = attrs
+        }
+    }
+
     /** Live read-back: (current Hz, max supported Hz at this resolution). */
     fun info(activity: Activity): Pair<Float, Float> = runCatching {
         val display = if (android.os.Build.VERSION.SDK_INT >= 30) activity.display

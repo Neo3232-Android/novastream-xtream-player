@@ -2,6 +2,12 @@ package com.neo.novastream.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.app.PendingIntent
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.graphics.drawable.Icon as AndroidIcon
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
@@ -19,7 +25,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +100,9 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -133,8 +144,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -151,11 +164,13 @@ import com.neo.novastream.R
 import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Category
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.EpisodeSegments
 import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.data.SkipSegments
@@ -164,10 +179,16 @@ import com.neo.novastream.data.SubtitleSearch
 import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.data.WatchTogetherSession
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import kotlinx.coroutines.launch
 import com.neo.novastream.ui.AnimationPrefs
+import com.neo.novastream.ui.RefreshRate
 import com.neo.novastream.ui.GlassCard
 import com.neo.novastream.ui.GlassIconButton
 import com.neo.novastream.ui.GradientButton
@@ -191,12 +212,60 @@ object PlayerHolder {
     var playerActive: Boolean = false
     var autoPipEnabled: Boolean = false
     var isPlaying: Boolean = false
+    /** Latest PiP params incl. remote actions (play/pause, ±10s),
+     *  so MainActivity's leave-hint PiP keeps the actions. */
+    var pipParams: PictureInPictureParams? = null
 
     fun reset() {
         playerActive = false
         autoPipEnabled = false
         isPlaying = false
+        pipParams = null
     }
+}
+
+/** Broadcast action for PiP remote actions. */
+const val PIP_ACTION = "com.neo.novastream.PIP_ACTION"
+const val PIP_EXTRA = "pip_control"
+
+/** PiP remote actions: -10s / play-pause / +10s (seek hidden live). */
+private fun pipRemoteActions(
+    context: Context,
+    isPlaying: Boolean,
+    isLive: Boolean,
+): List<RemoteAction> {
+    fun action(code: Int, iconRes: Int, title: String): RemoteAction {
+        val intent = Intent(PIP_ACTION).apply {
+            setPackage(context.packageName)
+            putExtra(PIP_EXTRA, code)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context, code, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        return RemoteAction(
+            AndroidIcon.createWithResource(context, iconRes),
+            title, title, pending,
+        )
+    }
+    val actions = ArrayList<RemoteAction>()
+    if (!isLive) {
+        actions += action(
+            1, android.R.drawable.ic_media_rew, "Back 10 seconds",
+        )
+    }
+    actions += if (isPlaying) {
+        action(2, android.R.drawable.ic_media_pause, "Pause")
+    } else {
+        action(2, android.R.drawable.ic_media_play, "Play")
+    }
+    if (!isLive) {
+        actions += action(
+            3, android.R.drawable.ic_media_ff, "Forward 10 seconds",
+        )
+    }
+    return actions
 }
 
 /** PiP aspect ratio clamped to Android's allowed range. */
@@ -255,9 +324,62 @@ fun PlayerScreen(
     onWatchTogetherSwitch: suspend (
         WatchTogether.Identity, PlayRequest, Long,
     ) -> PlayRequest? = { _, _, _ -> null },
+    // ---- Batch B: channel drawer / catch-up / opt-ins ----
+    /** Visibility-filtered live channels for the drawer. */
+    liveChannels: List<StreamItem> = emptyList(),
+    liveCategories: List<Category> = emptyList(),
+    favoriteLiveIds: Set<String> = emptySet(),
+    recentLiveIds: List<String> = emptyList(),
+    onSelectChannel: (StreamItem) -> Unit = {},
+    onToggleFavoriteChannel: (StreamItem) -> Unit = {},
+    onFetchFullEpg: suspend (String) -> List<EpgProgram> = {
+        emptyList()
+    },
+    /** True when the catch-up request was created + started. */
+    onCatchupProgram: (StreamItem, EpgProgram) -> Boolean =
+        { _, _ -> false },
+    onStartOver: (StreamItem, List<EpgProgram>) -> Boolean =
+        { _, _ -> false },
+    onGoLive: () -> Boolean = { false },
+    onToggleBackgroundAudio: (Boolean) -> Unit = {},
+    onToggleDlnaArabicSubtitles: (Boolean) -> Unit = {},
+    /** Persist EQ preset + dialogue boost to settings. */
+    onPersistAudio: (eqPreset: String, dialogueBoost: Boolean) -> Unit =
+        { _, _ -> },
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+
+    // Episode-transition session (backlog D): PlayerScreen is
+    // keyed by url+title in Screens, so next/previous/auto-next
+    // recomposes from scratch. Speed, aspect, subtitle size/
+    // delay/language and chosen audio/subtitle tracks restore
+    // from PlayerSession for the same series/title instead of
+    // resetting. Different title = settings defaults again.
+    // Computed before the player so a non-zero subtitle delay
+    // can install its renderer at construction (Batch A).
+    val sessionScope = PlayerSession.scopeKey(
+        request.seriesId, request.itemId, request.title,
+    )
+    val session = remember(request.url) { PlayerSession.forScope(sessionScope) }
+    fun saveSession(transform: (PlayerSessionState) -> PlayerSessionState) {
+        PlayerSession.update(sessionScope, transform)
+    }
+    // Subtitle delay (Batch A): state lives before the player so
+    // crossing zero rebuilds with/without DelayedTextRenderer,
+    // exactly like the audio-delay processor below. At 0 the
+    // stock renderers factory is used — default path untouched.
+    var subtitleDelayMs by remember(request.url) {
+        mutableLongStateOf(
+            PlaybackRecovery.clampSubtitleDelay(session.subtitleDelayMs)
+        )
+    }
+    var useSubtitleDelayRenderer by remember(request.url) {
+        mutableStateOf(subtitleDelayMs != 0L)
+    }
+    val subtitleDelayHolder = remember(request.url) {
+        SubtitleDelayHolder(subtitleDelayMs)
+    }
 
     // One player instance reused across titles/zaps (released only when
     // the player screen leaves) + shared pooled HTTP client, so starting
@@ -294,7 +416,8 @@ fun PlayerScreen(
     }
     val player = remember(
         settings.bufferProfile, settings.effectiveUserAgent(),
-        useDelayProcessor, request.httpHeaders,
+        useDelayProcessor, useSubtitleDelayRenderer, request.httpHeaders,
+        settings.backgroundAudio,
     ) {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
         val loadControl = DefaultLoadControl.Builder()
@@ -321,7 +444,7 @@ fun PlayerScreen(
                     }
                 },
         )
-        val builder = if (useDelayProcessor) {
+        val builder = if (useDelayProcessor || useSubtitleDelayRenderer) {
             val renderersFactory =
                 object : DefaultRenderersFactory(context) {
                     override fun buildAudioSink(
@@ -329,6 +452,14 @@ fun PlayerScreen(
                         enableFloatOutput: Boolean,
                         enableAudioTrackPlaybackParams: Boolean,
                     ): AudioSink {
+                        if (!useDelayProcessor) {
+                            // Subtitle-delay-only rebuild: stock
+                            // audio sink, exactly as default.
+                            return super.buildAudioSink(
+                                context, enableFloatOutput,
+                                enableAudioTrackPlaybackParams,
+                            ) ?: DefaultAudioSink.Builder(context).build()
+                        }
                         return DefaultAudioSink.Builder(context)
                             .setEnableFloatOutput(enableFloatOutput)
                             .setEnableAudioTrackPlaybackParams(
@@ -338,6 +469,32 @@ fun PlayerScreen(
                                 arrayOf(audioDelayProcessor)
                             )
                             .build()
+                    }
+
+                    override fun buildTextRenderers(
+                        context: android.content.Context,
+                        output: TextOutput,
+                        outputLooper: android.os.Looper,
+                        extensionRendererMode: Int,
+                        out: ArrayList<Renderer>,
+                    ) {
+                        super.buildTextRenderers(
+                            context, output, outputLooper,
+                            extensionRendererMode, out,
+                        )
+                        if (useSubtitleDelayRenderer) {
+                            // Wrap the stock text renderer so cue
+                            // timing shifts by the user's delay
+                            // (embedded + downloaded subtitles).
+                            for (i in out.indices) {
+                                val renderer = out[i]
+                                if (renderer is TextRenderer) {
+                                    out[i] = DelayedTextRenderer(
+                                        renderer, subtitleDelayHolder,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             ExoPlayer.Builder(context, renderersFactory)
@@ -350,22 +507,27 @@ fun PlayerScreen(
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
             )
+            .apply {
+                if (settings.backgroundAudio) {
+                    // Opt-in only (Batch B): audio focus (calls /
+                    // other apps pause or duck), pause when
+                    // headphones/Bluetooth disconnect, and a
+                    // network wake lock so locked-screen audio
+                    // does not stall. Off = stock construction.
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build(),
+                        true,
+                    )
+                    setHandleAudioBecomingNoisy(true)
+                    setWakeMode(C.WAKE_MODE_NETWORK)
+                }
+            }
             .build()
     }
 
-    // Episode-transition session (backlog D): PlayerScreen is
-    // keyed by url+title in Screens, so next/previous/auto-next
-    // recomposes from scratch. Speed, aspect, subtitle size/
-    // delay/language and chosen audio/subtitle tracks restore
-    // from PlayerSession for the same series/title instead of
-    // resetting. Different title = settings defaults again.
-    val sessionScope = PlayerSession.scopeKey(
-        request.seriesId, request.itemId, request.title,
-    )
-    val session = remember(request.url) { PlayerSession.forScope(sessionScope) }
-    fun saveSession(transform: (PlayerSessionState) -> PlayerSessionState) {
-        PlayerSession.update(sessionScope, transform)
-    }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -407,7 +569,19 @@ fun PlayerScreen(
     var sleepEndsAt by remember { mutableLongStateOf(0L) }
     var statsOn by remember { mutableStateOf(settings.statsOverlay) }
     var autoNextCountdown by remember { mutableIntStateOf(-1) }
-    var eqPreset by remember { mutableStateOf("Off") }
+    var eqPreset by remember { mutableStateOf(settings.eqPreset) }
+    var dialogueBoost by remember {
+        mutableStateOf(settings.dialogueBoost)
+    }
+    var loudness by remember {
+        mutableStateOf<android.media.audiofx.LoudnessEnhancer?>(null)
+    }
+    var sleepAtEpisodeEnd by remember { mutableStateOf(false) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var pinchZoom by remember { mutableFloatStateOf(1f) }
+    var pinchPanX by remember { mutableFloatStateOf(0f) }
+    var pinchPanY by remember { mutableFloatStateOf(0f) }
+    val sleepAtEndState = rememberUpdatedState(sleepAtEpisodeEnd)
     var equalizer by remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
@@ -425,7 +599,6 @@ fun PlayerScreen(
         mutableLongStateOf(delayPrefs.getLong(delayKey, 0L))
     }
     var showAudioDelayDialog by remember { mutableStateOf(false) }
-    var subtitleDelayMs by remember(request.url) { mutableLongStateOf(session.subtitleDelayMs) }
     var subtitleSizeSp by remember {
         mutableIntStateOf(
             if (session.subtitleSizeSp > 0) session.subtitleSizeSp
@@ -446,12 +619,58 @@ fun PlayerScreen(
     var subtitleStatus by remember { mutableStateOf("") }
     var subtitleBusy by remember { mutableStateOf(false) }
     var showWatchTogether by remember { mutableStateOf(false) }
-    // Backup-server failover: URL actually playing (switches once
-    // to request.fallbackUrl if the primary fails).
-    var activePlaybackUrl by remember(request.url) {
-        mutableStateOf(request.url)
+    // Auto-recovery (Batch A): URL actually playing. A live
+    // channel that only works in the other format starts in the
+    // remembered format for THIS channel (per-channel memory),
+    // instead of failing on the global setting every time.
+    val formatPrefs = remember {
+        context.getSharedPreferences(
+            "player_format", android.content.Context.MODE_PRIVATE,
+        )
     }
-    var triedFallbackUrl by remember(request.url) { mutableStateOf(false) }
+    val channelFormatKey = remember(request.url, request.itemId) {
+        if (request.type == ContentType.LIVE && !request.isCatchup) {
+            PlaybackRecovery.channelKey(request.url, request.itemId)
+        } else {
+            ""
+        }
+    }
+    var activePlaybackUrl by remember(request.url) {
+        val remembered = PlaybackRecovery.rememberedFormat(
+            formatPrefs.getString("channel_formats", "").orEmpty(),
+            channelFormatKey,
+        )
+        mutableStateOf(
+            if (remembered != null) {
+                PlaybackRecovery.withLiveFormat(request.url, remembered)
+            } else {
+                request.url
+            }
+        )
+    }
+    // Bounded recovery incident state; resets after 30s of
+    // stable playing or on manual Retry. Never loops forever.
+    var recoveryAttempt by remember(request.url) { mutableIntStateOf(0) }
+    var hasPlayedThisTitle by remember(request.url) { mutableStateOf(false) }
+    // Local playback deliberately stopped for a download /
+    // external-player handoff (max-1 connection). Play resumes.
+    var localStoppedForHandoff by remember(request.url) {
+        mutableStateOf(false)
+    }
+    var handoffResumeMs by remember(request.url) { mutableLongStateOf(0L) }
+    // Stats v2 counters (only written while stats/info visible).
+    var droppedFramesTotal by remember(request.url) { mutableIntStateOf(0) }
+    var bandwidthKbps by remember(request.url) { mutableIntStateOf(0) }
+    // Applied external/online subtitle, kept across recovery
+    // reloads and player rebuilds (audio/subtitle delay).
+    var appliedSubtitleUri by remember(request.url) { mutableStateOf("") }
+    var appliedSubtitleMime by remember(request.url) { mutableStateOf("") }
+    var appliedSubtitleLanguage by remember(request.url) {
+        mutableStateOf("")
+    }
+    var subtitleAutoAttempted by remember(request.url) {
+        mutableStateOf(false)
+    }
     // True while this title is playing on the TV: Continue
     // Watching must persist the CAST position, never the paused
     // phone player's stale spot.
@@ -490,6 +709,29 @@ fun PlayerScreen(
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }
+    // ---- Batch B: channel drawer + catch-up browser ----
+    var showChannelDrawer by remember { mutableStateOf(false) }
+    var catchupChannel by remember { mutableStateOf<StreamItem?>(null) }
+    var catchupPrograms by remember {
+        mutableStateOf<List<EpgProgram>?>(null)
+    }
+    // Current channel as a catalog item (drawer highlight,
+    // Start Over / catch-up for the channel being watched).
+    val currentLiveItem = remember(
+        request.itemId, liveChannels, request.liveSiblings,
+    ) {
+        liveChannels.firstOrNull { it.id == request.itemId }
+            ?: request.liveSiblings.firstOrNull {
+                it.id == request.itemId
+            }
+    }
+    LaunchedEffect(catchupChannel?.id) {
+        val channel = catchupChannel ?: return@LaunchedEffect
+        catchupPrograms = null
+        catchupPrograms = runCatching {
+            onFetchFullEpg(channel.id)
+        }.getOrDefault(emptyList())
+    }
     // Intro/credits timestamps for this episode (null = no data, no button).
     var skipSegments by remember(request.url) {
         mutableStateOf<EpisodeSegments?>(null)
@@ -506,6 +748,9 @@ fun PlayerScreen(
                 !request.isCatchup
             val device = DlnaRelay.castDevice
             if (device != null) {
+                // Arabic sidecar first (not the stream
+                // connection), then free max-1 for the TV.
+                val srtBytes = dlnaArabicSrtBytes()
                 player.pause()
                 player.stop()
                 val relay = DlnaRelay.start(
@@ -516,6 +761,7 @@ fun PlayerScreen(
                     headers = request.httpHeaders,
                     isLive = liveNow,
                 )
+                DlnaRelay.setSubtitle(srtBytes)
                 DlnaRelay.attachCast(
                     device, request.title, durationMs,
                     ext = request.ext, posterUrl = request.icon,
@@ -539,6 +785,7 @@ fun PlayerScreen(
                         startMs = request.resumePositionMs,
                         isLive = liveNow,
                         durationMs = durationMs,
+                        subtitleUrl = DlnaRelay.subtitleUrl(),
                     )
                 }.onSuccess {
                     DlnaRelay.markCastLive()
@@ -681,6 +928,342 @@ fun PlayerScreen(
         }
     }
 
+
+    // ---- Batch A: auto-recovery / handoff / subtitle helpers ----
+    // All side effects live here; the decisions are pure and
+    // unit-tested in PlaybackRecovery. Nothing here runs while
+    // playback is working — recovery starts only on a stall
+    // (watchdog below) or a player error.
+
+    fun mediaItemFor(url: String): MediaItem {
+        val mime = when {
+            url.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
+            url.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            url.contains(".ts") -> MimeTypes.VIDEO_MP2T
+            else -> null
+        }
+        return MediaItem.Builder()
+            .setUri(url)
+            .apply { if (mime != null) setMimeType(mime) }
+            .apply {
+                if (settings.backgroundAudio) {
+                    // Notification / lock-screen / Bluetooth
+                    // metadata (Batch B, opt-in only).
+                    val episode = request.episodes
+                        .getOrNull(request.episodeIndex)
+                    val subtitle = when {
+                        request.catchupProgramTitle.isNotBlank() ->
+                            request.catchupProgramTitle
+                        episode != null ->
+                            "S${episode.season} E${episode.episodeNum}" +
+                                if (episode.title.isNotBlank()) {
+                                    " • ${episode.title}"
+                                } else {
+                                    ""
+                                }
+                        else -> ""
+                    }
+                    setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(request.title)
+                            .setArtist(subtitle.ifBlank { "Streamora" })
+                            .apply {
+                                if (request.icon.startsWith("http")) {
+                                    setArtworkUri(Uri.parse(request.icon))
+                                }
+                            }
+                            .build()
+                    )
+                }
+            }
+            .apply {
+                if (appliedSubtitleUri.isNotBlank()) {
+                    setSubtitleConfigurations(
+                        listOf(
+                            MediaItem.SubtitleConfiguration
+                                .Builder(Uri.parse(appliedSubtitleUri))
+                                .setMimeType(
+                                    appliedSubtitleMime.ifBlank {
+                                        MimeTypes.APPLICATION_SUBRIP
+                                    }
+                                )
+                                .setLanguage(
+                                    appliedSubtitleLanguage.ifBlank { "und" }
+                                )
+                                .setSelectionFlags(
+                                    C.SELECTION_FLAG_DEFAULT
+                                )
+                                .build()
+                        )
+                    )
+                }
+            }
+            .build()
+    }
+
+    /** Load [url] at [resumeMs] (live rejoins the live edge). */
+    fun loadPlaybackUrl(url: String, resumeMs: Long, hint: String? = null) {
+        activePlaybackUrl = url
+        localStoppedForHandoff = false
+        errorText = null
+        isBuffering = true
+        if (hint != null) gestureHint = hint
+        player.setMediaItem(mediaItemFor(url))
+        player.prepare()
+        if (!isLive && resumeMs > 0L) player.seekTo(resumeMs)
+        player.playWhenReady = true
+    }
+
+    fun recoveryResumeMs(): Long =
+        runCatching { player.currentPosition }.getOrDefault(0L)
+            .coerceAtLeast(0L)
+            .takeIf { it > 0L } ?: request.resumePositionMs
+
+    /**
+     * One bounded recovery step. Returns false when the bounded
+     * steps are exhausted (caller shows the real error) or when
+     * recovery must not run (casting owns playback, local
+     * handoff stop, user paused).
+     */
+    fun attemptRecovery(reason: String): Boolean {
+        if (dlnaDevice != null || castActive || localStoppedForHandoff ||
+            !player.playWhenReady
+        ) {
+            // Casting owns playback, a handoff stopped local, or
+            // the user paused: never auto-recover over them.
+            return false
+        }
+        val canFlip = isLive &&
+            PlaybackRecovery.flipLiveFormat(activePlaybackUrl) != null
+        val backupTarget = PlaybackRecovery.backupTarget(
+            activePlaybackUrl, request.url, request.fallbackUrl,
+        )
+        val action = PlaybackRecovery.nextAction(
+            recoveryAttempt, canFlip, backupTarget != null,
+        )
+        if (action == PlaybackRecovery.Action.GIVE_UP) return false
+        val attemptIndex = recoveryAttempt
+        val maxAttempts = PlaybackRecovery.maxAttempts(
+            canFlip, backupTarget != null,
+        )
+        recoveryAttempt += 1
+        val targetUrl = when (action) {
+            PlaybackRecovery.Action.FLIP_FORMAT ->
+                PlaybackRecovery.flipLiveFormat(activePlaybackUrl)
+                    ?: activePlaybackUrl
+            PlaybackRecovery.Action.TRY_BACKUP ->
+                backupTarget ?: activePlaybackUrl
+            else -> activePlaybackUrl
+        }
+        val formatName = PlaybackRecovery.liveFormatOf(targetUrl)
+            ?.name ?: ""
+        val hint = when (action) {
+            PlaybackRecovery.Action.RETRY_SAME ->
+                if (reason == "stall") {
+                    "Connection stalled — retrying " +
+                        "(${attemptIndex + 1}/$maxAttempts)…"
+                } else {
+                    "Stream failed — retrying " +
+                        "(${attemptIndex + 1}/$maxAttempts)…"
+                }
+            PlaybackRecovery.Action.FLIP_FORMAT ->
+                "Trying $formatName format for this channel…"
+            PlaybackRecovery.Action.TRY_BACKUP ->
+                "Trying backup server…"
+            PlaybackRecovery.Action.GIVE_UP -> ""
+        }
+        val resumeMs = recoveryResumeMs()
+        errorText = null
+        isBuffering = true
+        gestureHint = hint
+        playerScope.launch {
+            delay(PlaybackRecovery.backoffMs(attemptIndex))
+            // User may have paused, handed off, or started
+            // casting during the backoff — never fight them.
+            if (localStoppedForHandoff || dlnaDevice != null ||
+                castActive
+            ) {
+                return@launch
+            }
+            loadPlaybackUrl(targetUrl, resumeMs)
+        }
+        return true
+    }
+
+    /**
+     * Max-1 hazard guard for Download / External player: stop
+     * local playback first so the other consumer gets the single
+     * connection. Returns false when casting owns playback
+     * (blocked with an explanation instead of killing the cast).
+     */
+    fun stopLocalForHandoff(what: String): Boolean {
+        when (
+            PlaybackRecovery.handoffDecision(
+                activePlaybackUrl,
+                castOwnsPlayback = dlnaDevice != null || castActive,
+            )
+        ) {
+            PlaybackRecovery.Handoff.BLOCK_CASTING -> {
+                gestureHint = "Stop casting first — your account " +
+                    "allows one connection, and the TV is using it"
+                return false
+            }
+            PlaybackRecovery.Handoff.PROCEED -> return true
+            PlaybackRecovery.Handoff.STOP_LOCAL_FIRST -> Unit
+        }
+        handoffResumeMs = recoveryResumeMs()
+        if (!isLive && handoffResumeMs > 0L) {
+            saveContinueState.value(handoffResumeMs, durationMs)
+        }
+        player.pause()
+        player.stop()
+        localStoppedForHandoff = true
+        isBuffering = false
+        isPlaying = false
+        gestureHint = "Playback stopped so $what can use your " +
+            "single connection — press Play to resume here"
+        return true
+    }
+
+    /**
+     * Apply an online subtitle result at the current position.
+     * The file is downloaded unshifted; subtitle delay is
+     * applied by DelayedTextRenderer so changing delay later
+     * works live for online and embedded subtitles alike.
+     */
+    suspend fun applyOnlineSubtitle(
+        result: SubtitleSearch.Result,
+    ): Boolean {
+        val file = runCatching {
+            SubtitleSearch.download(result, context.cacheDir, 0L)
+        }.getOrNull() ?: return false
+        val pos = runCatching { player.currentPosition }
+            .getOrDefault(0L).coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        appliedSubtitleUri = Uri.fromFile(file).toString()
+        appliedSubtitleMime = when (result.format) {
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+        appliedSubtitleLanguage = result.language
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        player.setMediaItem(mediaItemFor(activePlaybackUrl))
+        player.prepare()
+        if (!isLive && pos > 0L) player.seekTo(pos)
+        player.playWhenReady = wasPlaying
+        lastSubtitleUrl = result.downloadUrl
+        lastSubtitleLanguage = result.language
+        saveSession {
+            it.copy(
+                subtitleLanguage = result.language,
+                subtitlesOff = false,
+                autoApplySubtitles = true,
+            )
+        }
+        return true
+    }
+
+    /** Subtitle delay change from any sheet; rebuilds only at zero. */
+    fun setSubtitleDelay(newMs: Long) {
+        val clamped = PlaybackRecovery.clampSubtitleDelay(newMs)
+        subtitleDelayMs = clamped
+        subtitleDelayHolder.delayMs = clamped
+        saveSession { it.copy(subtitleDelayMs = clamped) }
+        val needsRenderer = clamped != 0L
+        if (needsRenderer != useSubtitleDelayRenderer) {
+            // Crossing zero (or re-enabling after an error
+            // fallback) rebuilds the player at this position,
+            // with the applied subtitle kept via mediaItemFor.
+            rebuildResumeMs = runCatching { player.currentPosition }
+                .getOrDefault(0L).coerceAtLeast(0L)
+            useSubtitleDelayRenderer = needsRenderer
+        }
+    }
+
+    /**
+     * Arabic SRT bytes for the DLNA sidecar (Batch B, opt-in).
+     * Prefers the subtitle already applied on the phone; else
+     * searches Arabic online subtitles for this title/episode.
+     * Null = cast without captions (never blocks the cast).
+     * Runs BEFORE the phone player stops: subtitle APIs are not
+     * the stream connection, so max-1 is untouched.
+     */
+    suspend fun dlnaArabicSrtBytes(): ByteArray? {
+        if (!settings.dlnaArabicSubtitles ||
+            request.type == ContentType.LIVE
+        ) {
+            return null
+        }
+        // 1) Already-applied external subtitle (downloaded or
+        // picked file), when it is Arabic.
+        if (appliedSubtitleUri.isNotBlank()) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(
+                    Uri.parse(appliedSubtitleUri)
+                )?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                val format = when (appliedSubtitleMime) {
+                    MimeTypes.TEXT_VTT -> "vtt"
+                    MimeTypes.TEXT_SSA -> "ass"
+                    else -> "srt"
+                }
+                val srt = SubtitleSearch.toSrt(
+                    bytes, format, subtitleDelayMs,
+                )
+                if (srt.isNotBlank() && SubtitleSearch.isArabic(
+                        appliedSubtitleLanguage, srt,
+                    )
+                ) {
+                    return srt.toByteArray(Charsets.UTF_8)
+                }
+            }
+        }
+        // 2) Search Arabic subtitles for this title/episode.
+        return runCatching {
+            val episode = request.episodes
+                .getOrNull(request.episodeIndex)
+            val item = StreamItem(
+                id = request.seriesId.ifBlank { request.itemId },
+                name = request.seriesName.ifBlank {
+                    request.title.substringBefore(" —")
+                },
+                icon = request.icon,
+                type = request.type,
+                releaseDate = request.seriesReleaseDate,
+            )
+            val imdbId = runCatching {
+                ImdbRatings.ensureImdbId(item)
+            }.getOrNull()
+            val results = SubtitleSearch.search(
+                title = item.name,
+                language = "ar",
+                imdbId = imdbId,
+                season = episode?.season,
+                episode = episode?.episodeNum,
+            )
+            val best = results.firstOrNull()
+                ?: return@runCatching null
+            val file = SubtitleSearch.download(
+                best, context.cacheDir, 0L,
+            ) ?: return@runCatching null
+            val srt = SubtitleSearch.toSrt(
+                file.readBytes(), best.format, subtitleDelayMs,
+            )
+            if (srt.isNotBlank() &&
+                SubtitleSearch.isArabic(best.language, srt)
+            ) {
+                srt.toByteArray(Charsets.UTF_8)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     // Re-entering this title while its cast may still be live
     // on the TV (quit player, replay): VERIFY with the TV
     // before adopting (v1.2.98). Adopting blindly re-attached
@@ -782,8 +1365,15 @@ fun PlayerScreen(
     }
 
     // Locked: consume Back (stay locked) instead of letting
-    // Android finish the activity.
-    BackHandler { if (!locked) exitPlayer() }
+    // Android finish the activity. Drawer/catch-up close first.
+    BackHandler {
+        when {
+            locked -> Unit
+            catchupChannel != null -> catchupChannel = null
+            showChannelDrawer -> showChannelDrawer = false
+            else -> exitPlayer()
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -834,7 +1424,21 @@ fun PlayerScreen(
                 } else if (state == Player.STATE_READY) {
                     playbackEnded = false
                 }
-                if (state == Player.STATE_ENDED && settings.autoNextEpisode &&
+                if (state == Player.STATE_ENDED &&
+                    MediumLater.sleepAtEndApplies(
+                        sleepAtEndState.value,
+                        request.episodeIndex in
+                            0 until request.episodes.lastIndex,
+                        request.type == ContentType.LIVE &&
+                            !request.isCatchup,
+                    )
+                ) {
+                    // Sleep at end of episode: pause here, never
+                    // auto-advance into the next episode.
+                    autoNextCountdown = -1
+                    gestureHint = "Sleep timer: episode finished"
+                    showControls = true
+                } else if (state == Player.STATE_ENDED && settings.autoNextEpisode &&
                     request.episodes.isNotEmpty() &&
                     request.episodeIndex in 0 until request.episodes.lastIndex
                 ) {
@@ -842,15 +1446,48 @@ fun PlayerScreen(
                 }
                 if (state == Player.STATE_READY) {
                     durationMs = player.duration.coerceAtLeast(0)
+                    hasPlayedThisTitle = true
+                    // Per-channel format memory (Batch A): this
+                    // format just proved it works for this
+                    // channel. Remember only deviations from the
+                    // global setting, so changing the global
+                    // setting later is still respected.
+                    if (channelFormatKey.isNotBlank()) {
+                        val playingFormat =
+                            PlaybackRecovery.liveFormatOf(activePlaybackUrl)
+                        if (playingFormat != null) {
+                            val raw = formatPrefs
+                                .getString("channel_formats", "").orEmpty()
+                            val updated =
+                                PlaybackRecovery.updateFormatMemory(
+                                    raw, channelFormatKey,
+                                    if (playingFormat ==
+                                        settings.streamFormat
+                                    ) {
+                                        null
+                                    } else {
+                                        playingFormat
+                                    },
+                                )
+                            if (updated != raw) {
+                                formatPrefs.edit()
+                                    .putString("channel_formats", updated)
+                                    .apply()
+                            }
+                        }
+                    }
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Automatic fallback (v1.2.64): if playback fails
-                // while the audio-delay processor is in the chain,
-                // rebuild once with the stock v1.2.62 audio path at
-                // the same position instead of showing an error.
-                if (useDelayProcessor) {
+                // Automatic fallback (v1.2.64 + Batch A): if
+                // playback fails while the audio-delay processor
+                // or subtitle-delay renderer is in the chain,
+                // rebuild once with the stock path at the same
+                // position instead of showing an error. The
+                // delay values are kept; re-applying from the
+                // sheet re-enables them.
+                if (useDelayProcessor || useSubtitleDelayRenderer) {
                     // 0 = error before playback started: leave -1 so
                     // the rebuild falls back to the resume point
                     // instead of restarting the title.
@@ -858,63 +1495,49 @@ fun PlayerScreen(
                         runCatching { player.currentPosition }
                             .getOrDefault(0L).takeIf { it > 0L } ?: -1L
                     useDelayProcessor = false
+                    useSubtitleDelayRenderer = false
                     errorText = null
                     isBuffering = true
                     return
                 }
-                // Backup-server failover: retry the same title on
-                // the profile's other server once, at the same
-                // position, before showing an error. Default
-                // playback is untouched when no backup exists.
-                if (!triedFallbackUrl &&
-                    request.fallbackUrl.isNotBlank() &&
-                    request.fallbackUrl != activePlaybackUrl &&
-                    !activePlaybackUrl.startsWith("file:") &&
-                    !activePlaybackUrl.startsWith("content:")
-                ) {
-                    triedFallbackUrl = true
-                    val resumeMs = runCatching { player.currentPosition }
-                        .getOrDefault(0L).coerceAtLeast(0L)
-                        .takeIf { it > 0L } ?: request.resumePositionMs
-                    activePlaybackUrl = request.fallbackUrl
-                    errorText = null
-                    isBuffering = true
-                    gestureHint = "Primary server failed — trying backup"
-                    val mime = when {
-                        request.fallbackUrl.contains(".m3u8") ->
-                            MimeTypes.APPLICATION_M3U8
-                        request.fallbackUrl.contains(".mpd") ->
-                            MimeTypes.APPLICATION_MPD
-                        request.fallbackUrl.contains(".ts") ->
-                            MimeTypes.VIDEO_MP2T
-                        else -> null
-                    }
-                    player.setMediaItem(
-                        MediaItem.Builder()
-                            .setUri(request.fallbackUrl)
-                            .apply {
-                                if (mime != null) setMimeType(mime)
-                            }
-                            .build()
-                    )
-                    player.prepare()
-                    if (resumeMs > 0L) player.seekTo(resumeMs)
-                    player.playWhenReady = true
+                // Bounded auto-recovery (Batch A): retry, flip
+                // live format, backup server — then stop and
+                // show the real error below. Never an endless
+                // loop on the single connection.
+                if (!localStoppedForHandoff && attemptRecovery("error")) {
                     return
                 }
                 isBuffering = false
                 isPlaying = false
                 PlayerHolder.isPlaying = false
-                errorText = if (request.url.startsWith("file:") ||
-                    request.url.startsWith("content:")
-                ) {
-                    "This downloaded file couldn't be played. " +
-                        "It may be incomplete — delete it and download again."
-                } else {
-                    "Playback failed. The stream may be offline, " +
-                        "or your account may have reached its connection " +
-                        "limit (close other streams/devices, then Retry)."
+                // Real error: HTTP status / DNS / timeout /
+                // decoder, sanitized so credentials in the
+                // stream URL can never reach the screen.
+                var httpStatus: Int? = null
+                var cause: Throwable? = error
+                var depth = 0
+                while (cause != null && depth < 6) {
+                    if (cause is HttpDataSource
+                            .InvalidResponseCodeException
+                    ) {
+                        httpStatus = cause.responseCode
+                        break
+                    }
+                    cause = cause.cause
+                    depth++
                 }
+                errorText = PlaybackRecovery.describeError(
+                    errorCode = error.errorCode,
+                    httpStatus = httpStatus,
+                    causeName = error.cause?.javaClass?.simpleName
+                        .orEmpty(),
+                    causeMessage = error.cause?.message
+                        ?: error.message,
+                    isLocal = PlaybackRecovery.isLocalUrl(
+                        activePlaybackUrl
+                    ),
+                    attemptsMade = recoveryAttempt,
+                )
             }
 
             override fun onTracksChanged(newTracks: Tracks) {
@@ -936,12 +1559,18 @@ fun PlayerScreen(
                             val entries = newTracks.groups
                                 .filter { it.type == type }
                                 .flatMap { group ->
-                                    (0 until group.length).map { i ->
-                                        Triple(
-                                            group, i,
-                                            group.getTrackFormat(i).language,
-                                        )
-                                    }
+                                    (0 until group.length)
+                                        // Never re-apply an
+                                        // unsupported track: it
+                                        // would silence the title.
+                                        .filter { group.isTrackSupported(it) }
+                                        .map { i ->
+                                            Triple(
+                                                group, i,
+                                                group.getTrackFormat(i)
+                                                    .language,
+                                            )
+                                        }
                                 }
                             val match = PlayerSession.matchTrackLanguage(
                                 entries.map { it.third }, wanted,
@@ -968,16 +1597,7 @@ fun PlayerScreen(
             }
         }
         player.addListener(listener)
-        val mime = when {
-            activePlaybackUrl.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
-            activePlaybackUrl.contains(".mpd") -> MimeTypes.APPLICATION_MPD
-            activePlaybackUrl.contains(".ts") -> MimeTypes.VIDEO_MP2T
-            else -> null
-        }
-        val mediaItem = MediaItem.Builder()
-            .setUri(activePlaybackUrl)
-            .apply { if (mime != null) setMimeType(mime) }
-            .build()
+        val mediaItem = mediaItemFor(activePlaybackUrl)
         runCatching {
             val builder = player.trackSelectionParameters.buildUpon()
             // Session track choices outrank settings preferences
@@ -1038,11 +1658,49 @@ fun PlayerScreen(
         }
     }
 
+    // Background audio (Batch B, opt-in): attach this player to
+    // the MediaSession foreground service so minimizing /
+    // locking keeps audio with notification, lock-screen and
+    // Bluetooth controls. Detached while casting (TV owns
+    // playback) and on dispose (leaving the player stops).
+    val zapState = rememberUpdatedState(onZap)
+    val episodeNavState = rememberUpdatedState(onEpisodeNav)
+    DisposableEffect(
+        player, settings.backgroundAudio, dlnaDevice, castActive,
+        request.url, request.episodeIndex,
+    ) {
+        if (settings.backgroundAudio && dlnaDevice == null &&
+            !castActive
+        ) {
+            val next: (() -> Unit)? = when {
+                request.type == ContentType.LIVE ->
+                    ({ zapState.value(1) })
+                request.episodes.isNotEmpty() ->
+                    ({ episodeNavState.value(1) })
+                else -> null
+            }
+            val previous: (() -> Unit)? = when {
+                request.type == ContentType.LIVE ->
+                    ({ zapState.value(-1) })
+                request.episodes.isNotEmpty() ->
+                    ({ episodeNavState.value(-1) })
+                else -> null
+            }
+            BackgroundAudio.attach(context, player, next, previous)
+        }
+        onDispose {
+            BackgroundAudio.detach(context, player)
+        }
+    }
+
     // PiP lifecycle gate: active only while this screen is composed.
     DisposableEffect(Unit) {
         PlayerHolder.playerActive = true
         PlayerHolder.isPlaying = false
-        PlayerHolder.autoPipEnabled = settings.autoPip
+        // Background audio (opt-in) replaces auto-PiP:
+        // leaving the app keeps listening instead.
+        PlayerHolder.autoPipEnabled =
+            settings.autoPip && !settings.backgroundAudio
         onDispose {
             PlayerHolder.reset()
             activity?.clearAutoPipParams()
@@ -1125,8 +1783,14 @@ fun PlayerScreen(
     }
 
     // Keep screen on + auto-PiP flags
-    DisposableEffect(settings.keepScreenOn, settings.autoPip) {
-        PlayerHolder.autoPipEnabled = settings.autoPip
+    DisposableEffect(
+        settings.keepScreenOn, settings.autoPip,
+        settings.backgroundAudio,
+    ) {
+        // Background audio (opt-in) replaces auto-PiP:
+        // leaving the app keeps listening instead.
+        PlayerHolder.autoPipEnabled =
+            settings.autoPip && !settings.backgroundAudio
         if (settings.keepScreenOn) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
@@ -1181,6 +1845,149 @@ fun PlayerScreen(
             }
             bufferedMs = player.bufferedPosition.coerceAtLeast(0)
             inPip = activity?.isInPictureInPictureMode == true
+        }
+    }
+
+
+    // Stall watchdog (Batch A): continuous buffering past the
+    // threshold is a stall, not "loading forever". One timer
+    // per buffering episode — no polling, no main-thread scans,
+    // nothing runs while playback is healthy. Bounded recovery
+    // steps run; when they are exhausted the real stall error
+    // shows and the connection is released.
+    LaunchedEffect(
+        isBuffering, activePlaybackUrl, recoveryAttempt,
+        localStoppedForHandoff, dlnaDevice, castActive,
+    ) {
+        if (!isBuffering || localStoppedForHandoff ||
+            dlnaDevice != null || castActive || errorText != null
+        ) {
+            return@LaunchedEffect
+        }
+        val threshold = PlaybackRecovery.stallThresholdMs(
+            recoveryAttempt, hasPlayedThisTitle,
+        )
+        delay(threshold)
+        if (!isBuffering || localStoppedForHandoff ||
+            dlnaDevice != null || castActive || errorText != null ||
+            !player.playWhenReady
+        ) {
+            return@LaunchedEffect
+        }
+        if (!attemptRecovery("stall")) {
+            isBuffering = false
+            isPlaying = false
+            PlayerHolder.isPlaying = false
+            errorText = PlaybackRecovery.stallError(
+                recoveryAttempt, threshold,
+            )
+            runCatching { player.stop() }
+        }
+    }
+
+    // Stable playback earns a fresh recovery budget: 30s of
+    // continuous playing resets the incident counter, so a
+    // later, unrelated stall gets its own bounded steps.
+    LaunchedEffect(isPlaying, activePlaybackUrl) {
+        if (!isPlaying || recoveryAttempt == 0) return@LaunchedEffect
+        delay(30_000L)
+        if (player.isPlaying) recoveryAttempt = 0
+    }
+
+    // Stats v2 counters: dropped frames + bandwidth estimate.
+    // Written only while stats/info are visible, so the
+    // callbacks cost nothing during normal playback.
+    DisposableEffect(player) {
+        val analytics = object : AnalyticsListener {
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long,
+            ) {
+                if (statsOn || showInfoDialog) {
+                    droppedFramesTotal += droppedFrames
+                }
+            }
+
+            override fun onBandwidthEstimate(
+                eventTime: AnalyticsListener.EventTime,
+                totalLoadTimeMs: Int,
+                totalBytesLoaded: Long,
+                bitrateEstimate: Long,
+            ) {
+                if (statsOn || showInfoDialog) {
+                    bandwidthKbps = (bitrateEstimate / 1000L).toInt()
+                }
+            }
+        }
+        player.addAnalyticsListener(analytics)
+        onDispose { player.removeAnalyticsListener(analytics) }
+    }
+
+    // Subtitle auto-apply on next episode (Batch A): when the
+    // user applied an online subtitle in this series, search
+    // the same language for THIS episode and apply the best
+    // result. One bounded attempt per episode, after playback
+    // has had a moment to start; failure is a quiet hint, never
+    // an error over the video. Off/embedded choice clears the
+    // intent in the track sheet.
+    LaunchedEffect(request.url) {
+        if (!session.autoApplySubtitles || session.subtitlesOff ||
+            request.type != ContentType.SERIES ||
+            request.episodes.isEmpty() || subtitleAutoAttempted ||
+            appliedSubtitleUri.isNotBlank()
+        ) {
+            return@LaunchedEffect
+        }
+        subtitleAutoAttempted = true
+        delay(2_000L)
+        if (localStoppedForHandoff || dlnaDevice != null || castActive) {
+            return@LaunchedEffect
+        }
+        val episode = request.episodes.getOrNull(request.episodeIndex)
+        val language = session.subtitleLanguage
+            .ifBlank { settings.preferredSubtitleLanguage }
+            .ifBlank { "ar" }
+        val applied = runCatching {
+            val item = StreamItem(
+                id = request.seriesId.ifBlank { request.itemId },
+                name = request.seriesName.ifBlank {
+                    request.title.substringBefore(" —")
+                },
+                icon = request.icon,
+                type = request.type,
+                releaseDate = request.seriesReleaseDate,
+            )
+            val imdbId = runCatching {
+                ImdbRatings.ensureImdbId(item)
+            }.getOrNull()
+            val results = SubtitleSearch.search(
+                title = item.name,
+                language = language,
+                imdbId = imdbId,
+                season = episode?.season,
+                episode = episode?.episodeNum,
+            )
+            val best = results.firstOrNull() ?: return@runCatching false
+            // Applying reloads the media item; wait (bounded)
+            // until the episode is actually playing so auto-apply
+            // never restarts the initial load.
+            var waitedMs = 0
+            while (!hasPlayedThisTitle && waitedMs < 15_000) {
+                delay(500L)
+                waitedMs += 500
+            }
+            if (localStoppedForHandoff || dlnaDevice != null ||
+                castActive
+            ) {
+                return@runCatching false
+            }
+            applyOnlineSubtitle(best)
+        }.getOrDefault(false)
+        gestureHint = if (applied) {
+            "Subtitles applied for this episode"
+        } else {
+            "Couldn't auto-load subtitles for this episode"
         }
     }
 
@@ -1275,31 +2082,136 @@ fun PlayerScreen(
         onDispose {
             runCatching { equalizer?.release() }
             equalizer = null
+            runCatching { loudness?.release() }
+            loudness = null
+        }
+    }
+
+    // Persisted EQ preset + dialogue boost: applied when the audio
+    // session exists (tracks known), restored every title/episode.
+    LaunchedEffect(tracks, eqPreset, dialogueBoost) {
+        if (tracks == null) return@LaunchedEffect
+        runCatching {
+            if (eqPreset == "Off") {
+                equalizer?.enabled = false
+            } else {
+                if (equalizer == null) {
+                    equalizer = android.media.audiofx.Equalizer(
+                        0, player.audioSessionId,
+                    )
+                }
+                val eq = equalizer ?: return@runCatching
+                val index = (0 until eq.numberOfPresets).firstOrNull {
+                    eq.getPresetName(it.toShort()) == eqPreset
+                }
+                if (index != null) {
+                    eq.usePreset(index.toShort())
+                    eq.enabled = true
+                }
+            }
+            if (dialogueBoost) {
+                if (loudness == null) {
+                    loudness = android.media.audiofx.LoudnessEnhancer(
+                        player.audioSessionId,
+                    )
+                }
+                loudness?.setTargetGain(MediumLater.DIALOGUE_BOOST_MB)
+                loudness?.enabled = true
+            } else {
+                loudness?.enabled = false
+            }
+        }
+    }
+
+    // Frame-rate matching (opt-in): display mode = exact multiple
+    // of the video fps while playing; restore the user's refresh
+    // setting when leaving the player / turning it off.
+    LaunchedEffect(tracks, settings.matchFrameRate) {
+        val act = activity ?: return@LaunchedEffect
+        if (settings.matchFrameRate) {
+            val fps = player.videoFormat?.frameRate ?: 0f
+            if (fps > 0f) RefreshRate.applyForFps(act, fps)
+        }
+    }
+    DisposableEffect(settings.matchFrameRate) {
+        onDispose {
+            if (settings.matchFrameRate) {
+                activity?.let {
+                    RefreshRate.apply(it, settings.refreshRate)
+                }
+            }
+        }
+    }
+
+    // PiP remote actions receiver (-10s / play-pause / +10s).
+    DisposableEffect(player) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.getIntExtra(PIP_EXTRA, 0)) {
+                    1 -> player.seekTo(
+                        (player.currentPosition - 10_000)
+                            .coerceAtLeast(0)
+                    )
+                    2 -> if (player.isPlaying) player.pause()
+                        else player.play()
+                    3 -> player.seekTo(player.currentPosition + 10_000)
+                }
+            }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(
+                    receiver, IntentFilter(PIP_ACTION),
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(
+                    receiver, IntentFilter(PIP_ACTION),
+                )
+            }
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
         }
     }
 
     // Auto-PiP: register params ahead of leaving (Android 12+ auto-enter),
     // ONLY while actively playing with the setting on. Paused/ended/error
     // or setting-off immediately disarms auto-enter.
-    LaunchedEffect(isPlaying, settings.autoPip, tracks, errorText, playbackEnded) {
+    LaunchedEffect(
+        isPlaying, settings.autoPip, settings.backgroundAudio,
+        tracks, errorText, playbackEnded,
+    ) {
         val act = activity ?: return@LaunchedEffect
         PlayerHolder.playerActive = true
         PlayerHolder.isPlaying = isPlaying && !playbackEnded && errorText == null
-        PlayerHolder.autoPipEnabled = settings.autoPip
+        // Background audio (opt-in) replaces auto-PiP:
+        // leaving the app keeps listening instead.
+        PlayerHolder.autoPipEnabled =
+            settings.autoPip && !settings.backgroundAudio
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val eligible = CatalogQuery.shouldAutoPip(
                 playerActive = true,
                 isPlaying = PlayerHolder.isPlaying,
-                autoPipEnabled = settings.autoPip,
+                autoPipEnabled = settings.autoPip &&
+                    !settings.backgroundAudio,
                 alreadyInPip = false,
             )
             runCatching {
-                act.setPictureInPictureParams(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(pipAspectRatio(player))
-                        .setAutoEnterEnabled(eligible)
-                        .build()
-                )
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(pipAspectRatio(player))
+                    .setActions(
+                        pipRemoteActions(
+                            context, isPlaying,
+                            request.type == ContentType.LIVE &&
+                                !request.isCatchup,
+                        )
+                    )
+                    .setAutoEnterEnabled(eligible)
+                    .build()
+                PlayerHolder.pipParams = params
+                act.setPictureInPictureParams(params)
             }
         }
     }
@@ -1569,22 +2481,21 @@ fun PlayerScreen(
                 else -> MimeTypes.APPLICATION_SUBRIP
             }
             val pos = player.currentPosition
-            val wasPlaying = player.isPlaying
-            val item = MediaItem.Builder()
-                .setUri(activePlaybackUrl)
-                .setSubtitleConfigurations(
-                    listOf(
-                        MediaItem.SubtitleConfiguration.Builder(uri)
-                            .setMimeType(mime)
-                            .setLanguage(settings.preferredSubtitleLanguage.ifBlank { "und" })
-                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                            .build()
-                    )
-                )
-                .build()
-            player.setMediaItem(item)
+            val wasPlaying = player.playWhenReady
+            // Kept across recovery reloads/rebuilds; a file is
+            // episode-specific, so online auto-apply turns off.
+            appliedSubtitleUri = uri.toString()
+            appliedSubtitleMime = mime
+            appliedSubtitleLanguage =
+                settings.preferredSubtitleLanguage.ifBlank { "und" }
+            saveSession { it.copy(autoApplySubtitles = false) }
+            player.trackSelectionParameters =
+                player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            player.setMediaItem(mediaItemFor(activePlaybackUrl))
             player.prepare()
-            player.seekTo(pos)
+            if (!isLive && pos > 0L) player.seekTo(pos)
             player.playWhenReady = wasPlaying
             gestureHint = "Subtitle loaded"
         }
@@ -1712,7 +2623,14 @@ fun PlayerScreen(
                     )
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = pinchZoom
+                    scaleY = pinchZoom
+                    translationX = pinchPanX
+                    translationY = pinchPanY
+                },
         )
 
         // Gesture layer
@@ -1848,6 +2766,162 @@ fun PlayerScreen(
                             },
                         )
                     }
+                    // Extra gestures (opt-in, Settings → Playback):
+                    // long-press 2x, horizontal swipe-seek, pinch
+                    // zoom. Off = today's gestures exactly.
+                    .then(
+                        if (!settings.extraPlayerGestures) Modifier
+                        else Modifier
+                            .pointerInput(locked, isLive) {
+                                var previousSpeed = 1f
+                                var longPressed = false
+                                detectTapGestures(
+                                    onPress = {
+                                        longPressed = false
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            if (longPressed) {
+                                                player.setPlaybackSpeed(
+                                                    MediumLater
+                                                        .longPressSpeed(
+                                                            false,
+                                                            previousSpeed,
+                                                        )
+                                                )
+                                                speed = previousSpeed
+                                                gestureHint = null
+                                            }
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (!locked && !isLive) {
+                                            longPressed = true
+                                            previousSpeed = speed
+                                            player.setPlaybackSpeed(
+                                                MediumLater.longPressSpeed(
+                                                    true, previousSpeed,
+                                                )
+                                            )
+                                            gestureHint = "2x"
+                                            haptics.performHapticFeedback(
+                                                HapticFeedbackType.LongPress
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                            .pointerInput(locked, isLive) {
+                                var totalDrag = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { totalDrag = 0f },
+                                    onDragEnd = {
+                                        if (!locked && !isLive) {
+                                            val delta =
+                                                MediumLater.swipeSeekDeltaMs(
+                                                    totalDrag,
+                                                    size.width.toFloat(),
+                                                )
+                                            if (delta != 0L) {
+                                                if (dlnaDevice != null) {
+                                                    requestDlnaSeekBy(delta)
+                                                } else {
+                                                    player.seekTo(
+                                                        (player
+                                                            .currentPosition +
+                                                            delta)
+                                                            .coerceAtLeast(0)
+                                                    )
+                                                }
+                                                gestureHint =
+                                                    (if (delta > 0) "+"
+                                                    else "") +
+                                                        "${delta / 1000}s"
+                                            }
+                                        }
+                                        totalDrag = 0f
+                                    },
+                                    onDragCancel = { totalDrag = 0f },
+                                    onHorizontalDrag = { change, drag ->
+                                        if (!locked && !isLive) {
+                                            totalDrag += drag
+                                            change.consume()
+                                            val delta =
+                                                MediumLater.swipeSeekDeltaMs(
+                                                    totalDrag,
+                                                    size.width.toFloat(),
+                                                )
+                                            gestureHint =
+                                                (if (delta >= 0) "+"
+                                                else "") +
+                                                    "${delta / 1000}s"
+                                        }
+                                    },
+                                )
+                            }
+                            .pointerInput(locked) {
+                                // Pinch zoom: two pointers only, so
+                                // single-finger tap/drag gestures
+                                // above are never consumed by it.
+                                awaitPointerEventScope {
+                                    var lastDistance = 0f
+                                    var lastCentroid =
+                                        androidx.compose.ui.geometry
+                                            .Offset.Zero
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes
+                                            .filter { it.pressed }
+                                        if (locked ||
+                                            pressed.size < 2
+                                        ) {
+                                            lastDistance = 0f
+                                            continue
+                                        }
+                                        val a = pressed[0].position
+                                        val b = pressed[1].position
+                                        val distance = (a - b)
+                                            .getDistance()
+                                        val centroid = (a + b) / 2f
+                                        if (lastDistance > 0f &&
+                                            distance > 0f
+                                        ) {
+                                            pinchZoom =
+                                                MediumLater.pinchZoom(
+                                                    pinchZoom,
+                                                    distance /
+                                                        lastDistance,
+                                                )
+                                            pinchPanX =
+                                                MediumLater.pinchPan(
+                                                    pinchPanX,
+                                                    centroid.x -
+                                                        lastCentroid.x,
+                                                    size.width.toFloat(),
+                                                    pinchZoom,
+                                                )
+                                            pinchPanY =
+                                                MediumLater.pinchPan(
+                                                    pinchPanY,
+                                                    centroid.y -
+                                                        lastCentroid.y,
+                                                    size.height.toFloat(),
+                                                    pinchZoom,
+                                                )
+                                            if (pinchZoom <= 1f) {
+                                                pinchPanX = 0f
+                                                pinchPanY = 0f
+                                            }
+                                            pressed.forEach {
+                                                it.consume()
+                                            }
+                                        }
+                                        lastDistance = distance
+                                        lastCentroid = centroid
+                                    }
+                                }
+                            }
+                    )
             )
         }
 
@@ -1976,6 +3050,42 @@ fun PlayerScreen(
         if (statsOn && !inPip) {
             val vf = player.videoFormat
             val af = player.audioFormat
+            val snapshot = PlaybackStats.Snapshot(
+                stateLabel = when {
+                    errorText != null -> "Error"
+                    localStoppedForHandoff -> "Stopped"
+                    isBuffering -> "Buffering"
+                    isPlaying -> "Playing"
+                    else -> "Paused"
+                },
+                formatLabel = PlaybackStats.formatLabel(
+                    activePlaybackUrl, request.ext,
+                ),
+                serverLabel = PlaybackStats.serverLabel(
+                    activePlaybackUrl, request.url,
+                ),
+                videoWidth = vf?.width ?: 0,
+                videoHeight = vf?.height ?: 0,
+                frameRate = vf?.frameRate ?: 0f,
+                videoBitrateKbps = (vf?.bitrate ?: 0) / 1000,
+                videoCodec = PlaybackRecovery.friendlyCodec(
+                    vf?.codecs ?: vf?.sampleMimeType
+                ),
+                audioCodec = PlaybackRecovery.friendlyCodec(
+                    af?.codecs ?: af?.sampleMimeType
+                ),
+                audioSampleRate = af?.sampleRate ?: 0,
+                audioChannels = af?.channelCount ?: 0,
+                audioBitrateKbps = (af?.bitrate ?: 0) / 1000,
+                bufferedAheadMs = (bufferedMs - positionMs)
+                    .coerceAtLeast(0L),
+                bufferedPercent = player.bufferedPercentage,
+                bandwidthKbps = bandwidthKbps,
+                droppedFrames = droppedFramesTotal,
+                speed = speed,
+                channelNumber = request.channelNumber,
+                recoveryAttempts = recoveryAttempt,
+            )
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1987,24 +3097,8 @@ fun PlayerScreen(
                 ),
             ) {
                 Text(
-                    buildString {
-                        if (vf != null) {
-                            append("${vf.width}×${vf.height}")
-                            if (vf.frameRate > 0) append(" @ ${vf.frameRate}fps")
-                            if (vf.bitrate > 0) append(" · ${vf.bitrate / 1000} kbps")
-                            vf.codecs?.let { append(" · $it") }
-                            append("\n")
-                        }
-                        if (af != null) {
-                            append("Audio ${af.sampleRate}Hz ${af.channelCount}ch")
-                            af.codecs?.let { append(" · $it") }
-                            append("\n")
-                        }
-                        append("Buffered ${player.bufferedPercentage}% · ${speed}x")
-                        if (request.channelNumber > 0) {
-                            append(" · CH ${request.channelNumber}")
-                        }
-                    },
+                    PlaybackStats.overlayLines(snapshot)
+                        .joinToString("\n"),
                     color = Color.White,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2122,9 +3216,12 @@ fun PlayerScreen(
                 Spacer(Modifier.height(12.dp))
                 Row {
                     TextButton(onClick = {
-                        errorText = null
-                        player.prepare()
-                        player.play()
+                        // Manual retry earns a fresh bounded
+                        // recovery budget on the current URL.
+                        recoveryAttempt = 0
+                        loadPlaybackUrl(
+                            activePlaybackUrl, recoveryResumeMs(),
+                        )
                     }) { Text("Retry") }
                     TextButton(onClick = exitPlayer) { Text("Back") }
                 }
@@ -2259,6 +3356,11 @@ fun PlayerScreen(
                             if (CatalogQuery.shouldManualPip(PlayerHolder.playerActive)) {
                                 val builder = PictureInPictureParams.Builder()
                                     .setAspectRatio(pipAspectRatio(player))
+                                    .setActions(
+                                        pipRemoteActions(
+                                            context, isPlaying, isLive,
+                                        )
+                                    )
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                     builder.setAutoEnterEnabled(false)
                                 }
@@ -2337,6 +3439,10 @@ fun PlayerScreen(
                                 // on the fading center button: ignore.
                             } else if (dlnaDevice != null) {
                                 toggleDlnaPlayPause()
+                            } else if (localStoppedForHandoff) {
+                                loadPlaybackUrl(
+                                    activePlaybackUrl, handoffResumeMs,
+                                )
                             } else if (player.isPlaying) {
                                 player.pause()
                             } else {
@@ -2392,8 +3498,10 @@ fun PlayerScreen(
                 }
             }
 
-            // Channel zap (live)
-            if (request.liveSiblings.size > 1) {
+            // Channel zap (live) + channel drawer (Batch B)
+            if (request.liveSiblings.size > 1 ||
+                liveChannels.size > 1
+            ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -2406,6 +3514,16 @@ fun PlayerScreen(
                         size = 48.dp,
                         iconSize = 26.dp,
                     )
+                    if (liveChannels.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        GlassIconButton(
+                            icon = Icons.Filled.List,
+                            contentDescription = "Channel list",
+                            onClick = { showChannelDrawer = true },
+                            size = 48.dp,
+                            iconSize = 26.dp,
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     GlassIconButton(
                         icon = Icons.Filled.KeyboardArrowDown,
@@ -2671,12 +3789,20 @@ fun PlayerScreen(
                                 R.string.player_subtitles_off,
                             ),
                             icon = Icons.Filled.ClosedCaption,
+                            selected = session.subtitlesOff &&
+                                appliedSubtitleUri.isBlank(),
                         ) {
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
-                            saveSession { it.copy(subtitlesOff = true) }
+                            appliedSubtitleUri = ""
+                            saveSession {
+                                it.copy(
+                                    subtitlesOff = true,
+                                    autoApplySubtitles = false,
+                                )
+                            }
                             showSubtitleDialog = false
                         }
                     }
@@ -2690,14 +3816,54 @@ fun PlayerScreen(
                     groups.forEach { group ->
                         for (i in 0 until group.length) {
                             val format = group.getTrackFormat(i)
-                            val label = listOfNotNull(
-                                format.label,
-                                format.language,
-                                format.codecs,
-                            ).joinToString(" · ").ifBlank { "Track ${i + 1}" }
+                            val supported = group.isTrackSupported(i)
+                            val languageDisplay = format.language
+                                ?.takeIf {
+                                    it.isNotBlank() &&
+                                        !it.equals("und", true)
+                                }
+                                ?.let { code ->
+                                    java.util.Locale
+                                        .forLanguageTag(code)
+                                        .getDisplayLanguage(
+                                            java.util.Locale.ENGLISH
+                                        )
+                                        .replaceFirstChar {
+                                            it.uppercase()
+                                        }
+                                }
+                                .orEmpty()
+                            val label = PlaybackRecovery.trackLabel(
+                                label = format.label,
+                                languageDisplay = languageDisplay,
+                                languageCode = format.language,
+                                codecs = format.codecs
+                                    ?: format.sampleMimeType,
+                                channelCount = if (showAudioDialog) {
+                                    format.channelCount
+                                } else {
+                                    0
+                                },
+                                bitrate = format.bitrate,
+                                index = i,
+                            )
                             SheetOption(
                                 label = label,
+                                subtitle = if (!supported) {
+                                    "Unsupported on this device"
+                                } else if (
+                                    format.selectionFlags and
+                                    C.SELECTION_FLAG_FORCED != 0
+                                ) {
+                                    "Forced"
+                                } else {
+                                    ""
+                                },
                                 selected = group.isTrackSelected(i),
+                                // Unsupported tracks render grey
+                                // and cannot be selected — picking
+                                // one used to silence the title.
+                                enabled = supported,
                                 icon = if (showAudioDialog) {
                                     Icons.Filled.Audiotrack
                                 } else {
@@ -2714,23 +3880,95 @@ fun PlayerScreen(
                                 // Remember by language for the next
                                 // episode (index order may differ).
                                 val chosenLanguage = format.language.orEmpty()
-                                if (chosenLanguage.isNotBlank()) {
-                                    saveSession {
-                                        if (showAudioDialog) {
+                                if (!showAudioDialog) {
+                                    // Embedded choice replaces any
+                                    // online auto-apply intent.
+                                    appliedSubtitleUri = ""
+                                }
+                                saveSession {
+                                    if (showAudioDialog) {
+                                        if (chosenLanguage.isNotBlank()) {
                                             it.copy(
                                                 audioTrackLanguage = chosenLanguage,
                                             )
                                         } else {
-                                            it.copy(
-                                                subtitleTrackLanguage = chosenLanguage,
-                                                subtitlesOff = false,
-                                            )
+                                            it
                                         }
+                                    } else {
+                                        it.copy(
+                                            subtitleTrackLanguage =
+                                                chosenLanguage.ifBlank {
+                                                    it.subtitleTrackLanguage
+                                                },
+                                            subtitlesOff = false,
+                                            autoApplySubtitles = false,
+                                        )
                                     }
                                 }
                                 showAudioDialog = false
                                 showSubtitleDialog = false
                             }
+                        }
+                    }
+                    if (!showAudioDialog) {
+                        // Embedded subtitle controls in the sheet
+                        // (Batch A): size + delay apply live to
+                        // embedded and downloaded subtitles.
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Subtitle size: ${subtitleSizeSp}sp · " +
+                                "delay: " +
+                                PlaybackRecovery.subtitleDelayLabel(
+                                    subtitleDelayMs
+                                ) +
+                                if (subtitleDelayMs > 0) {
+                                    " (later)"
+                                } else if (subtitleDelayMs < 0) {
+                                    " (earlier)"
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NovaChip(
+                                label = "Size -", selected = false,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                subtitleSizeSp = (subtitleSizeSp - 2).coerceAtLeast(12)
+                                saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
+                            }
+                            NovaChip(
+                                label = "Size +", selected = false,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                subtitleSizeSp = (subtitleSizeSp + 2).coerceAtMost(32)
+                                saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
+                            }
+                            NovaChip(
+                                label = "Delay -", selected = false,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                setSubtitleDelay(subtitleDelayMs - 250L)
+                            }
+                            NovaChip(
+                                label = "Delay +", selected = false,
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true,
+                            ) {
+                                setSubtitleDelay(subtitleDelayMs + 250L)
+                            }
+                        }
+                        if (subtitleDelayMs != 0L) {
+                            NovaChip(
+                                label = "Reset delay", selected = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                fillWidth = true,
+                            ) { setSubtitleDelay(0L) }
                         }
                     }
                 }
@@ -2752,6 +3990,24 @@ fun PlayerScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetInfoRow("Title", request.title)
+                    SheetInfoRow(
+                        "State",
+                        when {
+                            errorText != null -> "Error"
+                            localStoppedForHandoff -> "Stopped"
+                            isBuffering -> "Buffering"
+                            isPlaying -> "Playing"
+                            else -> "Paused"
+                        },
+                    )
+                    SheetInfoRow(
+                        "Format",
+                        PlaybackStats.formatLabel(
+                            activePlaybackUrl, request.ext,
+                        ) + " · " + PlaybackStats.serverLabel(
+                            activePlaybackUrl, request.url,
+                        ),
+                    )
                     if (vf != null) {
                         SheetInfoRow(
                             "Video",
@@ -2762,32 +4018,68 @@ fun PlayerScreen(
                                     ""
                                 }),
                         )
+                        PlaybackRecovery.friendlyCodec(
+                            vf.codecs ?: vf.sampleMimeType
+                        ).takeIf { it.isNotBlank() }?.let {
+                            SheetInfoRow("Video codec", it)
+                        }
                         if (vf.bitrate > 0) {
                             SheetInfoRow(
                                 "Video bitrate",
-                                "${vf.bitrate / 1000} kbps",
+                                PlaybackStats.formatKbps(vf.bitrate / 1000),
                             )
                         }
-                        vf.codecs?.let { SheetInfoRow("Video codec", it) }
                     } else {
                         SheetInfoRow("Video", "Not available yet")
                     }
                     if (af != null) {
                         SheetInfoRow(
                             "Audio",
-                            "${af.sampleRate} Hz · ${af.channelCount} ch",
+                            listOf(
+                                PlaybackRecovery.friendlyCodec(
+                                    af.codecs ?: af.sampleMimeType
+                                ),
+                                PlaybackRecovery.channelLayout(
+                                    af.channelCount
+                                ),
+                                if (af.sampleRate > 0) {
+                                    "${af.sampleRate} Hz"
+                                } else {
+                                    ""
+                                },
+                            ).filter { it.isNotBlank() }
+                                .joinToString(" · "),
                         )
                         if (af.bitrate > 0) {
                             SheetInfoRow(
                                 "Audio bitrate",
-                                "${af.bitrate / 1000} kbps",
+                                PlaybackStats.formatKbps(af.bitrate / 1000),
                             )
                         }
-                        af.codecs?.let { SheetInfoRow("Audio codec", it) }
                     }
                     SheetInfoRow(
-                        "Buffered", "${player.bufferedPercentage}%",
+                        "Buffer ahead",
+                        PlaybackStats.formatSeconds(
+                            (bufferedMs - positionMs).coerceAtLeast(0L)
+                        ) + " (${player.bufferedPercentage}%)",
                     )
+                    if (bandwidthKbps > 0) {
+                        SheetInfoRow(
+                            "Network (est.)",
+                            "~" + PlaybackStats.formatKbps(bandwidthKbps),
+                        )
+                    }
+                    if (droppedFramesTotal > 0) {
+                        SheetInfoRow(
+                            "Dropped frames", "$droppedFramesTotal",
+                        )
+                    }
+                    if (recoveryAttempt > 0) {
+                        SheetInfoRow(
+                            "Auto-recovery",
+                            "$recoveryAttempt attempt(s) this incident",
+                        )
+                    }
                     SheetInfoRow("Speed", "${speed}x")
                 }
             },
@@ -2821,6 +4113,58 @@ fun PlayerScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (request.type == ContentType.LIVE) {
+                        MoreGroup("Live TV") {
+                            if (liveChannels.isNotEmpty()) {
+                                MoreRow(
+                                    Icons.Filled.List,
+                                    "Channel list",
+                                    "Logos · now/next · search",
+                                ) {
+                                    showMoreDialog = false
+                                    showChannelDrawer = true
+                                }
+                            }
+                            currentLiveItem?.let { channel ->
+                                if (channel.archiveDurationDays > 0) {
+                                    MoreRow(
+                                        Icons.Filled.History,
+                                        "Catch-up",
+                                        "${channel.archiveDurationDays} days archive",
+                                    ) {
+                                        showMoreDialog = false
+                                        catchupChannel = channel
+                                    }
+                                    MoreRow(
+                                        Icons.Filled.Replay,
+                                        "Start Over",
+                                        "Watch from the beginning",
+                                    ) {
+                                        showMoreDialog = false
+                                        if (!onStartOver(
+                                                channel, epgPrograms,
+                                            )
+                                        ) {
+                                            gestureHint =
+                                                "Start Over isn't available on this channel"
+                                        }
+                                    }
+                                }
+                            }
+                            if (request.isCatchup) {
+                                MoreRow(
+                                    Icons.Filled.LiveTv, "Go Live",
+                                    "Back to the live edge",
+                                ) {
+                                    showMoreDialog = false
+                                    if (!onGoLive()) {
+                                        gestureHint =
+                                            "Couldn't go live — channel not in the catalog"
+                                    }
+                                }
+                            }
+                        }
+                    }
                     MoreGroup("TV & sharing") {
                         MoreRow(
                             Icons.Filled.Cast, "Cast to TV",
@@ -2843,15 +4187,31 @@ fun PlayerScreen(
                             "Open in another app",
                         ) {
                             showMoreDialog = false
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(
-                                    Uri.parse(activePlaybackUrl), "video/*",
-                                )
-                                addFlags(
-                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                )
+                            // Max-1: release the single
+                            // connection before the other app
+                            // opens the stream, or both fail.
+                            if (stopLocalForHandoff("the external player")) {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(
+                                        Uri.parse(activePlaybackUrl), "video/*",
+                                    )
+                                    addFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                }
+                                runCatching {
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    // No external player: resume
+                                    // here instead of a dead stop.
+                                    loadPlaybackUrl(
+                                        activePlaybackUrl, handoffResumeMs,
+                                    )
+                                    gestureHint =
+                                        "No external player found — " +
+                                            "resumed here"
+                                }
                             }
-                            runCatching { context.startActivity(intent) }
                         }
                     }
                     if (!isLive) {
@@ -2876,8 +4236,22 @@ fun PlayerScreen(
                     }
                     MoreGroup("Playback") {
                         MoreRow(
+                            Icons.Filled.Info, "Quality",
+                            player.videoFormat?.let { vf ->
+                                MediumLater.qualityLabel(
+                                    vf.width, vf.height, vf.bitrate,
+                                    vf.frameRate,
+                                )
+                            } ?: "Auto",
+                        ) {
+                            showMoreDialog = false
+                            showQualityDialog = true
+                        }
+                        MoreRow(
                             Icons.Filled.Bedtime, "Sleep timer",
-                            if (sleepEndsAt > 0) {
+                            if (sleepAtEpisodeEnd) {
+                                "End of episode"
+                            } else if (sleepEndsAt > 0) {
                                 val mins = ((sleepEndsAt -
                                     System.currentTimeMillis()) / 60_000)
                                     .coerceAtLeast(0)
@@ -2915,6 +4289,48 @@ fun PlayerScreen(
                             statsOn = !statsOn
                             showMoreDialog = false
                         }
+                        MoreRow(
+                            Icons.Filled.Headphones,
+                            "Background audio",
+                            if (settings.backgroundAudio) {
+                                "On · lock-screen controls"
+                            } else {
+                                "Off"
+                            },
+                        ) {
+                            onToggleBackgroundAudio(
+                                !settings.backgroundAudio
+                            )
+                            gestureHint = if (
+                                !settings.backgroundAudio
+                            ) {
+                                "Background audio on — minimize or lock and keep listening"
+                            } else {
+                                "Background audio off"
+                            }
+                        }
+                        if (!isLive) {
+                            MoreRow(
+                                Icons.Filled.Subtitles,
+                                "Arabic subtitles on Samsung TV",
+                                if (settings.dlnaArabicSubtitles) {
+                                    "On · sent when casting"
+                                } else {
+                                    "Off"
+                                },
+                            ) {
+                                onToggleDlnaArabicSubtitles(
+                                    !settings.dlnaArabicSubtitles
+                                )
+                                gestureHint = if (
+                                    !settings.dlnaArabicSubtitles
+                                ) {
+                                    "Arabic TV subtitles on — cast a movie or episode"
+                                } else {
+                                    "Arabic TV subtitles off"
+                                }
+                            }
+                        }
                     }
                     MoreGroup("Title") {
                         MoreRow(
@@ -2930,16 +4346,22 @@ fun PlayerScreen(
                                 "Watch offline",
                             ) {
                                 showMoreDialog = false
+                                // Max-1: downloading while
+                                // streaming burns two connections
+                                // and kills both. Stop local
+                                // first (Play resumes here).
+                                if (!stopLocalForHandoff("the download")) {
+                                    return@MoreRow
+                                }
                                 onDownload(
                                     request.copy(
                                         url = activePlaybackUrl,
-                                        fallbackUrl = if (
-                                            activePlaybackUrl == request.url
-                                        ) {
-                                            request.fallbackUrl
-                                        } else {
-                                            request.url
-                                        },
+                                        fallbackUrl =
+                                            PlaybackRecovery.backupTarget(
+                                                activePlaybackUrl,
+                                                request.url,
+                                                request.fallbackUrl,
+                                            ) ?: "",
                                     )
                                 )
                             }
@@ -2967,6 +4389,77 @@ fun PlayerScreen(
                     Text(stringResource(R.string.action_close))
                 }
             },
+        )
+    }
+
+    // Channel drawer (Batch B): slides over the live player;
+    // selecting replaces the current request (max-1 safe).
+    AnimatedVisibility(
+        visible = showChannelDrawer,
+        enter = fadeIn(AnimationPrefs.springSpec()) +
+            slideInHorizontally(AnimationPrefs.springSpec()) { -it },
+        exit = fadeOut(AnimationPrefs.springSpec()) +
+            slideOutHorizontally(AnimationPrefs.springSpec()) { -it },
+    ) {
+        ChannelDrawerPanel(
+            channels = liveChannels,
+            categories = liveCategories,
+            currentChannelId = request.itemId,
+            favoriteIds = favoriteLiveIds,
+            recentIds = recentLiveIds,
+            onFetchEpg = onFetchEpg,
+            onSelect = { channel ->
+                showChannelDrawer = false
+                if (channel.id != request.itemId ||
+                    request.isCatchup
+                ) {
+                    onSelectChannel(channel)
+                }
+            },
+            onToggleFavorite = onToggleFavoriteChannel,
+            onCatchup = { channel ->
+                showChannelDrawer = false
+                catchupChannel = channel
+            },
+            onDismiss = { showChannelDrawer = false },
+        )
+    }
+
+    // Catch-up browser (Batch B).
+    catchupChannel?.let { channel ->
+        CatchupSheet(
+            channel = channel,
+            programs = catchupPrograms,
+            isCurrentCatchup = request.isCatchup &&
+                request.itemId == channel.id,
+            onPlayProgram = { program ->
+                if (onCatchupProgram(channel, program)) {
+                    catchupChannel = null
+                } else {
+                    gestureHint =
+                        "That programme isn't available in catch-up"
+                }
+            },
+            onStartOver = {
+                if (onStartOver(
+                        channel, catchupPrograms.orEmpty(),
+                    )
+                ) {
+                    catchupChannel = null
+                } else {
+                    gestureHint =
+                        "Start Over isn't available on this channel"
+                }
+            },
+            onGoLive = {
+                if (onGoLive()) {
+                    catchupChannel = null
+                } else {
+                    gestureHint =
+                        "Couldn't go live — channel not in the catalog"
+                }
+            },
+            onDismiss = { catchupChannel = null },
         )
     }
 
@@ -3107,7 +4600,10 @@ fun PlayerScreen(
                         }
                     Text(
                         "Subtitle size: ${subtitleSizeSp}sp · " +
-                            "delay: ${subtitleDelayMs} ms",
+                            "delay: " +
+                            PlaybackRecovery.subtitleDelayLabel(
+                                subtitleDelayMs
+                            ),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -3133,16 +4629,14 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f),
                             fillWidth = true,
                         ) {
-                            subtitleDelayMs -= 250L
-                            saveSession { it.copy(subtitleDelayMs = subtitleDelayMs) }
+                            setSubtitleDelay(subtitleDelayMs - 250L)
                         }
                         NovaChip(
                             label = "Delay +", selected = false,
                             modifier = Modifier.weight(1f),
                             fillWidth = true,
                         ) {
-                            subtitleDelayMs += 250L
-                            saveSession { it.copy(subtitleDelayMs = subtitleDelayMs) }
+                            setSubtitleDelay(subtitleDelayMs + 250L)
                         }
                     }
                     GradientButton(
@@ -3213,65 +4707,21 @@ fun PlayerScreen(
                             icon = Icons.Filled.ClosedCaption,
                             enabled = !subtitleBusy,
                         ) {
-                                subtitleBusy = true
-                                subtitleStatus = "Downloading…"
-                                playerScope.launch {
-                                    runCatching {
-                                        SubtitleSearch.download(
-                                            result, context.cacheDir,
-                                            subtitleDelayMs,
-                                        )
-                                    }.onSuccess { file ->
-                                        val pos = player.currentPosition
-                                        val wasPlaying = player.isPlaying
-                                        val mime = when (result.format) {
-                                            "vtt" -> MimeTypes.TEXT_VTT
-                                            "ass", "ssa" -> MimeTypes.TEXT_SSA
-                                            else -> MimeTypes.APPLICATION_SUBRIP
-                                        }
-                                        val item = MediaItem.Builder()
-                                            .setUri(activePlaybackUrl)
-                                            .setSubtitleConfigurations(
-                                                listOf(
-                                                    MediaItem.SubtitleConfiguration
-                                                        .Builder(Uri.fromFile(file))
-                                                        .setMimeType(mime)
-                                                        .setLanguage(result.language)
-                                                        .setSelectionFlags(
-                                                            C.SELECTION_FLAG_DEFAULT
-                                                        )
-                                                        .build()
-                                                )
-                                            )
-                                            .build()
-                                        player.trackSelectionParameters =
-                                            player.trackSelectionParameters
-                                                .buildUpon()
-                                                .setTrackTypeDisabled(
-                                                    C.TRACK_TYPE_TEXT, false,
-                                                )
-                                                .build()
-                                        player.setMediaItem(item)
-                                        player.prepare()
-                                        player.seekTo(pos)
-                                        player.playWhenReady = wasPlaying
-                                        lastSubtitleUrl = result.downloadUrl
-                                        lastSubtitleLanguage = result.language
-                                        saveSession {
-                                            it.copy(
-                                                subtitleLanguage = result.language,
-                                                subtitlesOff = false,
-                                            )
-                                        }
-                                        gestureHint = "Subtitle applied"
-                                        showSubtitleSearch = false
-                                    }.onFailure { error ->
-                                        subtitleStatus = "Download failed: " +
-                                            (error.message ?: "network")
-                                    }
-                                    subtitleBusy = false
+                            subtitleBusy = true
+                            subtitleStatus = "Downloading…"
+                            playerScope.launch {
+                                val applied = applyOnlineSubtitle(result)
+                                if (applied) {
+                                    gestureHint = "Subtitle applied"
+                                    showSubtitleSearch = false
+                                } else {
+                                    subtitleStatus =
+                                        "Download failed — check " +
+                                            "your connection and retry"
                                 }
+                                subtitleBusy = false
                             }
+                        }
                         Spacer(Modifier.height(8.dp))
                     }
                 }
@@ -3738,6 +5188,24 @@ fun PlayerScreen(
                                                 )
                                                 dlnaDiagnostics = ""
                                                 playerScope.launch {
+                                                    // Arabic sidecar
+                                                    // (opt-in): resolve
+                                                    // before the TV
+                                                    // fetches; failure
+                                                    // casts without it.
+                                                    val srtBytes =
+                                                        dlnaArabicSrtBytes()
+                                                    DlnaRelay.setSubtitle(
+                                                        srtBytes
+                                                    )
+                                                    val subtitleNote = when {
+                                                        srtBytes != null ->
+                                                            "Arabic subtitles sent to TV — turn subtitles on with the TV remote if needed"
+                                                        settings.dlnaArabicSubtitles &&
+                                                            !isLive ->
+                                                            "Casting without Arabic subtitles — none found"
+                                                        else -> ""
+                                                    }
                                                     runCatching {
                                                         Dlna.playOn(
                                                             device = device,
@@ -3755,6 +5223,9 @@ fun PlayerScreen(
                                                             isLive = isLive,
                                                             durationMs =
                                                                 durationMs,
+                                                            subtitleUrl =
+                                                                DlnaRelay
+                                                                    .subtitleUrl(),
                                                         )
                                                     }.onSuccess { resumed ->
                                                         DlnaRelay
@@ -3778,10 +5249,15 @@ fun PlayerScreen(
                                                         }
                                                         dlnaStatus =
                                                             if (resumed) {
-                                                                ""
+                                                                subtitleNote
                                                             } else {
                                                                 "Started over " +
-                                                                    "on TV"
+                                                                    "on TV" +
+                                                                    if (subtitleNote.isNotBlank()) {
+                                                                        " • $subtitleNote"
+                                                                    } else {
+                                                                        ""
+                                                                    }
                                                             }
                                                     }.onFailure { error ->
                                                         dlnaDiagnostics =
@@ -4246,25 +5722,115 @@ fun PlayerScreen(
         )
     }
 
+    if (showQualityDialog) {
+        val videoGroups = tracks?.groups?.filter {
+            it.type == C.TRACK_TYPE_VIDEO
+        } ?: emptyList()
+        PlayerSheet(
+            onDismissRequest = { showQualityDialog = false },
+            title = { Text("Quality") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SheetOption(
+                        label = "Auto",
+                        subtitle = "Best quality the stream offers",
+                        icon = Icons.Filled.Info,
+                    ) {
+                        player.trackSelectionParameters =
+                            player.trackSelectionParameters.buildUpon()
+                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                                .build()
+                        gestureHint = "Quality: Auto"
+                        showQualityDialog = false
+                    }
+                    if (videoGroups.isEmpty() ||
+                        videoGroups.all { it.length <= 1 }
+                    ) {
+                        Text(
+                            "This stream has a single quality " +
+                                "rendition, so there is nothing " +
+                                "to switch between.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NovaColors.TextSecondary,
+                        )
+                    }
+                    videoGroups.forEach { group ->
+                        for (i in 0 until group.length) {
+                            val format = group.getTrackFormat(i)
+                            SheetOption(
+                                label = MediumLater.qualityLabel(
+                                    format.width, format.height,
+                                    format.bitrate, format.frameRate,
+                                ),
+                                subtitle = format.codecs.orEmpty(),
+                                selected = group.isTrackSelected(i),
+                                icon = Icons.Filled.Info,
+                            ) {
+                                player.trackSelectionParameters =
+                                    player.trackSelectionParameters
+                                        .buildUpon()
+                                        .setOverrideForType(
+                                            TrackSelectionOverride(
+                                                group.mediaTrackGroup, i,
+                                            )
+                                        )
+                                        .build()
+                                gestureHint = "Quality: " +
+                                    MediumLater.qualityLabel(
+                                        format.width, format.height,
+                                        format.bitrate,
+                                        format.frameRate,
+                                    )
+                                showQualityDialog = false
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQualityDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            },
+        )
+    }
+
     if (showSleepDialog) {
         PlayerSheet(
             onDismissRequest = { showSleepDialog = false },
             title = { Text("Sleep timer") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!isLive) {
+                        SheetOption(
+                            label = "End of this episode",
+                            subtitle = "Pause when it finishes; " +
+                                "no auto-next",
+                            selected = sleepAtEpisodeEnd,
+                            icon = Icons.Filled.Bedtime,
+                        ) {
+                            sleepAtEpisodeEnd = true
+                            sleepEndsAt = 0
+                            gestureHint = "Sleep at end of episode"
+                            showSleepDialog = false
+                        }
+                    }
                     listOf(15, 30, 45, 60, 90).forEach { mins ->
                         SheetOption(
                             label = "$mins minutes",
                             icon = Icons.Filled.Bedtime,
                         ) {
+                            sleepAtEpisodeEnd = false
                             sleepEndsAt = System.currentTimeMillis() + mins * 60_000L
                             gestureHint = "Sleep in ${mins}m"
                             showSleepDialog = false
                         }
                     }
-                    if (sleepEndsAt > 0) {
+                    if (sleepEndsAt > 0 || sleepAtEpisodeEnd) {
                         SheetOption(label = "Turn off timer") {
                             sleepEndsAt = 0
+                            sleepAtEpisodeEnd = false
                             showSleepDialog = false
                         }
                     }
@@ -4293,7 +5859,7 @@ fun PlayerScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Sound preset for this playback. " +
+                        "Sound preset, remembered for every title. " +
                             "Current: $eqPreset",
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.TextSecondary,
@@ -4306,7 +5872,18 @@ fun PlayerScreen(
                     ) {
                         runCatching { equalizer?.enabled = false }
                         eqPreset = "Off"
+                        onPersistAudio("Off", dialogueBoost)
                         showEqDialog = false
+                    }
+                    SheetOption(
+                        label = "Dialogue boost",
+                        subtitle = "Louder, clearer voices " +
+                            "(remembered)",
+                        selected = dialogueBoost,
+                        icon = Icons.Filled.VolumeUp,
+                    ) {
+                        dialogueBoost = !dialogueBoost
+                        onPersistAudio(eqPreset, dialogueBoost)
                     }
                     if (presets.isEmpty()) {
                         Text(
@@ -4329,6 +5906,7 @@ fun PlayerScreen(
                                 equalizer?.usePreset(index.toShort())
                                 equalizer?.enabled = true
                                 eqPreset = name
+                                onPersistAudio(name, dialogueBoost)
                             }.onFailure {
                                 gestureHint = "Equalizer unavailable"
                             }
@@ -4392,12 +5970,28 @@ private fun SheetOption(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(NovaColors.accentGradient),
+                    .background(
+                    if (enabled) {
+                        NovaColors.accentGradient
+                    } else {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.Gray.copy(alpha = 0.45f),
+                                Color.Gray.copy(alpha = 0.45f),
+                            )
+                        )
+                    }
+                ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     icon, contentDescription = null,
-                    tint = Color.White, modifier = Modifier.size(19.dp),
+                    tint = if (enabled) {
+                        Color.White
+                    } else {
+                        Color.White.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -4410,7 +6004,13 @@ private fun SheetOption(
                 } else {
                     FontWeight.SemiBold
                 },
-                color = NovaColors.TextPrimary,
+                // Disabled (unsupported track / busy) rows are
+                // visibly grey, never full-strength.
+                color = if (enabled) {
+                    NovaColors.TextPrimary
+                } else {
+                    NovaColors.TextSecondary.copy(alpha = 0.55f)
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

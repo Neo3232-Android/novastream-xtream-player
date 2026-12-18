@@ -10,6 +10,21 @@ package com.neo.novastream.data
  */
 object Visibility {
 
+    /**
+     * Active viewer's maturity, published by the ViewModel on
+     * every viewer resolve/switch/edit (same pattern as
+     * RatingPrefetch.gateOpen). One volatile read inside the
+     * existing visibility checks keeps kids/teen filtering
+     * central — browse, search, Home rows, similar, actor
+     * pages and saved rows all pass through here — without
+     * threading a new parameter through ~75 call sites or
+     * scanning anything extra while scrolling. Derived-row
+     * cache keys include the viewer, so a switch recomputes
+     * Home rows off-main instead of repainting stale ones.
+     */
+    @Volatile
+    var activeMaturity: ViewerMaturity = ViewerMaturity.ADULT
+
     /** Hidden-category key; Xtream category ids repeat across types. */
     fun hiddenKey(type: ContentType, categoryId: String): String =
         "${type.name}_$categoryId"
@@ -33,6 +48,7 @@ object Visibility {
     ): Boolean {
         if (hiddenKey(item.type, item.categoryId) in hiddenKeys) return false
         if (hideAdult && AdultFilter.isAdult(item)) return false
+        if (!MaturityFilter.allows(item, activeMaturity)) return false
         return true
     }
 
@@ -45,6 +61,9 @@ object Visibility {
     ): Boolean {
         if (hiddenKey(type, categoryId) in hiddenKeys) return false
         if (hideAdult && AdultFilter.isAdultCategory(name)) return false
+        if (!MaturityFilter.allowsCategory(name, activeMaturity)) {
+            return false
+        }
         return true
     }
 
@@ -61,6 +80,9 @@ object Visibility {
             hiddenKey(type, categoryId) in hiddenKeys
         ) return false
         if (hideAdult && (isAdult || AdultFilter.isAdult(name))) return false
+        if (!MaturityFilter.allowsRow(name, isAdult, activeMaturity)) {
+            return false
+        }
         return true
     }
 
@@ -155,6 +177,10 @@ object Visibility {
         ) return false
         if (hideAdult &&
             (entry.isAdult != false || AdultFilter.isAdult(entry.itemName))
+        ) return false
+        if (activeMaturity != ViewerMaturity.ADULT &&
+            (entry.isAdult != false ||
+                AdultFilter.isAdult(entry.itemName))
         ) return false
         return true
     }

@@ -1690,6 +1690,31 @@ fun LiveBadge(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Batch C poster badge ("NEW" / "NEW EPISODE"): same pill shape as
+ * WatchedBadge, accent gradient so it reads as fresh, not watched.
+ * Static — no animation added anywhere in Batch C.
+ */
+@Composable
+fun NewBadge(label: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(NovaColors.accentGradient)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
 /** Category / filter chip: gradient when selected, glass otherwise. */
 @Composable
 fun WatchedBadge(modifier: Modifier = Modifier) {
@@ -2320,6 +2345,11 @@ fun ItemGridCard(
     removeLabel: String = "Remove",
     naturalAspect: Boolean = false,
     animateEntrance: Boolean = true,
+    // Batch C: "NEW" / "NEW EPISODE" pill + Versions count pill.
+    // Defaults keep every existing card pixel-identical.
+    badgeLabel: String? = null,
+    versionsCount: Int = 0,
+    onVersionsClick: (() -> Unit)? = null,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -2394,7 +2424,52 @@ fun ItemGridCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isLive) LiveBadge()
+                    if (badgeLabel != null) NewBadge(badgeLabel)
                     if (watched) WatchedBadge()
+                }
+                if (versionsCount > 1) {
+                    // Versions pill: one card per title, tap to pick
+                    // the exact quality copy. Bottom-start so it
+                    // never fights the heart (top-end) or badges.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 8.dp, bottom = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription =
+                                    "$versionsCount versions of ${item.name}"
+                                role = Role.Button
+                            }
+                            .then(
+                                if (onVersionsClick != null) {
+                                    Modifier.clickable { onVersionsClick() }
+                                } else Modifier
+                            ),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.22f),
+                                    RoundedCornerShape(50),
+                                )
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "$versionsCount versions",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
                 // 48dp labelled touch target; 42dp visual circle.
                 val favoriteLabel = stringResource(
@@ -2498,6 +2573,9 @@ fun ItemListRow(
     modifier: Modifier = Modifier,
     index: Int = -1,
     watched: Boolean = false,
+    badgeLabel: String? = null,
+    versionsCount: Int = 0,
+    onVersionsClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isLive = item.type == ContentType.LIVE
@@ -2535,8 +2613,48 @@ fun ItemListRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (isLive) LiveBadge()
+                    if (badgeLabel != null) NewBadge(badgeLabel)
                     ImdbRatingBadge(item)
                     if (watched) WatchedBadge()
+                    if (versionsCount > 1) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        "$versionsCount versions of ${item.name}"
+                                    role = Role.Button
+                                }
+                                .then(
+                                    if (onVersionsClick != null) {
+                                        Modifier.clickable {
+                                            onVersionsClick()
+                                        }
+                                    } else Modifier
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                    )
+                                    .padding(
+                                        horizontal = 9.dp, vertical = 4.dp,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "$versionsCount versions",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                     val meta = remember(item.releaseDate, item.genre) {
                         listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
                             .filter { it.isNotBlank() }.joinToString(" · ")

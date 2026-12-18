@@ -29,6 +29,14 @@ object BackupMerge {
         existing: List<Profile>,
         imported: List<Profile>,
         newId: () -> String = { UUID.randomUUID().toString() },
+        /**
+         * Batch D: only an encrypted backup may carry passwords,
+         * and even then the caller passes the already
+         * re-encrypted-for-this-device value. Plain backups keep
+         * the old contract — a hand-crafted file cannot plant a
+         * password.
+         */
+        keepPasswords: Boolean = false,
     ): ProfileMerge {
         val merged = existing.toMutableList()
         val knownIds = existing.mapTo(HashSet()) { it.id }
@@ -42,9 +50,20 @@ object BackupMerge {
                 .getOrElse { newId() }
             idMap[profile.id] = safeId
             if (safeId !in knownIds) {
-                // Passwords are never imported (export strips them;
-                // a hand-crafted backup must not plant one either).
-                merged.add(profile.copy(id = safeId, passwordEnc = ""))
+                // Passwords are never imported from a plain backup
+                // (export strips them; a hand-crafted backup must
+                // not plant one either). Encrypted backups opt in
+                // via keepPasswords with device-re-encrypted values.
+                merged.add(
+                    profile.copy(
+                        id = safeId,
+                        passwordEnc = if (keepPasswords) {
+                            profile.passwordEnc
+                        } else {
+                            ""
+                        },
+                    ),
+                )
                 knownIds.add(safeId)
                 added++
             }
@@ -69,17 +88,212 @@ object BackupMerge {
         favorites: List<FavItem>,
         idMap: Map<String, String>,
         existingIds: Set<String>,
+        viewers: ViewerRemap = ViewerRemap(),
     ): List<FavItem> = favorites.mapNotNull { fav ->
         remapProfileId(fav.profileId, idMap, existingIds)
-            ?.let { fav.copy(profileId = it) }
+            ?.let {
+                fav.copy(
+                    profileId = it,
+                    viewerId = viewers.map(fav.viewerId, it),
+                )
+            }
     }
 
     fun remapHistory(
         history: List<HistoryItem>,
         idMap: Map<String, String>,
         existingIds: Set<String>,
+        viewers: ViewerRemap = ViewerRemap(),
     ): List<HistoryItem> = history.mapNotNull { row ->
         remapProfileId(row.profileId, idMap, existingIds)
+            ?.let {
+                row.copy(
+                    profileId = it,
+                    viewerId = viewers.map(row.viewerId, it),
+                )
+            }
+    }
+
+    // ---- Complete backup (Batch D): every other profile-scoped
+    // row remaps the same way, dropping unknown-profile orphans.
+
+    fun remapContinue(
+        rows: List<ContinueItem>,
+        idMap: Map<String, String>,
+        existingIds: Set<String>,
+        viewers: ViewerRemap = ViewerRemap(),
+    ): List<ContinueItem> = rows.mapNotNull { row ->
+        remapProfileId(row.profileId, idMap, existingIds)
+            ?.let {
+                row.copy(
+                    profileId = it,
+                    viewerId = viewers.map(row.viewerId, it),
+                )
+            }
+    }
+
+    fun remapGroups(
+        groups: List<FavGroup>,
+        idMap: Map<String, String>,
+        existingIds: Set<String>,
+        viewers: ViewerRemap = ViewerRemap(),
+    ): List<FavGroup> = groups.mapNotNull { group ->
+        remapProfileId(group.profileId, idMap, existingIds)
+            ?.let {
+                group.copy(
+                    profileId = it,
+                    viewerId = viewers.map(group.viewerId, it),
+                )
+            }
+    }
+
+    fun remapTaste(
+        rows: List<TasteEntry>,
+        idMap: Map<String, String>,
+        existingIds: Set<String>,
+        viewers: ViewerRemap = ViewerRemap(),
+    ): List<TasteEntry> = rows.mapNotNull { row ->
+        remapProfileId(row.profileId, idMap, existingIds)
+            ?.let {
+                row.copy(
+                    profileId = it,
+                    viewerId = viewers.map(row.viewerId, it),
+                )
+            }
+    }
+
+    /**
+     * How imported row viewer stamps land on this device.
+     * Unstamped (legacy) rows belonged to the BACKUP's default
+     * viewer for that server, so they are stamped with that
+     * viewer's final id — never silently adopted by a
+     * different default viewer already on this device. A
+     * stamped row whose viewer is neither in the backup nor
+     * already here falls back the same way instead of becoming
+     * an unreachable orphan.
+     */
+    data class ViewerRemap(
+        val viewerIdMap: Map<String, String> = emptyMap(),
+        /** final server id -> final id of the backup's default viewer */
+        val defaultByServer: Map<String, String> = emptyMap(),
+        val existingViewerIds: Set<String> = emptySet(),
+    ) {
+        fun map(rowViewerId: String, finalServerId: String): String =
+            when {
+                rowViewerId.isBlank() ->
+                    defaultByServer[finalServerId] ?: ""
+                viewerIdMap.containsKey(rowViewerId) ->
+                    viewerIdMap.getValue(rowViewerId)
+                rowViewerId in existingViewerIds -> rowViewerId
+                else -> defaultByServer[finalServerId] ?: ""
+            }
+    }
+
+    data class ViewerMerge(
+        val viewers: List<ViewerProfile>,
+        val remap: ViewerRemap,
+        val added: Int,
+    )
+
+    /**
+     * Merge imported viewer profiles under their (remapped)
+     * server profiles. Same id on the same server = same
+     * viewer (kept as-is, never duplicated or overwritten);
+     * same id on a different server, or a non-UUID id, gets a
+     * fresh id. An imported default viewer only stays default
+     * when the server has no default here yet — a server has
+     * exactly one owner for legacy unstamped rows.
+     */
+    fun mergeViewers(
+        existing: List<ViewerProfile>,
+        imported: List<ViewerProfile>,
+        serverIdMap: Map<String, String>,
+        existingServerIds: Set<String>,
+        newId: () -> String = { UUID.randomUUID().toString() },
+    ): ViewerMerge {
+        val merged = existing.toMutableList()
+        val viewerIdMap = LinkedHashMap<String, String>()
+        val defaultByServer = LinkedHashMap<String, String>()
+        var added = 0
+        for (raw in imported) {
+            if (viewerIdMap.containsKey(raw.id)) continue
+            val serverId = remapProfileId(
+                raw.serverProfileId, serverIdMap, existingServerIds,
+            ) ?: continue
+            val clean = ViewerProfiles.sanitized(raw)
+                ?: ViewerProfiles.sanitized(raw.copy(id = newId()))
+                ?: continue
+            val sameId = merged.firstOrNull { it.id == clean.id }
+            if (sameId != null && sameId.serverProfileId == serverId) {
+                viewerIdMap[raw.id] = sameId.id
+                if (raw.isDefault) defaultByServer[serverId] = sameId.id
+                continue
+            }
+            val finalId = if (sameId != null) newId() else clean.id
+            val serverHasDefault = merged.any {
+                it.serverProfileId == serverId && it.isDefault
+            }
+            val viewer = clean.copy(
+                id = finalId,
+                serverProfileId = serverId,
+                isDefault = raw.isDefault && !serverHasDefault,
+            )
+            merged.add(viewer)
+            viewerIdMap[raw.id] = finalId
+            if (raw.isDefault) defaultByServer[serverId] = finalId
+            added++
+        }
+        return ViewerMerge(
+            viewers = merged,
+            remap = ViewerRemap(
+                viewerIdMap = viewerIdMap,
+                defaultByServer = defaultByServer,
+                existingViewerIds = existing.mapTo(HashSet()) { it.id },
+            ),
+            added = added,
+        )
+    }
+
+    fun remapHidden(
+        rows: List<HiddenCategory>,
+        idMap: Map<String, String>,
+        existingIds: Set<String>,
+    ): List<HiddenCategory> = rows.mapNotNull { row ->
+        remapProfileId(row.profileId, idMap, existingIds)
             ?.let { row.copy(profileId = it) }
+    }
+
+    fun remapReminders(
+        rows: List<EpgReminder>,
+        idMap: Map<String, String>,
+        existingIds: Set<String>,
+    ): List<EpgReminder> = rows.mapNotNull { row ->
+        remapProfileId(row.profileId, idMap, existingIds)
+            ?.let { row.copy(profileId = it) }
+    }
+
+    /**
+     * Download metadata: fresh negative ids (the old device's ids
+     * mean nothing here), storageUri cleared (the file itself is
+     * not in the backup), profile remapped. Legacy entries with
+     * no profile ("") are kept as-is.
+     */
+    fun remapDownloads(
+        rows: List<DownloadEntry>,
+        idMap: Map<String, String>,
+        existingIds: Set<String>,
+        nextId: () -> Long,
+    ): List<DownloadEntry> = rows.mapNotNull { row ->
+        val profileId = if (row.profileId.isBlank()) {
+            ""
+        } else {
+            remapProfileId(row.profileId, idMap, existingIds)
+                ?: return@mapNotNull null
+        }
+        row.copy(
+            downloadId = nextId(),
+            profileId = profileId,
+            storageUri = "",
+        )
     }
 }

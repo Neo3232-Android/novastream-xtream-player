@@ -1,0 +1,561 @@
+package com.neo.novastream.player
+
+import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.text.TextRenderer
+import com.neo.novastream.data.StreamFormat
+import java.net.URI
+import java.security.MessageDigest
+
+/**
+ * Batch A playback resilience: bounded auto-recovery, per-channel
+ * live-format memory, real error text, track labels and stats
+ * formatting.
+ *
+ * Everything here is pure (no Android/Compose state) so it is
+ * unit-tested directly. The player screen owns the side effects
+ * (reloading media items, prefs writes, hints). Default playback
+ * is untouched: recovery only runs after a stall/error, and the
+ * subtitle-delay renderer only exists while a non-zero delay is set.
+ */
+object PlaybackRecovery {
+
+    enum class Action { RETRY_SAME, FLIP_FORMAT, TRY_BACKUP, GIVE_UP }
+
+    /**
+     * Ordered, bounded recovery steps for one incident. At most
+     * four automatic attempts, then the real error is shown —
+     * never an endless retry loop burning the single connection.
+     *
+     * Live with backup: retry → flip HLS/TS → backup server
+     * (same format as the flipped attempt) → flip back on backup.
+     * VOD/series: retry → backup. Local files: retry once.
+     */
+    fun steps(canFlipFormat: Boolean, hasBackup: Boolean): List<Action> =
+        buildList {
+            add(Action.RETRY_SAME)
+            if (canFlipFormat) add(Action.FLIP_FORMAT)
+            if (hasBackup) add(Action.TRY_BACKUP)
+            if (canFlipFormat && hasBackup) add(Action.FLIP_FORMAT)
+        }
+
+    /** Step for [attempt] (0-based count of attempts already made). */
+    fun nextAction(
+        attempt: Int,
+        canFlipFormat: Boolean,
+        hasBackup: Boolean,
+    ): Action = steps(canFlipFormat, hasBackup)
+        .getOrElse(attempt) { Action.GIVE_UP }
+
+    fun maxAttempts(canFlipFormat: Boolean, hasBackup: Boolean): Int =
+        steps(canFlipFormat, hasBackup).size
+
+    /** Backoff before attempt [attempt] (0-based): 1s, 2s, 4s, 4s. */
+    fun backoffMs(attempt: Int): Long =
+        (1_000L shl attempt.coerceIn(0, 2)).coerceAtMost(4_000L)
+
+    /**
+     * How long continuous buffering counts as a stall. The first
+     * load gets longest (slow Xtream starts are normal); a
+     * mid-playback stall after the title already played is
+     * declared sooner. Later recovery attempts get less patience
+     * so a dead stream reaches the real error in bounded time.
+     */
+    fun stallThresholdMs(attempt: Int, hasPlayed: Boolean): Long = when {
+        attempt > 0 -> 12_000L
+        hasPlayed -> 10_000L
+        else -> 15_000L
+    }
+
+    fun isLocalUrl(url: String): Boolean =
+        url.startsWith("file:") || url.startsWith("content:")
+
+    /** Live format of an Xtream live URL, or null when not flippable. */
+    fun liveFormatOf(url: String): StreamFormat? {
+        val path = url.substringBefore('?').substringBefore('#')
+        return when {
+            path.endsWith(".m3u8", ignoreCase = true) -> StreamFormat.HLS
+            path.endsWith(".ts", ignoreCase = true) -> StreamFormat.TS
+            else -> null
+        }
+    }
+
+    /**
+     * The same live URL in the other format (HLS <-> TS), query
+     * preserved. Null for anything that is not an Xtream-style
+     * live URL — VOD/episode/catch-up/direct URLs never flip.
+     */
+    fun flipLiveFormat(url: String): String? {
+        if (isLocalUrl(url)) return null
+        val format = liveFormatOf(url) ?: return null
+        // Only /live/ paths flip: a movie ending in .ts is a file,
+        // not a live format choice.
+        val path = url.substringBefore('?').substringBefore('#')
+        if (!path.contains("/live/")) return null
+        val flippedExt = if (format == StreamFormat.HLS) ".ts" else ".m3u8"
+        val extLength = if (format == StreamFormat.HLS) 5 else 3
+        return path.dropLast(extLength) + flippedExt +
+            url.substring(path.length)
+    }
+
+    /** [url] rewritten to [format] when it is a flippable live URL. */
+    fun withLiveFormat(url: String, format: StreamFormat): String =
+        if (liveFormatOf(url) == format) url
+        else flipLiveFormat(url) ?: url
+
+    fun hostOf(url: String): String =
+        runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+
+    /**
+     * Other-server URL for the backup step: whichever of
+     * primary/fallback is not currently playing, rewritten to the
+     * format currently in use (a format that just failed on the
+     * primary is not retried blindly on the backup). Null when
+     * there is no distinct other server.
+     */
+    fun backupTarget(
+        activeUrl: String,
+        primaryUrl: String,
+        fallbackUrl: String,
+    ): String? {
+        val activeHost = hostOf(activeUrl)
+        val other = listOf(primaryUrl, fallbackUrl).firstOrNull {
+            it.isNotBlank() && hostOf(it).isNotBlank() &&
+                !hostOf(it).equals(activeHost, ignoreCase = true)
+        } ?: return null
+        val format = liveFormatOf(activeUrl) ?: return other
+        return withLiveFormat(other, format)
+    }
+
+    // ---- Per-channel format memory (bounded LRU, one prefs string) ----
+
+    const val MAX_REMEMBERED_CHANNELS = 100
+
+    /**
+     * Opaque per-channel key: hash of server host + channel id.
+     * No credentials, no raw host in prefs. Channel ids differ
+     * per server, so the host must be part of the key.
+     */
+    fun channelKey(url: String, itemId: String): String {
+        if (itemId.isBlank()) return ""
+        val host = hostOf(url)
+        if (host.isBlank()) return ""
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$host|$itemId".toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /** Decode "key=HLS;key=TS" (oldest first). Malformed entries drop. */
+    fun decodeFormatMemory(raw: String): List<Pair<String, StreamFormat>> =
+        raw.split(';').mapNotNull { entry ->
+            val key = entry.substringBefore('=', "")
+            val format = runCatching {
+                StreamFormat.valueOf(entry.substringAfter('=', ""))
+            }.getOrNull()
+            if (key.isBlank() || format == null) null else key to format
+        }
+
+    fun rememberedFormat(raw: String, key: String): StreamFormat? =
+        if (key.isBlank()) null
+        else decodeFormatMemory(raw).lastOrNull { it.first == key }?.second
+
+    /**
+     * New memory string with [key] -> [format] as most-recent,
+     * capped at [MAX_REMEMBERED_CHANNELS] (oldest evicted).
+     * A null [format] removes the entry (channel plays fine on
+     * the global setting again, so nothing needs remembering).
+     */
+    fun updateFormatMemory(
+        raw: String,
+        key: String,
+        format: StreamFormat?,
+    ): String {
+        if (key.isBlank()) return raw
+        val entries = decodeFormatMemory(raw)
+            .filter { it.first != key }
+            .toMutableList()
+        if (format != null) entries += key to format
+        return entries.takeLast(MAX_REMEMBERED_CHANNELS)
+            .joinToString(";") { "${it.first}=${it.second.name}" }
+    }
+
+    // ---- Real error text (never credentials) ----
+
+    /**
+     * Strip anything that could carry credentials out of an error
+     * message: whole URLs (Xtream URLs embed username/password),
+     * and user:pass@ authorities.
+     */
+    fun sanitizeErrorDetail(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw
+            .replace(Regex("""https?://\S+"""), "[stream URL]")
+            .replace(Regex("""\S+:\S+@"""), "[credentials]@")
+            .trim()
+            .take(180)
+    }
+
+    /**
+     * Honest, specific playback error: what actually failed
+     * (HTTP status, DNS, timeout, decoder, container...) instead
+     * of one generic "stream may be offline" for everything.
+     * [httpStatus] is extracted by the caller from the cause
+     * chain; [causeName]/[causeMessage] are sanitized here.
+     */
+    fun describeError(
+        errorCode: Int,
+        httpStatus: Int? = null,
+        causeName: String = "",
+        causeMessage: String? = null,
+        isLocal: Boolean = false,
+        attemptsMade: Int = 0,
+    ): String {
+        if (isLocal) {
+            return "This downloaded file couldn't be played. " +
+                "It may be incomplete — delete it and download again."
+        }
+        val headline = when {
+            httpStatus == 401 || httpStatus == 403 ->
+                "The server refused this stream (HTTP $httpStatus). " +
+                    "Your account may have reached its connection " +
+                    "limit, or the login expired — close other " +
+                    "streams/devices, then Retry."
+            httpStatus == 404 ->
+                "The server says this stream doesn't exist " +
+                    "(HTTP 404). It may have been removed or moved."
+            httpStatus == 429 ->
+                "The server is rate-limiting this account " +
+                    "(HTTP 429). Wait a moment, then Retry."
+            httpStatus != null && httpStatus >= 500 ->
+                "The server failed while serving this stream " +
+                    "(HTTP $httpStatus). Try again shortly."
+            httpStatus != null ->
+                "The server answered HTTP $httpStatus for this stream."
+            causeName.contains("UnknownHost") ->
+                "Couldn't reach the server — its address didn't " +
+                    "resolve. Check your connection/DNS, then Retry."
+            causeName.contains("SocketTimeout") ||
+                causeName.contains("Timeout") ->
+                "The server took too long to respond. " +
+                    "Check your connection, then Retry."
+            causeName.contains("SSL") || causeName.contains("Certificate") ->
+                "Secure connection to the server failed " +
+                    "(certificate problem on the server side)."
+            errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ->
+                "This device's decoder can't play this stream's " +
+                    "video/audio codec."
+            errorCode ==
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                errorCode ==
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
+                "This stream's container/format isn't supported " +
+                    "by the player."
+            errorCode ==
+                PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ->
+                "This live stream fell too far behind the live " +
+                    "edge. Retry to rejoin live."
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                errorCode ==
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "Network connection to the server failed. " +
+                    "Check your connection, then Retry."
+            errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                "The server refused this stream (bad HTTP status). " +
+                    "Your account may have reached its connection limit."
+            errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                "The server says this stream doesn't exist."
+            else ->
+                "Playback failed. The stream may be offline, or " +
+                    "your account may have reached its connection " +
+                    "limit (close other streams/devices, then Retry)."
+        }
+        val detail = sanitizeErrorDetail(causeMessage)
+        val tried = if (attemptsMade > 0) {
+            " Automatic recovery tried $attemptsMade " +
+                if (attemptsMade == 1) "fix." else "fixes."
+        } else {
+            ""
+        }
+        return headline + tried +
+            if (detail.isNotBlank() && !headline.contains(detail)) {
+                "\nDetail: $detail"
+            } else {
+                ""
+            }
+    }
+
+    fun stallError(attemptsMade: Int, waitedMs: Long): String =
+        "This stream stalled — no playable data for " +
+            "${waitedMs / 1000}s" +
+            if (attemptsMade > 0) {
+                " after $attemptsMade automatic " +
+                    if (attemptsMade == 1) "fix." else "fixes."
+            } else {
+                "."
+            } +
+            " The server may be overloaded, or your account may " +
+            "have reached its connection limit."
+
+    // ---- Max-1 connection hazards (download / external player) ----
+
+    enum class Handoff { STOP_LOCAL_FIRST, PROCEED, BLOCK_CASTING }
+
+    /**
+     * Downloading or handing the stream to another app while
+     * local playback holds the account's single connection makes
+     * both fail. Local files hold no connection; a live cast
+     * owns the connection and must not be silently killed.
+     */
+    fun handoffDecision(url: String, castOwnsPlayback: Boolean): Handoff =
+        when {
+            castOwnsPlayback && !isLocalUrl(url) -> Handoff.BLOCK_CASTING
+            isLocalUrl(url) -> Handoff.PROCEED
+            else -> Handoff.STOP_LOCAL_FIRST
+        }
+
+    // ---- Subtitle delay ----
+
+    const val MAX_SUBTITLE_DELAY_MS = 10_000L
+
+    fun clampSubtitleDelay(ms: Long): Long =
+        ms.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
+
+    /** "+0.50s" / "-1.25s" / "0s" — positive means subtitles later. */
+    fun subtitleDelayLabel(ms: Long): String {
+        if (ms == 0L) return "0s"
+        val sign = if (ms > 0) "+" else "-"
+        val abs = kotlin.math.abs(ms)
+        return "%s%d.%02ds".format(sign, abs / 1000, (abs % 1000) / 10)
+    }
+
+    // ---- Track labels ----
+
+    /** Friendly codec name from a Media3 codecs/mime string. */
+    fun friendlyCodec(codecsOrMime: String?): String {
+        val raw = codecsOrMime.orEmpty().lowercase()
+        return when {
+            raw.isBlank() -> ""
+            raw.startsWith("avc") || raw.contains("h264") ||
+                raw.contains("avc1") -> "H.264"
+            raw.startsWith("hev") || raw.startsWith("hvc") ||
+                raw.contains("hevc") || raw.contains("h265") -> "HEVC"
+            raw.startsWith("av01") || raw.contains("av1") -> "AV1"
+            raw.contains("vp9") || raw.startsWith("vp09") -> "VP9"
+            raw.contains("vp8") -> "VP8"
+            raw.contains("mp4a") || raw.contains("aac") -> "AAC"
+            raw.contains("ac-3") || raw.contains("ac3") ||
+                raw.contains("eac3") || raw.contains("ec-3") ->
+                if (raw.contains("eac") || raw.contains("ec-3")) {
+                    "Dolby Digital+"
+                } else {
+                    "Dolby Digital"
+                }
+            raw.contains("dts") -> "DTS"
+            raw.contains("opus") -> "Opus"
+            raw.contains("vorbis") -> "Vorbis"
+            raw.contains("flac") -> "FLAC"
+            raw.contains("mp3") || raw.contains("mpeg") &&
+                raw.contains("audio") -> "MP3"
+            raw.contains("subrip") || raw.contains("srt") -> "SRT"
+            raw.contains("vtt") -> "WebVTT"
+            raw.contains("ssa") || raw.contains("ass") -> "ASS"
+            raw.contains("ttml") -> "TTML"
+            raw.contains("pgs") || raw.contains("hdmv") -> "PGS"
+            else -> codecsOrMime.orEmpty()
+                .substringAfterLast('/').uppercase()
+        }
+    }
+
+    fun channelLayout(channelCount: Int): String = when (channelCount) {
+        1 -> "Mono"
+        2 -> "Stereo"
+        6 -> "5.1"
+        8 -> "7.1"
+        else -> if (channelCount > 0) "${channelCount}ch" else ""
+    }
+
+    /**
+     * One track row: "Arabic · AAC · 5.1 · 192 kbps" instead of
+     * raw "ar · mp4a.40.2". Unsupported tracks say so in the
+     * subtitle and render grey/disabled in the sheet.
+     */
+    fun trackLabel(
+        label: String?,
+        languageDisplay: String,
+        languageCode: String?,
+        codecs: String?,
+        channelCount: Int = 0,
+        bitrate: Int = 0,
+        index: Int = 0,
+    ): String {
+        val name = label?.takeIf { it.isNotBlank() }
+            ?: languageDisplay.takeIf { it.isNotBlank() }
+            ?: languageCode?.takeIf {
+                it.isNotBlank() && !it.equals("und", true)
+            }?.uppercase()
+            ?: "Track ${index + 1}"
+        val parts = mutableListOf(name)
+        // Keep the language visible when the stream's own label
+        // doesn't already say it.
+        if (languageDisplay.isNotBlank() &&
+            !name.contains(languageDisplay, ignoreCase = true)
+        ) {
+            parts += languageDisplay
+        }
+        friendlyCodec(codecs).takeIf { it.isNotBlank() }?.let { parts += it }
+        channelLayout(channelCount).takeIf { it.isNotBlank() }
+            ?.let { parts += it }
+        if (bitrate > 0) parts += "${bitrate / 1000} kbps"
+        return parts.distinct().joinToString(" · ")
+    }
+}
+
+/** Mutable holder so delay changes apply live without a rebuild. */
+class SubtitleDelayHolder(@Volatile var delayMs: Long = 0L)
+
+/**
+ * Text renderer that shifts cue timing by the user's subtitle
+ * delay (positive = subtitles later). TextRenderer is final, so
+ * this delegates everything and only offsets the render position.
+ * It is installed ONLY while delay != 0 — at the default 0 the
+ * player is built with the exact stock renderers factory, so a
+ * delay bug can never break normal playback (same rule as the
+ * audio-delay processor). On any error while installed, the
+ * player rebuilds stock once before recovery steps run.
+ */
+@androidx.media3.common.util.UnstableApi
+class DelayedTextRenderer(
+    private val delegate: TextRenderer,
+    private val holder: SubtitleDelayHolder,
+) : Renderer by delegate {
+
+    private fun shifted(positionUs: Long): Long =
+        positionUs - holder.delayMs * 1_000L
+
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        delegate.render(shifted(positionUs), elapsedRealtimeUs)
+    }
+
+    override fun getDurationToProgressUs(
+        positionUs: Long,
+        elapsedRealtimeUs: Long,
+    ): Long = delegate.getDurationToProgressUs(
+        shifted(positionUs), elapsedRealtimeUs,
+    )
+}
+
+/** Stats overlay / stream-info formatting (v2). Pure. */
+object PlaybackStats {
+
+    data class Snapshot(
+        val stateLabel: String,
+        val formatLabel: String,
+        val serverLabel: String,
+        val videoWidth: Int = 0,
+        val videoHeight: Int = 0,
+        val frameRate: Float = 0f,
+        val videoBitrateKbps: Int = 0,
+        val videoCodec: String = "",
+        val audioCodec: String = "",
+        val audioSampleRate: Int = 0,
+        val audioChannels: Int = 0,
+        val audioBitrateKbps: Int = 0,
+        val bufferedAheadMs: Long = 0L,
+        val bufferedPercent: Int = 0,
+        val bandwidthKbps: Int = 0,
+        val droppedFrames: Int = 0,
+        val speed: Float = 1f,
+        val channelNumber: Int = 0,
+        val recoveryAttempts: Int = 0,
+    )
+
+    fun formatLabel(url: String, ext: String): String = when {
+        PlaybackRecovery.isLocalUrl(url) -> "Downloaded file"
+        url.contains(".m3u8", true) -> "HLS"
+        url.contains(".mpd", true) -> "DASH"
+        PlaybackRecovery.liveFormatOf(url) == StreamFormat.TS -> "TS"
+        ext.isNotBlank() -> ext.uppercase()
+        else -> "Stream"
+    }
+
+    fun serverLabel(activeUrl: String, primaryUrl: String): String {
+        if (PlaybackRecovery.isLocalUrl(activeUrl)) return "On device"
+        val active = PlaybackRecovery.hostOf(activeUrl)
+        val primary = PlaybackRecovery.hostOf(primaryUrl)
+        return if (active.isNotBlank() && primary.isNotBlank() &&
+            !active.equals(primary, ignoreCase = true)
+        ) {
+            "Backup server"
+        } else {
+            "Primary server"
+        }
+    }
+
+    /** Overlay lines; unknown values are omitted, never faked. */
+    fun overlayLines(s: Snapshot): List<String> = buildList {
+        add(
+            listOf(s.stateLabel, s.formatLabel, s.serverLabel)
+                .filter { it.isNotBlank() }.joinToString(" · ")
+        )
+        if (s.videoWidth > 0 && s.videoHeight > 0) {
+            add(buildString {
+                append("${s.videoWidth}×${s.videoHeight}")
+                if (s.frameRate > 0) {
+                    append(" @ ${trimRate(s.frameRate)}fps")
+                }
+                if (s.videoCodec.isNotBlank()) append(" · ${s.videoCodec}")
+                if (s.videoBitrateKbps > 0) {
+                    append(" · ${s.videoBitrateKbps} kbps")
+                }
+            })
+        }
+        if (s.audioCodec.isNotBlank() || s.audioSampleRate > 0) {
+            add(buildString {
+                append("Audio")
+                if (s.audioCodec.isNotBlank()) append(" ${s.audioCodec}")
+                PlaybackRecovery.channelLayout(s.audioChannels)
+                    .takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                if (s.audioSampleRate > 0) append(" · ${s.audioSampleRate}Hz")
+                if (s.audioBitrateKbps > 0) {
+                    append(" · ${s.audioBitrateKbps} kbps")
+                }
+            })
+        }
+        add(buildString {
+            append("Buffer ahead ${formatSeconds(s.bufferedAheadMs)}")
+            append(" (${s.bufferedPercent}%)")
+            if (s.bandwidthKbps > 0) {
+                append(" · net ~${formatKbps(s.bandwidthKbps)}")
+            }
+            if (s.droppedFrames > 0) append(" · dropped ${s.droppedFrames}")
+        })
+        add(buildString {
+            append("${trimRate(s.speed)}x")
+            if (s.channelNumber > 0) append(" · CH ${s.channelNumber}")
+            if (s.recoveryAttempts > 0) {
+                append(" · recovered ×${s.recoveryAttempts}")
+            }
+        })
+    }
+
+    fun formatSeconds(ms: Long): String {
+        val clamped = ms.coerceAtLeast(0L)
+        return if (clamped < 60_000L) {
+            "%.1fs".format(clamped / 1000.0)
+        } else {
+            "${clamped / 60_000}m ${(clamped % 60_000) / 1000}s"
+        }
+    }
+
+    fun formatKbps(kbps: Int): String =
+        if (kbps >= 1000) "%.1f Mbps".format(kbps / 1000.0)
+        else "$kbps kbps"
+
+    private fun trimRate(value: Float): String =
+        if (value == value.toInt().toFloat()) {
+            value.toInt().toString()
+        } else {
+            "%.2f".format(value).trimEnd('0').trimEnd('.')
+        }
+}

@@ -1,0 +1,470 @@
+package com.neo.novastream
+
+import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.Episode
+import com.neo.novastream.data.SeriesDetail
+import com.neo.novastream.data.SortMode
+import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.Taste
+import com.neo.novastream.data.TasteSeed
+import com.neo.novastream.data.TasteSignal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Batch C: diff row, taste signals, explained recs/similar,
+ *  browse dedupe + Versions, and browse filters. */
+class DiscoveryTest {
+
+    private fun item(
+        id: String,
+        name: String,
+        type: ContentType = ContentType.VOD,
+        genre: String = "",
+        cast: String = "",
+        director: String = "",
+        categoryId: String = "1",
+        release: String = "",
+        added: Long = 0L,
+    ) = StreamItem(
+        id = id, name = name, type = type, genre = genre, cast = cast,
+        director = director, categoryId = categoryId,
+        releaseDate = release, added = added,
+    )
+
+    // ------------------------------------------------------------ diff
+
+    @Test
+    fun diffFindsNewTitlesAndUpdatedSeriesOnly() {
+        val before = Catalog(
+            vod = listOf(
+                item("1", "Old Movie FHD", release = "2020", added = 100),
+            ),
+            series = listOf(
+                item(
+                    "10", "Ongoing Show", ContentType.SERIES,
+                    release = "2023", added = 100,
+                ),
+                item(
+                    "11", "Quiet Show", ContentType.SERIES,
+                    release = "2022", added = 100,
+                ),
+            ),
+            fetchedAt = 1_000L,
+        )
+        val after = Catalog(
+            vod = listOf(
+                item("1", "Old Movie FHD", release = "2020", added = 100),
+                // Fresh 4K copy of an old title is NOT new.
+                item("2", "Old Movie 4K", release = "2020", added = 900),
+                item("3", "Brand New Film", release = "2026", added = 950),
+                // Remake: same title, different year = new.
+                item("4", "Old Movie", release = "2026", added = 940),
+            ),
+            series = listOf(
+                // Stamp moved = new episodes landed.
+                item(
+                    "10", "Ongoing Show", ContentType.SERIES,
+                    release = "2023", added = 960,
+                ),
+                item(
+                    "11", "Quiet Show", ContentType.SERIES,
+                    release = "2022", added = 100,
+                ),
+            ),
+            fetchedAt = 2_000L,
+        )
+        val diff = Discovery.diff(Discovery.baselineOf(before), after)
+        assertEquals(2, diff.newTitleCount)
+        assertEquals(1, diff.updatedSeriesCount)
+        assertEquals(setOf("SERIES_10"), diff.newEpisodeSeriesKeys)
+        val names = diff.items.map { it.name }
+        assertTrue("Brand New Film" in names)
+        assertTrue("Ongoing Show" in names)
+        assertTrue(names.none { it.contains("4K") })
+        assertTrue("Quiet Show" !in names)
+        // Newest first.
+        assertEquals("Ongoing Show", names.first())
+    }
+
+    @Test
+    fun diffOfSameCatalogIsEmpty() {
+        val catalog = Catalog(
+            vod = listOf(item("1", "Movie", added = 5)),
+            fetchedAt = 42L,
+        )
+        val diff = Discovery.diff(Discovery.baselineOf(catalog), catalog)
+        assertTrue(diff.isEmpty)
+        assertEquals(0, diff.newTitleCount)
+    }
+
+    @Test
+    fun diffRespectsTasteHidden() {
+        val before = Catalog(fetchedAt = 1L)
+        val after = Catalog(
+            vod = listOf(
+                item("1", "Hidden Gem", added = 10),
+                item("2", "Shown Gem", added = 9),
+            ),
+            fetchedAt = 2L,
+        )
+        val diff = Discovery.diff(
+            Discovery.baselineOf(before), after,
+            tasteHiddenKeys = setOf("VOD_1"),
+        )
+        assertEquals(listOf("Shown Gem"), diff.items.map { it.name })
+    }
+
+    @Test
+    fun newEpisodeIdsAreExactAndFirstFetchBadgesNothing() {
+        val series = item("10", "Show", ContentType.SERIES)
+        fun detail(vararg ids: String) = SeriesDetail(
+            item = series,
+            seasons = listOf(1),
+            episodes = ids.mapIndexed { index, id ->
+                Episode(id = id, title = "Ep $id", season = 1, episodeNum = index + 1)
+            },
+        )
+        assertTrue(
+            Discovery.newEpisodeIds(null, detail("a", "b")).isEmpty(),
+        )
+        assertEquals(
+            setOf("c"),
+            Discovery.newEpisodeIds(detail("a", "b"), detail("a", "b", "c")),
+        )
+        assertTrue(
+            Discovery.newEpisodeIds(detail("a", "b"), detail("a", "b"))
+                .isEmpty(),
+        )
+    }
+
+    // ------------------------------------------------------------ taste
+
+    @Test
+    fun tasteApplyTogglesAndReplaces() {
+        val movie = item("1", "Dune", genre = "Science Fiction")
+        var entries = Taste.apply(
+            emptyList(), "p1", movie, TasteSignal.LIKE, nowMs = 10,
+        )
+        assertEquals(1, entries.size)
+        assertEquals(
+            TasteSignal.LIKE,
+            Taste.byKey(entries, "p1")["VOD_1"],
+        )
+        // Different signal replaces.
+        entries = Taste.apply(
+            entries, "p1", movie, TasteSignal.NOT_FOR_ME, nowMs = 20,
+        )
+        assertEquals(1, entries.size)
+        assertEquals(
+            TasteSignal.NOT_FOR_ME,
+            Taste.byKey(entries, "p1")["VOD_1"],
+        )
+        // Same signal again clears.
+        entries = Taste.apply(
+            entries, "p1", movie, TasteSignal.NOT_FOR_ME, nowMs = 30,
+        )
+        assertTrue(entries.isEmpty())
+        // Other profiles are untouched by this profile's signals.
+        entries = Taste.apply(
+            entries, "p1", movie, TasteSignal.HIDDEN, nowMs = 40,
+        )
+        assertEquals(setOf("VOD_1"), Taste.hiddenKeys(entries, "p1"))
+        assertTrue(Taste.hiddenKeys(entries, "p2").isEmpty())
+        assertEquals(setOf("VOD_1"), Taste.excludedKeys(entries, "p1"))
+    }
+
+    // ------------------------------------------------- recommendations
+
+    @Test
+    fun recommendationsExplainAndRespectNegativeTaste() {
+        val liked = TasteSeed(
+            name = "Dune FHD", type = ContentType.VOD,
+            genre = "Science Fiction / Adventure",
+            cast = "Timothee Chalamet", weight = 3.0,
+            reasonPrefix = "Because you liked",
+        )
+        val horrorHated = TasteSeed(
+            name = "Scary Movie", type = ContentType.VOD,
+            genre = "Horror", weight = 2.0, reasonPrefix = "",
+        )
+        val pool = listOf(
+            item(
+                "1", "Arrival", genre = "Science Fiction / Drama",
+                cast = "Amy Adams",
+            ),
+            item(
+                "2", "Call Me By Your Name", genre = "Romance / Drama",
+                cast = "Timothee Chalamet",
+            ),
+            item("3", "Terrifier", genre = "Horror"),
+            item("4", "Cooking Show", genre = "Documentary"),
+            // Quality copies collapse to the FHD one.
+            item("5", "Arrival 4K", genre = "Science Fiction"),
+        )
+        val recs = Discovery.recommendationsExplained(
+            positiveSeeds = listOf(liked),
+            negativeSeeds = listOf(horrorHated),
+            pool = pool,
+        )
+        val names = recs.map { it.item.name }
+        assertTrue("Arrival" in names)
+        assertTrue(names.none { it.contains("4K") })
+        assertTrue("Terrifier" !in names)
+        assertTrue("Cooking Show" !in names)
+        val arrival = recs.first { it.item.name == "Arrival" }
+        assertTrue(arrival.reason.startsWith("Because you liked Dune"))
+        assertTrue(arrival.reason.contains("Science Fiction"))
+        val callMe = recs.firstOrNull {
+            it.item.name == "Call Me By Your Name"
+        }
+        assertTrue(callMe == null || callMe.reason.contains("Timothee"))
+    }
+
+    @Test
+    fun recommendationsNeedSeedsAndExcludeWatched() {
+        val pool = listOf(item("1", "Arrival", genre = "Science Fiction"))
+        assertTrue(
+            Discovery.recommendationsExplained(emptyList(), pool = pool)
+                .isEmpty(),
+        )
+        val seed = TasteSeed(
+            name = "Dune", type = ContentType.VOD,
+            genre = "Science Fiction", weight = 3.0,
+            reasonPrefix = "Because you liked",
+        )
+        assertTrue(
+            Discovery.recommendationsExplained(
+                listOf(seed), pool = pool,
+                excludeKeys = setOf("VOD_1"),
+            ).isEmpty(),
+        )
+    }
+
+    // --------------------------------------------------------- similar
+
+    @Test
+    fun similarRevivesForBareSeriesAndExplains() {
+        // Bare catalog row: no genre/cast at all (the old row died here).
+        val show = item(
+            "10", "Mystery Show", ContentType.SERIES, categoryId = "7",
+        )
+        val pool = listOf(
+            show,
+            item(
+                "11", "Same Category Show", ContentType.SERIES,
+                categoryId = "7", added = 50,
+            ),
+            item(
+                "12", "Other Show", ContentType.SERIES,
+                categoryId = "9", added = 60,
+            ),
+            item(
+                "13", "Hidden Show", ContentType.SERIES,
+                categoryId = "7", added = 70,
+            ),
+        )
+        val similar = Discovery.similarExplained(
+            show, pool,
+            categoryNames = mapOf("7" to "EN | Mystery"),
+            tasteByKey = mapOf("SERIES_13" to TasteSignal.HIDDEN),
+        )
+        val names = similar.map { it.item.name }
+        assertTrue(names.isNotEmpty())
+        assertTrue("Same Category Show" in names)
+        assertTrue("Hidden Show" !in names)
+        assertTrue("Mystery Show" !in names)
+        assertEquals(
+            "From EN | Mystery",
+            similar.first { it.item.name == "Same Category Show" }.reason,
+        )
+    }
+
+    @Test
+    fun similarReasonsUseCastAndGenre() {
+        val movie = item(
+            "1", "Heat", genre = "Crime / Drama",
+            cast = "Al Pacino, Robert De Niro", categoryId = "1",
+        )
+        val pool = listOf(
+            movie,
+            item(
+                "2", "Casino", genre = "Crime / Drama",
+                cast = "Robert De Niro", categoryId = "2",
+            ),
+            item(
+                "3", "Sicario", genre = "Crime / Thriller",
+                cast = "Emily Blunt", categoryId = "3",
+            ),
+        )
+        val similar = Discovery.similarExplained(movie, pool)
+        val casino = similar.first { it.item.name == "Casino" }
+        assertEquals("Also stars Robert De Niro", casino.reason)
+        assertTrue(similar.all { it.reason.isNotBlank() })
+    }
+
+    // -------------------------------------------------------- versions
+
+    @Test
+    fun groupVersionsKeepsBestCopyAndRemakesSeparate() {
+        val items = listOf(
+            item("1", "Dune 4K", release = "2021", added = 300),
+            item("2", "Dune FHD", release = "2021", added = 100),
+            item("3", "Dune HD", release = "2021", added = 200),
+            item("4", "Dune", release = "1984", added = 50),
+            item("5", "Arrival", release = "2016", added = 10),
+        )
+        val groups = Discovery.groupVersions(items)
+        assertEquals(3, groups.size)
+        val dune2021 = groups.first {
+            it.representative.releaseDate == "2021"
+        }
+        assertEquals("Dune FHD", dune2021.representative.name)
+        assertEquals(
+            listOf("Dune FHD", "Dune HD", "Dune 4K"),
+            dune2021.versions.map { it.name },
+        )
+        assertEquals("FHD", Discovery.qualityLabel(dune2021.representative))
+        assertEquals(
+            "4K",
+            Discovery.qualityLabel(dune2021.versions.last()),
+        )
+        val byKey = Discovery.versionsByItemKey(Catalog(vod = items))
+        assertEquals(3, byKey["VOD_1"]?.size)
+        assertEquals(3, byKey["VOD_2"]?.size)
+        assertTrue("VOD_5" !in byKey)
+    }
+
+    // --------------------------------------------------------- browse
+
+    private fun browsePool() = listOf(
+        item(
+            "1", "Alpha FHD", genre = "Action", release = "2024",
+            added = 400,
+        ),
+        item(
+            "2", "Alpha 4K", genre = "Action", release = "2024",
+            added = 500,
+        ),
+        item(
+            "3", "Beta", genre = "Comedy", release = "1995",
+            added = 300,
+        ),
+        item(
+            "4", "Gamma HD", genre = "Action / Thriller",
+            release = "2015", added = 200,
+        ),
+        item(
+            "5", "Delta", genre = "Drama", release = "2018",
+            added = 100,
+        ),
+    )
+
+    @Test
+    fun browseDedupesToOneCardPerTitle() {
+        val result = Discovery.browseList(
+            browsePool(), null, "", SortMode.RECENT, hideAdult = false,
+        )
+        assertEquals(4, result.items.size)
+        assertEquals(5, result.totalVersions)
+        val alpha = result.items.first { it.name.startsWith("Alpha") }
+        assertEquals("Alpha FHD", alpha.name)
+        assertEquals(2, result.versionCounts["VOD_1"])
+        // Dedupe off shows every copy.
+        val all = Discovery.browseList(
+            browsePool(), null, "", SortMode.RECENT, hideAdult = false,
+            filters = Discovery.BrowseFilters(dedupe = false),
+        )
+        assertEquals(5, all.items.size)
+    }
+
+    @Test
+    fun browseSortsAZ() {
+        val result = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+        )
+        assertEquals(
+            listOf("Alpha FHD", "Beta", "Delta", "Gamma HD"),
+            result.items.map { it.name },
+        )
+    }
+
+    @Test
+    fun browseFiltersGenreYearDecadeQuality() {
+        val action = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(genre = "Action"),
+        )
+        assertEquals(
+            listOf("Alpha FHD", "Gamma HD"),
+            action.items.map { it.name },
+        )
+        val nineties = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(decade = 1990),
+        )
+        assertEquals(listOf("Beta"), nineties.items.map { it.name })
+        val range = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(
+                yearFrom = 2016, yearTo = 2026,
+            ),
+        )
+        assertEquals(
+            listOf("Alpha FHD", "Delta"),
+            range.items.map { it.name },
+        )
+        // Quality filter surfaces the matching copy as the card.
+        val fourK = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(
+                quality = Discovery.QualityFilter.UHD_4K,
+            ),
+        )
+        assertEquals(listOf("Alpha 4K"), fourK.items.map { it.name })
+    }
+
+    @Test
+    fun browseFiltersWatchedDownloadedAndTasteHidden() {
+        val watched = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(
+                watched = Discovery.WatchedFilter.WATCHED,
+            ),
+            watchedKeys = setOf("VOD_3"),
+        )
+        assertEquals(listOf("Beta"), watched.items.map { it.name })
+        val unwatched = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(
+                watched = Discovery.WatchedFilter.UNWATCHED,
+            ),
+            watchedKeys = setOf("VOD_3", "VOD_1", "VOD_2"),
+        )
+        assertTrue(unwatched.items.none { it.name.startsWith("Alpha") })
+        val downloaded = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            filters = Discovery.BrowseFilters(downloadedOnly = true),
+            downloadedKeys = setOf("VOD_5"),
+        )
+        assertEquals(listOf("Delta"), downloaded.items.map { it.name })
+        val hidden = Discovery.browseList(
+            browsePool(), null, "", SortMode.NAME, hideAdult = false,
+            tasteHiddenKeys = setOf("VOD_1", "VOD_2"),
+        )
+        assertTrue(hidden.items.none { it.name.startsWith("Alpha") })
+    }
+
+    @Test
+    fun browseFilterActiveCount() {
+        assertEquals(0, Discovery.BrowseFilters().activeCount)
+        assertEquals(
+            3,
+            Discovery.BrowseFilters(
+                genre = "Action", decade = 2010, downloadedOnly = true,
+            ).activeCount,
+        )
+    }
+}

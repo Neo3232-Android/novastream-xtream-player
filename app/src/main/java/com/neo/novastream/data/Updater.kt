@@ -229,6 +229,21 @@ object Updater {
      * are refused. Size + sha256 are verified (streaming digest)
      * before the installer ever sees the file. Progress 0..100.
      */
+    /**
+     * Already-downloaded, digest-verified APK for [release], or
+     * null. Lets the metered Data-saver gate allow installing
+     * without any network while still blocking the download.
+     */
+    fun cachedApk(context: Context, release: ReleaseInfo): File? {
+        val target = File(
+            File(context.cacheDir, "updates"),
+            "Streamora-${release.versionName}.apk",
+        )
+        return target.takeIf {
+            it.exists() && digestMatches(it, release)
+        }
+    }
+
     suspend fun downloadApk(
         context: Context,
         release: ReleaseInfo,

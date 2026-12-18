@@ -48,6 +48,16 @@ object RatingPrefetch {
 
     private const val CHUNK = 3
 
+    /**
+     * Batch D metered Data-saver gate, installed by the
+     * ViewModel: while it returns false the worker waits with
+     * its queue intact (no titles dropped) and resumes by
+     * itself when the network becomes unmetered / Data saver
+     * turns off. Default open = previous behaviour.
+     */
+    @Volatile
+    var gateOpen: () -> Boolean = { true }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = LinkedHashMap<String, StreamItem>()
     // Browse-ahead titles drain first without rebuilding the
@@ -137,7 +147,8 @@ object RatingPrefetch {
      *  one small chunk of rating requests ever overlaps poster
      *  loading, and none start during it (v1.2.123). */
     suspend fun awaitIdle() {
-        while (PosterLoads.shouldYieldNow() ||
+        while (!gateOpen() ||
+            PosterLoads.shouldYieldNow() ||
             ImdbRatings.visiblePending.get() > 0 ||
             TmdbRatings.visiblePending.get() > 0
         ) {

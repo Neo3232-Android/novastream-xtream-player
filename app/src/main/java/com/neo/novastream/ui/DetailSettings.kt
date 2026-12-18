@@ -95,6 +95,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
@@ -150,8 +151,12 @@ import com.neo.novastream.R
 import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.MediaDownloads
+import com.neo.novastream.data.BackupPreview
+import com.neo.novastream.data.DownloadStorage
+import com.neo.novastream.data.NetworkGate
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Catchup
 import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
@@ -171,6 +176,9 @@ import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.LoginDiagnostic
 import com.neo.novastream.data.LoginDiagnostics
+import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.MediumLater
+import com.neo.novastream.data.Taste
 import com.neo.novastream.data.LoginHtmlException
 import com.neo.novastream.data.TmdbCast
 import com.neo.novastream.data.TmdbRatings
@@ -704,12 +712,15 @@ fun ItemDetailScreen(
     var loadingGuide by remember(item.id) { mutableStateOf(false) }
     val isFavorite = vm.isFavorite(detail)
     var showGroups by remember { mutableStateOf(false) }
+    var showVersions by remember(item.id) { mutableStateOf(false) }
     var showTrailer by remember(item.id) { mutableStateOf(false) }
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
 
-    LaunchedEffect(item.id) {
+    // Batch C: recompute only when taste signals change (a tap on
+    // Like/Not for me/Hide), never on enrichment landing.
+    LaunchedEffect(item.id, state.tasteByKey) {
         // More Like This computes ONCE per title (v1.2.133 stutter
         // fix): keying on detail.genre/cast re-ran the matcher over
         // the whole series pool the moment enrichment landed, mid
@@ -889,6 +900,38 @@ fun ItemDetailScreen(
     val seasonEpisodes = remember(seriesDetail, selectedSeason) {
         seriesDetail?.episodes?.filter { it.season == selectedSeason }
             .orEmpty()
+    }
+    val watchedEpisodeSet = remember(
+        state.history, state.activeProfileId, detail.id,
+    ) {
+        MediumLater.watchedEpisodes(
+            state.history, state.activeProfileId, detail.id,
+        )
+    }
+    // Batch C NEW episode badges: exact ids from detail refresh;
+    // for a stamp-updated series with no exact set yet, badge the
+    // latest episode only.
+    val newEpisodeIdSet = remember(
+        state.newEpisodeIds, state.catalogDiff, state.activeProfileId,
+        detail.id, seriesDetail,
+    ) {
+        val exact = state.newEpisodeIds[
+            "${state.activeProfileId}_${detail.type}_${detail.id}"
+        ].orEmpty()
+        if (exact.isNotEmpty()) {
+            exact
+        } else if (Taste.itemKey(detail) in
+            state.catalogDiff.newEpisodeSeriesKeys
+        ) {
+            seriesDetail?.episodes
+                ?.maxWithOrNull(
+                    compareBy<Episode> { it.season }
+                        .thenBy { it.episodeNum },
+                )
+                ?.let { setOf(it.id) } ?: emptySet()
+        } else {
+            emptySet()
+        }
     }
 
     // Report detail scrolling to the same gate browse/Home use
@@ -1130,6 +1173,40 @@ fun ItemDetailScreen(
             }
         }
 
+        // Batch C taste signals + Versions. Movies/Series only;
+        // Live keeps its exact current layout.
+        if (detail.type != ContentType.LIVE) {
+            item(key = "taste", contentType = "actions") {
+                Column(
+                    modifier = Modifier.padding(
+                        start = 16.dp, end = 16.dp, top = 10.dp,
+                    ),
+                ) {
+                    TasteSignalRow(
+                        current = state.tasteByKey[Taste.itemKey(detail)],
+                        onSignal = { signal ->
+                            vm.setTasteSignal(detail, signal)
+                        },
+                    )
+                    val versions = state.versionsByItemKey[
+                        Taste.itemKey(detail)
+                    ].orEmpty()
+                    if (versions.size > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        NovaChip(
+                            label = "Versions · ${versions.size} copies" +
+                                " · this is " +
+                                Discovery.qualityLabel(detail),
+                            selected = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            neonGlow = true,
+                            fillWidth = true,
+                        ) { showVersions = true }
+                    }
+                }
+            }
+        }
+
         // Description slot: dynamic height (v1.2.107, short plot =
         // short box) but NO layout animation (v1.2.108 stutter fix,
         // see plotAlpha below). Originally (v1.2.83) ONE stable item whose
@@ -1241,6 +1318,91 @@ fun ItemDetailScreen(
                 }
             }
         }
+        // Facts card: type/year/runtime/genre/director/seasons/
+        // rating/category/quality/added — only known values show.
+        if (detail.type != ContentType.LIVE) {
+            item(key = "facts", contentType = "facts") {
+                val categoryName = remember(
+                    state.catalog, detail.categoryId, detail.type,
+                ) {
+                    val catalog = state.catalog
+                    val categories = when (detail.type) {
+                        ContentType.VOD -> catalog?.vodCategories
+                        ContentType.SERIES -> catalog?.seriesCategories
+                        ContentType.LIVE -> catalog?.liveCategories
+                    }.orEmpty()
+                    categories.firstOrNull {
+                        it.id == detail.categoryId
+                    }?.name.orEmpty()
+                }
+                val facts = remember(
+                    detail, mergedGenre, categoryName, seriesDetail,
+                ) {
+                    MediumLater.detailFacts(
+                        item = detail,
+                        genre = mergedGenre,
+                        categoryName = categoryName,
+                        seasonCount = seriesDetail?.seasons?.size ?: 0,
+                        episodeCount = seriesDetail?.episodes?.size ?: 0,
+                        ratingLabel = ImdbRatings.ratingFor(detail)
+                            ?.let {
+                                "IMDb %.1f".format(
+                                    java.util.Locale.US, it,
+                                )
+                            } ?: TmdbRatings.ratingFor(detail)?.let {
+                                "TMDB %.1f".format(
+                                    java.util.Locale.US, it,
+                                )
+                            } ?: "",
+                    )
+                }
+                if (facts.isNotEmpty()) {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        cornerRadius = 20.dp,
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "Facts",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            facts.forEach { (label, value) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement =
+                                        Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography
+                                            .bodyMedium,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant,
+                                    )
+                                    Text(
+                                        value,
+                                        style = MaterialTheme.typography
+                                            .bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Cast row: photo (or initial avatar), name, character. Tap a
         // person to see their other titles on this server.
         // TMDB cast photos: one request per title (IMDb-ID meta, else
@@ -1348,8 +1510,14 @@ fun ItemDetailScreen(
                 items(shortEpg.take(4), key = { "epg_${it.start}_${it.title}" }, contentType = { "epg" }) { program ->
                     EpgRow(
                         program = program,
-                        canCatchup = detail.tvArchive &&
-                            program.end < System.currentTimeMillis() / 1000,
+                        canCatchup = Catchup.canBuildUrl(detail) &&
+                            Catchup.programmeState(
+                                detail, program,
+                                System.currentTimeMillis() / 1000,
+                            ) in setOf(
+                                Catchup.ProgrammeState.PAST_PLAYABLE,
+                                Catchup.ProgrammeState.NOW,
+                            ),
                         onCatchup = {
                             vm.catchupRequest(detail, program)?.let(onPlay)
                         },
@@ -1422,8 +1590,14 @@ fun ItemDetailScreen(
                     items(guide, key = { "guide_${it.start}_${it.title}" }, contentType = { "epg" }) { program ->
                         EpgRow(
                             program = program,
-                            canCatchup = detail.tvArchive &&
-                                program.end < System.currentTimeMillis() / 1000,
+                            canCatchup = Catchup.canBuildUrl(detail) &&
+                                Catchup.programmeState(
+                                    detail, program,
+                                    System.currentTimeMillis() / 1000,
+                                ) in setOf(
+                                    Catchup.ProgrammeState.PAST_PLAYABLE,
+                                    Catchup.ProgrammeState.NOW,
+                                ),
                             onCatchup = {
                                 vm.catchupRequest(detail, program)?.let(onPlay)
                             },
@@ -1532,14 +1706,60 @@ fun ItemDetailScreen(
                                 ).show()
                             }
                         },
+                        watched = (episode.season to episode.episodeNum) in
+                            watchedEpisodeSet,
+                        onToggleWatched = remember(episode.id) {
+                            {
+                                vm.toggleEpisodeWatched(
+                                    detailState.value, episode,
+                                )
+                            }
+                        },
+                        isNew = episode.id in newEpisodeIdSet,
                     )
                 }
             }
         }
 
-        // More Like This (v1.2.52): computed once at open by the
-        // cheap bounded matcher and cached in the VM; this row
-        // only renders the result, never triggers work on scroll.
+        // Franchise: sequels/prequels/spin-offs from the already
+        // computed similar list, in year order. No extra scan.
+        val franchise = remember(detail, similar) {
+            MediumLater.franchiseTitles(detail, similar.orEmpty())
+        }
+        if (detail.type != ContentType.LIVE && franchise.isNotEmpty()) {
+            item(key = "franchiseHeader", contentType = "header") {
+                SectionHeader("Franchise")
+            }
+            item(key = "franchiseRow", contentType = "row") {
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(
+                        franchise,
+                        key = { "fr_${it.type}_${it.id}" },
+                        contentType = { "card" },
+                    ) { entry ->
+                        val entryKey = "${entry.type}_${entry.id}"
+                        ItemGridCard(
+                            item = entry,
+                            isFavorite = entryKey in state.favoriteKeys,
+                            onClick = {
+                                onOpenItemState.value(entry, franchise)
+                            },
+                            onToggleFavorite = { vm.toggleFavorite(entry) },
+                            modifier = Modifier.width(130.dp),
+                            watched = entryKey in state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+
+        // More Like This (v1.2.52, revived Batch C): computed once
+        // at open off-main and cached in the VM, with fallbacks so
+        // it fills and a reason under every card; this row only
+        // renders the result, never triggers work on scroll.
         if (detail.type != ContentType.LIVE) {
             item(key = "similarHeader", contentType = "header") { SectionHeader("More Like This") }
             item(key = "similarRow", contentType = "row") {
@@ -1565,22 +1785,35 @@ fun ItemDetailScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(similarList, key = { "sim_${it.type}_${it.id}" }, contentType = { "card" }) { sim ->
+                        items(similarList, key = { "sim_${it.item.type}_${it.item.id}" }, contentType = { "card" }) { explained ->
+                            val sim = explained.item
                             val simKey = "${sim.type}_${sim.id}"
                             val similarState =
                                 androidx.compose.runtime.rememberUpdatedState(similarList)
-                            ItemGridCard(
-                                item = sim,
-                                isFavorite = simKey in state.favoriteKeys,
-                                onClick = remember(simKey) {
-                                    { onOpenItemState.value(sim, similarState.value) }
-                                },
-                                onToggleFavorite = remember(simKey) {
-                                    { vm.toggleFavorite(sim) }
-                                },
-                                modifier = Modifier.width(130.dp),
-                                watched = simKey in state.watchedKeys,
-                            )
+                            Column(modifier = Modifier.width(130.dp)) {
+                                ItemGridCard(
+                                    item = sim,
+                                    isFavorite = simKey in state.favoriteKeys,
+                                    onClick = remember(simKey) {
+                                        {
+                                            onOpenItemState.value(
+                                                sim,
+                                                similarState.value
+                                                    .map { it.item },
+                                            )
+                                        }
+                                    },
+                                    onToggleFavorite = remember(simKey) {
+                                        { vm.toggleFavorite(sim) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    watched = simKey in state.watchedKeys,
+                                    badgeLabel = browseBadgeLabel(state, sim),
+                                    versionsCount = state
+                                        .versionsByItemKey[simKey]?.size ?: 0,
+                                )
+                                ReasonText(explained.reason)
+                            }
                         }
                     }
                 }
@@ -1591,6 +1824,31 @@ fun ItemDetailScreen(
     }
     if (showGroups) {
         FavGroupsDialog(vm, state, item = detail, onDismiss = { showGroups = false })
+    }
+    if (showVersions) {
+        val versions = state.versionsByItemKey[
+            Taste.itemKey(detail)
+        ].orEmpty().ifEmpty { listOf(detail) }
+        VersionsDialog(
+            title = detail.name,
+            versions = versions,
+            currentItemId = detail.id,
+            categoryNames = remember(state.catalog, detail.type) {
+                val cats = when (detail.type) {
+                    ContentType.VOD -> state.catalog?.vodCategories
+                    ContentType.SERIES -> state.catalog?.seriesCategories
+                    ContentType.LIVE -> state.catalog?.liveCategories
+                }.orEmpty()
+                cats.associate { it.id to it.name }
+            },
+            onPick = { version ->
+                showVersions = false
+                if (version.id != detail.id) {
+                    onOpenItemState.value(version, versions)
+                }
+            },
+            onDismiss = { showVersions = false },
+        )
     }
     if (showTrailer) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1635,7 +1893,7 @@ private fun EpgRow(
                 if (canCatchup) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Tap to watch catch-up",
+                        if (isNow) "Tap to start over" else "Tap to watch catch-up",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -1988,7 +2246,15 @@ private fun EpisodeTitleText(title: String, episodeNum: Int) {
     }
 }
 @Composable
-private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun EpisodeRow(
+    episode: Episode,
+    index: Int,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    watched: Boolean = false,
+    onToggleWatched: () -> Unit = {},
+    isNew: Boolean = false,
+) {
     // Approved episode preview (Mohammed, 2026-12-17): thumbnail
     // left; E badge beside the full flowing gradient title; the
     // time/date in a centred gradient pill below the title (no
@@ -2011,14 +2277,63 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
         Row(
             verticalAlignment = Alignment.Top,
         ) {
-            PosterImage(
-                url = episode.icon,
-                type = ContentType.SERIES,
-                thumb = true,
-                modifier = Modifier
-                    .size(width = 104.dp, height = 64.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
+            Box {
+                PosterImage(
+                    url = episode.icon,
+                    type = ContentType.SERIES,
+                    thumb = true,
+                    modifier = Modifier
+                        .size(width = 104.dp, height = 64.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                )
+                // Watched toggle on the thumbnail corner: same card
+                // height/layout as the approved episode design.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (watched) {
+                                NovaColors.accentGradient
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.55f),
+                                        Color.Black.copy(alpha = 0.55f),
+                                    )
+                                )
+                            }
+                        )
+                        .clickable { onToggleWatched() }
+                        .semantics {
+                            contentDescription = if (watched) {
+                                "Watched. Tap to mark unwatched"
+                            } else {
+                                "Mark episode watched"
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.White.copy(
+                            alpha = if (watched) 1f else 0.65f
+                        ),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                if (isNew) {
+                    NewBadge(
+                        "NEW",
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(4.dp),
+                    )
+                }
+            }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                     EpisodeTitleText(episode.title, episode.episodeNum)
@@ -2267,7 +2582,7 @@ fun ProfilesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {
-            items(state.profiles, key = { it.id }, contentType = { "profile" }) { profile ->
+            itemsIndexed(state.profiles, key = { _, it -> it.id }, contentType = { _, _ -> "profile" }) { profileIndex, profile ->
                 val isActive = profile.id == state.activeProfileId
                 GlassCard(
                     onClick = {
@@ -2308,6 +2623,20 @@ fun ProfilesScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        // Reorder: persisted list order is the
+                        // display/switch order everywhere.
+                        IconButton(
+                            onClick = { vm.moveProfile(profile.id, -1) },
+                            enabled = profileIndex > 0,
+                        ) {
+                            Text("↑", style = MaterialTheme.typography.titleMedium)
+                        }
+                        IconButton(
+                            onClick = { vm.moveProfile(profile.id, 1) },
+                            enabled = profileIndex < state.profiles.lastIndex,
+                        ) {
+                            Text("↓", style = MaterialTheme.typography.titleMedium)
                         }
                         IconButton(onClick = {
                             editing = profile
@@ -2403,8 +2732,86 @@ private fun ProfileEditorDialog(
     var testDiagnostic by remember { mutableStateOf<LoginDiagnostic?>(null) }
     var alternatePreset by remember { mutableStateOf<String?>(null) }
     var workedPreset by remember { mutableStateOf<String?>(null) }
+    var accountLink by remember { mutableStateOf("") }
+    var linkMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+
+    fun applyAccountLink(raw: String) {
+        val parsed = MediumLater.parseAccountLink(raw)
+        if (parsed == null) {
+            linkMessage = "That link was not recognised. Paste an " +
+                "Xtream get.php link, an M3U playlist URL, or " +
+                "\"server username password\"."
+            return
+        }
+        type = parsed.type
+        if (parsed.type == ProfileType.XTREAM) {
+            server = parsed.server
+            username = parsed.username
+            if (parsed.password.isNotBlank()) password = parsed.password
+        } else {
+            m3uUrl = parsed.m3uUrl
+        }
+        if (name.isBlank() && parsed.name.isNotBlank()) {
+            name = parsed.name
+        }
+        linkMessage = "Link applied — check the fields, then Save."
+    }
+
+    // QR scan via an installed scanner app (ZXing intent). No
+    // camera permission or scanner library is bundled; without a
+    // scanner app the paste field above takes the QR payload text.
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val scanned = result.data?.getStringExtra("SCAN_RESULT")
+        if (!scanned.isNullOrBlank()) {
+            accountLink = scanned
+            applyAccountLink(scanned)
+        }
+    }
+    // M3U file import: copy into app storage so the profile keeps
+    // working after the picked file moves; validate by parsing.
+    val m3uFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = context.contentResolver
+                            .openInputStream(uri)
+                            ?.bufferedReader()?.readText().orEmpty()
+                        val catalog = com.neo.novastream.data.XtreamApi(
+                            AppSettings.DEFAULT_UA
+                        ).parseM3u(text)
+                        val dir = java.io.File(context.filesDir, "m3u")
+                            .apply { mkdirs() }
+                        val file = java.io.File(
+                            dir,
+                            "playlist_" + System.currentTimeMillis() +
+                                ".m3u",
+                        )
+                        file.writeText(text)
+                        val count = catalog.live.size +
+                            catalog.vod.size + catalog.series.size
+                        "file://${file.absolutePath}" to count
+                    }
+                }
+                outcome.onSuccess { (fileUrl, count) ->
+                    type = ProfileType.M3U
+                    m3uUrl = fileUrl
+                    if (name.isBlank()) name = "Imported playlist"
+                    linkMessage = "Playlist file imported " +
+                        "($count entries). Tap Save."
+                }.onFailure {
+                    linkMessage = "That file is not a readable " +
+                        "M3U playlist."
+                }
+            }
+        }
+    }
 
     fun buildProfile(): Profile = Profile(
         id = existing?.id ?: vm.newProfileId(),
@@ -2453,6 +2860,57 @@ private fun ProfileEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NovaChip(label = "Xtream Codes", selected = type == ProfileType.XTREAM, onClick = { type = ProfileType.XTREAM })
                     NovaChip(label = "M3U playlist", selected = type == ProfileType.M3U, onClick = { type = ProfileType.M3U })
+                }
+                // Paste an account link / QR payload, scan a QR with
+                // an installed scanner, or import an M3U file.
+                OutlinedTextField(
+                    value = accountLink,
+                    onValueChange = { accountLink = it },
+                    label = { Text("Paste account link or QR text") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = novaFieldColors(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassButton(
+                        text = "Apply link", small = true, compact = true,
+                        enabled = accountLink.isNotBlank(),
+                        onClick = { applyAccountLink(accountLink) },
+                    )
+                    GlassButton(
+                        text = "Scan QR", small = true, compact = true,
+                        onClick = {
+                            val intent = Intent(
+                                "com.google.zxing.client.android.SCAN"
+                            ).apply {
+                                putExtra("SCAN_MODE", "QR_CODE_MODE")
+                            }
+                            runCatching { qrLauncher.launch(intent) }
+                                .onFailure {
+                                    linkMessage = "No QR scanner app " +
+                                        "found — paste the QR text " +
+                                        "above instead."
+                                }
+                        },
+                    )
+                    GlassButton(
+                        text = "Import M3U file", small = true,
+                        compact = true,
+                        onClick = {
+                            runCatching {
+                                m3uFileLauncher.launch(arrayOf("*/*"))
+                            }
+                        },
+                    )
+                }
+                linkMessage?.let { message ->
+                    Text(
+                        message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 OutlinedTextField(
                     value = name,
@@ -2522,9 +2980,11 @@ private fun ProfileEditorDialog(
                     }
                 } else {
                     OutlinedTextField(
-                        value = m3uUrl,
+                        value = if (m3uUrl.startsWith("file://")) {
+                            "Imported playlist file"
+                        } else m3uUrl,
                         onValueChange = { m3uUrl = it },
-                        label = { Text("M3U playlist URL") },
+                        label = { Text("M3U playlist URL or imported file") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
@@ -2759,6 +3219,32 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         state.downloads, state.activeProfileId, state.itemIndex,
         adultHidden(state), hiddenKeys(state),
     )
+    // Batch D storage summary (total / free / orphans), scanned
+    // off-main whenever the download list changes.
+    val downloadsScope = rememberCoroutineScope()
+    var storageSummary by remember {
+        mutableStateOf<DownloadStorage.StorageSummary?>(null)
+    }
+    LaunchedEffect(state.downloads) {
+        storageSummary = vm.downloadStorageSummary()
+    }
+    var pendingExport by remember { mutableStateOf<DownloadEntry?>(null) }
+    val exportDownloadLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("video/*")
+    ) { uri ->
+        val entry = pendingExport
+        pendingExport = null
+        if (uri != null && entry != null) {
+            downloadsScope.launch {
+                val ok = vm.exportDownload(entry, uri)
+                NovaToast.makeText(
+                    context,
+                    if (ok) "Download exported" else "Export failed",
+                    NovaToast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     LaunchedEffect(visibleDownloads) {
         while (true) {
@@ -2769,19 +3255,29 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                         // In-app segmented download (negative id).
                         val own = MediaDownloads.progress.value[entry.downloadId]
                         val file = vm.downloadFile(entry)
+                        // SAF-folder downloads have no app file;
+                        // their known size proves completion.
+                        val knownSize = vm.downloadSizeBytes(entry)
                         val status = when {
-                            own?.state == "queued" ->
+                            own?.state == "paused" ->
+                                DownloadManager.STATUS_PAUSED
+                            own?.state == "queued" ||
+                                own?.state == "waiting" ->
                                 DownloadManager.STATUS_PENDING
                             own?.state == "running" ->
                                 DownloadManager.STATUS_RUNNING
-                            own?.state == "done" || file != null ->
+                            own?.state == "done" || file != null ||
+                                (entry.storageUri.isNotBlank() &&
+                                    knownSize > 0) ->
                                 DownloadManager.STATUS_SUCCESSFUL
                             // "stopped" (Stop all) and "failed" both
                             // surface as failed so Retry shows.
                             else -> DownloadManager.STATUS_FAILED
                         }
-                        val total = own?.totalBytes ?: file?.length() ?: 0L
-                        val doneBytes = own?.doneBytes ?: file?.length() ?: 0L
+                        val total = own?.totalBytes?.takeIf { it > 0 }
+                            ?: knownSize
+                        val doneBytes = own?.doneBytes?.takeIf { it > 0 }
+                            ?: knownSize
                         val progress = if (total > 0) {
                             ((doneBytes * 100) / total).toInt()
                         } else 0
@@ -2877,7 +3373,10 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         val (status, progress, detail) =
             statuses[entry.downloadId] ?: Triple(-1, 0, "")
         val missing = status == DownloadManager.STATUS_SUCCESSFUL &&
+            entry.storageUri.isBlank() &&
             vm.downloadFile(entry) == null
+        val ownMessage = MediaDownloads.progress.value[entry.downloadId]
+            ?.message?.ifBlank { null }
         return when (status) {
             DownloadManager.STATUS_SUCCESSFUL ->
                 (if (missing) "File missing — delete to remove"
@@ -2886,8 +3385,10 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
             DownloadManager.STATUS_RUNNING ->
                 "Downloading… $progress%" +
                     if (detail.isNotBlank()) " · $detail" else ""
-            DownloadManager.STATUS_PENDING -> "Waiting…"
-            DownloadManager.STATUS_PAUSED -> "Paused"
+            DownloadManager.STATUS_PENDING ->
+                ownMessage ?: "Waiting…"
+            DownloadManager.STATUS_PAUSED ->
+                ownMessage ?: "Paused"
             DownloadManager.STATUS_FAILED ->
                 MediaDownloads.progress.value[entry.downloadId]
                     ?.message?.ifBlank { null }
@@ -2985,7 +3486,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                 val (status, progress, _) =
                     statuses[entry.downloadId] ?: Triple(-1, 0, "")
                 val playable = status == DownloadManager.STATUS_SUCCESSFUL &&
-                    vm.downloadFile(entry) != null
+                    (entry.storageUri.isNotBlank() ||
+                        vm.downloadFile(entry) != null)
                 GlassCard(
                     onClick = {
                         if (playable) vm.downloadPlayRequest(entry, selected.entries)?.let(onPlay)
@@ -3054,7 +3556,59 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                 }
                             })
                         }
+                        // Batch D: pause/resume in place; share /
+                        // export finished files.
+                        if (entry.downloadId < 0 &&
+                            (status == DownloadManager.STATUS_RUNNING ||
+                                status == DownloadManager.STATUS_PENDING ||
+                                status == DownloadManager.STATUS_PAUSED)
+                        ) {
+                            val paused =
+                                status == DownloadManager.STATUS_PAUSED
+                            IconButton(onClick = {
+                                if (paused) {
+                                    vm.resumeDownload(entry)
+                                } else {
+                                    vm.pauseDownload(entry)
+                                }
+                            }) {
+                                Icon(
+                                    if (paused) {
+                                        Icons.Filled.PlayArrow
+                                    } else {
+                                        Icons.Filled.Pause
+                                    },
+                                    contentDescription = if (paused) {
+                                        "Resume download"
+                                    } else {
+                                        "Pause download"
+                                    },
+                                )
+                            }
+                        }
                         if (playable) {
+                            IconButton(onClick = {
+                                if (!vm.shareDownload(entry)) {
+                                    NovaToast.makeText(
+                                        context, "Couldn't share this download",
+                                        NovaToast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = "Share download",
+                                )
+                            }
+                            IconButton(onClick = {
+                                pendingExport = entry
+                                exportDownloadLauncher.launch(entry.fileName)
+                            }) {
+                                Icon(
+                                    Icons.Filled.Folder,
+                                    contentDescription = "Export download",
+                                )
+                            }
                             Icon(
                                 Icons.Filled.PlayArrow,
                                 contentDescription = "Play",
@@ -3077,6 +3631,91 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
             )
+            // Batch D storage total: finished + partial, free
+            // space, chosen folder, orphan cleanup.
+            storageSummary?.let { summary ->
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    cornerRadius = 20.dp,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Storage · " +
+                                DownloadStorage.formatBytes(summary.totalBytes) +
+                                " used by " + summary.downloadCount +
+                                if (summary.downloadCount == 1) {
+                                    " download"
+                                } else {
+                                    " downloads"
+                                },
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            buildString {
+                                append(
+                                    DownloadStorage.formatBytes(
+                                        summary.finishedBytes,
+                                    ) + " finished",
+                                )
+                                if (summary.partialBytes > 0) {
+                                    append(
+                                        " · " + DownloadStorage
+                                            .formatBytes(
+                                                summary.partialBytes,
+                                            ) + " partial",
+                                    )
+                                }
+                                if (summary.freeBytes >= 0) {
+                                    append(
+                                        " · " + DownloadStorage
+                                            .formatBytes(summary.freeBytes) +
+                                            " free",
+                                    )
+                                }
+                                append(
+                                    " · " + state.settings
+                                        .downloadFolderName
+                                        .ifBlank { "App folder" },
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        if (summary.orphanCount > 0) {
+                            GlassButton(
+                                text = "Clean up " + summary.orphanCount +
+                                    " orphaned file" +
+                                    if (summary.orphanCount == 1) {
+                                        ""
+                                    } else {
+                                        "s"
+                                    } + " (" + DownloadStorage
+                                        .formatBytes(summary.orphanBytes) +
+                                    ")",
+                                small = true,
+                                compact = true,
+                                onClick = {
+                                    downloadsScope.launch {
+                                        val freed = vm.cleanUpOrphans()
+                                        storageSummary =
+                                            vm.downloadStorageSummary()
+                                        NovaToast.makeText(
+                                            context,
+                                            "Freed " + DownloadStorage
+                                                .formatBytes(freed),
+                                            NovaToast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             if (visibleDownloads.isNotEmpty()) {
                 val active = activeEntries(visibleDownloads)
                 DownloadBulkActions(
@@ -3284,6 +3923,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     val context = LocalContext.current
     val settings = state.settings
     var showPinSetup by remember { mutableStateOf(false) }
+    var showViewers by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
     var showAppLockSetup by remember { mutableStateOf(false) }
     var showAppLockDisable by remember { mutableStateOf(false) }
@@ -3298,7 +3938,52 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     // opens automatically; search or the user's tap expands a group.
     var expandedSettingsGroup by remember { mutableStateOf<String?>(null) }
     var searchCollapsed by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Honest cache sizes (Batch A): measured off-main only when
+    // the Data group is actually open — never listed during
+    // composition, never catalog-only numbers.
+    var cacheBreakdown by remember {
+        mutableStateOf<com.neo.novastream.data.CacheBudget.Breakdown?>(null)
+    }
+    var cacheClearing by remember { mutableStateOf(false) }
+    // Batch D: backup preview + passphrase flows, download storage.
+    var backupPreview by remember { mutableStateOf<BackupPreview?>(null) }
+    var pendingImportText by remember { mutableStateOf<String?>(null) }
+    var showExportPassphrase by remember { mutableStateOf(false) }
+    var pendingExportPassphrase by remember { mutableStateOf("") }
+    var downloadSummary by remember {
+        mutableStateOf<DownloadStorage.StorageSummary?>(null)
+    }
+    val downloadsGroupOpen = if (settingsQuery.isBlank()) {
+        expandedSettingsGroup == "downloads"
+    } else {
+        settingsGroupVisible(
+            settingsQuery, SETTINGS_KEYWORDS.getValue("downloads"),
+        ) && "downloads" !in searchCollapsed
+    }
+    LaunchedEffect(downloadsGroupOpen, state.downloads) {
+        if (downloadsGroupOpen) {
+            downloadSummary = runCatching {
+                vm.downloadStorageSummary()
+            }.getOrNull()
+        }
+    }
+    val dataGroupOpen = if (settingsQuery.isBlank()) {
+        expandedSettingsGroup == "data"
+    } else {
+        settingsGroupVisible(
+            settingsQuery, SETTINGS_KEYWORDS.getValue("data"),
+        ) && "data" !in searchCollapsed
+    }
+    LaunchedEffect(dataGroupOpen) {
+        if (dataGroupOpen) {
+            cacheBreakdown = runCatching { vm.cacheBreakdown() }.getOrNull()
+        }
+    }
 
+    // Background-audio notification permission (opt-in toggle).
+    val backgroundAudioPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -3310,6 +3995,94 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 NovaToast.makeText(context, "Backup exported (no passwords)", NovaToast.LENGTH_LONG).show()
             }.onFailure {
                 NovaToast.makeText(context, "Export failed", NovaToast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val exportEncryptedLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val passphrase = pendingExportPassphrase
+        pendingExportPassphrase = ""
+        if (uri != null && passphrase.isNotEmpty()) {
+            settingsScope.launch {
+                val ok = runCatching {
+                    val text = vm.exportBackupEncrypted(passphrase)
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)
+                            ?.use { out ->
+                                out.write(text.toByteArray(Charsets.UTF_8))
+                            } ?: error("no output")
+                    }
+                    true
+                }.getOrDefault(false)
+                NovaToast.makeText(
+                    context,
+                    if (ok) {
+                        "Encrypted backup exported (passwords included)"
+                    } else {
+                        "Export failed"
+                    },
+                    NovaToast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+    // SAF download folder picker (Batch D): persistable grant so
+    // finished downloads can move there across restarts.
+    val downloadFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val granted = runCatching {
+                context.contentResolver
+                    .takePersistableUriPermission(uri, flags)
+                true
+            }.getOrDefault(false)
+            if (granted) {
+                settingsScope.launch {
+                    val name = withContext(Dispatchers.IO) {
+                        DownloadStorage.displayName(context, uri)
+                    }
+                    vm.setDownloadFolder(
+                        uri.toString(),
+                        name.ifBlank { "Chosen folder" },
+                    )
+                    NovaToast.makeText(
+                        context,
+                        "Downloads will save to " +
+                            name.ifBlank { "the chosen folder" },
+                        NovaToast.LENGTH_LONG,
+                    ).show()
+                }
+            } else {
+                NovaToast.makeText(
+                    context, "Couldn't keep access to that folder",
+                    NovaToast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+    val diagnosticsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(
+                        vm.diagnosticsExport().toByteArray(Charsets.UTF_8)
+                    )
+                }
+                NovaToast.makeText(
+                    context,
+                    "Diagnostics exported (no credentials or URLs)",
+                    NovaToast.LENGTH_LONG,
+                ).show()
+            }.onFailure {
+                NovaToast.makeText(
+                    context, "Export failed", NovaToast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -3334,25 +4107,19 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     ).show()
                     return@launch
                 }
-                vm.importBackup(text)
-                    .onSuccess { added ->
-                        NovaToast.makeText(
-                            context,
-                            if (added > 0) {
-                                "Backup imported ($added profile(s) added). " +
-                                    "Re-enter profile passwords to use them."
-                            } else {
-                                "Backup imported. Re-enter profile " +
-                                    "passwords to use them."
-                            },
-                            NovaToast.LENGTH_LONG,
-                        ).show()
-                    }
-                    .onFailure {
-                        NovaToast.makeText(
-                            context, it.message, NovaToast.LENGTH_LONG,
-                        ).show()
-                    }
+                // Batch D: preview before anything is merged;
+                // encrypted backups ask for the passphrase first.
+                if (vm.isEncryptedBackup(text)) {
+                    pendingImportText = text
+                } else {
+                    vm.previewBackup(text)
+                        .onSuccess { backupPreview = it }
+                        .onFailure {
+                            NovaToast.makeText(
+                                context, it.message, NovaToast.LENGTH_LONG,
+                            ).show()
+                        }
+                }
             }
         }
     }
@@ -3390,7 +4157,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         }
         if (settingsGroupVisible(
                 settingsQuery,
-                "Manage profiles profile server account connected " +
+                "Manage profiles profile server account connected viewer viewers who watching kids teen maturity avatar switch " +
                     (state.activeProfile?.name ?: ""),
             )
         ) {
@@ -3402,6 +4169,18 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     icon = "profile",
                     expanded = false,
                     onToggle = onProfiles,
+                ) {}
+            }
+            item(key = "viewers") {
+                SettingsGroupCard(
+                    title = "Viewer profiles",
+                    subtitle = state.activeViewer?.let {
+                        "${it.name} • ${maturityLabel(it.maturity)}" +
+                            " • ${state.viewerProfiles.size} on this server"
+                    } ?: "Who's watching on this server",
+                    icon = "profile",
+                    expanded = false,
+                    onToggle = { showViewers = true },
                 ) {}
             }
         }
@@ -3446,6 +4225,53 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 checked = settings.bouncyAnimations,
                 onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
             )
+            SettingsSwitch(
+                title = "Reduce motion",
+                subtitle = "Calmer animation everywhere (accessibility). " +
+                    "Off keeps the full bouncy animation.",
+                checked = settings.reduceMotion,
+                onChecked = { v -> vm.updateSettings { it.copy(reduceMotion = v) } },
+            )
+            SettingsSwitch(
+                title = "High contrast",
+                subtitle = "Stronger text and border contrast " +
+                    "(accessibility).",
+                checked = settings.highContrast,
+                onChecked = { v -> vm.updateSettings { it.copy(highContrast = v) } },
+            )
+            Text("App language", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Core screens follow this choice; some long-tail " +
+                    "labels are still English. Android 13+ applies " +
+                    "it immediately.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                MediumLater.APP_LANGUAGES.forEach { (code, label) ->
+                    NovaChip(label, settings.appLanguage == code) {
+                        vm.updateSettings { it.copy(appLanguage = code) }
+                        // Per-app language (Android 13+ framework).
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            runCatching {
+                                val localeManager = context.getSystemService(
+                                    android.app.LocaleManager::class.java
+                                )
+                                localeManager.applicationLocales =
+                                    if (code.isBlank()) {
+                                        android.os.LocaleList
+                                            .getEmptyLocaleList()
+                                    } else {
+                                        android.os.LocaleList.forLanguageTags(code)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
             Text(stringResource(R.string.settings_more_appearance), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
             Text(
                 "Nebula Silk: still glowy premium aurora borealis artwork. Aurora: stylish glass, moving lights. Classic: previous look.",
@@ -3730,6 +4556,39 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 checked = settings.keepScreenOn,
                 onChecked = { v -> vm.updateSettings { it.copy(keepScreenOn = v) } },
             )
+            SettingsSwitch(
+                title = "Match frame rate",
+                subtitle = "Player switches the display to a multiple " +
+                    "of the video fps (24fps film → 120/72/48Hz) for " +
+                    "judder-free motion. Check it in the stats overlay " +
+                    "+ Appearance Hz read-back.",
+                checked = settings.matchFrameRate,
+                onChecked = { v -> vm.updateSettings { it.copy(matchFrameRate = v) } },
+            )
+            SettingsSwitch(
+                title = "Extra player gestures",
+                subtitle = "Long-press for 2x, horizontal swipe to " +
+                    "seek, pinch to zoom. Off keeps today's gestures " +
+                    "exactly (double-tap ±10s, side swipes).",
+                checked = settings.extraPlayerGestures,
+                onChecked = { v -> vm.updateSettings { it.copy(extraPlayerGestures = v) } },
+            )
+            SettingsSwitch(
+                title = "Background audio",
+                subtitle = "Keep listening when you minimize the app or " +
+                    "lock the screen, with notification, lock-screen " +
+                    "and Bluetooth controls. Leaving the player " +
+                    "still stops playback.",
+                checked = settings.backgroundAudio,
+                onChecked = { v ->
+                    if (v && android.os.Build.VERSION.SDK_INT >= 33) {
+                        backgroundAudioPermission.launch(
+                            android.Manifest.permission.POST_NOTIFICATIONS
+                        )
+                    }
+                    vm.updateSettings { it.copy(backgroundAudio = v) }
+                },
+            )
         }
                 }
             }
@@ -3821,6 +4680,214 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("downloads"))) {
+            item(key = "downloads") {
+                SettingsGroupCard(
+                    title = "Downloads & storage",
+                    subtitle = "Folder • Wi-Fi only • schedule • speed",
+                    icon = "downloads",
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "downloads" else "downloads" !in searchCollapsed,
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "downloads") null else "downloads"
+                        } else {
+                            searchCollapsed = if ("downloads" in searchCollapsed)
+                                searchCollapsed - "downloads" else searchCollapsed + "downloads"
+                        }
+                    },
+                ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val summary = downloadSummary
+            Text(
+                if (summary == null) {
+                    "Measuring download storage…"
+                } else {
+                    DownloadStorage.formatBytes(summary.totalBytes) +
+                        " used by " + summary.downloadCount +
+                        if (summary.downloadCount == 1) {
+                            " download"
+                        } else {
+                            " downloads"
+                        } + if (summary.freeBytes >= 0) {
+                            " · " + DownloadStorage
+                                .formatBytes(summary.freeBytes) + " free"
+                        } else {
+                            ""
+                        }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingsRow(
+                title = "Download folder",
+                subtitle = if (settings.downloadFolderUri.isBlank()) {
+                    "App folder (private). Choose a folder to keep " +
+                        "finished downloads where other apps can see them."
+                } else {
+                    settings.downloadFolderName.ifBlank { "Chosen folder" } +
+                        " — finished downloads move here; partial " +
+                        "files stay in the app folder until done."
+                },
+                onClick = { downloadFolderLauncher.launch(null) },
+            )
+            if (settings.downloadFolderUri.isNotBlank()) {
+                SettingsRow(
+                    title = "Use app folder again",
+                    subtitle = "New downloads stay private in the app " +
+                        "folder. Files already in the chosen folder " +
+                        "are not moved back.",
+                    onClick = {
+                        vm.clearDownloadFolder()
+                        NovaToast.makeText(
+                            context, "Downloads will use the app folder",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+            SettingsSwitch(
+                title = "Wi-Fi-only downloads",
+                subtitle = "Downloads wait for Wi-Fi instead of " +
+                    "using mobile data, and pause if Wi-Fi drops.",
+                checked = settings.downloadWifiOnly,
+                onChecked = { v ->
+                    vm.updateSettings { it.copy(downloadWifiOnly = v) }
+                },
+            )
+            SettingsSwitch(
+                title = "Download schedule",
+                subtitle = "Downloads only run inside the hours " +
+                    "below; outside them they wait and resume " +
+                    "by themselves.",
+                checked = settings.downloadScheduleEnabled,
+                onChecked = { v ->
+                    vm.updateSettings {
+                        it.copy(downloadScheduleEnabled = v)
+                    }
+                },
+            )
+            if (settings.downloadScheduleEnabled) {
+                Text("Start hour", style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                ) {
+                    (0..23).forEach { hour ->
+                        NovaChip(
+                            NetworkGate.hourLabel(hour),
+                            settings.downloadScheduleStartHour == hour,
+                        ) {
+                            vm.updateSettings {
+                                it.copy(downloadScheduleStartHour = hour)
+                            }
+                        }
+                    }
+                }
+                Text("End hour", style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                ) {
+                    (0..23).forEach { hour ->
+                        NovaChip(
+                            NetworkGate.hourLabel(hour),
+                            settings.downloadScheduleEndHour == hour,
+                        ) {
+                            vm.updateSettings {
+                                it.copy(downloadScheduleEndHour = hour)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Window " +
+                        NetworkGate.hourLabel(
+                            settings.downloadScheduleStartHour,
+                        ) + "–" + NetworkGate.hourLabel(
+                            settings.downloadScheduleEndHour,
+                        ) + if (
+                            settings.downloadScheduleStartHour ==
+                            settings.downloadScheduleEndHour
+                        ) {
+                            " (all day)"
+                        } else {
+                            ""
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "Speed limit",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+            ) {
+                AppSettings.DOWNLOAD_SPEED_OPTIONS_KBPS.forEach { kbps ->
+                    NovaChip(
+                        if (kbps == 0) {
+                            "Unlimited"
+                        } else if (kbps < 1024) {
+                            "$kbps KB/s"
+                        } else {
+                            val mbps = kbps / 1024.0
+                            if (mbps % 1.0 == 0.0) {
+                                "${mbps.toInt()} MB/s"
+                            } else {
+                                "$mbps MB/s"
+                            }
+                        },
+                        settings.downloadSpeedLimitKbps == kbps,
+                    ) {
+                        vm.updateSettings {
+                            it.copy(downloadSpeedLimitKbps = kbps)
+                        }
+                    }
+                }
+            }
+            Text(
+                "Data saver (Appearance) also pauses downloads, " +
+                    "auto-refresh, prefetch and update downloads " +
+                    "while the network is metered.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (summary != null && summary.orphanCount > 0) {
+                SettingsRow(
+                    title = "Clean up orphaned files",
+                    subtitle = summary.orphanCount.toString() +
+                        " file(s) no download owns · " +
+                        DownloadStorage.formatBytes(summary.orphanBytes),
+                    onClick = {
+                        settingsScope.launch {
+                            val freed = vm.cleanUpOrphans()
+                            downloadSummary = runCatching {
+                                vm.downloadStorageSummary()
+                            }.getOrNull()
+                            NovaToast.makeText(
+                                context,
+                                "Freed " +
+                                    DownloadStorage.formatBytes(freed),
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
+            }
+        }
+                }
+            }
+        }
+
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("extras"))) {
             item(key = "extras") {
                 SettingsGroupCard(
@@ -3881,6 +4948,17 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 subtitle = "Reopen your last channel when the app starts",
                 checked = settings.resumeLastLive,
                 onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
+            )
+            SettingsSwitch(
+                title = "Arabic subtitles on Samsung TV",
+                subtitle = "When casting a movie or episode by DLNA, " +
+                    "send an Arabic subtitle file with it (uses your " +
+                    "downloaded Arabic subtitle, or finds one). " +
+                    "Turn subtitles on from the TV remote if needed.",
+                checked = settings.dlnaArabicSubtitles,
+                onChecked = { v ->
+                    vm.updateSettings { it.copy(dlnaArabicSubtitles = v) }
+                },
             )
             var subSizeLocal by remember(settings.subtitleSizeSp) {
                 mutableFloatStateOf(settings.subtitleSizeSp.toFloat())
@@ -4047,17 +5125,68 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     },
                 ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val breakdown = cacheBreakdown
+            val fmt = com.neo.novastream.data.CacheBudget::formatBytes
             SettingsRow(
                 title = "Clear catalog cache",
-                subtitle = "Cached catalogs: ${vm.cacheSizeBytes() / 1024} KB",
+                subtitle = if (breakdown == null) {
+                    "Measuring…"
+                } else {
+                    "Catalogs: ${fmt(breakdown.catalogBytes)} · " +
+                        "clearing reloads the catalog"
+                },
                 onClick = {
                     vm.clearCache()
-                    NovaToast.makeText(context, "Cache cleared", NovaToast.LENGTH_SHORT).show()
+                    cacheBreakdown = breakdown?.copy(catalogBytes = 0L)
+                    NovaToast.makeText(
+                        context,
+                        "Catalog cache cleared — reloading catalog",
+                        NovaToast.LENGTH_SHORT,
+                    ).show()
                 },
             )
             SettingsRow(
+                title = "Clear poster, trailer & subtitle cache",
+                subtitle = when {
+                    cacheClearing -> "Clearing…"
+                    breakdown == null -> "Measuring…"
+                    else -> "Posters ${fmt(breakdown.posterBytes)} · " +
+                        "trailers ${fmt(breakdown.trailerBytes)} · " +
+                        "subtitles ${fmt(breakdown.subtitleBytes)}"
+                },
+                onClick = {
+                    if (!cacheClearing) {
+                        cacheClearing = true
+                        settingsScope.launch {
+                            cacheBreakdown = runCatching {
+                                vm.clearMediaCaches()
+                            }.getOrNull() ?: cacheBreakdown
+                            cacheClearing = false
+                            NovaToast.makeText(
+                                context,
+                                "Poster, trailer & subtitle cache cleared",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+            )
+            Text(
+                "Downloads, settings and profiles are not cache " +
+                    "and are never touched by these." +
+                    if (breakdown != null && breakdown.otherBytes > 0) {
+                        " Other app cache: ${fmt(breakdown.otherBytes)}."
+                    } else {
+                        ""
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            SettingsRow(
                 title = "Clear watch history",
-                subtitle = "${state.history.size} entries",
+                subtitle = "${state.history.size} entries" +
+                        (state.activeViewer?.let { " • ${it.name}" } ?: ""),
                 onClick = {
                     vm.clearHistory()
                     NovaToast.makeText(context, "History cleared", NovaToast.LENGTH_SHORT).show()
@@ -4065,7 +5194,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsRow(
                 title = "Clear favorites",
-                subtitle = "${state.favorites.size} favorites",
+                subtitle = "${state.favorites.size} favorites" +
+                        (state.activeViewer?.let { " • ${it.name}" } ?: ""),
                 onClick = {
                     vm.clearFavorites()
                     NovaToast.makeText(context, "Favorites cleared", NovaToast.LENGTH_SHORT).show()
@@ -4073,7 +5203,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsRow(
                 title = "Clear continue watching",
-                subtitle = "${state.continueWatching.size} items",
+                subtitle = "${state.continueWatching.size} items" +
+                        (state.activeViewer?.let { " • ${it.name}" } ?: ""),
                 onClick = {
                     vm.clearContinue()
                     NovaToast.makeText(context, "Cleared", NovaToast.LENGTH_SHORT).show()
@@ -4081,14 +5212,31 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsRow(
                 title = "Export backup",
-                subtitle = "Profiles, settings, favorites & history. " +
-                    "Passwords are NOT included.",
+                    "Complete: profiles, viewer profiles, " +
+                    "settings, My List, history, continue " +
+                    "watching, groups, taste, reminders & " +
+                    "download list. Passwords are NOT included.",
                 onClick = { exportLauncher.launch("novastream-backup.json") },
             )
             SettingsRow(
+                title = "Export encrypted backup",
+                subtitle = "Complete backup locked with a passphrase, " +
+                    "passwords included. Restoring needs the passphrase.",
+                onClick = { showExportPassphrase = true },
+            )
+            SettingsRow(
                 title = "Import backup",
-                subtitle = "Restore from a Streamora backup file",
+                subtitle = "Preview a Streamora backup first, then " +
+                    "choose to import it",
                 onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+            )
+            SettingsRow(
+                title = "Export diagnostics",
+                subtitle = "Version, catalog counts and settings for " +
+                    "support. No credentials, URLs or titles.",
+                onClick = {
+                    diagnosticsLauncher.launch("streamora-diagnostics.txt")
+                },
             )
         }
                 }
@@ -4163,6 +5311,223 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         }
     }
 
+    // ---- Batch D backup dialogs ----
+    if (showExportPassphrase) {
+        var passphrase by remember { mutableStateOf("") }
+        var confirmPassphrase by remember { mutableStateOf("") }
+        NovaDialog(
+            onDismissRequest = { showExportPassphrase = false },
+            icon = Icons.Filled.Folder,
+            title = "Encrypted backup",
+            subtitle = "Data & backup",
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { showExportPassphrase = false },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                GradientButton(
+                    text = "Export",
+                    fitText = true,
+                    enabled = passphrase.length >= 8 &&
+                        passphrase == confirmPassphrase,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        pendingExportPassphrase = passphrase
+                        showExportPassphrase = false
+                        exportEncryptedLauncher.launch(
+                            "streamora-backup-encrypted.json",
+                        )
+                    },
+                )
+            },
+        ) {
+            NovaDialogText(
+                "The backup is locked with this passphrase and " +
+                    "includes profile passwords. Without the " +
+                    "passphrase it cannot be restored — there is " +
+                    "no recovery.",
+            )
+            OutlinedTextField(
+                value = passphrase,
+                onValueChange = { passphrase = it },
+                label = { Text("Passphrase (8+ characters)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(18.dp),
+                colors = novaFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = confirmPassphrase,
+                onValueChange = { confirmPassphrase = it },
+                label = { Text("Repeat passphrase") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(18.dp),
+                colors = novaFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (confirmPassphrase.isNotEmpty() &&
+                passphrase != confirmPassphrase
+            ) {
+                NovaDialogText("Passphrases do not match yet.")
+            }
+        }
+    }
+    pendingImportText?.let { importText ->
+        var passphrase by remember(importText) { mutableStateOf("") }
+        var unlocking by remember(importText) { mutableStateOf(false) }
+        NovaDialog(
+            onDismissRequest = { pendingImportText = null },
+            icon = Icons.Filled.Folder,
+            title = "Encrypted backup",
+            subtitle = "Import backup",
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { pendingImportText = null },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                GradientButton(
+                    text = if (unlocking) "Unlocking…" else "Unlock",
+                    fitText = true,
+                    enabled = passphrase.isNotEmpty() && !unlocking,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        unlocking = true
+                        settingsScope.launch {
+                            vm.previewBackup(importText, passphrase)
+                                .onSuccess { preview ->
+                                    pendingImportText = null
+                                    backupPreview = preview
+                                }
+                                .onFailure {
+                                    unlocking = false
+                                    NovaToast.makeText(
+                                        context, it.message,
+                                        NovaToast.LENGTH_LONG,
+                                    ).show()
+                                }
+                        }
+                    },
+                )
+            },
+        ) {
+            NovaDialogText(
+                "This backup is encrypted. Enter its passphrase " +
+                    "to preview what it contains — nothing is " +
+                    "imported yet.",
+            )
+            OutlinedTextField(
+                value = passphrase,
+                onValueChange = { passphrase = it },
+                label = { Text("Passphrase") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(18.dp),
+                colors = novaFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+    backupPreview?.let { preview ->
+        var importing by remember(preview) { mutableStateOf(false) }
+        NovaDialog(
+            onDismissRequest = { backupPreview = null },
+            icon = Icons.Filled.Download,
+            title = "Import this backup?",
+            subtitle = if (preview.encrypted) {
+                "Encrypted backup preview"
+            } else {
+                "Backup preview"
+            },
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { backupPreview = null },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                GradientButton(
+                    text = if (importing) "Importing…" else "Import",
+                    fitText = true,
+                    enabled = !importing,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        importing = true
+                        settingsScope.launch {
+                            vm.importBackup(preview)
+                                .onSuccess { added ->
+                                    backupPreview = null
+                                    NovaToast.makeText(
+                                        context,
+                                        if (added > 0) {
+                                            "Backup imported " +
+                                                "($added profile(s) added)"
+                                        } else {
+                                            "Backup imported"
+                                        } + if (
+                                            preview.backup
+                                                .includesPasswords
+                                        ) {
+                                            ". Passwords restored."
+                                        } else {
+                                            ". Re-enter profile " +
+                                                "passwords to use them."
+                                        },
+                                        NovaToast.LENGTH_LONG,
+                                    ).show()
+                                }
+                                .onFailure {
+                                    importing = false
+                                    NovaToast.makeText(
+                                        context, it.message,
+                                        NovaToast.LENGTH_LONG,
+                                    ).show()
+                                }
+                        }
+                    },
+                )
+            },
+        ) {
+            if (preview.profileNames.isNotEmpty()) {
+                NovaDialogText(
+                    "Profiles: " +
+                        preview.profileNames.joinToString(", "),
+                )
+            }
+            preview.counts.forEach { (label, count) ->
+                NovaDialogText("$label: $count")
+            }
+            if (preview.backup.exportedAtMs > 0) {
+                NovaDialogText(
+                    "Exported " + java.text.SimpleDateFormat(
+                        "dd MMM yyyy HH:mm", java.util.Locale.US,
+                    ).format(
+                        java.util.Date(preview.backup.exportedAtMs),
+                    ) + if (preview.backup.appVersion.isNotBlank()) {
+                        " · Streamora " + preview.backup.appVersion
+                    } else {
+                        ""
+                    },
+                )
+            }
+            preview.warnings.forEach { warning ->
+                NovaDialogText("• $warning")
+            }
+        }
+    }
+    if (showViewers) {
+        ViewerSwitcherDialog(
+            vm = vm,
+            state = state,
+            onDismiss = { showViewers = false },
+            onServerProfiles = {
+                showViewers = false
+                onProfiles()
+            },
+        )
+    }
     if (showPinSetup) {
         PinDialog(
             title = "Set parental PIN",
@@ -4222,12 +5587,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 }
 
 private val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
-    "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver font size grid columns start section dark light wallpaper download cast chromecast brightness",
-    "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on cast chromecast brightness volume",
+    "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility",
+    "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on background audio lock screen bluetooth notification cast chromecast brightness volume",
     "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account",
-    "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel subtitle size color background preferred audio language preferred subtitle language",
+    "downloads" to "Downloads & storage Folder • Wi-Fi only • schedule • speed download folder storage wifi wi-fi only schedule hours night speed limit kbps mbps pause resume share export orphan cleanup free space total metered data saver",
+    "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language",
     "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock",
-    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords download downloads",
+    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics support log",
     "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u"
 )
 
@@ -4616,6 +5982,15 @@ private fun SettingsGroupIcon(kind: String) {
                     drawPath(shield, fg, style = stroke)
                     drawLine(NovaColors.Cyan, Offset(w * 0.36f, h * 0.5f), Offset(w * 0.47f, h * 0.62f), w * 0.08f, StrokeCap.Round)
                     drawLine(NovaColors.Cyan, Offset(w * 0.47f, h * 0.62f), Offset(w * 0.66f, h * 0.38f), w * 0.08f, StrokeCap.Round)
+                }
+                "downloads" -> {
+                    // Down arrow into a tray.
+                    drawLine(fg, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.58f), w * 0.09f, StrokeCap.Round)
+                    drawLine(NovaColors.Cyan, Offset(w * 0.32f, h * 0.42f), Offset(w * 0.5f, h * 0.62f), w * 0.09f, StrokeCap.Round)
+                    drawLine(NovaColors.Cyan, Offset(w * 0.68f, h * 0.42f), Offset(w * 0.5f, h * 0.62f), w * 0.09f, StrokeCap.Round)
+                    drawLine(fg, Offset(w * 0.18f, h * 0.74f), Offset(w * 0.18f, h * 0.86f), w * 0.075f, StrokeCap.Round)
+                    drawLine(fg, Offset(w * 0.18f, h * 0.86f), Offset(w * 0.82f, h * 0.86f), w * 0.075f, StrokeCap.Round)
+                    drawLine(fg, Offset(w * 0.82f, h * 0.74f), Offset(w * 0.82f, h * 0.86f), w * 0.075f, StrokeCap.Round)
                 }
                 "data" -> {
                     drawOval(fg, Offset(w * 0.16f, h * 0.12f), Size(w * 0.68f, h * 0.28f), style = stroke)

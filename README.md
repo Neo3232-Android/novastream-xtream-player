@@ -36,7 +36,13 @@ built with Kotlin and Jetpack Compose (Material 3), Media3 ExoPlayer, Coil and O
   buffer profiles and user-agent presets.
 - **Downloads** — download movies/episodes via Android DownloadManager with
   notifications; downloads screen to play or delete.
-- **Favorites, history, continue watching** — persisted per profile.
+- **Viewer profiles** — who's-watching profiles under each server
+  profile (avatar, name, Kids/Teen/Adult maturity), each with its own
+  My List, history, continue watching, taste signals and settings subset
+  (accent, grid, subtitles/audio language, Home rows, My List prefs).
+  Existing data migrates to a default "Main" viewer untouched; backups
+  include viewer profiles and taste.
+- **Favorites, history, continue watching** — persisted per viewer.
 - **Parental control** — adult categories/channels hidden behind an optional
   4-digit PIN.
 - **Settings** — theme (system/dark/light), accent colors, dynamic color,

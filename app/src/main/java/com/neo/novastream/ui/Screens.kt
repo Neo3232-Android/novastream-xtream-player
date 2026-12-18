@@ -101,6 +101,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.Card
@@ -137,6 +138,12 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.ExplainedItem
+import com.neo.novastream.data.MediumLater
+import com.neo.novastream.data.Taste
+import com.neo.novastream.data.TasteSeed
+import com.neo.novastream.data.TasteSignal
 import com.neo.novastream.data.Visibility
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -212,6 +219,11 @@ class BrowseUiState(initialSort: SortMode) {
     var grid by mutableStateOf(true)
     var sorted by mutableStateOf<List<StreamItem>>(emptyList())
     var querying by mutableStateOf(true)
+    // Batch C: filters + dedupe, hoisted like the rest so opening a
+    // title and coming back keeps the exact filtered grid.
+    var filters by mutableStateOf(Discovery.BrowseFilters())
+    var versionCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+    var totalVersions by mutableIntStateOf(0)
     private val scrollByFilter = mutableMapOf<String, BrowseScroll>()
     fun scrollFor(filterKey: String): BrowseScroll =
         scrollByFilter.getOrPut(filterKey) { BrowseScroll() }
@@ -257,6 +269,7 @@ fun NovaApp(vm: AppViewModel) {
     var detailSiblings by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var playRequest by remember { mutableStateOf<PlayRequest?>(null) }
     var showProfiles by remember { mutableStateOf(false) }
+    var showViewers by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide"
     var actorPerson by remember { mutableStateOf<CastMember?>(null) }
     var searchGenre by remember { mutableStateOf("") }
@@ -294,11 +307,17 @@ fun NovaApp(vm: AppViewModel) {
     val playState = rememberUpdatedState(playRequest)
     // v1.2.32: browse/search/home scroll + filter state survives opening
     // a title (detail replaces the section screen). Reset per profile.
-    val browseStates = remember(state.activeProfileId) {
+    val browseStates = remember(
+        state.activeProfileId, state.activeViewerId,
+    ) {
         ContentType.entries.associateWith { BrowseUiState(vm.sortFor(it)) }
     }
-    val searchUiState = remember(state.activeProfileId) { SearchUiState() }
-    val homeListState = remember(state.activeProfileId) { LazyListState() }
+    val searchUiState = remember(
+        state.activeProfileId, state.activeViewerId,
+    ) { SearchUiState() }
+    val homeListState = remember(
+        state.activeProfileId, state.activeViewerId,
+    ) { LazyListState() }
     // v1.2.106: report main-list scrolling to the backdrop gate so
     // Aurora drift pauses during flings (boolean flips only).
     LaunchedEffect(homeListState, browseStates, searchUiState) {
@@ -324,7 +343,44 @@ fun NovaApp(vm: AppViewModel) {
         }
     }
     LaunchedEffect(playRequest) {
+        vm.setWatching(playRequest != null)
         if (playRequest == null) vm.onPlayerExited()
+    }
+    // Deep links (Batch D): launcher shortcuts, download
+    // notification taps and EPG reminder "Watch". Section links
+    // apply once ready; a reminder channel plays once the
+    // catalog resolves it (and only if still visible under
+    // parental/hidden rules). App-lock/kids gates still win:
+    // the link waits behind them like any other navigation.
+    val deepLink by vm.deepLink.collectAsState()
+    LaunchedEffect(deepLink, state.ready, state.catalog) {
+        val link = deepLink ?: return@LaunchedEffect
+        if (!state.ready) return@LaunchedEffect
+        val gated = (state.settings.appLockEnabled && !appUnlocked) ||
+            (state.settings.kidsMode && !kidsUnlocked)
+        if (gated) return@LaunchedEffect
+        Section.entries.firstOrNull { it.name == link.section }
+            ?.let { section = it }
+        if (link.channelId.isBlank()) {
+            vm.consumeDeepLink()
+            return@LaunchedEffect
+        }
+        val catalog = state.catalog ?: return@LaunchedEffect
+        val channel = catalog.live.firstOrNull {
+            it.id == link.channelId
+        }
+        vm.consumeDeepLink()
+        if (channel != null &&
+            Visibility.isVisible(
+                channel,
+                adultHidden(state),
+                Visibility.hiddenKeys(
+                    state.hiddenCategories, state.activeProfileId,
+                ),
+            )
+        ) {
+            playRequest = vm.playRequestFor(channel, catalog.live)
+        }
     }
     // Resume last live channel on launch (opt-in setting).
     LaunchedEffect(
@@ -400,6 +456,20 @@ fun NovaApp(vm: AppViewModel) {
         }
         val currentPlay = playRequest
         if (currentPlay != null) {
+            // Channel drawer data (Batch B): visibility-filtered
+            // and cached in the ViewModel, live requests only.
+            val drawerChannels =
+                if (currentPlay.type == ContentType.LIVE) {
+                    vm.visibleLiveChannels()
+                } else {
+                    emptyList()
+                }
+            val drawerCategories =
+                if (currentPlay.type == ContentType.LIVE) {
+                    vm.visibleLiveCategories()
+                } else {
+                    emptyList()
+                }
             key(currentPlay.url + currentPlay.title) {
                 PlayerScreen(
                     request = currentPlay,
@@ -448,6 +518,66 @@ fun NovaApp(vm: AppViewModel) {
                     },
                     onRecordHistory = { vm.recordHistory(currentPlay) },
                     onFetchEpg = { streamId -> vm.fetchShortEpg(streamId) },
+                    liveChannels = drawerChannels,
+                    liveCategories = drawerCategories,
+                    favoriteLiveIds = vm.favoriteLiveIds(),
+                    recentLiveIds = vm.recentLiveIds(),
+                    onSelectChannel = { channel ->
+                        lastChannel = drawerChannels.firstOrNull {
+                            it.id == currentPlay.itemId
+                        } ?: currentPlay.liveSiblings.firstOrNull {
+                            it.id == currentPlay.itemId
+                        }
+                        playRequest = vm.playRequestFor(
+                            channel,
+                            drawerChannels.ifEmpty {
+                                currentPlay.liveSiblings
+                            },
+                        )
+                    },
+                    onToggleFavoriteChannel = { channel ->
+                        vm.toggleFavorite(channel)
+                    },
+                    onFetchFullEpg = { streamId ->
+                        vm.fetchFullEpg(streamId)
+                    },
+                    onCatchupProgram = { channel, program ->
+                        val request = vm.catchupRequest(
+                            channel, program, drawerChannels,
+                        )
+                        if (request != null) playRequest = request
+                        request != null
+                    },
+                    onStartOver = { channel, programs ->
+                        val request = vm.startOverRequest(
+                            channel, programs, drawerChannels,
+                        )
+                        if (request != null) playRequest = request
+                        request != null
+                    },
+                    onGoLive = {
+                        val request = vm.goLiveRequest(currentPlay)
+                        if (request != null) playRequest = request
+                        request != null
+                    },
+                    onToggleBackgroundAudio = { enabled ->
+                        vm.updateSettings {
+                            it.copy(backgroundAudio = enabled)
+                        }
+                    },
+                    onToggleDlnaArabicSubtitles = { enabled ->
+                        vm.updateSettings {
+                            it.copy(dlnaArabicSubtitles = enabled)
+                        }
+                    },
+                    onPersistAudio = { preset, boost ->
+                        vm.updateSettings {
+                            it.copy(
+                                eqPreset = preset,
+                                dialogueBoost = boost,
+                            )
+                        }
+                    },
                 )
             }
             return@NovaStreamTheme
@@ -493,7 +623,9 @@ fun NovaApp(vm: AppViewModel) {
                     // child open non-favorite catalog titles.
                     onOpenItem = { item, siblings ->
                         if (state.favorites.any {
-                                it.itemId == item.id && it.type == item.type
+                                it.profileId == state.activeProfileId &&
+                                    it.itemId == item.id &&
+                                    it.type == item.type
                             }
                         ) {
                             detailItem = item; detailSiblings = siblings
@@ -647,7 +779,8 @@ fun NovaApp(vm: AppViewModel) {
                                 onOpenItem = { item, siblings ->
                                     overlay = null
                                     detailItem = item; detailSiblings = siblings
-                                })
+                                },
+                                onOpenActor = { actorPerson = it })
                         } else if (overlay == "guide") {
                             BackHandler { overlay = null }
                             TvGuideScreen(vm, state, onBack = { overlay = null },
@@ -671,7 +804,7 @@ fun NovaApp(vm: AppViewModel) {
                                 },
                                 onPlay = { playRequest = it },
                                 onSection = { section = it },
-                                onProfiles = { showProfiles = true },
+                                onProfiles = { showViewers = true },
                                 onMyList = { overlay = "mylist" },
                                 onGuide = { overlay = "guide" },
                             )
@@ -717,17 +850,46 @@ fun NovaApp(vm: AppViewModel) {
                 }
             }
         }
+        if (showViewers) {
+            ViewerSwitcherDialog(
+                vm = vm,
+                state = state,
+                onDismiss = { showViewers = false },
+                onServerProfiles = {
+                    showViewers = false
+                    showProfiles = true
+                },
+            )
+        }
     }
 }
 
 /** Adult content is hidden while parental control is on and not unlocked. */
 fun adultHidden(state: UiState): Boolean =
-    state.settings.parentalEnabled && !state.adultUnlocked
+    (state.settings.parentalEnabled && !state.adultUnlocked) ||
+        com.neo.novastream.data.MaturityFilter.hidesAdult(
+            state.activeViewer?.maturity
+                ?: com.neo.novastream.data.ViewerMaturity.ADULT,
+        )
 
 /** Hidden-category keys for the active profile. */
 fun hiddenKeys(state: UiState): Set<String> = Visibility.hiddenKeys(
     state.hiddenCategories, state.activeProfileId,
 )
+
+/** Batch C poster badge: NEW EPISODE beats NEW, else none. */
+fun browseBadgeLabel(state: UiState, item: StreamItem): String? {
+    val key = Taste.itemKey(item)
+    val exactNewEpisodes = state.newEpisodeIds[
+        "${state.activeProfileId}_${item.type}_${item.id}"
+    ].orEmpty()
+    return when {
+        exactNewEpisodes.isNotEmpty() ||
+            key in state.catalogDiff.newEpisodeSeriesKeys -> "NEW EPISODE"
+        key in state.catalogDiff.newTitleKeys -> "NEW"
+        else -> null
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -743,7 +905,9 @@ fun HomeScreen(
     onGuide: () -> Unit = {},
 ) {
     val profile = state.activeProfile
-    var selectedGroupId by remember(state.activeProfileId) {
+    var selectedGroupId by remember(
+        state.activeProfileId, state.activeViewerId,
+    ) {
         mutableStateOf<String?>(null)
     }
     var showGroups by remember { mutableStateOf(false) }
@@ -762,25 +926,90 @@ fun HomeScreen(
         }
     }
     val hideAdultRecs = adultHidden(state)
-    val recommendations by produceState<List<StreamItem>>(
+    // Batch C explained recommendations: Liked titles are the
+    // strongest seeds, recent history next; Not for me / Hide push
+    // their genres/cast away and never appear. Computed off-main;
+    // previous row stays while it recomputes, posters win.
+    val recommendations by produceState<List<ExplainedItem>>(
         initialValue = emptyList(), state.history, catalog,
         state.itemIndex, state.watchedKeys, hideAdultRecs,
         state.activeProfileId, state.hiddenCategories,
+        state.tasteSignals, state.activeViewerId,
     ) {
         val cat = catalog
         value = if (cat == null) emptyList() else withContext(Dispatchers.Default) {
-            val historyItems = state.history
-                .filter { it.profileId == state.activeProfileId }
+            val profileId = state.activeProfileId
+            val taste = Taste.forProfile(state.tasteSignals, profileId)
+            fun seedOf(
+                name: String, type: ContentType, genre: String,
+                cast: String, director: String, categoryId: String,
+                weight: Double, prefix: String,
+            ) = TasteSeed(
+                name, type, genre, cast, director, categoryId,
+                weight, prefix,
+            )
+            val likedSeeds = taste
+                .filter { it.signal == TasteSignal.LIKE }
+                .sortedByDescending { it.updatedAt }
+                .map { entry ->
+                    // Prefer live catalog metadata over the snapshot.
+                    val item = state.itemIndex[entry.itemKey]
+                    seedOf(
+                        entry.name, entry.type,
+                        item?.genre?.ifBlank { entry.genre } ?: entry.genre,
+                        item?.cast?.ifBlank { entry.cast } ?: entry.cast,
+                        item?.director?.ifBlank { entry.director }
+                            ?: entry.director,
+                        item?.categoryId ?: entry.categoryId,
+                        weight = 3.0, prefix = "Because you liked",
+                    )
+                }
+            val historySeeds = state.history
+                .filter { it.profileId == profileId }
                 .mapNotNull { state.itemIndex["${it.type}_${it.itemId}"] }
-            CatalogQuery.recommendations(
-                history = historyItems,
+                .distinctBy { Taste.itemKey(it) }
+                .take(30)
+                .mapIndexed { index, item ->
+                    seedOf(
+                        item.name, item.type, item.genre, item.cast,
+                        item.director, item.categoryId,
+                        weight = 1.0 / (1.0 + index * 0.15),
+                        prefix = "Because you watched",
+                    )
+                }
+            val negativeSeeds = taste
+                .filter { it.signal != TasteSignal.LIKE }
+                .map { entry ->
+                    seedOf(
+                        entry.name, entry.type, entry.genre, entry.cast,
+                        entry.director, entry.categoryId,
+                        weight = 2.0, prefix = "",
+                    )
+                }
+            val exclude = state.watchedKeys +
+                Taste.excludedKeys(state.tasteSignals, profileId) +
+                taste.filter { it.signal == TasteSignal.LIKE }
+                    .map { it.itemKey }.toSet() +
+                state.history.filter { it.profileId == profileId }
+                    .map { "${it.type}_${it.itemId}" }.toSet()
+            Discovery.recommendationsExplained(
+                positiveSeeds = likedSeeds + historySeeds,
+                negativeSeeds = negativeSeeds,
                 pool = cat.vod + cat.series,
-                excludeKeys = state.watchedKeys,
+                excludeKeys = exclude,
                 hideAdult = hideAdultRecs,
                 hiddenKeys = hiddenKeys(state),
             )
         }
     }
+    // Batch C diff row items, taste-hidden filtered at render so a
+    // Hide tap removes the card instantly (small list, remembered).
+    val diffItems = remember(state.catalogDiff, state.tasteByKey) {
+        state.catalogDiff.items.filter {
+            state.tasteByKey[Taste.itemKey(it)] != TasteSignal.HIDDEN
+        }
+    }
+    var homeVersionsFor by remember { mutableStateOf<StreamItem?>(null) }
     // Smart collections (v1.2.68): retained in ViewModel state and
     // persisted in the Home snapshot, precomputed during catalog load.
     // Reading state here means returning from a title paints the rows
@@ -789,6 +1018,15 @@ fun HomeScreen(
         state.smartCollectionsKey.startsWith(state.activeProfileId + "|")
     } ?: emptyList()
     var showWatchTogetherJoin by remember { mutableStateOf(false) }
+    var seeAll by remember {
+        mutableStateOf<Pair<String, List<StreamItem>>?>(null)
+    }
+    var showCustomizeHome by remember { mutableStateOf(false) }
+    var showSurprise by remember { mutableStateOf(false) }
+    val hiddenRows = state.settings.homeHiddenRows.toSet()
+    val top10Items = remember(state.heroItems, state.topRated) {
+        MediumLater.top10(state.heroItems, state.topRated)
+    }
     // Memoized (v1.2.135): visibleHistory re-scanned history on
     // every Home recomposition (it sat in the LazyColumn DSL).
     val homeHiddenKeys = remember(
@@ -796,7 +1034,7 @@ fun HomeScreen(
     ) { hiddenKeys(state) }
     val recent = remember(
         state.history, state.activeProfileId, state.itemIndex,
-        hideAdultRecs, homeHiddenKeys,
+        hideAdultRecs, homeHiddenKeys, state.activeViewerId,
     ) {
         Visibility.visibleHistory(
             state.history, state.activeProfileId, state.itemIndex,
@@ -807,7 +1045,7 @@ fun HomeScreen(
     // in the LazyColumn DSL on every whole-state update.
     val continueItems = remember(
         state.continueWatching, state.activeProfileId, state.itemIndex,
-        hideAdultRecs, homeHiddenKeys,
+        hideAdultRecs, homeHiddenKeys, state.activeViewerId,
     ) {
         Visibility.visibleContinue(
             state.continueWatching, state.activeProfileId, state.itemIndex,
@@ -823,7 +1061,7 @@ fun HomeScreen(
     val visibleFavorites = remember(
         state.favorites, state.watchlist, state.activeProfileId,
         state.itemIndex, groups, selectedGroup,
-        hideAdultRecs, homeHiddenKeys,
+        hideAdultRecs, homeHiddenKeys, state.activeViewerId,
     ) {
         // Group items resolve from the catalog — visible even when
         // not hearted (filtering favorites hid them). Section shows
@@ -907,7 +1145,11 @@ fun HomeScreen(
                         )
                     }
                     Text(
-                        profile?.name ?: "Streamora",
+                        listOfNotNull(
+                            state.activeViewer?.name,
+                            profile?.name,
+                        ).joinToString(" • ")
+                            .ifBlank { "Streamora" },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -956,12 +1198,27 @@ fun HomeScreen(
                     tint = NovaColors.Magenta,
                 )
                 Spacer(Modifier.width(10.dp))
-                GlassIconButton(
-                    icon = Icons.Filled.Person,
-                    contentDescription = "Profiles",
-                    onClick = onProfiles,
-                    tint = NovaColors.Magenta,
-                )
+                // Viewer avatar (same 48dp slot the profile icon
+                // had): tap = who's watching / switch viewer.
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = "Switch viewer" +
+                                (state.activeViewer?.name
+                                    ?.let { ", current viewer $it" }
+                                    ?: "")
+                            role = androidx.compose.ui.semantics.Role.Button
+                        }
+                        .clickable { onProfiles() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ViewerAvatar(
+                        viewer = state.activeViewer,
+                        size = 44.dp,
+                        selected = true,
+                    )
+                }
             }
         }
 
@@ -973,7 +1230,7 @@ fun HomeScreen(
             ) {
                 item {
                     GlassButton(text = "Surprise Me", icon = Icons.Filled.Shuffle, small = true, onClick = {
-                        vm.surprisePick()?.let { pick -> onOpenItem(pick, emptyList()) }
+                        showSurprise = true
                     })
                 }
                 item {
@@ -990,6 +1247,11 @@ fun HomeScreen(
                 item {
                     GlassButton(text = "Refresh", icon = Icons.Filled.Refresh, small = true, onClick = {
                         vm.refreshCatalog()
+                    })
+                }
+                item {
+                    GlassButton(text = "Customize Home", icon = Icons.Filled.Sort, small = true, onClick = {
+                        showCustomizeHome = true
                     })
                 }
             }
@@ -1222,7 +1484,7 @@ fun HomeScreen(
             }
         }
 
-        if (continueItems.isNotEmpty()) {
+        if (continueItems.isNotEmpty() && "continue" !in hiddenRows) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1325,7 +1587,7 @@ fun HomeScreen(
             }
         }
 
-        if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null) {
+        if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null && "mylist" !in hiddenRows) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
@@ -1372,7 +1634,7 @@ fun HomeScreen(
             }
         }
 
-        if (recent.isNotEmpty() && catalog != null) {
+        if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1419,9 +1681,96 @@ fun HomeScreen(
             }
         }
 
+        // Batch C: new since your last visit — diff of the current
+        // catalog against the visit-start baseline, precomputed
+        // off-main in publishCatalog. NEW = brand-new title,
+        // NEW EPISODE = series whose server stamp moved.
+        if (diffItems.isNotEmpty()) {
+            item(key = "diff_header") {
+                Column {
+                    SectionHeader("New since your last visit")
+                    val parts = listOfNotNull(
+                        state.catalogDiff.newTitleCount.takeIf { it > 0 }
+                            ?.let { "$it new titles" },
+                        state.catalogDiff.updatedSeriesCount
+                            .takeIf { it > 0 }
+                            ?.let { "$it shows with new episodes" },
+                    )
+                    if (parts.isNotEmpty()) {
+                        Text(
+                            parts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                start = 30.dp, end = 16.dp, bottom = 10.dp,
+                            ),
+                        )
+                    }
+                }
+            }
+            item(key = "diff_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(
+                        diffItems,
+                        key = { "diff_${it.type}_${it.id}" },
+                        contentType = { "card" },
+                    ) { item ->
+                        val cardKey = Taste.itemKey(item)
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = cardKey in state.favoriteKeys,
+                            onClick = remember(item.id, diffItems) {
+                                { onOpenItem(item, diffItems) }
+                            },
+                            onToggleFavorite = remember(item.id) {
+                                { vm.toggleFavorite(item) }
+                            },
+                            modifier = Modifier.width(130.dp),
+                            watched = cardKey in state.watchedKeys,
+                            badgeLabel = when {
+                                cardKey in state.catalogDiff
+                                    .newEpisodeSeriesKeys -> "NEW EPISODE"
+                                cardKey in state.catalogDiff
+                                    .newTitleKeys -> "NEW"
+                                else -> null
+                            },
+                            versionsCount = state.versionsByItemKey[cardKey]
+                                ?.size ?: 0,
+                            onVersionsClick = { homeVersionsFor = item },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Discovery rows in the user's saved order
+        // (Customize Home: hide/show + move up/down).
+        MediumLater.homeDiscoveryOrder(
+            state.settings.homeRowOrder
+        ).forEach { rowId ->
+            when (rowId) {
+                "recommended" -> {
         // Smart recommendations from watch history (computed above)
-        if (recommendations.isNotEmpty()) {
-                item { SectionHeader("Recommended for you") }
+        if (recommendations.isNotEmpty() && "recommended" !in hiddenRows) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SectionHeader("Recommended for you")
+                        }
+                        GlassButton(
+                            text = "See all", small = true, compact = true,
+                            onClick = {
+                                seeAll = "Recommended for you" to
+                                    recommendations.map { it.item }
+                            },
+                        )
+                    }
+                }
                 item {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1429,30 +1778,64 @@ fun HomeScreen(
                     ) {
                         items(
                             recommendations,
-                            key = { "rec_${it.type}_${it.id}" },
-                        ) { item ->
-                            ItemGridCard(
-                                item = item,
-                                isFavorite = "${item.type}_${item.id}" in
-                                    state.favoriteKeys,
-                                onClick = remember(item.id, recommendations) {
-                                    { onOpenItem(item, recommendations) }
-                                },
-                                onToggleFavorite = remember(item.id) {
-                                    { vm.toggleFavorite(item) }
-                                },
-                                modifier = Modifier.width(130.dp),
-                                watched = "${item.type}_${item.id}" in
-                                    state.watchedKeys,
-                            )
+                            key = { "rec_${it.item.type}_${it.item.id}" },
+                            contentType = { "card" },
+                        ) { explained ->
+                            val item = explained.item
+                            Column(modifier = Modifier.width(130.dp)) {
+                                ItemGridCard(
+                                    item = item,
+                                    isFavorite = "${item.type}_${item.id}" in
+                                        state.favoriteKeys,
+                                    onClick = remember(item.id, recommendations) {
+                                        {
+                                            onOpenItem(
+                                                item,
+                                                recommendations
+                                                    .map { it.item },
+                                            )
+                                        }
+                                    },
+                                    onToggleFavorite = remember(item.id) {
+                                        { vm.toggleFavorite(item) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    watched = "${item.type}_${item.id}" in
+                                        state.watchedKeys,
+                                    badgeLabel = if (
+                                        Taste.itemKey(item) in
+                                        state.catalogDiff.newTitleKeys
+                                    ) "NEW" else null,
+                                    versionsCount = state
+                                        .versionsByItemKey[
+                                            Taste.itemKey(item)
+                                        ]?.size ?: 0,
+                                    onVersionsClick = {
+                                        homeVersionsFor = item
+                                    },
+                                )
+                                ReasonText(explained.reason)
+                            }
                         }
                     }
                 }
         }
 
+                }
+                "recentAdded" -> {
         // Recently Added + Top Rated (precomputed off-main)
-        if (state.recentlyAdded.isNotEmpty()) {
-            item { SectionHeader("Recently Added") }
+        if (state.recentlyAdded.isNotEmpty() && "recentAdded" !in hiddenRows) {
+            item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SectionHeader("Recently Added")
+                        }
+                        GlassButton(
+                            text = "See all", small = true, compact = true,
+                            onClick = { seeAll = "Recently Added" to state.recentlyAdded },
+                        )
+                    }
+                }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1475,8 +1858,20 @@ fun HomeScreen(
                 }
             }
         }
-        if (state.topRated.isNotEmpty()) {
-            item { SectionHeader("Top Rated") }
+                }
+                "topRated" -> {
+        if (state.topRated.isNotEmpty() && "topRated" !in hiddenRows) {
+            item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SectionHeader("Top Rated")
+                        }
+                        GlassButton(
+                            text = "See all", small = true, compact = true,
+                            onClick = { seeAll = "Top Rated" to state.topRated },
+                        )
+                    }
+                }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1500,10 +1895,78 @@ fun HomeScreen(
             }
         }
 
+                }
+                "top10" -> {
+        // Top 10 today: Featured/trending first, then top rated,
+        // ranked 1-10 (hideable/reorderable like other rows).
+        if (top10Items.isNotEmpty() && "top10" !in hiddenRows) {
+            item(key = "top10_header") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader("Top 10 today")
+                    }
+                    GlassButton(
+                        text = "See all", small = true, compact = true,
+                        onClick = { seeAll = "Top 10 today" to top10Items },
+                    )
+                }
+            }
+            item(key = "top10_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(
+                        top10Items,
+                        key = { _, item -> "top10_${item.type}_${item.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { rank, item ->
+                        Box {
+                            ItemGridCard(
+                                item = item,
+                                isFavorite = "${item.type}_${item.id}" in
+                                    state.favoriteKeys,
+                                onClick = { onOpenItem(item, top10Items) },
+                                onToggleFavorite = { vm.toggleFavorite(item) },
+                                modifier = Modifier.width(130.dp),
+                                watched = "${item.type}_${item.id}" in
+                                    state.watchedKeys,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(NovaColors.accentGradient),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "${rank + 1}",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+                }
+                "smart" -> {
         // Smart collections (v1.2.63): auto rows from catalog metadata
-        smartCollections.forEach { collection ->
+        if ("smart" !in hiddenRows) smartCollections.forEach { collection ->
             item(key = "smart_header_${collection.title}") {
-                SectionHeader(collection.title)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader(collection.title)
+                    }
+                    GlassButton(
+                        text = "See all", small = true, compact = true,
+                        onClick = { seeAll = collection.title to collection.items },
+                    )
+                }
             }
             item(key = "smart_row_${collection.title}") {
                 LazyRow(
@@ -1532,9 +1995,24 @@ fun HomeScreen(
             }
         }
 
+                }
+                "spotlight" -> {
         // Category spotlight (rotates daily, precomputed off-main)
-        if (state.spotlightItems.isNotEmpty()) {
-            item(key = "spotlight_header") { SectionHeader("Spotlight: ${state.spotlightTitle}") }
+        if (state.spotlightItems.isNotEmpty() && "spotlight" !in hiddenRows) {
+            item(key = "spotlight_header") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader("Spotlight: ${state.spotlightTitle}")
+                    }
+                    GlassButton(
+                        text = "See all", small = true, compact = true,
+                        onClick = {
+                            seeAll = "Spotlight: ${state.spotlightTitle}" to
+                                state.spotlightItems
+                        },
+                    )
+                }
+            }
             item(key = "spotlight_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1559,6 +2037,10 @@ fun HomeScreen(
             }
         }
 
+                }
+            }
+        }
+
         // Surprise Me + downloads/storage mini-cards
         if (catalog != null) {
             item(key = "surprise_downloads") {
@@ -1572,9 +2054,7 @@ fun HomeScreen(
                     GlassCard(
                         modifier = Modifier.weight(1f),
                         cornerRadius = 22.dp,
-                        onClick = {
-                            vm.surprisePick()?.let { pick -> onOpenItem(pick, emptyList()) }
-                        },
+                        onClick = { showSurprise = true },
                     ) {
                         Column {
                             IconTile(Icons.Filled.Shuffle, size = 46.dp)
@@ -1646,6 +2126,183 @@ fun HomeScreen(
     if (showGroups) {
         FavGroupsDialog(vm, state, item = null, onDismiss = { showGroups = false })
     }
+    // See-all: full grid of one Home row (already-derived items,
+    // no extra catalog work).
+    seeAll?.let { (title, items) ->
+        BackHandler { seeAll = null }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 20.dp, top = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { seeAll = null }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Close see all",
+                        )
+                    }
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(
+                        state.settings.gridColumns.coerceIn(2, 6)
+                    ),
+                    contentPadding = PaddingValues(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(
+                        items,
+                        key = { "seeall_${it.type}_${it.id}" },
+                        contentType = { "card" },
+                    ) { item ->
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in
+                                state.favoriteKeys,
+                            onClick = { onOpenItem(item, items) },
+                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            watched = "${item.type}_${item.id}" in
+                                state.watchedKeys,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (showCustomizeHome) {
+        val order = MediumLater.homeDiscoveryOrder(
+            state.settings.homeRowOrder
+        )
+        NovaDialog(
+            onDismissRequest = { showCustomizeHome = false },
+            icon = Icons.Filled.Sort,
+            title = "Customize Home",
+            subtitle = "Hide rows, reorder discovery rows",
+            buttons = {
+                GlassButton(
+                    text = "Done",
+                    onClick = { showCustomizeHome = false },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MediumLater.HOME_ROWS.forEach { (id, label) ->
+                    val hidden = id in hiddenRows
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (hidden) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (id in MediumLater.HOME_DISCOVERY_ROWS) {
+                            GlassButton(
+                                text = "↑", small = true, compact = true,
+                                onClick = {
+                                    vm.updateSettings {
+                                        it.copy(
+                                            homeRowOrder =
+                                                MediumLater.moveRow(
+                                                    it.homeRowOrder, id, -1,
+                                                )
+                                        )
+                                    }
+                                },
+                            )
+                            GlassButton(
+                                text = "↓", small = true, compact = true,
+                                onClick = {
+                                    vm.updateSettings {
+                                        it.copy(
+                                            homeRowOrder =
+                                                MediumLater.moveRow(
+                                                    it.homeRowOrder, id, 1,
+                                                )
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        NovaChip(
+                            label = if (hidden) "Show" else "Hide",
+                            selected = hidden,
+                        ) {
+                            vm.updateSettings {
+                                it.copy(
+                                    homeHiddenRows =
+                                        MediumLater.toggleHiddenRow(
+                                            it.homeHiddenRows, id,
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+                NovaDialogText(
+                    "Continue watching, My List and Recently watched " +
+                        "keep their place; discovery rows move with " +
+                        "the arrows. Order and hidden rows are saved."
+                )
+                // Keep `order` referenced so the dialog recomposes
+                // when arrows change the saved order.
+                if (order.isEmpty()) NovaDialogText("")
+            }
+        }
+    }
+    if (showSurprise) {
+        SurpriseDialog(
+            vm = vm,
+            onDismiss = { showSurprise = false },
+            onOpenItem = { pick ->
+                showSurprise = false
+                onOpenItem(pick, emptyList())
+            },
+        )
+    }
+    homeVersionsFor?.let { versionsItem ->
+        val versions = state.versionsByItemKey[
+            Taste.itemKey(versionsItem)
+        ].orEmpty().ifEmpty { listOf(versionsItem) }
+        VersionsDialog(
+            title = versionsItem.name,
+            versions = versions,
+            currentItemId = versionsItem.id,
+            onPick = { version ->
+                homeVersionsFor = null
+                onOpenItem(version, versions)
+            },
+            onDismiss = { homeVersionsFor = null },
+        )
+    }
     if (showWatchTogetherJoin) {
         WatchTogetherJoinDialog(
             vm = vm, state = state,
@@ -1698,6 +2355,137 @@ fun HomeScreen(
             NovaDialogText(
                 "This removes the whole row. You can undo right after."
             )
+        }
+    }
+}
+
+/**
+ * Surprise Me v2: filtered random pick — type, genre, minimum
+ * rating, unwatched-only and runtime cap, with re-roll that never
+ * repeats the previous pick. Pool filtering runs off-main in the
+ * ViewModel; a no-match filter says so instead of picking wrong.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SurpriseDialog(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onOpenItem: (StreamItem) -> Unit,
+) {
+    var type by remember { mutableStateOf<ContentType?>(null) }
+    var genre by remember { mutableStateOf("") }
+    var minRating by remember { mutableStateOf(0.0) }
+    var unwatchedOnly by remember { mutableStateOf(false) }
+    var maxRuntime by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var noMatch by remember { mutableStateOf(false) }
+    var lastKey by remember { mutableStateOf("") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun roll() {
+        if (busy) return
+        busy = true
+        noMatch = false
+        scope.launch {
+            val pick = vm.surprisePickFiltered(
+                MediumLater.SurpriseFilters(
+                    type = type,
+                    genre = genre,
+                    minRating = minRating,
+                    unwatchedOnly = unwatchedOnly,
+                    maxRuntimeMins = maxRuntime,
+                ),
+                avoidKey = lastKey,
+            )
+            busy = false
+            if (pick == null) {
+                noMatch = true
+            } else {
+                lastKey = "${pick.type}_${pick.id}"
+                onOpenItem(pick)
+            }
+        }
+    }
+    NovaDialog(
+        onDismissRequest = onDismiss,
+        icon = Icons.Filled.Shuffle,
+        title = "Surprise Me",
+        subtitle = "Random pick, your rules",
+        buttons = {
+            GlassButton(
+                text = "Cancel", onClick = onDismiss,
+                modifier = Modifier.weight(1f), compact = true,
+            )
+            GradientButton(
+                text = if (busy) "Picking…" else "Surprise me",
+                fitText = true,
+                modifier = Modifier.weight(1.2f),
+                enabled = !busy,
+                onClick = { roll() },
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Type", style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaChip("Any", type == null) { type = null }
+                NovaChip("Movies", type == ContentType.VOD) {
+                    type = ContentType.VOD
+                }
+                NovaChip("Series", type == ContentType.SERIES) {
+                    type = ContentType.SERIES
+                }
+            }
+            Text("Genre", style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf(
+                    "", "Action", "Comedy", "Drama", "Animation",
+                    "Science Fiction", "Horror", "Romance",
+                ).forEach { option ->
+                    NovaChip(
+                        option.ifBlank { "Any" },
+                        genre == option,
+                    ) { genre = option }
+                }
+            }
+            Text("Minimum rating", style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0.0, 6.0, 7.0, 8.0).forEach { rating ->
+                    NovaChip(
+                        if (rating == 0.0) "Any" else "★${rating.toInt()}+",
+                        minRating == rating,
+                    ) { minRating = rating }
+                }
+            }
+            Text("Runtime", style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Any", 60 to "≤1h", 120 to "≤2h").forEach {
+                    (mins, label) ->
+                    NovaChip(label, maxRuntime == mins) {
+                        maxRuntime = mins
+                    }
+                }
+                NovaChip("Unwatched only", unwatchedOnly) {
+                    unwatchedOnly = !unwatchedOnly
+                }
+            }
+            if (noMatch) {
+                Text(
+                    "Nothing in your catalog matches those filters. " +
+                        "Loosen one and try again.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 }
@@ -1797,7 +2585,8 @@ private fun WatchTogetherJoinDialog(
                             WatchTogetherSession.start(
                                 code = code.trim(),
                                 isHost = false,
-                                memberName = state.activeProfile?.name ?: "Guest",
+                                memberName = state.activeViewer?.name
+                                    ?: state.activeProfile?.name ?: "Guest",
                             )
                         },
                     )
@@ -2067,7 +2856,10 @@ fun BrowseScreen(
     var query by uiState::query
     var sort by uiState::sort
     var grid by uiState::grid
+    var filters by uiState::filters
     var showSortDialog by remember { mutableStateOf(false) }
+    var showFilterDialog by remember { mutableStateOf(false) }
+    var versionsFor by remember { mutableStateOf<StreamItem?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
 
@@ -2100,6 +2892,36 @@ fun BrowseScreen(
                         if (state.adultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
                         contentDescription = "Parental lock", tint = MaterialTheme.colorScheme.onSurface,
                     )
+                }
+            }
+            if (type != ContentType.LIVE) {
+                // Batch C filters (genre/year/rating/decade/quality/
+                // watched/downloaded + dedupe). Badge = active count.
+                Box(contentAlignment = Alignment.TopEnd) {
+                    IconButton(onClick = { showFilterDialog = true }) {
+                        Icon(
+                            Icons.Filled.Tune,
+                            contentDescription = "Filters",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (filters.activeCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 4.dp, end = 4.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(NovaColors.accentGradient),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${filters.activeCount}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
                 }
             }
             IconButton(onClick = { showSortDialog = true }) {
@@ -2209,20 +3031,64 @@ fun BrowseScreen(
                 ContentType.SERIES -> catalog.series
             }.filterNot { it.categoryId in hiddenIds }
         }
+        // Batch C browse inputs (remembered, cheap): category names
+        // for genre fallback, downloaded keys, taste-hidden keys.
+        val categoryNames = remember(allCategories) {
+            allCategories.associate { it.id to it.name }
+        }
+        val downloadedKeys = remember(
+            state.downloads, state.activeProfileId,
+        ) {
+            state.downloads
+                .filter {
+                    it.profileId.isBlank() ||
+                        it.profileId == state.activeProfileId
+                }
+                .map { "${it.type}_${it.itemId}" }.toSet()
+        }
+        val tasteHiddenKeys = remember(state.tasteByKey) {
+            state.tasteByKey.entries
+                .filter { it.value == TasteSignal.HIDDEN }
+                .map { it.key }.toSet()
+        }
         // Filter + sort ~32k items OFF the main thread, debounced for typing.
         // Previous list stays on screen while the new one computes.
+        // Batch C: Discovery.browseList adds filters + one-card-per-
+        // title dedupe on top of the same pipeline (posters win).
         var sorted by uiState::sorted
         var querying by uiState::querying
-        LaunchedEffect(allItems, selectedCategory, query, sort, hideAdult, browseHiddenKeys) {
+        LaunchedEffect(
+            allItems, selectedCategory, query, sort, hideAdult,
+            browseHiddenKeys, filters, state.watchedKeys,
+            downloadedKeys, tasteHiddenKeys,
+        ) {
             querying = true
             if (query.isNotBlank()) delay(160)
             val browseJob = currentCoroutineContext()[kotlinx.coroutines.Job]
-            sorted = withContext(Dispatchers.Default) {
-                CatalogQuery.filterAndSort(
+            val result = withContext(Dispatchers.Default) {
+                Discovery.browseList(
                     allItems, selectedCategory, query, sort, hideAdult,
                     hiddenKeys = browseHiddenKeys,
+                    filters = if (type == ContentType.LIVE) {
+                        Discovery.BrowseFilters(dedupe = false)
+                    } else {
+                        filters
+                    },
+                    categoryNames = categoryNames,
+                    watchedKeys = state.watchedKeys,
+                    downloadedKeys = downloadedKeys,
+                    tasteHiddenKeys = if (type == ContentType.LIVE) {
+                        emptySet()
+                    } else {
+                        tasteHiddenKeys
+                    },
                     shouldContinue = { browseJob?.isActive != false },
                 )
+            }
+            if (browseJob?.isActive != false) {
+                sorted = result.items
+                uiState.versionCounts = result.versionCounts
+                uiState.totalVersions = result.totalVersions
             }
             querying = false
         }
@@ -2233,8 +3099,10 @@ fun BrowseScreen(
         // resolvers, never a catalog-wide scan — and the list
         // re-sorts once per burst as ratings land (700ms debounce,
         // off-main) instead of staying in hint order.
-        LaunchedEffect(sorted, sort) {
-            if (sort != SortMode.RATING || type == ContentType.LIVE) {
+        LaunchedEffect(sorted, sort, filters.minRating) {
+            if ((sort != SortMode.RATING && filters.minRating <= 0.0) ||
+                type == ContentType.LIVE
+            ) {
                 return@LaunchedEffect
             }
             withContext(Dispatchers.Default) {
@@ -2251,8 +3119,14 @@ fun BrowseScreen(
         val ratingSortInputs = rememberUpdatedState(
             Triple(allItems, selectedCategory, query) to hideAdult,
         )
-        LaunchedEffect(sort) {
-            if (sort != SortMode.RATING) return@LaunchedEffect
+        val ratingFilterInputs = rememberUpdatedState(
+            Triple(filters, categoryNames, downloadedKeys) to
+                (state.watchedKeys to tasteHiddenKeys),
+        )
+        LaunchedEffect(sort, filters.minRating) {
+            if (sort != SortMode.RATING && filters.minRating <= 0.0) {
+                return@LaunchedEffect
+            }
             fun cacheSize() =
                 com.neo.novastream.data.ImdbRatings.resolved.size +
                     com.neo.novastream.data.TmdbRatings.resolved.size
@@ -2264,14 +3138,26 @@ fun BrowseScreen(
                 if (latest == lastSize) return@collect
                 lastSize = latest
                 val (inputs, hide) = ratingSortInputs.value
+                val (filterInputs, keyInputs) = ratingFilterInputs.value
                 val resortJob =
                     currentCoroutineContext()[kotlinx.coroutines.Job]
-                sorted = withContext(Dispatchers.Default) {
-                    CatalogQuery.filterAndSort(
+                val result = withContext(Dispatchers.Default) {
+                    Discovery.browseList(
                         inputs.first, inputs.second, inputs.third,
-                        SortMode.RATING, hide,
+                        sort, hide,
+                        hiddenKeys = browseHiddenKeys,
+                        filters = filterInputs.first,
+                        categoryNames = filterInputs.second,
+                        watchedKeys = keyInputs.first,
+                        downloadedKeys = filterInputs.third,
+                        tasteHiddenKeys = keyInputs.second,
                         shouldContinue = { resortJob?.isActive != false },
                     )
+                }
+                if (resortJob?.isActive != false) {
+                    sorted = result.items
+                    uiState.versionCounts = result.versionCounts
+                    uiState.totalVersions = result.totalVersions
                 }
             }
         }
@@ -2281,7 +3167,9 @@ fun BrowseScreen(
         // One scroll window per category/search/sort combination:
         // switching filter restores that filter's place, and returning
         // from a title restores this one exactly (no reset to top).
-        val scroll = uiState.scrollFor("$selectedCategory|$query|$sort")
+        val scroll = uiState.scrollFor(
+            "$selectedCategory|$query|$sort|${filters.hashCode()}",
+        )
         // Stable card callbacks (v1.2.57): fresh lambdas per item made
         // every visible card non-skippable, so window expansion /
         // favorite toggles recomposed the whole viewport mid-fling.
@@ -2304,7 +3192,12 @@ fun BrowseScreen(
         // they scroll into view, front of the prefetch queue, so
         // chips are instant instead of loading on the poster.
         LaunchedEffect(sorted, visibleCount) {
-            if (type != ContentType.LIVE) {
+            // Batch D: browse-ahead prefetch waits on metered
+            // data while Data saver is on (queue gate also holds
+            // anything already enqueued).
+            if (type != ContentType.LIVE &&
+                vm.gateAllowed(com.neo.novastream.data.GateAction.PREFETCH)
+            ) {
                 com.neo.novastream.data.RatingPrefetch.enqueue(
                     sorted.drop(visibleCount).take(450),
                     front = true,
@@ -2326,7 +3219,21 @@ fun BrowseScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-            "%,d items".format(java.util.Locale.US, sorted.size) +
+            (if (type != ContentType.LIVE && filters.dedupe &&
+                uiState.totalVersions > sorted.size
+            ) {
+                "%,d titles · %,d versions".format(
+                    java.util.Locale.US, sorted.size,
+                    uiState.totalVersions,
+                )
+            } else {
+                "%,d items".format(java.util.Locale.US, sorted.size)
+            }) +
+                if (filters.activeCount > 0) {
+                    " · ${filters.activeCount} filters on"
+                } else {
+                    ""
+                } +
                 if (state.catalogLoading || querying) " · refreshing…" else "",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
@@ -2392,6 +3299,12 @@ fun BrowseScreen(
                         },
                         watched = cardKey in state.watchedKeys,
                         naturalAspect = true,
+                        badgeLabel = browseBadgeLabel(state, item),
+                        versionsCount = state.versionsByItemKey[cardKey]
+                            ?.size ?: uiState.versionCounts[cardKey] ?: 0,
+                        onVersionsClick = remember(cardKey) {
+                            { versionsFor = item }
+                        },
                     )
                 }
             }
@@ -2440,6 +3353,12 @@ fun BrowseScreen(
                         },
                         index = index,
                         watched = cardKey in state.watchedKeys,
+                        badgeLabel = browseBadgeLabel(state, item),
+                        versionsCount = state.versionsByItemKey[cardKey]
+                            ?.size ?: uiState.versionCounts[cardKey] ?: 0,
+                        onVersionsClick = remember(cardKey) {
+                            { versionsFor = item }
+                        },
                     )
                 }
             }
@@ -2479,6 +3398,12 @@ fun BrowseScreen(
                         },
                         index = index,
                         watched = cardKey in state.watchedKeys,
+                        badgeLabel = browseBadgeLabel(state, item),
+                        versionsCount = state.versionsByItemKey[cardKey]
+                            ?.size ?: uiState.versionCounts[cardKey] ?: 0,
+                        onVersionsClick = remember(cardKey) {
+                            { versionsFor = item }
+                        },
                     )
                 }
             }
@@ -2594,6 +3519,43 @@ fun BrowseScreen(
                     }
                 }
         }
+    }
+
+    if (showFilterDialog && type != ContentType.LIVE) {
+        BrowseFilterDialog(
+            filters = filters,
+            sort = sort,
+            onFilters = { filters = it },
+            onSort = { mode ->
+                sort = mode
+                vm.setSessionSort(type, mode)
+            },
+            onDismiss = { showFilterDialog = false },
+        )
+    }
+
+    versionsFor?.let { representative ->
+        val versions = state.versionsByItemKey[
+            Taste.itemKey(representative)
+        ].orEmpty().ifEmpty { listOf(representative) }
+        VersionsDialog(
+            title = representative.name,
+            versions = versions,
+            currentItemId = representative.id,
+            categoryNames = remember(catalog, type) {
+                val cats = when (type) {
+                    ContentType.VOD -> catalog?.vodCategories
+                    ContentType.SERIES -> catalog?.seriesCategories
+                    ContentType.LIVE -> catalog?.liveCategories
+                }.orEmpty()
+                cats.associate { it.id to it.name }
+            },
+            onPick = { version ->
+                versionsFor = null
+                onOpenItem(version, versions)
+            },
+            onDismiss = { versionsFor = null },
+        )
     }
 
     if (showPinDialog) {
@@ -2807,6 +3769,38 @@ fun SearchScreen(
                     .fillMaxWidth()
                     .heightIn(min = 68.dp),
             )
+            // Autocomplete: saved/recent searches first, then
+            // trending-row titles. Bounded small lists only — the
+            // catalog scan stays in the results pipeline below.
+            val suggestions = remember(
+                query, state.searchHistory, state.heroItems,
+                state.topRated, state.recentlyAdded,
+            ) {
+                MediumLater.searchSuggestions(
+                    query = query,
+                    history = state.searchHistory,
+                    titles = (state.heroItems + state.topRated +
+                        state.recentlyAdded)
+                        .map { MediumLater.cleanTitle(it.name) },
+                )
+            }
+            if (suggestions.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        suggestions,
+                        key = { "suggest_$it" },
+                        contentType = { "suggestion" },
+                    ) { suggestion ->
+                        NovaChip(suggestion, false, neonGlow = true) {
+                            query = suggestion
+                            vm.recordSearch(suggestion)
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             // Approved fitting: every filter chip fits on one row,
             // Arabic included — nothing is cut off at the edge.
@@ -2996,6 +3990,36 @@ fun SearchScreen(
                         NovaChip("Action", false) {
                             genreFilter = "Action"
                             arabicOnly = false
+                        }
+                    }
+                }
+                // Trending titles (Featured/top-rated, cleaned):
+                // one tap searches the exact title.
+                val trending = MediumLater.trendingTitles(
+                    state.heroItems, state.topRated,
+                )
+                if (trending.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Trending titles",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    item {
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            trending.forEach { title ->
+                                NovaChip(title, false, neonGlow = true) {
+                                    query = title
+                                    vm.recordSearch(title)
+                                }
+                            }
                         }
                     }
                 }

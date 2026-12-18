@@ -48,7 +48,7 @@
     <string name="settings_amoled">AMOLED pure black</string>
     <string name="settings_amoled_subtitle">True-black background for OLED screens (dark theme)</string>
     <string name="settings_data_saver">Data saver</string>
-    <string name="settings_data_saver_subtitle">Smaller posters and calmer motion (no bouncy or ambient animation)</string>
+    <string name="settings_data_saver_subtitle">Smaller posters, calmer motion, and auto-refresh, prefetch, downloads and update downloads wait while the network is metered</string>
     <string name="settings_font_size">Font size: %1$d%%</string>
     <string name="settings_grid_columns">Grid columns: %1$d</string>
     <string name="settings_start_section">Start section</string>

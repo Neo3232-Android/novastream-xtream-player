@@ -285,6 +285,38 @@ object DlnaRelay {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    /**
+     * Arabic SRT sidecar bytes (Batch B, opt-in): served to the
+     * TV at /s/TOKEN/subtitle.srt and advertised in DIDL
+     * CaptionInfoEx + the CaptionInfo.sec response header.
+     * In-memory only, cleared on stop/start; empty = no sidecar
+     * and relay behaviour is exactly as before.
+     */
+    @Volatile
+    private var subtitleBytes: ByteArray = ByteArray(0)
+
+    /** Attach (or clear, with null/empty) the SRT sidecar. */
+    fun setSubtitle(srtBytes: ByteArray?) {
+        subtitleBytes = srtBytes
+            ?.takeIf { it.isNotEmpty() && it.size <= 5_000_000 }
+            ?: ByteArray(0)
+        if (subtitleBytes.isNotEmpty()) {
+            log("Arabic subtitle sidecar ready (${humanBytes(subtitleBytes.size.toLong())})")
+        }
+    }
+
+    val hasSubtitle: Boolean get() = subtitleBytes.isNotEmpty()
+
+    /** LAN sidecar URL for DIDL, or "" when none/not running. */
+    fun subtitleUrl(): String {
+        if (subtitleBytes.isEmpty() ||
+            advertisedHostPort.isBlank() || token.isBlank()
+        ) {
+            return ""
+        }
+        return "http://$advertisedHostPort/s/$token/subtitle.srt"
+    }
+
     private val executor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "dlna-relay").apply { isDaemon = true }
     }
@@ -634,6 +666,7 @@ object DlnaRelay {
             clipGeneration = 0
             cachedHeader = null
             cachedHeaderForUrl = ""
+            subtitleBytes = ByteArray(0)
             castDurationMs = 0L
             progressSaver = null
             lastPositionMs = 0L
@@ -679,6 +712,7 @@ object DlnaRelay {
             clearClip()
             cachedHeader = null
             cachedHeaderForUrl = ""
+            subtitleBytes = ByteArray(0)
             token = ""
             advertisedHostPort = ""
             releaseLocks()
@@ -909,7 +943,9 @@ object DlnaRelay {
                 " from $remote",
         )
         val rest = path.removePrefix(expectedPrefix)
-        return if (rest.startsWith("clip")) {
+        return if (rest == "subtitle.srt") {
+            serveSubtitle(output, method, rangeHeader)
+        } else if (rest.startsWith("clip")) {
             serveClip(output, method, rangeHeader, up)
         } else if (rest.startsWith("seg/")) {
             val segmentUrl = decodeSegmentUrl(rest.removePrefix("seg/"))
@@ -930,6 +966,55 @@ object DlnaRelay {
         }
     }
 
+
+    /**
+     * Serve the Arabic SRT sidecar. Samsung fetches it after the
+     * CaptionInfoEx hint / CaptionInfo.sec header; HEAD and byte
+     * ranges are answered properly so its probe succeeds.
+     */
+    private fun serveSubtitle(
+        output: BufferedOutputStream,
+        method: String,
+        rangeHeader: String?,
+    ): Boolean {
+        val bytes = subtitleBytes
+        if (bytes.isEmpty()) {
+            writeSimple(output, 404, "Not Found")
+            return false
+        }
+        val total = bytes.size.toLong()
+        val wanted = parseRange(rangeHeader, total)
+        if (wanted != null && wanted.start > wanted.endInclusive) {
+            writeSimple(output, 416, "Range Not Satisfiable")
+            return true
+        }
+        val start = wanted?.start ?: 0L
+        val end = wanted?.endInclusive ?: (total - 1L)
+        val length = end - start + 1L
+        val head = buildString {
+            append(
+                "HTTP/1.1 ${if (wanted != null) 206 else 200} " +
+                    "${if (wanted != null) "Partial Content" else "OK"}\r\n",
+            )
+            append("Content-Type: text/srt; charset=utf-8\r\n")
+            append("Content-Length: $length\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            if (wanted != null) {
+                append("Content-Range: bytes $start-$end/$total\r\n")
+            }
+            append("transferMode.dlna.org: Streaming\r\n")
+            append("Server: Streamora DLNA Relay\r\n")
+            append("Connection: keep-alive\r\n")
+            append("\r\n")
+        }
+        output.write(head.toByteArray(Charsets.US_ASCII))
+        if (method != "HEAD") {
+            output.write(bytes, start.toInt(), length.toInt())
+            log("Sent Arabic subtitles to TV (${humanBytes(length)})")
+        }
+        output.flush()
+        return true
+    }
 
     /**
      * Serve the seek clip: virtual file = [MKV header] +
@@ -1254,6 +1339,13 @@ object DlnaRelay {
                 "contentFeatures.dlna.org: " +
                     "${contentFeatures(isLive)}\r\n",
             )
+            // Samsung generations that ignore DIDL CaptionInfoEx
+            // read the sidecar URL from this response header on
+            // the video HEAD/GET instead (opt-in sidecar only).
+            val captionUrl = subtitleUrl()
+            if (captionUrl.isNotBlank()) {
+                append("CaptionInfo.sec: $captionUrl\r\n")
+            }
             append("Server: Streamora DLNA Relay\r\n")
             append("Connection: keep-alive\r\n")
             append("\r\n")

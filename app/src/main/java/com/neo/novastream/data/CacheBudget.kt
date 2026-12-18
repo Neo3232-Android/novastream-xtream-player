@@ -13,6 +13,37 @@ object CacheBudget {
     const val IMAGE_DISK_BYTES = 100L * 1024 * 1024
     const val CATALOG_TOTAL_BYTES = 50L * 1024 * 1024
 
+    /**
+     * Honest cache breakdown for Settings (Batch A): every
+     * on-disk cache the app actually holds, measured off-main.
+     * Downloads, settings and profiles are NOT cache and are
+     * never counted or cleared here.
+     */
+    data class Breakdown(
+        val catalogBytes: Long = 0L,
+        val posterBytes: Long = 0L,
+        val trailerBytes: Long = 0L,
+        val subtitleBytes: Long = 0L,
+        val otherBytes: Long = 0L,
+    ) {
+        /** Exactly what "Clear poster/trailer/subtitle cache" removes. */
+        val mediaBytes: Long
+            get() = posterBytes + trailerBytes + subtitleBytes
+        val totalBytes: Long get() = catalogBytes + mediaBytes + otherBytes
+    }
+
+    /** "0 B" / "812 KB" / "46.2 MB" / "1.3 GB" — never "0 KB" lies. */
+    fun formatBytes(bytes: Long): String {
+        val clamped = bytes.coerceAtLeast(0L)
+        return when {
+            clamped < 1024L -> "$clamped B"
+            clamped < 1024L * 1024 -> "${clamped / 1024} KB"
+            clamped < 1024L * 1024 * 1024 ->
+                "%.1f MB".format(clamped / (1024.0 * 1024.0))
+            else -> "%.2f GB".format(clamped / (1024.0 * 1024 * 1024))
+        }
+    }
+
     data class CacheFileInfo(
         val name: String,
         val sizeBytes: Long,

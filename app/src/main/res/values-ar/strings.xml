@@ -41,7 +41,7 @@
     <string name="settings_amoled">أسود AMOLED نقي</string>
     <string name="settings_amoled_subtitle">خلفية سوداء حقيقية لشاشات OLED (السمة الداكنة)</string>
     <string name="settings_data_saver">توفير البيانات</string>
-    <string name="settings_data_saver_subtitle">ملصقات أصغر وحركة أهدأ (بدون حركات مرنة أو محيطة)</string>
+    <string name="settings_data_saver_subtitle">ملصقات أصغر وحركة أهدأ، وانتظار التحديث التلقائي والجلب المسبق والتنزيلات أثناء الاتصال المحدود</string>
     <string name="settings_font_size">حجم الخط: %1$d%%</string>
     <string name="settings_grid_columns">أعمدة الشبكة: %1$d</string>
     <string name="settings_start_section">قسم البدء</string>

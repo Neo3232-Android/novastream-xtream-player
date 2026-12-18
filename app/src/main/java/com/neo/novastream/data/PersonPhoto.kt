@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import android.util.Log
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -77,7 +76,7 @@ object PersonPhoto {
         gate.withPermit {
             var networkError = false
             fun note(stage: String, detail: String) =
-                Log.i("StreamoraPhoto", "$clean [$stage] $detail")
+                AppLog.i("StreamoraPhoto") { "$clean [$stage] $detail" }
             // 0) TVmaze people search (title-independent, no key,
             //    static.tvmaze.com) — verified Chris Hemsworth photo.
             val tvmaze = runCatching { tvmazePhoto(clean) }

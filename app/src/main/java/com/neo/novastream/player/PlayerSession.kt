@@ -36,6 +36,14 @@ data class PlayerSessionState(
     val subtitleTrackLanguage: String = "",
     /** User explicitly turned subtitles Off. */
     val subtitlesOff: Boolean = false,
+    /**
+     * User applied an online subtitle in this series: the next
+     * episode auto-searches and applies the same language
+     * (Batch A). The previous episode's subtitle FILE is still
+     * never carried over — only the intent + language are.
+     * Cleared when the user picks Off or an embedded track.
+     */
+    val autoApplySubtitles: Boolean = false,
 )
 
 object PlayerSession {

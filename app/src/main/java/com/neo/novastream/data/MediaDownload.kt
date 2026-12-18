@@ -3,6 +3,7 @@ package com.neo.novastream.data
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -24,7 +25,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import com.neo.novastream.MainActivity
+import com.neo.novastream.data.DeepLink.Companion.withDeepLink
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -47,14 +51,24 @@ import java.util.concurrent.atomic.AtomicLong
 data class MediaDownloadProgress(
     val doneBytes: Long = 0L,
     val totalBytes: Long = 0L,
-    /** "queued" | "running" | "done" | "failed" | "stopped" */
+    /** "queued" | "waiting" | "paused" | "running" | "done" |
+     *  "failed" | "stopped" */
     val state: String = "running",
-    /** Friendly failure detail (never a raw exception / URL). */
+    /** Friendly failure/wait detail (never a raw exception / URL). */
     val message: String = "",
 )
 
 /** How a download attempt ended, so the UI can explain failures. */
-enum class DownloadOutcome { SUCCESS, FAILED, HTML_REJECTED }
+enum class DownloadOutcome { SUCCESS, FAILED, HTML_REJECTED, NO_SPACE }
+
+/** A finished download's final home, for the ViewModel to merge
+ *  into its entry (SAF document URI + size). */
+data class CompletedDownload(
+    val id: Long,
+    val storageUri: String = "",
+    val sizeBytes: Long = 0L,
+    val message: String = "",
+)
 
 /**
  * Registry for Streamora's own downloads (negative downloadIds in
@@ -69,6 +83,57 @@ object MediaDownloads {
 
     /** One active download at a time; season downloads queue here. */
     internal val gate = Semaphore(1)
+
+    // ---- Pause / resume (Batch D) ---------------------------------
+    // Pausing keeps the job (and its in-memory credential URL)
+    // alive; the chunk loops suspend in the download gate until
+    // resumed, so Resume is instant and the .part identity/resume
+    // rules are untouched. Stop/cancel still tear the job down.
+    private val _pausedIds = MutableStateFlow<Set<Long>>(emptySet())
+    val pausedIds: StateFlow<Set<Long>> = _pausedIds
+
+    fun isPaused(id: Long): Boolean = id in _pausedIds.value
+
+    fun pause(id: Long) {
+        _pausedIds.update { it + id }
+        _progress.update { current ->
+            val existing = current[id]
+            if (existing != null &&
+                (existing.state == "running" ||
+                    existing.state == "queued" ||
+                    existing.state == "waiting")
+            ) {
+                current + (id to existing.copy(
+                    state = "paused",
+                    message = "Paused — tap Resume to continue.",
+                ))
+            } else {
+                current
+            }
+        }
+    }
+
+    fun resume(id: Long) {
+        _pausedIds.update { it - id }
+    }
+
+    internal fun clearPaused(id: Long) {
+        _pausedIds.update { it - id }
+    }
+
+    // ---- Completions (Batch D SAF move) ---------------------------
+    // The service reports where each finished file landed; the
+    // ViewModel merges it into the persisted entry. StateFlow
+    // replay makes a ViewModel recreated after completion still
+    // apply it (idempotently).
+    private val _completions =
+        MutableStateFlow<Map<Long, CompletedDownload>>(emptyMap())
+    val completions: StateFlow<Map<Long, CompletedDownload>> =
+        _completions
+
+    internal fun recordCompletion(completed: CompletedDownload) {
+        _completions.update { it + (completed.id to completed) }
+    }
 
     /**
      * Atomically claim [id] for [job]; false when a live (queued,
@@ -118,7 +183,9 @@ object MediaDownloads {
         _progress.update { current ->
             val existing = current[id]
             if (existing != null &&
-                (existing.state == "queued" || existing.state == "running")
+                (existing.state == "queued" || existing.state == "running" ||
+                    existing.state == "waiting" ||
+                    existing.state == "paused")
             ) {
                 current + (id to existing.copy(
                     state = "failed",
@@ -133,10 +200,11 @@ object MediaDownloads {
         }
     }
 
-    /** True while [id] is queued or actively downloading. */
+    /** True while [id] is queued, waiting, paused or downloading. */
     fun isActive(id: Long): Boolean {
         val state = _progress.value[id]?.state
         return state == "queued" || state == "running" ||
+            state == "waiting" || state == "paused" ||
             jobs[id]?.isActive == true
     }
 
@@ -160,7 +228,10 @@ object MediaDownloads {
                 ),
             )
         }
-        activeIds.forEach { jobs[it]?.cancel() }
+        activeIds.forEach {
+            clearPaused(it)
+            jobs[it]?.cancel()
+        }
         return activeIds.size
     }
 
@@ -168,6 +239,7 @@ object MediaDownloads {
         // Remove progress BEFORE cancelling, so the job's
         // cancellation handler (failIfPresent) leaves it absent.
         clearProgress(id)
+        clearPaused(id)
         jobs[id]?.cancel()
     }
 
@@ -179,6 +251,7 @@ object MediaDownloads {
     suspend fun cancelAndAwait(ids: Collection<Long>) {
         val activeJobs = ids.distinct().mapNotNull { id ->
             clearProgress(id)
+            clearPaused(id)
             jobs[id]?.takeIf { it.isActive }
         }
         activeJobs.forEach { it.cancel() }
@@ -504,18 +577,30 @@ object SegmentedDownloader {
         headers: Map<String, String> = emptyMap(),
         maxConnections: Int = 1,
         fallbackUrl: String = "",
+        /**
+         * Batch D gate: suspends while the download must wait
+         * (user pause, Wi-Fi-only, schedule, metered Data
+         * saver). Checked per written chunk; null = ungated
+         * (exact previous behaviour).
+         */
+        gate: (suspend () -> Unit)? = null,
+        /** Shared speed cap across segments; null = unlimited. */
+        limiter: RateLimiter? = null,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
         val first = downloadFrom(
-            url, dest, userAgent, headers, maxConnections, onProgress,
+            url, dest, userAgent, headers, maxConnections,
+            gate, limiter, onProgress,
         )
         if (first == DownloadOutcome.SUCCESS ||
+            first == DownloadOutcome.NO_SPACE ||
             fallbackUrl.isBlank() || fallbackUrl == url
         ) {
             return first
         }
         return downloadFrom(
-            fallbackUrl, dest, userAgent, headers, maxConnections, onProgress,
+            fallbackUrl, dest, userAgent, headers, maxConnections,
+            gate, limiter, onProgress,
         )
     }
 
@@ -525,6 +610,8 @@ object SegmentedDownloader {
         userAgent: String,
         headers: Map<String, String>,
         maxConnections: Int,
+        gate: (suspend () -> Unit)?,
+        limiter: RateLimiter?,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
         dest.parentFile?.mkdirs()
@@ -569,6 +656,28 @@ object SegmentedDownloader {
             } else {
                 emptySet()
             }
+            // Free-space check (Batch D): fail before writing a
+            // byte when the remaining size provably cannot fit,
+            // instead of dying mid-file. Bytes already on disk
+            // (resumed prefix / completed segments) don't count
+            // twice. The .part is kept for a later Retry.
+            if (total > 0) {
+                val alreadyHave = when {
+                    segments > 1 -> Updater.segmentRanges(total, segments)
+                        .withIndex()
+                        .filter { it.index in completed }
+                        .sumOf { it.value.last - it.value.first + 1 }
+                    part.exists() -> part.length().coerceAtMost(total)
+                    else -> 0L
+                }
+                val usable = dest.parentFile?.usableSpace ?: -1L
+                if (!DownloadStorage.hasEnoughSpace(
+                        usable, total - alreadyHave,
+                    )
+                ) {
+                    return DownloadOutcome.NO_SPACE
+                }
+            }
             writeMeta(part, PartMeta(total, segments, completed, identity))
             // Already-complete part from an attempt that died
             // before the rename: finalize without re-downloading.
@@ -585,12 +694,12 @@ object SegmentedDownloader {
             val ok = if (segments > 1) {
                 downloadParallel(
                     url, part, total, segments, completed, identity,
-                    userAgent, headers, done,
+                    userAgent, headers, done, gate, limiter,
                 ) { onProgress(done.get(), total) }
             } else {
                 downloadSingle(
                     url, part, total, probe.rangeSupported,
-                    userAgent, headers, done,
+                    userAgent, headers, done, gate, limiter,
                 ) { onProgress(done.get(), total) }
             }
             if (!ok || !part.exists() || part.length() == 0L) {
@@ -678,6 +787,8 @@ object SegmentedDownloader {
         userAgent: String,
         headers: Map<String, String>,
         done: AtomicLong,
+        gate: (suspend () -> Unit)?,
+        limiter: RateLimiter?,
         report: () -> Unit,
     ): Boolean {
         RandomAccessFile(part, "rw").use { it.setLength(total) }
@@ -696,7 +807,8 @@ object SegmentedDownloader {
                     .map { (index, range) ->
                         async(Dispatchers.IO) {
                             downloadSegment(
-                                url, part, range, userAgent, headers, done, report,
+                                url, part, range, userAgent, headers,
+                                done, gate, limiter, report,
                             )
                             synchronized(completed) {
                                 completed.add(index)
@@ -729,6 +841,8 @@ object SegmentedDownloader {
         userAgent: String,
         headers: Map<String, String>,
         done: AtomicLong,
+        gate: (suspend () -> Unit)?,
+        limiter: RateLimiter?,
         report: () -> Unit,
     ) {
         var written = 0L
@@ -780,6 +894,14 @@ object SegmentedDownloader {
                                 done.addAndGet(toWrite.toLong())
                                 if (written >= range.last - range.first + 1) break
                                 report()
+                                // Batch D gate + speed cap, per
+                                // chunk. Time spent waiting must
+                                // not count as a throttled window.
+                                val gateStart = System.currentTimeMillis()
+                                gate?.invoke()
+                                limiter?.throttle(toWrite)
+                                windowStart +=
+                                    System.currentTimeMillis() - gateStart
                                 windowBytes += read
                                 val now = System.currentTimeMillis()
                                 if (now - windowStart >= 12_000L) {
@@ -788,7 +910,13 @@ object SegmentedDownloader {
                                     // Reconnect a throttled segment a
                                     // few times; after that accept the
                                     // speed (the network itself is slow).
-                                    if (attempt < 4 && shouldReconnect(
+                                    // Never "reconnect for speed"
+                                    // when the user capped the speed
+                                    // below the throttle threshold.
+                                    val cap = limiter?.currentLimit() ?: 0L
+                                    if (attempt < 4 &&
+                                        (cap == 0L || cap > 150L * 1024) &&
+                                        shouldReconnect(
                                             windowBytes, now - windowStart,
                                             remaining,
                                         )
@@ -828,6 +956,8 @@ object SegmentedDownloader {
         userAgent: String,
         headers: Map<String, String>,
         done: AtomicLong,
+        gate: (suspend () -> Unit)?,
+        limiter: RateLimiter?,
         report: () -> Unit,
     ): Boolean {
         var attempt = 0
@@ -901,6 +1031,9 @@ object SegmentedDownloader {
                                     output.write(buffer, 0, read)
                                     done.addAndGet(read.toLong())
                                     report()
+                                    // Batch D gate + speed cap.
+                                    gate?.invoke()
+                                    limiter?.throttle(read)
                                 }
                             }
                         }
@@ -958,6 +1091,28 @@ class MediaDownloadService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        // Notification actions (Batch D) arrive via startService,
+        // not startForegroundService, so they carry no foreground
+        // contract and must not reserve a download slot. The
+        // running job observes pause/resume through
+        // MediaDownloads; cancel goes through stopAll so the
+        // entry keeps its Retry state and .part.
+        when (intent?.action) {
+            ACTION_PAUSE, ACTION_RESUME, ACTION_CANCEL -> {
+                val actionId = intent.getLongExtra(EXTRA_ID, 0L)
+                if (actionId != 0L) {
+                    when (intent.action) {
+                        ACTION_PAUSE -> MediaDownloads.pause(actionId)
+                        ACTION_RESUME -> MediaDownloads.resume(actionId)
+                        else -> MediaDownloads.stopAll(listOf(actionId))
+                    }
+                }
+                synchronized(lifecycleLock) {
+                    if (activeCount == 0) stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+        }
         synchronized(lifecycleLock) {
             latestStartId = startId
             activeCount++
@@ -1024,7 +1179,7 @@ class MediaDownloadService : Service() {
             synchronized(lifecycleLock) {
                 startForegroundCompat(
                     notificationId(id),
-                    buildNotification(title, 0, ongoing = true),
+                    buildNotification(title, 0, ongoing = true, id = id),
                 )
             }
         } catch (e: Exception) {
@@ -1134,12 +1289,21 @@ class MediaDownloadService : Service() {
     ) {
         var keepNotification = false
         try {
+            NetworkMonitor.ensureStarted(this)
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             val dest = dir?.let { File(it, File(fileName).name) }
             var lastNotify = 0L
+            // Batch D gate session: reads settings live (toggling
+            // Wi-Fi-only / schedule / Data saver / speed cap while
+            // waiting applies without restarting the download).
+            val gateSession = DownloadGateSession(id, title)
             val outcome = if (dest == null) {
                 DownloadOutcome.FAILED
             } else {
+                // Wait BEFORE the serialize gate: a paused or
+                // Wi-Fi-waiting download must not block runnable
+                // ones behind it in a season queue.
+                gateSession.awaitAllowed()
                 MediaDownloads.gate.withPermit {
                     MediaDownloads.update(
                         id, MediaDownloadProgress(state = "running"),
@@ -1151,6 +1315,8 @@ class MediaDownloadService : Service() {
                         headers = headers,
                         maxConnections = maxConnections,
                         fallbackUrl = fallbackUrl,
+                        gate = { gateSession.awaitAllowed() },
+                        limiter = gateSession.limiter,
                     ) { doneBytes, totalBytes ->
                         MediaDownloads.update(
                             id,
@@ -1168,35 +1334,87 @@ class MediaDownloadService : Service() {
                             }
                             notify(
                                 id,
-                                buildNotification(title, percent, true),
+                                buildNotification(
+                                    title, percent, true, id = id,
+                                ),
                             )
                         }
                     }
                 }
             }
             val ok = outcome == DownloadOutcome.SUCCESS
+            // SAF folder (Batch D): move the finished file into
+            // the user's chosen folder. Any failure keeps the
+            // app-folder file — a completed download is never
+            // lost because the folder grant went away.
+            var storageUri = ""
+            var completionMessage = ""
+            val finishedBytes = if (ok) dest?.length() ?: 0L else 0L
+            if (ok && dest != null) {
+                val settings = runCatching {
+                    Store(this).settings.first()
+                }.getOrNull()
+                val folder = settings?.downloadFolderUri.orEmpty()
+                if (folder.isNotBlank() &&
+                    DownloadStorage.hasFolderGrant(this, folder)
+                ) {
+                    val moved = DownloadStorage.copyToFolder(
+                        this, folder, dest, fileName,
+                    )
+                    if (moved != null) {
+                        storageUri = moved
+                        runCatching { dest.delete() }
+                        completionMessage =
+                            "Saved to " +
+                                (settings?.downloadFolderName
+                                    ?.ifBlank { null }
+                                    ?: "your download folder") + "."
+                    } else {
+                        completionMessage =
+                            "Saved in the app folder — your chosen " +
+                                "folder was unavailable."
+                    }
+                }
+                MediaDownloads.recordCompletion(
+                    CompletedDownload(
+                        id = id,
+                        storageUri = storageUri,
+                        sizeBytes = finishedBytes,
+                        message = completionMessage,
+                    ),
+                )
+            }
+            MediaDownloads.clearPaused(id)
             MediaDownloads.update(
                 id,
                 MediaDownloadProgress(
-                    doneBytes = dest?.length() ?: 0L,
-                    totalBytes = dest?.length() ?: 0L,
+                    doneBytes = finishedBytes,
+                    totalBytes = finishedBytes,
                     state = if (ok) "done" else "failed",
-                    message = if (
-                        outcome == DownloadOutcome.HTML_REJECTED
-                    ) {
-                        "Server sent a web page instead of the " +
-                            "video — not saved. Tap Retry to try again."
-                    } else if (!ok) {
-                        "Tap Retry to resume this download."
-                    } else {
-                        ""
+                    message = when (outcome) {
+                        DownloadOutcome.HTML_REJECTED ->
+                            "Server sent a web page instead of the " +
+                                "video — not saved. Tap Retry to try again."
+                        DownloadOutcome.NO_SPACE ->
+                            "Not enough free space for this " +
+                                "download. Free up space, then tap Retry."
+                        DownloadOutcome.SUCCESS -> completionMessage
+                        else -> "Tap Retry to resume this download."
                     },
                 ),
             )
             notify(
                 id,
                 buildNotification(
-                    title, if (ok) 100 else 0, ongoing = false, done = ok,
+                    title, if (ok) 100 else 0, ongoing = false,
+                    done = ok, id = id,
+                    statusText = if (ok) {
+                        completionMessage.ifBlank { "Download complete" }
+                    } else if (outcome == DownloadOutcome.NO_SPACE) {
+                        "Not enough free space"
+                    } else {
+                        "Download failed"
+                    },
                 ),
             )
             keepNotification = true
@@ -1230,6 +1448,100 @@ class MediaDownloadService : Service() {
             keepNotification = true
         } finally {
             onFinished(keepNotification)
+        }
+    }
+
+    /**
+     * Per-download gate (Batch D): suspends while the download
+     * must wait — user pause, Wi-Fi-only, schedule window, or
+     * metered Data saver — publishing waiting/paused progress +
+     * notification text with the exact reason. Settings are
+     * re-read at most every 2s while waiting (and cached between
+     * chunk checks), so toggling a setting applies live and the
+     * running path stays a volatile read + comparison.
+     */
+    private inner class DownloadGateSession(
+        private val id: Long,
+        private val title: String,
+    ) {
+        @Volatile
+        private var settings: AppSettings = AppSettings()
+        private var settingsReadAtMs = 0L
+        private var lastReason: String? = null
+
+        val limiter = RateLimiter(
+            limitBytesPerSec = {
+                settings.downloadSpeedLimitKbps
+                    .coerceAtLeast(0) * 1024L
+            },
+        )
+
+        private suspend fun refreshSettings(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (!force && now - settingsReadAtMs < 2_000L) return
+            settingsReadAtMs = now
+            runCatching { Store(this@MediaDownloadService).settings.first() }
+                .getOrNull()?.let { settings = it }
+        }
+
+        suspend fun awaitAllowed() {
+            refreshSettings()
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val paused = MediaDownloads.isPaused(id)
+                val reason = NetworkGate.blockReason(
+                    GateAction.DOWNLOAD, settings,
+                    NetworkMonitor.current(this@MediaDownloadService),
+                    pausedByUser = paused,
+                )
+                if (reason == null) {
+                    if (lastReason != null) {
+                        lastReason = null
+                        val existing =
+                            MediaDownloads.progress.value[id]
+                        if (existing != null &&
+                            (existing.state == "waiting" ||
+                                existing.state == "paused")
+                        ) {
+                            MediaDownloads.update(
+                                id,
+                                existing.copy(
+                                    state = "running", message = "",
+                                ),
+                            )
+                        }
+                    }
+                    return
+                }
+                if (reason != lastReason) {
+                    lastReason = reason
+                    val existing = MediaDownloads.progress.value[id]
+                        ?: MediaDownloadProgress()
+                    MediaDownloads.update(
+                        id,
+                        existing.copy(
+                            state = if (paused) "paused" else "waiting",
+                            message = reason,
+                        ),
+                    )
+                    val percent = if (existing.totalBytes > 0) {
+                        ((existing.doneBytes * 100) /
+                            existing.totalBytes).toInt()
+                    } else {
+                        0
+                    }
+                    notify(
+                        id,
+                        buildNotification(
+                            title, percent, ongoing = true,
+                            id = id, statusText = reason,
+                            paused = paused,
+                        ),
+                    )
+                }
+                delay(1_000L)
+                refreshSettings()
+            }
         }
     }
 
@@ -1284,6 +1596,9 @@ class MediaDownloadService : Service() {
         percent: Int,
         ongoing: Boolean,
         done: Boolean = false,
+        id: Long = 0L,
+        statusText: String? = null,
+        paused: Boolean = false,
     ): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL)
@@ -1291,10 +1606,32 @@ class MediaDownloadService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        // Tap opens Downloads (Batch D deep link).
+        val openPending = PendingIntent.getActivity(
+            this, notificationId(id),
+            Intent(this, MainActivity::class.java)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+                .withDeepLink("DOWNLOADS"),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        fun actionPending(action: String, requestOffset: Int) =
+            PendingIntent.getService(
+                this, notificationId(id) + requestOffset,
+                Intent(this, MediaDownloadService::class.java)
+                    .setAction(action)
+                    .putExtra(EXTRA_ID, id),
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE,
+            )
         return builder
             .setContentTitle(title.ifBlank { "Streamora download" })
             .setContentText(
-                when {
+                statusText ?: when {
                     done -> "Download complete"
                     ongoing -> "Downloading… $percent%"
                     else -> "Download failed"
@@ -1309,8 +1646,39 @@ class MediaDownloadService : Service() {
             )
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
+            .setContentIntent(openPending)
+            .setAutoCancel(!ongoing)
             .apply {
-                if (ongoing) setProgress(100, percent, percent <= 0)
+                if (ongoing) {
+                    setProgress(100, percent, percent <= 0)
+                    // Pause/Resume + Cancel without opening the
+                    // app. Cancel keeps the entry + .part, so
+                    // Retry in Downloads resumes it.
+                    if (paused || MediaDownloads.isPaused(id)) {
+                        addAction(
+                            android.R.drawable.ic_media_play,
+                            "Resume",
+                            actionPending(ACTION_RESUME, 11),
+                        )
+                    } else {
+                        addAction(
+                            android.R.drawable.ic_media_pause,
+                            "Pause",
+                            actionPending(ACTION_PAUSE, 12),
+                        )
+                    }
+                    addAction(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        "Cancel",
+                        actionPending(ACTION_CANCEL, 13),
+                    )
+                } else {
+                    addAction(
+                        android.R.drawable.stat_sys_download_done,
+                        "Open downloads",
+                        openPending,
+                    )
+                }
             }
             .build()
     }
@@ -1346,6 +1714,12 @@ class MediaDownloadService : Service() {
                     else name to value
                 }.toMap()
             }
+        private const val ACTION_PAUSE =
+            "com.neo.novastream.action.PAUSE_DOWNLOAD"
+        private const val ACTION_RESUME =
+            "com.neo.novastream.action.RESUME_DOWNLOAD"
+        private const val ACTION_CANCEL =
+            "com.neo.novastream.action.CANCEL_DOWNLOAD"
         private const val EXTRA_FALLBACK_URL = "fallbackUrl"
         private const val EXTRA_MAX_CONNECTIONS = "maxConnections"
 

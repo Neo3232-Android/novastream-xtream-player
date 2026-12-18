@@ -1,0 +1,306 @@
+package com.neo.novastream.player
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.neo.novastream.MainActivity
+import com.neo.novastream.R
+
+/**
+ * Background audio (Batch B, opt-in, default off).
+ *
+ * When the setting is on, PlayerScreen attaches its existing
+ * ExoPlayer here and this MediaSessionService hosts a Media3
+ * [MediaSession] around it: Android then provides the media
+ * notification, lock-screen controls and Bluetooth/headset
+ * transport controls, and the foreground service keeps the
+ * process (and the account's single stream) alive while the app
+ * is minimized or the screen is locked.
+ *
+ * Deliberately NOT a player-ownership refactor: the player is
+ * still created/released by PlayerScreen exactly as before, so
+ * the default (opt-out) path never touches this service, and
+ * exiting the player still stops playback. Audio focus +
+ * becoming-noisy handling are enabled on the player builder only
+ * in opt-in mode (see PlayerScreen).
+ *
+ * Next/previous from Bluetooth/lock screen map to channel zap
+ * (live) or episode navigation (series) through callbacks the
+ * player screen registers; a [ForwardingPlayer] advertises those
+ * commands, which a single-item ExoPlayer otherwise would not.
+ */
+object BackgroundAudio {
+
+    @Volatile
+    var player: ExoPlayer? = null
+        private set
+
+    @Volatile
+    var onNext: (() -> Unit)? = null
+        private set
+
+    @Volatile
+    var onPrevious: (() -> Unit)? = null
+        private set
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingStop: Runnable? = null
+
+    /**
+     * Attach [player] (idempotent; a rebuilt player replaces the
+     * session's player in place) and start the service. Must be
+     * called while the app is in the foreground — PlayerScreen
+     * composition guarantees that.
+     */
+    fun attach(
+        context: Context,
+        player: ExoPlayer,
+        onNext: (() -> Unit)?,
+        onPrevious: (() -> Unit)?,
+    ) {
+        pendingStop?.let { mainHandler.removeCallbacks(it) }
+        pendingStop = null
+        this.player = player
+        this.onNext = onNext
+        this.onPrevious = onPrevious
+        val intent = Intent(context, BackgroundAudioService::class.java)
+            .setAction(BackgroundAudioService.ACTION_ATTACH)
+        runCatching {
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    /**
+     * Detach [player] if it is still the attached one. The stop
+     * is delayed briefly so an episode/channel transition (old
+     * player disposed, new one attached a frame later) does not
+     * flicker the notification or drop the foreground service.
+     */
+    fun detach(context: Context, player: ExoPlayer) {
+        if (this.player !== player) return
+        this.player = null
+        onNext = null
+        onPrevious = null
+        val appContext = context.applicationContext
+        val stop = Runnable {
+            if (this.player == null) {
+                runCatching {
+                    appContext.stopService(
+                        Intent(appContext, BackgroundAudioService::class.java),
+                    )
+                }
+            }
+        }
+        pendingStop = stop
+        mainHandler.postDelayed(stop, 1_500L)
+    }
+
+    /** Refresh next/previous targets without restarting anything. */
+    fun updateCallbacks(
+        player: ExoPlayer,
+        onNext: (() -> Unit)?,
+        onPrevious: (() -> Unit)?,
+    ) {
+        if (this.player !== player) return
+        this.onNext = onNext
+        this.onPrevious = onPrevious
+    }
+}
+
+/** Forwarding player advertising next/previous transport commands. */
+@androidx.media3.common.util.UnstableApi
+private class BackgroundAudioPlayer(
+    player: Player,
+) : ForwardingPlayer(player) {
+
+    override fun getAvailableCommands(): Player.Commands {
+        val builder = super.getAvailableCommands().buildUpon()
+        if (BackgroundAudio.onNext != null) {
+            builder.add(Player.COMMAND_SEEK_TO_NEXT)
+            builder.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        }
+        if (BackgroundAudio.onPrevious != null) {
+            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            builder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        }
+        return builder.build()
+    }
+
+    override fun seekToNext() {
+        BackgroundAudio.onNext?.invoke() ?: super.seekToNext()
+    }
+
+    override fun seekToNextMediaItem() {
+        BackgroundAudio.onNext?.invoke() ?: super.seekToNextMediaItem()
+    }
+
+    override fun seekToPrevious() {
+        BackgroundAudio.onPrevious?.invoke() ?: super.seekToPrevious()
+    }
+
+    override fun seekToPreviousMediaItem() {
+        BackgroundAudio.onPrevious?.invoke()
+            ?: super.seekToPreviousMediaItem()
+    }
+}
+
+@androidx.media3.common.util.UnstableApi
+class BackgroundAudioService : MediaSessionService() {
+
+    private var session: MediaSession? = null
+    private var sessionPlayer: ExoPlayer? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        // Media3's provider builds the notification + lock-screen
+        // card from the session metadata/state and foregrounds
+        // the service while playing.
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider(this).apply {
+                setSmallIcon(R.drawable.ic_launcher_monochrome)
+            },
+        )
+    }
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        super.onStartCommand(intent, flags, startId)
+        val player = BackgroundAudio.player
+        if (player == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Foreground immediately (startForegroundService deadline);
+        // Media3's provider replaces this placeholder with the
+        // real media notification under the same id (1001).
+        runCatching { startForegroundPlaceholder() }
+        ensureSession(player)
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundPlaceholder() {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager?.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID, "Background audio",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description =
+                        "Playback controls while Streamora is minimized"
+                    setShowBadge(false)
+                },
+            )
+        }
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("Streamora")
+            .setContentText("Background audio")
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun ensureSession(player: ExoPlayer) {
+        val existing = session
+        if (existing != null) {
+            if (sessionPlayer !== player) {
+                // Player rebuilt (buffer/UA/background toggle):
+                // same session + notification, new player.
+                runCatching {
+                    existing.setPlayer(BackgroundAudioPlayer(player))
+                }
+                sessionPlayer = player
+            }
+            return
+        }
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        val created = MediaSession.Builder(
+            this, BackgroundAudioPlayer(player),
+        )
+            .setSessionActivity(openApp)
+            .build()
+        session = created
+        sessionPlayer = player
+        addSession(created)
+    }
+
+    override fun onGetSession(
+        controllerInfo: MediaSession.ControllerInfo,
+    ): MediaSession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep playing when the task is swiped away while audio
+        // is actually playing; otherwise do not linger.
+        val playing = runCatching {
+            BackgroundAudio.player?.isPlaying == true
+        }.getOrDefault(false)
+        if (!playing) {
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        session?.let { mediaSession ->
+            runCatching { removeSession(mediaSession) }
+            runCatching { mediaSession.release() }
+        }
+        session = null
+        sessionPlayer = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_ATTACH =
+            "com.neo.novastream.action.BACKGROUND_AUDIO_ATTACH"
+        private const val CHANNEL_ID = "background_audio"
+        // Media3 DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID.
+        private const val NOTIFICATION_ID = 1001
+    }
+}

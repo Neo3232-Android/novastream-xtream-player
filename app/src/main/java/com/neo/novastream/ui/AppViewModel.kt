@@ -1,27 +1,39 @@
 package com.neo.novastream.ui
 
 import android.app.Application
-import android.app.AlarmManager
 import android.app.DownloadManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.neo.novastream.data.AccountInfo
 import com.neo.novastream.data.AdultFilter
+import com.neo.novastream.data.AppLog
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.BackupCrypto
+import com.neo.novastream.data.BackupData
 import com.neo.novastream.data.BackupMerge
+import com.neo.novastream.data.BackupPreview
 import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.DeepLink
+import com.neo.novastream.data.DownloadStorage
+import com.neo.novastream.data.EncryptedBackup
+import com.neo.novastream.data.GateAction
+import com.neo.novastream.data.NetSnapshot
+import com.neo.novastream.data.NetworkGate
+import com.neo.novastream.data.NetworkMonitor
+import com.neo.novastream.data.ReminderScheduler
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastIndexEntry
 import com.neo.novastream.data.CastIndexDb
 import com.neo.novastream.data.CatalogProgress
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Catchup
+import com.neo.novastream.data.Category
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.HomeSnapshot
@@ -34,19 +46,24 @@ import com.neo.novastream.data.Episode
 import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.FavItem
-import com.neo.novastream.data.ReminderReceiver
 import com.neo.novastream.data.EpgReminder
 import com.neo.novastream.data.FilmographyCacheEntry
 import com.neo.novastream.data.HiddenCategory
 import com.neo.novastream.data.FavGroup
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.LoginDiagnostics
+import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.MediaDownloadService
 import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.PersonPhoto
 import com.neo.novastream.data.PinSecurity
 import com.neo.novastream.data.ProfileCleanup
 import com.neo.novastream.data.Visibility
+import com.neo.novastream.data.MaturityFilter
+import com.neo.novastream.data.ViewerMaturity
+import com.neo.novastream.data.ViewerProfile
+import com.neo.novastream.data.ViewerProfiles
+import com.neo.novastream.data.ViewerSettings
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.ProfileType
@@ -68,6 +85,10 @@ import com.neo.novastream.data.Updater
 import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.data.DownloadGroups
 import com.neo.novastream.data.XtreamApi
+import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.Taste
+import com.neo.novastream.data.TasteEntry
+import com.neo.novastream.data.TasteSignal
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,12 +106,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
 import java.util.UUID
 
 data class TestProfileResult(
@@ -103,6 +125,9 @@ data class TestProfileResult(
 data class UiState(
     val profiles: List<Profile> = emptyList(),
     val activeProfileId: String = "",
+    /** Viewers under the active server profile (switcher grid). */
+    val viewerProfiles: List<ViewerProfile> = emptyList(),
+    val activeViewerId: String = "",
     val settings: AppSettings = AppSettings(),
     val catalog: Catalog? = null,
     val catalogLoading: Boolean = false,
@@ -182,6 +207,17 @@ data class UiState(
     val filmographyLoading: Set<String> = emptySet(),
     /** "titleKey|year" -> chosen trailer "videoId|title|channel". */
     val trailerCache: Map<String, String> = emptyMap(),
+    // ---- Batch C discovery ----
+    /** Like / Not for me / Hide signals (all profiles). */
+    val tasteSignals: List<TasteEntry> = emptyList(),
+    /** Active profile itemKey -> signal, O(1) card/detail lookups. */
+    val tasteByKey: Map<String, TasteSignal> = emptyMap(),
+    /** "New since your last visit" diff, precomputed off-main. */
+    val catalogDiff: Discovery.CatalogDiff = Discovery.CatalogDiff(),
+    /** itemKey -> every quality copy (only multi-copy titles). */
+    val versionsByItemKey: Map<String, List<StreamItem>> = emptyMap(),
+    /** "profileId_SERIES_id" -> exact new episode ids. */
+    val newEpisodeIds: Map<String, Set<String>> = emptyMap(),
     // ---- In-app updater ----
     /** All releases newer than installed, newest first (skipped included). */
     val availableUpdates: List<ReleaseInfo> = emptyList(),
@@ -193,17 +229,9 @@ data class UiState(
 ) {
     val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
+    val activeViewer: ViewerProfile?
+        get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
-
-@Serializable
-private data class BackupData(
-    val app: String = "Streamora",
-    val version: Int = 1,
-    val profiles: List<Profile> = emptyList(),
-    val settings: AppSettings = AppSettings(),
-    val favorites: List<FavItem> = emptyList(),
-    val history: List<HistoryItem> = emptyList(),
-)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -229,10 +257,349 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val catalogLoadGuard = CatalogQuery.CatalogLoadGuard()
     private var catalogLoadProfileId: String = ""
     private var derivedJob: Job? = null
+    // Batch C: catalog fingerprint at visit start, per profile.
+    // Captured from the FIRST catalog published this session (the
+    // cached one from last visit) on Default, never overwritten by
+    // a refresh — that is what "new since your last visit" diffs
+    // against. Capture is its own job so a fast refresh cancelling
+    // derivedJob cannot lose the baseline.
+    private val visitBaselines =
+        HashMap<String, Discovery.CatalogBaseline>()
+    private val baselineJobs = HashMap<String, Job>()
     private var featuredCache: Pair<Int, List<Featured.PopularTitle>>? = null
     private var indexJob: Job? = null
     private var lastHomeSnapshot: HomeSnapshot? = null
     private var cachedApi: Pair<String, XtreamApi>? = null
+
+    // ---- Viewer profiles ----
+    // UiState lists (favorites/history/continue/watched/groups/
+    // taste) hold ONLY the active viewer's slice, so every
+    // existing screen keeps working unchanged and can never
+    // show another viewer's rows. The full lists live here;
+    // mutations transform the slice and merge it back with
+    // ViewerProfiles.replaceSlice, so clear/toggle/cap on one
+    // viewer cannot wipe another. Backup and server-profile
+    // deletion read the full lists.
+    private var allFavorites: List<FavItem> = emptyList()
+    private var allHistory: List<HistoryItem> = emptyList()
+    private var allContinue: List<ContinueItem> = emptyList()
+    private var allWatched: List<FavItem> = emptyList()
+    private var allFavGroups: List<FavGroup> = emptyList()
+    private var allTaste: List<TasteEntry> = emptyList()
+    private var allViewers: List<ViewerProfile> = emptyList()
+    private var rememberedViewers: Map<String, String> = emptyMap()
+    /** Settings as persisted (viewer subset stripped out). */
+    private var globalSettings: AppSettings = AppSettings()
+    private var coreReady = false
+    private var viewersReady = false
+    private var activeViewersReady = false
+
+    private fun currentViewer(): ViewerProfile? =
+        ViewerProfiles.resolveActive(
+            allViewers, _state.value.activeProfileId,
+            rememberedViewers[_state.value.activeProfileId],
+        )
+
+    private fun viewerKey(): String = currentViewer()
+        ?.let { "${it.id}|${it.maturity}" } ?: ""
+
+    /** Legacy snapshots (no viewerKey) were computed for the
+     *  default adult viewer; only that viewer may paint them. */
+    private fun snapshotViewerMatches(snapshot: HomeSnapshot): Boolean {
+        val viewer = currentViewer() ?: return false
+        return snapshot.viewerKey == viewerKey() ||
+            (snapshot.viewerKey.isBlank() && viewer.isDefault &&
+                viewer.maturity == ViewerMaturity.ADULT)
+    }
+
+    /**
+     * Auto-create/promote each server's default viewer (the
+     * migration that preserves all pre-viewer data). No-op
+     * until viewers have loaded, so a slow first read can
+     * never create a duplicate default.
+     */
+    private fun ensureViewerDefaults() {
+        if (!viewersReady) return
+        val servers = _state.value.profiles
+        if (servers.isEmpty()) return
+        val migration = ViewerProfiles.ensureDefaults(
+            viewers = allViewers,
+            serverProfiles = servers,
+            // First migration: effective settings are not
+            // published yet, so seed from the persisted global
+            // settings — the default viewer must inherit the
+            // exact accent/subtitles/home rows already in use.
+            seedSettings = ViewerSettings.from(
+                if (currentViewer() == null) {
+                    globalSettings
+                } else {
+                    _state.value.settings
+                },
+            ),
+            nowMs = System.currentTimeMillis(),
+        )
+        if (migration.changed) {
+            allViewers = migration.viewers
+            val toSave = allViewers
+            viewModelScope.launch { store.saveViewerProfiles(toSave) }
+        }
+    }
+
+    /**
+     * Publish the active viewer's slice + effective settings.
+     * Cheap by construction: slices are the small saved-row
+     * lists, never the catalog. Home derived rows recompute
+     * off-main only when the viewer/maturity actually changed
+     * (or a restricted viewer resolves after the catalog
+     * already published), so normal collector echoes and
+     * playback saves never trigger a catalog pass or a
+     * recomposition storm — the equality guard returns first.
+     */
+    private fun publishViewerState() {
+        val st = _state.value
+        val serverId = st.activeProfileId
+        val viewer = currentViewer()
+        val siblings = ViewerProfiles.forServer(allViewers, serverId)
+        val favorites = ViewerProfiles.slice(
+            allFavorites, serverId, viewer, { it.profileId }, { it.viewerId },
+        )
+        val history = ViewerProfiles.slice(
+            allHistory, serverId, viewer, { it.profileId }, { it.viewerId },
+        )
+        val continueWatching = ViewerProfiles.slice(
+            allContinue, serverId, viewer, { it.profileId }, { it.viewerId },
+        )
+        val watched = ViewerProfiles.slice(
+            allWatched, serverId, viewer, { it.profileId }, { it.viewerId },
+        )
+        val groups = ViewerProfiles.slice(
+            allFavGroups, serverId, viewer, { it.profileId }, { it.viewerId },
+        )
+        val taste = ViewerProfiles.slice(
+            allTaste, serverId, viewer, { it.profileId }, { it.viewerId },
+        )
+        val effective = viewer?.settings?.applyTo(globalSettings)
+            ?: globalSettings
+        val ready = coreReady && viewersReady && activeViewersReady
+        val viewerChanged = st.activeViewerId.isNotBlank() &&
+            st.activeViewerId != (viewer?.id ?: "")
+        val maturity = viewer?.maturity ?: ViewerMaturity.ADULT
+        val maturityChanged = Visibility.activeMaturity != maturity
+        Visibility.activeMaturity = maturity
+        if (st.viewerProfiles == siblings &&
+            st.activeViewerId == (viewer?.id ?: "") &&
+            st.favorites == favorites && st.history == history &&
+            st.continueWatching == continueWatching &&
+            st.watched == watched && st.favGroups == groups &&
+            st.tasteSignals == taste && st.settings == effective &&
+            st.ready == ready
+        ) {
+            return
+        }
+        _state.update {
+            it.copy(
+                viewerProfiles = siblings,
+                activeViewerId = viewer?.id ?: "",
+                favorites = favorites,
+                watchlist = favorites,
+                favoriteKeys = favKeys(favorites, serverId),
+                watchlistKeys = favKeys(favorites, serverId),
+                history = history,
+                continueWatching = continueWatching,
+                watched = watched,
+                watchedKeys = favKeys(watched, serverId),
+                favGroups = groups,
+                tasteSignals = taste,
+                tasteByKey = Taste.byKey(taste, serverId),
+                settings = effective,
+                ready = ready,
+            )
+        }
+        // Only recompute when the published catalog belongs to
+        // the active server: during a server switch the old
+        // catalog is about to be cleared, and republishing its
+        // rows under the new server would be a leak.
+        if ((viewerChanged || maturityChanged) && st.catalog != null &&
+            catalogProfileId == serverId
+        ) {
+            refreshDerived()
+        }
+    }
+
+    /** Switch the active viewer on the current server. */
+    fun switchViewer(viewerId: String) {
+        val serverId = _state.value.activeProfileId
+        val target = allViewers.firstOrNull {
+            it.id == viewerId && it.serverProfileId == serverId
+        } ?: return
+        if (target.id == _state.value.activeViewerId) return
+        // Entering a restricted viewer re-locks adult content,
+        // exactly like entering kids mode.
+        if (target.maturity != ViewerMaturity.ADULT) {
+            _state.update { it.copy(adultUnlocked = false) }
+        }
+        rememberedViewers = rememberedViewers + (serverId to target.id)
+        val toSave = rememberedViewers
+        viewModelScope.launch { store.saveActiveViewers(toSave) }
+        publishViewerState()
+    }
+
+    /** Create a viewer on the current server and switch to it. */
+    fun createViewer(
+        name: String,
+        avatar: String,
+        maturity: ViewerMaturity,
+    ): Boolean {
+        val serverId = _state.value.activeProfileId
+        if (serverId.isBlank()) return false
+        if (!ViewerProfiles.canCreate(allViewers, serverId)) return false
+        if (ViewerProfiles.nameTaken(allViewers, serverId, name)) {
+            return false
+        }
+        val viewer = ViewerProfile(
+            id = UUID.randomUUID().toString(),
+            serverProfileId = serverId,
+            name = ViewerProfiles.sanitizeName(name),
+            avatar = com.neo.novastream.data.ViewerAvatars
+                .sanitize(avatar),
+            maturity = maturity,
+            isDefault = false,
+            createdAt = System.currentTimeMillis(),
+            // Start from the settings in effect now; from here
+            // the subset evolves independently per viewer.
+            settings = ViewerSettings.from(_state.value.settings),
+        )
+        allViewers = allViewers + viewer
+        val toSave = allViewers
+        viewModelScope.launch { store.saveViewerProfiles(toSave) }
+        switchViewer(viewer.id)
+        return true
+    }
+
+    /** Rename / re-avatar / re-mature a viewer (any server). */
+    fun updateViewer(
+        viewerId: String,
+        name: String,
+        avatar: String,
+        maturity: ViewerMaturity,
+    ): Boolean {
+        val existing = allViewers.firstOrNull { it.id == viewerId }
+            ?: return false
+        if (ViewerProfiles.nameTaken(
+                allViewers, existing.serverProfileId, name,
+                exceptId = viewerId,
+            )
+        ) {
+            return false
+        }
+        allViewers = allViewers.map {
+            if (it.id == viewerId) {
+                it.copy(
+                    name = ViewerProfiles.sanitizeName(name),
+                    avatar = com.neo.novastream.data.ViewerAvatars
+                        .sanitize(avatar),
+                    maturity = maturity,
+                )
+            } else {
+                it
+            }
+        }
+        val toSave = allViewers
+        viewModelScope.launch { store.saveViewerProfiles(toSave) }
+        if (viewerId == _state.value.activeViewerId &&
+            maturity != ViewerMaturity.ADULT
+        ) {
+            _state.update { it.copy(adultUnlocked = false) }
+        }
+        publishViewerState()
+        return true
+    }
+
+    /**
+     * Delete a viewer and only that viewer's rows. The default
+     * viewer (owner of legacy unstamped rows) and the last
+     * viewer on a server can never be deleted.
+     */
+    fun deleteViewer(viewerId: String): Boolean {
+        val target = allViewers.firstOrNull { it.id == viewerId }
+            ?: return false
+        if (target.isDefault) return false
+        val siblings = ViewerProfiles.forServer(
+            allViewers, target.serverProfileId,
+        )
+        if (siblings.size <= 1) return false
+        fun <T> drop(rows: List<T>, server: (T) -> String, owner: (T) -> String) =
+            rows.filterNot {
+                server(it) == target.serverProfileId &&
+                    owner(it) == target.id
+            }
+        val favorites = drop(allFavorites, { it.profileId }, { it.viewerId })
+        val history = drop(allHistory, { it.profileId }, { it.viewerId })
+        val continueWatching = drop(
+            allContinue, { it.profileId }, { it.viewerId },
+        )
+        val watched = drop(allWatched, { it.profileId }, { it.viewerId })
+        val groups = drop(allFavGroups, { it.profileId }, { it.viewerId })
+        val taste = drop(allTaste, { it.profileId }, { it.viewerId })
+        allFavorites = favorites
+        allHistory = history
+        allContinue = continueWatching
+        allWatched = watched
+        allFavGroups = groups
+        allTaste = taste
+        allViewers = allViewers.filterNot { it.id == viewerId }
+        if (rememberedViewers[target.serverProfileId] == viewerId) {
+            rememberedViewers =
+                rememberedViewers - target.serverProfileId
+            val map = rememberedViewers
+            viewModelScope.launch { store.saveActiveViewers(map) }
+        }
+        val viewers = allViewers
+        viewModelScope.launch {
+            store.saveViewerProfiles(viewers)
+            store.saveFavorites(favorites)
+            store.saveHistory(history)
+            store.saveContinue(continueWatching)
+            store.saveWatched(watched)
+            store.saveFavGroups(groups)
+            store.saveTasteSignals(taste)
+        }
+        publishViewerState()
+        return true
+    }
+
+    // ---- Batch D: deep links (shortcuts / notifications) ----
+    private val _deepLink = MutableStateFlow<DeepLink?>(null)
+    val deepLink: StateFlow<DeepLink?> = _deepLink.asStateFlow()
+
+    /** MainActivity forwards shortcut/notification intents here. */
+    fun onDeepLink(link: DeepLink?) {
+        if (link != null) _deepLink.value = link
+    }
+
+    fun consumeDeepLink() {
+        _deepLink.value = null
+    }
+
+    // ---- Batch D: metered Data-saver gate ----
+    private fun netSnapshot(): NetSnapshot =
+        NetworkMonitor.current(getApplication<Application>())
+
+    /** Why background [action] must wait now, or null to run. */
+    fun gateBlockReason(action: GateAction): String? =
+        NetworkGate.blockReason(action, _state.value.settings, netSnapshot())
+
+    fun gateAllowed(action: GateAction): Boolean =
+        gateBlockReason(action) == null
+
+    /** Player visibility, so a network-unmetered transition can
+     *  never fire a deferred refresh over playback. */
+    @Volatile
+    private var watchingNow: Boolean = false
+
+    fun setWatching(watching: Boolean) {
+        watchingNow = watching
+    }
 
     init {
         // FIRST: persisted Home/Featured snapshot, so Featured paints
@@ -248,6 +615,78 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         // In-app updater: check on launch, throttled to once per 6h.
         viewModelScope.launch { delay(1500); checkForUpdates(manual = false) }
+        // Batch D network gate: one cached snapshot for every
+        // background-work decision; deferred auto-refresh resumes
+        // when the network becomes unmetered. Rating prefetch
+        // waits with its queue intact (see RatingPrefetch.gateOpen).
+        NetworkMonitor.ensureStarted(application)
+        RatingPrefetch.gateOpen = { gateAllowed(GateAction.PREFETCH) }
+        NetworkMonitor.addListener { snapshot ->
+            if (snapshot.connected && !snapshot.metered &&
+                _state.value.pendingAutoRefresh
+            ) {
+                viewModelScope.launch {
+                    delay(500)
+                    if (_state.value.pendingAutoRefresh &&
+                        !watchingNow &&
+                        gateAllowed(GateAction.AUTO_REFRESH)
+                    ) {
+                        _state.update {
+                            it.copy(pendingAutoRefresh = false)
+                        }
+                        _state.value.activeProfile?.let { profile ->
+                            loadCatalog(
+                                profile,
+                                manualRefresh = true, background = true,
+                                autoRefresh = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // Batch D: merge finished-download locations (SAF folder
+        // moves + sizes) into persisted entries.
+        viewModelScope.launch {
+            MediaDownloads.completions.collect { completions ->
+                if (completions.isEmpty()) return@collect
+                val current = _state.value.downloads
+                var changed = false
+                val updated = current.map { entry ->
+                    val done = completions[entry.downloadId]
+                    if (done != null &&
+                        (entry.storageUri != done.storageUri ||
+                            entry.sizeBytes != done.sizeBytes)
+                    ) {
+                        changed = true
+                        entry.copy(
+                            storageUri = done.storageUri,
+                            sizeBytes = done.sizeBytes,
+                        )
+                    } else {
+                        entry
+                    }
+                }
+                if (changed) {
+                    _state.update { it.copy(downloads = updated) }
+                    store.saveDownloads(updated)
+                }
+            }
+        }
+        // Batch D: re-arm EPG reminders on launch too (boot
+        // receiver covers reboots; this covers missed boots,
+        // force-stops and restored backups).
+        viewModelScope.launch {
+            val reminders = store.reminders.first()
+            if (reminders.isNotEmpty()) {
+                val kept = ReminderScheduler.rearmAll(
+                    getApplication<Application>(), reminders,
+                )
+                if (kept.size != reminders.size) {
+                    store.saveReminders(kept)
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 store.profiles,
@@ -258,27 +697,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ) { profiles, activeId, settings, favorites, history ->
                 Quint(profiles, activeId, settings, favorites, history)
             }.collect { q ->
+                // Full lists stay private; UiState gets only the
+                // active viewer's slice (publishViewerState).
+                allFavorites = q.d
+                allHistory = q.e
+                globalSettings = q.c
+                coreReady = true
                 _state.update {
-                    it.copy(
-                        profiles = q.a,
-                        activeProfileId = q.b,
-                        settings = q.c,
-                        favorites = q.d,
-                        watchlist = q.d,
-                        favoriteKeys = q.d.asSequence()
-                            .filter { it.profileId == q.b }
-                            .map { "${it.type}_${it.itemId}" }
-                            .toSet(),
-                        history = q.e,
-                        watchlistKeys = q.d.asSequence()
-                            .filter { w -> w.profileId == q.b }
-                            .map { w -> "${w.type}_${w.itemId}" }.toSet(),
-                        watchedKeys = it.watched.asSequence()
-                            .filter { w -> w.profileId == q.b }
-                            .map { w -> "${w.type}_${w.itemId}" }.toSet(),
-                        ready = true,
-                    )
+                    it.copy(profiles = q.a, activeProfileId = q.b)
                 }
+                ensureViewerDefaults()
+                publishViewerState()
                 tryApplyHomeSnapshot()
                 val active = q.a.firstOrNull { it.id == q.b }
                 if (active != null && active.id != loadedProfileId) {
@@ -293,6 +722,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 topRated = emptyList(), spotlightItems = emptyList(), spotlightTitle = "",
                                 smartCollections = emptyList(), smartCollectionsKey = "",
                                 itemIndex = emptyMap(), titleIndex = null,
+                                catalogDiff = Discovery.CatalogDiff(),
+                                versionsByItemKey = emptyMap(),
                             )
                         }
                     }
@@ -315,7 +746,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.continueWatching.collect { list ->
-                _state.update { it.copy(continueWatching = list) }
+                allContinue = list
+                publishViewerState()
+            }
+        }
+        viewModelScope.launch {
+            store.viewerProfiles.collect { list ->
+                // Echo of our own save: state already matches.
+                if (viewersReady && list == allViewers) {
+                    return@collect
+                }
+                allViewers = list
+                viewersReady = true
+                ensureViewerDefaults()
+                publishViewerState()
+                tryApplyHomeSnapshot()
+            }
+        }
+        viewModelScope.launch {
+            store.activeViewers.collect { map ->
+                if (activeViewersReady && map == rememberedViewers) {
+                    return@collect
+                }
+                rememberedViewers = map
+                activeViewersReady = true
+                publishViewerState()
+                tryApplyHomeSnapshot()
             }
         }
         viewModelScope.launch {
@@ -333,10 +789,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .collect { (favs, list) ->
                     if (list.isNotEmpty()) {
                         val favKeys = favs.map {
-                            "${it.profileId}|${it.type}_${it.itemId}"
+                            "${it.profileId}|${it.viewerId}|${it.type}_${it.itemId}"
                         }.toSet()
                         val missing = list.filter {
-                            "${it.profileId}|${it.type}_${it.itemId}" !in favKeys
+                            "${it.profileId}|${it.viewerId}|${it.type}_${it.itemId}" !in favKeys
                         }
                         if (missing.isNotEmpty()) store.saveFavorites(favs + missing)
                         store.saveWatchlist(emptyList())
@@ -344,7 +800,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
         }
         viewModelScope.launch {
-            store.favGroups.collect { list -> _state.update { it.copy(favGroups = list) } }
+            store.favGroups.collect { list ->
+                allFavGroups = list
+                publishViewerState()
+            }
         }
         viewModelScope.launch {
             store.hiddenCategories.collect { list ->
@@ -363,12 +822,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.watched.collect { list ->
+                allWatched = list
+                publishViewerState()
+            }
+        }
+        viewModelScope.launch {
+            store.tasteSignals.collect { list ->
+                // Synchronous toggles already applied newer state;
+                // a collector echo of our own save must not undo
+                // a tap that landed after the save started. The
+                // echo of the CURRENT full list is a no-op in
+                // publishViewerState's equality guard.
+                if (list == allTaste) return@collect
+                allTaste = list
+                publishViewerState()
+            }
+        }
+        viewModelScope.launch {
+            // One-shot: this VM owns later writes (cacheSeriesDetail).
+            val map = store.newEpisodes.first()
+            if (map.isNotEmpty()) {
                 _state.update { st ->
                     st.copy(
-                        watched = list,
-                        watchedKeys = list.asSequence()
-                            .filter { it.profileId == st.activeProfileId }
-                            .map { "${it.type}_${it.itemId}" }.toSet(),
+                        newEpisodeIds = map.mapValues { (_, raw) ->
+                            raw.split(',').filter { it.isNotBlank() }.toSet()
+                        } + st.newEpisodeIds,
                     )
                 }
             }
@@ -571,7 +1049,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.profileId.isBlank() ||
             snapshot.profileId != st.activeProfileId ||
             snapshot.hideAdult != adultHiddenNow() ||
-            snapshot.hiddenKey != Visibility.hiddenKey(hiddenKeysNow())
+            snapshot.hiddenKey != Visibility.hiddenKey(hiddenKeysNow()) ||
+            // Another viewer's rows (taste/maturity) never paint;
+            // unresolved viewer (startup) paints nothing either.
+            !snapshotViewerMatches(snapshot)
         ) {
             return
         }
@@ -643,7 +1124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        Log.d("StreamoraPerf", "home snapshot applied (pre-catalog paint)")
+        AppLog.d("StreamoraPerf") { "home snapshot applied (pre-catalog paint)" }
         // Rows persisted by older versions can hold quality-copy
         // dupes (Breaking Bad + 4K in Top Rated) and one title
         // repeated across rows; clean before first paint (v1.2.125).
@@ -705,7 +1186,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun smartKey(profileId: String, fetchedAt: Long, hideAdult: Boolean): String =
-        "$profileId|$fetchedAt|$hideAdult|${Visibility.hiddenKey(hiddenKeysNow())}"
+        "$profileId|$fetchedAt|$hideAdult|${Visibility.hiddenKey(hiddenKeysNow())}|${viewerKey()}"
 
     fun hiddenKeysNow(): Set<String> = Visibility.hiddenKeys(
         _state.value.hiddenCategories, _state.value.activeProfileId,
@@ -839,14 +1320,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val st = _state.value
             val remaining = st.profiles.filter { it.id != id }
+            // Full lists, not the active viewer's slice: deleting
+            // a server removes every viewer's rows on it and
+            // must not touch other servers' viewers.
             val cleaned = ProfileCleanup.clean(
                 profileId = id,
-                favorites = st.favorites,
-                watchlist = st.watchlist,
-                watched = st.watched,
-                history = st.history,
-                continueWatching = st.continueWatching,
-                groups = st.favGroups,
+                favorites = allFavorites,
+                watchlist = allFavorites,
+                watched = allWatched,
+                history = allHistory,
+                continueWatching = allContinue,
+                groups = allFavGroups,
                 hiddenCategories = st.hiddenCategories,
                 reminders = st.reminders,
                 castIndex = st.castIndex,
@@ -868,6 +1352,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveReminders(cleaned.reminders)
             store.saveCastIndex(cleaned.castIndex)
             store.saveDownloads(cleaned.downloads)
+            allFavorites = cleaned.favorites
+            allWatched = cleaned.watched
+            allHistory = cleaned.history
+            allContinue = cleaned.continueWatching
+            allFavGroups = cleaned.groups
+            // The server's viewer profiles go with it.
+            allViewers = allViewers.filter {
+                it.serverProfileId != id
+            }
+            store.saveViewerProfiles(allViewers)
+            if (rememberedViewers.containsKey(id)) {
+                rememberedViewers = rememberedViewers - id
+                store.saveActiveViewers(rememberedViewers)
+            }
+            // Batch C per-profile cleanup.
+            val keptTaste = allTaste.filter { it.profileId != id }
+            allTaste = keptTaste
+            store.saveTasteSignals(keptTaste)
+            val keptNewEpisodes = st.newEpisodeIds
+                .filterKeys { !it.startsWith("${id}_") }
+            store.saveNewEpisodes(
+                keptNewEpisodes.mapValues { (_, ids) ->
+                    ids.joinToString(",")
+                },
+            )
+            synchronized(visitBaselines) {
+                visitBaselines.remove(id)
+                baselineJobs.remove(id)?.cancel()
+            }
+            _state.update {
+                it.copy(
+                    newEpisodeIds = keptNewEpisodes,
+                    catalogDiff = Discovery.CatalogDiff(),
+                    versionsByItemKey = emptyMap(),
+                )
+            }
+            publishViewerState()
             if (cleaned.lastLiveKey != st.lastLiveKey) {
                 store.setLastLiveKey(cleaned.lastLiveKey)
             }
@@ -890,18 +1411,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun removeReminderAlarm(reminder: EpgReminder) {
-        val context = getApplication<Application>()
-        val intent = Intent(context, ReminderReceiver::class.java)
-        val pending = PendingIntent.getBroadcast(
-            context, reminder.id.hashCode(), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        runCatching { alarm.cancel(pending) }
+        ReminderScheduler.cancel(getApplication<Application>(), reminder)
     }
 
     private fun deleteDownloadFiles(entry: DownloadEntry) {
         val context = getApplication<Application>()
+        // Batch D: a finished file in the user's SAF folder is
+        // deleted through DocumentsContract; app-folder staging
+        // (.part etc.) is cleaned below either way.
+        if (entry.storageUri.isNotBlank()) {
+            DownloadStorage.deleteDocument(context, entry.storageUri)
+        }
         if (entry.downloadId < 0) {
             MediaDownloads.cancel(entry.downloadId)
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
@@ -927,8 +1447,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.setActiveProfile(id) }
     }
 
+    /** Adult hidden by parental lock OR a restricted viewer. */
     private fun adultHiddenNow(): Boolean =
-        _state.value.settings.parentalEnabled && !_state.value.adultUnlocked
+        (_state.value.settings.parentalEnabled &&
+            !_state.value.adultUnlocked) ||
+            MaturityFilter.hidesAdult(
+                currentViewer()?.maturity ?: ViewerMaturity.ADULT,
+            )
 
     /** Server routing of the last published catalog (backup or not). */
     private var lastCatalogViaBackup: Boolean? = null
@@ -953,6 +1478,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * item index), computed on Dispatchers.Default. Doing this work in
      * composition over ~60k items was the main source of UI lag.
      */
+    /** Capture the visit-start baseline once per profile (off-main). */
+    private fun ensureVisitBaseline(profileId: String, catalog: Catalog): Job? {
+        synchronized(visitBaselines) {
+            if (profileId in visitBaselines) return null
+            baselineJobs[profileId]?.let { return it }
+            val job = viewModelScope.launch {
+                val baseline = withContext(Dispatchers.Default) {
+                    Discovery.baselineOf(catalog)
+                }
+                synchronized(visitBaselines) {
+                    if (profileId !in visitBaselines) {
+                        visitBaselines[profileId] = baseline
+                    }
+                    baselineJobs.remove(profileId)
+                }
+            }
+            baselineJobs[profileId] = job
+            return job
+        }
+    }
+
     private fun publishCatalog(
         rawCatalog: Catalog,
         profileId: String = catalogProfileId,
@@ -998,6 +1544,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val catalog = rawCatalog
         catalogProfileId = profileId
+        val baselineJob = ensureVisitBaseline(profileId, catalog)
         val hiddenKeys = hiddenKeysNow()
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         derivedJob?.cancel()
@@ -1016,14 +1563,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ?: lastHomeSnapshot?.takeIf {
                     it.profileId == profileId && it.hideAdult == hideAdult &&
                         it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
+                        snapshotViewerMatches(it) &&
                         it.catalogFetchedAt == catalog.fetchedAt &&
                         it.smartCollections.isNotEmpty()
                 }?.smartCollections?.map { row ->
                     SmartCollections.Collection(row.title, row.items)
                 }
-            val (home, itemIndex, smartCollections) =
+            // Batch C: baseline capture runs off-main in parallel;
+            // joining here only suspends this launch, never blocks UI.
+            baselineJob?.join()
+            val visitBaseline = synchronized(visitBaselines) {
+                visitBaselines[profileId]
+            }
+            val tasteHiddenKeys = Taste.hiddenKeys(
+                _state.value.tasteSignals, profileId,
+            )
+            val derivedAll =
                 withContext(Dispatchers.Default) {
-                val derived = CatalogQuery.homeDerived(
+                val derivedRaw = CatalogQuery.homeDerived(
                     catalog, hideAdult,
                     java.util.Calendar.getInstance()
                         .get(java.util.Calendar.DAY_OF_YEAR),
@@ -1031,7 +1588,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     tmdbCache = TmdbRatings.resolved.toMap(),
                     hiddenKeys = hiddenKeys,
                 )
-                Triple(
+                // Taste-hidden titles leave Home rows (Batch C).
+                val derived = if (tasteHiddenKeys.isEmpty()) {
+                    derivedRaw
+                } else {
+                    fun List<StreamItem>.visible() = filter {
+                        Taste.itemKey(it) !in tasteHiddenKeys
+                    }
+                    derivedRaw.copy(
+                        heroItems = derivedRaw.heroItems.visible(),
+                        recentlyAdded = derivedRaw.recentlyAdded.visible(),
+                        topRated = derivedRaw.topRated.visible(),
+                        spotlightItems = derivedRaw.spotlightItems.visible(),
+                    )
+                }
+                Quint(
                     derived,
                     CatalogQuery.itemIndex(catalog),
                     // Precompute with the other Home rows during catalog
@@ -1058,13 +1629,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         ),
                     ),
+                    // Batch C precompute, same off-main pass:
+                    // new-since-last-visit diff + versions index.
+                    visitBaseline?.let { baseline ->
+                        Discovery.diff(
+                            baseline, catalog, hideAdult,
+                            hiddenKeys, tasteHiddenKeys,
+                        )
+                    } ?: Discovery.CatalogDiff(),
+                    Discovery.versionsByItemKey(catalog),
                 )
             }
-            Log.d(
-                "StreamoraPerf",
+            val home = derivedAll.a
+            val itemIndex = derivedAll.b
+            val catalogDiff = derivedAll.d
+            val versionsByItemKey = derivedAll.e
+            val smartCollections = if (tasteHiddenKeys.isEmpty()) {
+                derivedAll.c
+            } else {
+                derivedAll.c.mapNotNull { row ->
+                    val items = row.items.filter {
+                        Taste.itemKey(it) !in tasteHiddenKeys
+                    }
+                    if (items.isEmpty()) null
+                    else SmartCollections.Collection(row.title, items)
+                }
+            }
+            AppLog.d("StreamoraPerf") {
                 "home derived in ${(System.nanoTime() - startNs) / 1_000_000}ms " +
-                    "(${catalog.live.size}/${catalog.vod.size}/${catalog.series.size})",
-            )
+                    "(${catalog.live.size}/${catalog.vod.size}/${catalog.series.size})"
+            }
             if (_state.value.catalog !== catalog) return@launch
             // ---- Home stability (v1.2.9) ----
             // Mohammed: Home changed 3 times — snapshot rows, then old
@@ -1079,7 +1673,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             //    rating hero is only a one-time offline fallback.
             val snapshot = lastHomeSnapshot?.takeIf {
                 it.profileId == profileId && it.hideAdult == hideAdult &&
-                    it.hiddenKey == Visibility.hiddenKey(hiddenKeys)
+                    it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
+                    snapshotViewerMatches(it)
             }
             val st = _state.value
             val keepRows = snapshot != null &&
@@ -1115,6 +1710,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         else home.spotlightItems,
                     smartCollections = smartCollections,
                     smartCollectionsKey = key,
+                    catalogDiff = catalogDiff,
+                    versionsByItemKey = versionsByItemKey,
                     derivedReady = true,
                 )
             }
@@ -1127,6 +1724,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 catalogFetchedAt = catalog.fetchedAt,
                 hideAdult = hideAdult,
                 hiddenKey = Visibility.hiddenKey(hiddenKeys),
+                viewerKey = viewerKey(),
                 hero = hero,
                 recentlyAdded = home.recentlyAdded,
                 topRated = home.topRated,
@@ -1248,7 +1846,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // instead of loading on the poster. Background,
             // deduped, capped per session; visible posters win.
             launch {
-                val priority = displayedFeatured + home.recentlyAdded +
+                // Batch D: no rating-prefetch plan/enqueue on
+                // metered data while Data saver is on. Browse-
+                // ahead enqueue resumes it when unmetered, and
+                // RatingPrefetch.gateOpen holds any queued work.
+                if (!gateAllowed(GateAction.PREFETCH)) return@launch
+                val priority = displayedFeatured + catalogDiff.items +
+                    home.recentlyAdded +
                     home.topRated + home.spotlightItems +
                     smartCollections.flatMap { it.items }
                 val plan = withContext(Dispatchers.Default) {
@@ -1313,19 +1917,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (_state.value.catalog !== catalog) return@launch
             _state.update { it.copy(titleIndex = title) }
-            Log.d(
-                "StreamoraPerf",
+            AppLog.d("StreamoraPerf") {
                 "cast-db+title indexes in " +
-                    "${(System.nanoTime() - startNs) / 1_000_000}ms",
-            )
+                    "${(System.nanoTime() - startNs) / 1_000_000}ms"
+            }
             // No eager search-token warming (v1.2.136): tokens
             // compute lazily on first search; warming 60k names
             // competed with first scroll after publish.
-            Log.d(
-                "StreamoraPerf",
+            AppLog.d("StreamoraPerf") {
                 "indexes ready in " +
-                    "${(System.nanoTime() - startNs) / 1_000_000}ms total",
-            )
+                    "${(System.nanoTime() - startNs) / 1_000_000}ms total"
+            }
         }
     }
 
@@ -1341,6 +1943,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 spotlightItems = emptyList(), spotlightTitle = "",
                 smartCollections = emptyList(), smartCollectionsKey = "",
                 externalActorTitles = emptyMap(),
+                catalogDiff = Discovery.CatalogDiff(),
             )
         }
         synchronized(similarCache) { similarCache.clear() }
@@ -1374,6 +1977,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     suspend fun checkForUpdates(manual: Boolean) {
         if (_state.value.updateChecking) return
+        // Batch D: automatic checks wait on metered data while
+        // Data saver is on; a manual tap always checks.
+        if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
         val now = System.currentTimeMillis()
         if (!manual && now - lastAutoUpdateCheckMs < 60_000L) return
         if (!manual) lastAutoUpdateCheckMs = now
@@ -1479,6 +2085,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val latest = _state.value.availableUpdates.firstOrNull() ?: return
         if (_state.value.updateProgress >= 0) return
         val app = getApplication<Application>()
+        // Batch D: the APK download waits on metered data while
+        // Data saver is on — but installing an already-downloaded
+        // APK needs no network and always proceeds.
+        val gateReason = gateBlockReason(GateAction.UPDATE_DOWNLOAD)
+        if (gateReason != null &&
+            Updater.cachedApk(app, latest) == null
+        ) {
+            _state.update {
+                it.copy(updateProgress = -1, updateStatus = gateReason)
+            }
+            return
+        }
         updateDownloadJob = viewModelScope.launch {
             _state.update {
                 it.copy(updateProgress = 0, updateStatus = "Downloading…")
@@ -1542,9 +2160,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * player exits; browsing -> quiet background update with indicator.
      */
     fun checkAutoRefresh(watching: Boolean) {
+        watchingNow = watching
         val st = _state.value
         val profile = st.activeProfile ?: return
         if (st.catalogLoading || st.showLoadingScreen) return
+        // Batch D: due auto-refresh defers on metered data while
+        // Data saver is on; the network listener / player exit /
+        // next due-check fires it once unmetered. Manual refresh
+        // is never gated.
+        if (st.catalog != null &&
+            !gateAllowed(GateAction.AUTO_REFRESH)
+        ) {
+            val dueNow = CatalogQuery.shouldFetchCatalog(
+                hasCache = true,
+                manualRefresh = false,
+                profileEdited = false,
+                autoRefreshOption = st.settings.autoRefresh,
+                cacheFetchedAtMs = st.catalog.fetchedAt,
+            )
+            if (dueNow) {
+                _state.update { it.copy(pendingAutoRefresh = true) }
+            }
+            return
+        }
         val due = CatalogQuery.shouldFetchCatalog(
             hasCache = st.catalog != null,
             manualRefresh = false,
@@ -1556,16 +2194,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             CatalogQuery.RefreshAction.DEFER_UNTIL_PLAYER_EXIT ->
                 _state.update { it.copy(pendingAutoRefresh = true) }
             CatalogQuery.RefreshAction.BACKGROUND ->
-                loadCatalog(profile, manualRefresh = true, background = true)
+                loadCatalog(
+                    profile, manualRefresh = true,
+                    background = true, autoRefresh = true,
+                )
             else -> Unit
         }
     }
 
     fun onPlayerExited() {
-        if (_state.value.pendingAutoRefresh) {
+        watchingNow = false
+        if (_state.value.pendingAutoRefresh &&
+            gateAllowed(GateAction.AUTO_REFRESH)
+        ) {
             _state.update { it.copy(pendingAutoRefresh = false) }
             val profile = _state.value.activeProfile ?: return
-            loadCatalog(profile, manualRefresh = true, background = true)
+            loadCatalog(
+                profile, manualRefresh = true,
+                background = true, autoRefresh = true,
+            )
         }
     }
 
@@ -1594,6 +2241,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         manualRefresh: Boolean = false,
         profileEdited: Boolean = false,
         background: Boolean = false,
+        /** Batch D: this fetch is automatic (due-check / deferred),
+         *  so metered Data saver may defer it. First loads (no
+         *  cache), manual refresh and profile edits never defer. */
+        autoRefresh: Boolean = false,
     ) {
         val generation = catalogLoadGuard.begin()
         catalogLoadProfileId = profile.id
@@ -1609,12 +2260,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val cached = inMemory ?: store.loadCatalogCache(profile.id)
             if (!isCurrent()) return@launch
             if (inMemory == null) {
-                Log.d(
-                    "StreamoraPerf",
+                AppLog.d("StreamoraPerf") {
                     "catalog cache decode in " +
                         "${(System.nanoTime() - cacheStartNs) / 1_000_000}ms " +
-                        "(hit=${cached != null})",
-                )
+                        "(hit=${cached != null})"
+                }
             }
             if (cached != null && cached !== inMemory &&
                 _state.value.activeProfileId == profile.id
@@ -1632,6 +2282,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (isCurrent()) {
                     _state.update {
                         it.copy(catalogLoading = false, showLoadingScreen = false)
+                    }
+                }
+                return@launch
+            }
+            // Batch D: an automatic fetch with a usable cache
+            // defers on metered data while Data saver is on. The
+            // cached catalog above is already published, so the
+            // app stays fully usable; pendingAutoRefresh fires
+            // it when the network becomes unmetered.
+            val isAutomatic = autoRefresh ||
+                (!manualRefresh && !profileEdited)
+            if (isAutomatic && cached != null &&
+                !gateAllowed(GateAction.AUTO_REFRESH)
+            ) {
+                if (isCurrent()) {
+                    _state.update {
+                        it.copy(
+                            catalogLoading = false,
+                            showLoadingScreen = false,
+                            catalogUpdating = false,
+                            pendingAutoRefresh = true,
+                        )
                     }
                 }
                 return@launch
@@ -1903,7 +2575,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun actorTitlesFor(personName: String): List<StreamItem> {
         val st = _state.value
         val catalog = st.catalog ?: return emptyList()
-        val hideAdult = st.settings.parentalEnabled && !st.adultUnlocked
+        val hideAdult = adultHiddenNow()
         val hiddenKeys = hiddenKeysNow()
         return withContext(Dispatchers.Default) {
             // Superseded actor/search work stops instead of running
@@ -1981,7 +2653,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (query.isBlank()) return emptyList()
         val st = _state.value
         val catalog = st.catalog ?: return emptyList()
-        val hideAdult = st.settings.parentalEnabled && !st.adultUnlocked
+        val hideAdult = adultHiddenNow()
         val hiddenKeys = hiddenKeysNow()
         return withContext(Dispatchers.Default) {
             val job = currentCoroutineContext()[Job]
@@ -2341,6 +3013,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persist: Boolean = true,
     ) {
         if (detail.episodes.isEmpty()) return
+        // Batch C exact new-episode badges: episodes this refresh
+        // has that the previously cached detail did not. First-ever
+        // fetch badges nothing (Discovery.newEpisodeIds).
+        val previous = synchronized(seriesCache) { seriesCache[key] }
         synchronized(seriesCache) {
             seriesCache[key] = detail
             seriesCacheAt[key] = fetchedAt
@@ -2349,7 +3025,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         synchronized(detailCache) { detailCache[key] = detail.item }
-        if (persist) scheduleSeriesCacheSave()
+        if (persist) {
+            scheduleSeriesCacheSave()
+            val freshIds = Discovery.newEpisodeIds(previous, detail)
+            if (freshIds.isNotEmpty()) {
+                val merged = _state.value.newEpisodeIds.toMutableMap()
+                merged[key] = (merged[key].orEmpty() + freshIds)
+                _state.update { it.copy(newEpisodeIds = merged) }
+                persistNewEpisodes(merged)
+            }
+        }
+    }
+
+    private fun persistNewEpisodes(map: Map<String, Set<String>>) {
+        val raw = map.filterValues { it.isNotEmpty() }
+            .mapValues { (_, ids) -> ids.joinToString(",") }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { store.saveNewEpisodes(raw) }
+        }
+    }
+
+    /** Playing a badged episode clears its NEW badge. */
+    fun clearNewEpisodeBadge(seriesItemId: String, episodeId: String) {
+        val key = "${_state.value.activeProfileId}_" +
+            "${ContentType.SERIES}_$seriesItemId"
+        val current = _state.value.newEpisodeIds[key] ?: return
+        if (episodeId !in current) return
+        val merged = _state.value.newEpisodeIds.toMutableMap()
+        val remaining = current - episodeId
+        if (remaining.isEmpty()) merged.remove(key)
+        else merged[key] = remaining
+        _state.update { it.copy(newEpisodeIds = merged) }
+        persistNewEpisodes(merged)
     }
 
     private fun scheduleSeriesCacheSave() {
@@ -2422,6 +3129,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun prefetchEpisodes(item: StreamItem) {
         if (item.type != ContentType.SERIES) return
+        // Batch D: dwell prefetch is background work — metered
+        // Data saver blocks it. Opening the title still fetches.
+        if (!gateAllowed(GateAction.PREFETCH)) return
         if (cachedSeriesDetail(item) != null) return
         val key = detailKey(item)
         synchronized(episodePrefetchQueue) {
@@ -2473,6 +3183,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // prefetch left Play grey until the panel answered.
         if (item.type == ContentType.LIVE) return
         if (item.type == ContentType.VOD && item.plot.isNotBlank()) return
+        // Batch D: press-warm is still prefetch, not the open
+        // itself — metered Data saver blocks it; the detail
+        // screen's own fetch on open is unaffected.
+        if (!gateAllowed(GateAction.PREFETCH)) return
         val key = detailKey(item)
         synchronized(detailInFlight) {
             if (key in detailInFlight || detailInFlight.size >= 8) return
@@ -2891,15 +3605,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
-    // ---- More Like This (v1.2.52): v1.2.50/51 prefetch + index
-    // prebuild competed with detail opening/scrolling and made it
-    // slower. Now nothing runs until a title opens: one cheap
-    // bounded pass (CatalogQuery.similarFast) on Default, result
-    // LRU-cached. No prefetch, no index, no network, no queue.
+    // ---- More Like This (v1.2.52, revived Batch C): nothing runs
+    // until a title opens (or idle warm): Discovery.similarExplained
+    // on Default — fast matcher first, honest fallbacks so the row
+    // never sits empty, taste signals applied, reason per title.
+    // Result LRU-cached; no index, no network, no queue.
     private val similarCache =
-        object : LinkedHashMap<String, List<StreamItem>>(64, 0.75f, true) {
+        object : LinkedHashMap<String, List<ExplainedItem>>(64, 0.75f, true) {
             override fun removeEldestEntry(
-                e: MutableMap.MutableEntry<String, List<StreamItem>>,
+                e: MutableMap.MutableEntry<String, List<ExplainedItem>>,
             ) = size > 100
         }
 
@@ -2907,18 +3621,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val catalog = _state.value.catalog
         return "${_state.value.activeProfileId}|${catalog?.fetchedAt ?: 0L}|" +
             "${item.type}|${item.id}|$hideAdult|" +
-            "${Visibility.hiddenKey(hiddenKeysNow())}|" +
-            "${item.genre.hashCode()}|${item.cast.hashCode()}"
+            "${Visibility.hiddenKey(hiddenKeysNow())}|${viewerKey()}|" +
+            "${item.genre.hashCode()}|${item.cast.hashCode()}|" +
+            // Taste change = new row (hidden/not-for-me/liked).
+            "${_state.value.tasteByKey.hashCode()}"
     }
 
-    fun cachedSimilar(item: StreamItem): List<StreamItem>? {
+    fun cachedSimilar(item: StreamItem): List<ExplainedItem>? {
         if (item.type == ContentType.LIVE) return null
         return synchronized(similarCache) {
             similarCache[similarKey(item, adultHiddenNow())]
         }
     }
 
-    suspend fun similarFor(item: StreamItem): List<StreamItem> {
+    suspend fun similarFor(item: StreamItem): List<ExplainedItem> {
         if (item.type == ContentType.LIVE) return emptyList()
         cachedSimilar(item)?.let { return it }
         val catalog = _state.value.catalog ?: return emptyList()
@@ -2928,8 +3644,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ContentType.SERIES -> catalog.series
             ContentType.LIVE -> return emptyList()
         }
+        val categories = when (item.type) {
+            ContentType.VOD -> catalog.vodCategories
+            ContentType.SERIES -> catalog.seriesCategories
+            ContentType.LIVE -> emptyList()
+        }
+        val tasteByKey = _state.value.tasteByKey
+        val hiddenKeys = hiddenKeysNow()
         val result = withContext(Dispatchers.Default) {
-            CatalogQuery.similarFast(item, pool, hideAdult = hideAdult, hiddenKeys = hiddenKeysNow())
+            Discovery.similarExplained(
+                item, pool,
+                categoryNames = categories.associate { it.id to it.name },
+                tasteByKey = tasteByKey,
+                hideAdult = hideAdult, hiddenKeys = hiddenKeys,
+            )
         }
         // Only cache if this catalog is still current.
         if (_state.value.catalog === catalog) {
@@ -2995,49 +3723,200 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- EPG (cached: drawer now/next + catch-up browser) ----
+    //
+    // Batch B: the in-player drawer shows now/next for every
+    // visible row and the catch-up browser lists past programmes.
+    // Without a cache that is an EPG request per row (Xtream) or a
+    // whole-guide re-download per row (M3U XMLTV) while video is
+    // playing on the account's single connection. Short/full EPG
+    // cache 5 minutes per channel, the M3U guide is fetched once
+    // and shared for 30 minutes, and Xtream EPG concurrency is
+    // capped at 3 so rows filling in never storm the panel.
+    private data class EpgCacheEntry(
+        val atMs: Long,
+        val programs: List<EpgProgram>,
+    )
+
+    private val epgCache = mutableMapOf<String, EpgCacheEntry>()
+    private val epgSemaphore = Semaphore(3)
+    private val m3uGuideMutex = Mutex()
+    private var m3uGuideCache:
+        Triple<String, Long, Map<String, List<EpgProgram>>>? = null
+
+    private fun cachedEpg(key: String): List<EpgProgram>? =
+        synchronized(epgCache) {
+            val entry = epgCache[key] ?: return null
+            if (System.currentTimeMillis() - entry.atMs > 5 * 60_000L) {
+                epgCache.remove(key)
+                null
+            } else {
+                entry.programs
+            }
+        }
+
+    private fun storeEpg(key: String, programs: List<EpgProgram>) {
+        synchronized(epgCache) {
+            if (epgCache.size > 512) epgCache.clear()
+            epgCache[key] =
+                EpgCacheEntry(System.currentTimeMillis(), programs)
+        }
+    }
+
     suspend fun fetchShortEpg(streamId: String): List<EpgProgram> {
         val profile = _state.value.activeProfile ?: return emptyList()
-        if (profile.type == ProfileType.M3U) {
+        val key = "${profile.id}|short|$streamId"
+        cachedEpg(key)?.let { return it }
+        val programs = if (profile.type == ProfileType.M3U) {
             val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
-            return fetchM3uEpg(item, limit = 12)
+            val nowSec = System.currentTimeMillis() / 1000
+            fetchM3uGuidePrograms(item)
+                .filter { it.end > nowSec }
+                .take(12)
+        } else if (profile.type == ProfileType.XTREAM) {
+            epgSemaphore.withPermit {
+                // Re-check inside the permit: queued rows for the
+                // same channel share the first fetch.
+                cachedEpg(key)?.let { return it }
+                runCatching {
+                    api().shortEpg(
+                        effectiveProfile(profile),
+                        passwordFor(profile), streamId,
+                    )
+                }.recoverCatching {
+                    if (it is CancellationException) throw it
+                    val fallback = fallbackProfile(profile) ?: throw it
+                    api().shortEpg(fallback, passwordFor(profile), streamId)
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
         }
-        if (profile.type != ProfileType.XTREAM) return emptyList()
-        return runCatching {
-            api().shortEpg(effectiveProfile(profile), passwordFor(profile), streamId)
-        }.recoverCatching {
-            if (it is CancellationException) throw it
-            val fallback = fallbackProfile(profile) ?: throw it
-            api().shortEpg(fallback, passwordFor(profile), streamId)
-        }
-            .getOrDefault(emptyList())
+        storeEpg(key, programs)
+        return programs
     }
 
     suspend fun fetchFullEpg(streamId: String): List<EpgProgram> {
         val profile = _state.value.activeProfile ?: return emptyList()
-        if (profile.type == ProfileType.M3U) {
+        val key = "${profile.id}|full|$streamId"
+        cachedEpg(key)?.let { return it }
+        val programs = if (profile.type == ProfileType.M3U) {
+            // Full guide includes PAST programmes (catch-up
+            // browser); the shared guide cache already retains
+            // the archive window.
             val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
-            return fetchM3uEpg(item, limit = 48)
+            fetchM3uGuidePrograms(item).take(600)
+        } else if (profile.type == ProfileType.XTREAM) {
+            epgSemaphore.withPermit {
+                cachedEpg(key)?.let { return it }
+                runCatching {
+                    api().fullEpg(
+                        effectiveProfile(profile),
+                        passwordFor(profile), streamId,
+                    )
+                }.recoverCatching {
+                    if (it is CancellationException) throw it
+                    val fallback = fallbackProfile(profile) ?: throw it
+                    api().fullEpg(fallback, passwordFor(profile), streamId)
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
         }
-        if (profile.type != ProfileType.XTREAM) return emptyList()
-        return runCatching {
-            api().fullEpg(effectiveProfile(profile), passwordFor(profile), streamId)
-        }.recoverCatching {
-            if (it is CancellationException) throw it
-            val fallback = fallbackProfile(profile) ?: throw it
-            api().fullEpg(fallback, passwordFor(profile), streamId)
-        }
-            .getOrDefault(emptyList())
+        storeEpg(key, programs)
+        return programs
     }
 
-    private suspend fun fetchM3uEpg(
+    /** Programmes for one M3U channel from the shared guide cache. */
+    private suspend fun fetchM3uGuidePrograms(
         item: StreamItem?,
-        limit: Int,
     ): List<EpgProgram> {
         val epgUrl = _state.value.catalog?.epgUrl.orEmpty()
         val channelId = item?.epgChannelId.orEmpty()
         if (epgUrl.isBlank() || channelId.isBlank()) return emptyList()
-        return api().fetchXmltvEpg(epgUrl, channelId, limit)
+        val guide = m3uGuideMutex.withLock {
+            val cached = m3uGuideCache
+            val fresh = cached != null && cached.first == epgUrl &&
+                System.currentTimeMillis() - cached.second <
+                if (cached.third.isEmpty()) 2 * 60_000L else 30 * 60_000L
+            if (fresh) {
+                cached.third
+            } else {
+                val nowSec = System.currentTimeMillis() / 1000
+                val fetched = api().fetchXmltvGuide(
+                    epgUrl,
+                    fromEpochSec = nowSec - 31L * 86_400L,
+                    toEpochSec = nowSec + 2L * 86_400L,
+                )
+                m3uGuideCache =
+                    Triple(epgUrl, System.currentTimeMillis(), fetched)
+                fetched
+            }
+        }
+        return guide[channelId].orEmpty()
     }
+
+    // ---- Live drawer data (Batch B) ----
+
+    private var visibleLiveCache: Pair<String, List<StreamItem>>? = null
+
+    /**
+     * Every live channel the drawer may show: parental/hidden
+     * rules applied, cached per catalog+visibility state so
+     * opening the drawer never re-filters the catalog on the
+     * main thread while video plays.
+     */
+    fun visibleLiveChannels(): List<StreamItem> {
+        val st = _state.value
+        val catalog = st.catalog ?: return emptyList()
+        val key = "${st.activeProfileId}|${catalog.fetchedAt}|" +
+            "${adultHiddenNow()}|${Visibility.hiddenKey(hiddenKeysNow())}|" +
+            viewerKey()"
+        visibleLiveCache?.takeIf { it.first == key }?.let {
+            return it.second
+        }
+        val visible = catalog.live.filter {
+            Visibility.isVisible(it, adultHiddenNow(), hiddenKeysNow())
+        }
+        visibleLiveCache = key to visible
+        return visible
+    }
+
+    /** Live categories the drawer may show (same visibility rules). */
+    fun visibleLiveCategories(): List<Category> {
+        val catalog = _state.value.catalog ?: return emptyList()
+        return catalog.liveCategories.filter { category ->
+            Visibility.isVisibleCategory(
+                ContentType.LIVE, category.id, category.name,
+                adultHiddenNow(), hiddenKeysNow(),
+            )
+        }
+    }
+
+    /** Favorite live channel ids for the active profile. */
+    fun favoriteLiveIds(): Set<String> {
+        val pid = _state.value.activeProfileId
+        return _state.value.favorites.asSequence()
+            .filter { it.profileId == pid && it.type == ContentType.LIVE }
+            .map { it.itemId }
+            .toSet()
+    }
+
+    /** Recently watched live channel ids, most recent first. */
+    fun recentLiveIds(): List<String> {
+        val pid = _state.value.activeProfileId
+        return _state.value.history.asSequence()
+            .filter { it.profileId == pid && it.type == ContentType.LIVE }
+            .map { it.itemId }
+            .distinct()
+            .take(60)
+            .toList()
+    }
+
+    /** Catalog item behind a live/catch-up play request, if known. */
+    fun liveItemFor(request: PlayRequest): StreamItem? =
+        _state.value.itemIndex["${ContentType.LIVE}_${request.itemId}"]
+            ?: request.liveSiblings.firstOrNull { it.id == request.itemId }
 
     // ---- Playback URL building ----
 
@@ -3133,7 +4012,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ).also {
             if (item.type == ContentType.LIVE) {
                 viewModelScope.launch {
-                    store.setLastLiveKey("${_state.value.activeProfileId}|${item.id}")
+                    store.setLastLiveKey(
+                        "${_state.value.activeProfileId}|" +
+                            "${_state.value.activeViewerId}|${item.id}",
+                    )
                 }
             }
         }
@@ -3445,12 +4327,64 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return playRequestForEpisode(seriesStub, episode, current.episodes)
     }
 
-    fun catchupRequest(item: StreamItem, program: EpgProgram): PlayRequest? {
+    /**
+     * Catch-up request for one programme (past = archive replay,
+     * on-air = Start Over). Xtream builds the panel timeshift
+     * address; M3U builds from the playlist's catchup mode/source
+     * template (Batch B — previously M3U catch-up returned null
+     * and the programme simply was not playable). Null when the
+     * channel has no archive, the programme is in the future or
+     * older than the archive window, or no URL can be built.
+     * Siblings default to every visible live channel so the
+     * drawer/zap keep working from catch-up; selecting one goes
+     * live again. One stream at a time: this replaces the current
+     * request, it never opens a second connection.
+     */
+    fun catchupRequest(
+        item: StreamItem,
+        program: EpgProgram,
+        siblings: List<StreamItem> = emptyList(),
+    ): PlayRequest? {
         val profile = _state.value.activeProfile ?: return null
+        val nowSec = System.currentTimeMillis() / 1000
+        when (Catchup.programmeState(item, program, nowSec)) {
+            Catchup.ProgrammeState.PAST_PLAYABLE,
+            Catchup.ProgrammeState.NOW -> Unit
+            else -> return null
+        }
+        val visibleSiblings = siblings.ifEmpty { visibleLiveChannels() }
+            .filter {
+                Visibility.isVisible(it, adultHiddenNow(), hiddenKeysNow())
+            }
+        val channelNumber =
+            visibleSiblings.indexOfFirst { it.id == item.id } + 1
+        val title = "${item.name} — ${program.title}"
+        if (profile.type == ProfileType.M3U) {
+            val url = Catchup.m3uUrl(item, program, nowSec) ?: return null
+            return PlayRequest(
+                title = title,
+                url = url,
+                type = ContentType.LIVE,
+                itemId = item.id,
+                icon = item.icon,
+                ext = url.substringBefore('?')
+                    .substringAfterLast('.', ""),
+                directUrl = item.directUrl,
+                liveSiblings = visibleSiblings,
+                isCatchup = true,
+                catchupProgramTitle = program.title,
+                catchupStartEpochSec = program.start,
+                catchupEndEpochSec = program.end,
+                channelNumber = channelNumber,
+                categoryId = item.categoryId,
+                isAdult = AdultFilter.isAdult(item),
+                httpHeaders = item.httpHeaders,
+            )
+        }
         if (profile.type != ProfileType.XTREAM) return null
-        val durationMin = ((program.end - program.start) / 60).toInt().coerceIn(1, 720)
+        val durationMin = Catchup.xtreamDurationMinutes(program, nowSec)
         return PlayRequest(
-            title = "${item.name} — ${program.title}",
+            title = title,
             url = XtreamApi.timeshiftUrl(
                 effectiveProfile(profile), passwordFor(profile),
                 item.id, program.start, durationMin,
@@ -3458,7 +4392,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             type = ContentType.LIVE,
             itemId = item.id,
             icon = item.icon,
+            ext = "ts",
+            liveSiblings = visibleSiblings,
             isCatchup = true,
+            catchupProgramTitle = program.title,
+            catchupStartEpochSec = program.start,
+            catchupEndEpochSec = program.end,
+            channelNumber = channelNumber,
             categoryId = item.categoryId,
             isAdult = AdultFilter.isAdult(item),
             httpHeaders = item.httpHeaders,
@@ -3469,6 +4409,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } ?: "",
         )
+    }
+
+    /**
+     * Start Over: replay the programme on air now from its start.
+     * With no guide entry for now, falls back to a two-hour
+     * timeshift window ending now (archive channels only).
+     */
+    fun startOverRequest(
+        item: StreamItem,
+        programs: List<EpgProgram>,
+        siblings: List<StreamItem> = emptyList(),
+    ): PlayRequest? {
+        if (!item.tvArchive) return null
+        val nowSec = System.currentTimeMillis() / 1000
+        val program = Catchup.nowProgramme(programs, nowSec)
+            ?: EpgProgram(
+                title = "Start Over",
+                start = nowSec - 2L * 3600L,
+                end = nowSec,
+            )
+        return catchupRequest(item, program, siblings)
+    }
+
+    /** Go Live: leave catch-up and rejoin the live edge. */
+    fun goLiveRequest(current: PlayRequest): PlayRequest? {
+        val item = liveItemFor(current) ?: return null
+        val siblings = visibleLiveChannels()
+            .ifEmpty { current.liveSiblings }
+        return playRequestFor(item, siblings)
     }
 
     // ---- Favorites / history / continue ----
@@ -3496,6 +4465,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateFavorites(transform: (List<FavItem>) -> List<FavItem>) {
         val next = transform(_state.value.favorites)
         if (next == _state.value.favorites) return
+        // Merge the slice back: other viewers'/servers' rows
+        // are preserved exactly, whatever the transform did.
+        allFavorites = ViewerProfiles.replaceSlice(
+            allFavorites, _state.value.activeProfileId, currentViewer(),
+            { it.profileId }, { it.viewerId }, next,
+        )
         _state.update {
             it.copy(
                 favorites = next, watchlist = next,
@@ -3503,26 +4478,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 watchlistKeys = favKeys(next, it.activeProfileId),
             )
         }
-        viewModelScope.launch { store.saveFavorites(next) }
+        val full = allFavorites
+        viewModelScope.launch { store.saveFavorites(full) }
     }
 
     private fun updateWatched(transform: (List<FavItem>) -> List<FavItem>) {
         val next = transform(_state.value.watched)
         if (next == _state.value.watched) return
+        allWatched = ViewerProfiles.replaceSlice(
+            allWatched, _state.value.activeProfileId, currentViewer(),
+            { it.profileId }, { it.viewerId }, next,
+        )
         _state.update {
             it.copy(
                 watched = next,
                 watchedKeys = favKeys(next, it.activeProfileId),
             )
         }
-        viewModelScope.launch { store.saveWatched(next) }
+        val full = allWatched
+        viewModelScope.launch { store.saveWatched(full) }
     }
 
     private fun updateHistory(transform: (List<HistoryItem>) -> List<HistoryItem>) {
         val next = transform(_state.value.history)
         if (next == _state.value.history) return
+        allHistory = ViewerProfiles.replaceSlice(
+            allHistory, _state.value.activeProfileId, currentViewer(),
+            { it.profileId }, { it.viewerId }, next,
+        )
         _state.update { it.copy(history = next) }
-        viewModelScope.launch { store.saveHistory(next) }
+        val full = allHistory
+        viewModelScope.launch { store.saveHistory(full) }
     }
 
     private fun updateContinue(
@@ -3530,8 +4516,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val next = transform(_state.value.continueWatching)
         if (next == _state.value.continueWatching) return
+        allContinue = ViewerProfiles.replaceSlice(
+            allContinue, _state.value.activeProfileId, currentViewer(),
+            { it.profileId }, { it.viewerId }, next,
+        )
         _state.update { it.copy(continueWatching = next) }
-        viewModelScope.launch { store.saveContinue(next) }
+        val full = allContinue
+        viewModelScope.launch { store.saveContinue(full) }
     }
 
     private fun updateHiddenCategories(
@@ -3583,6 +4574,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
                     categoryId = item.categoryId,
                     isAdult = AdultFilter.isAdult(item),
+                    viewerId = _state.value.activeViewerId,
                 )
             )
             current
@@ -3590,6 +4582,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun recordHistory(request: PlayRequest) {
+        // Batch C: playing a NEW-badged episode clears the badge.
+        if (request.type == ContentType.SERIES &&
+            request.episodeIndex in request.episodes.indices
+        ) {
+            clearNewEpisodeBadge(
+                request.seriesId.ifBlank { request.itemId },
+                request.episodes[request.episodeIndex].id,
+            )
+        }
         // Synchronous (see updateFavorites): a saveContinue landing
         // in the same frame must see this entry, and vice versa.
         run {
@@ -3610,13 +4611,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 positionMs = maxOf(existing?.positionMs ?: 0L, request.resumePositionMs),
                 durationMs = existing?.durationMs ?: 0L,
                 categoryId = request.categoryId, isAdult = request.isAdult,
+                viewerId = _state.value.activeViewerId,
             )
+            // Cap is per viewer now: this slice's 100 never
+            // evict another viewer's history.
             val updated = (listOf(entry) + _state.value.history.filterNot {
                 it.profileId == pid && it.type == entry.type &&
                     it.itemId == entry.itemId && it.name == entry.name
             }).take(100)
+            allHistory = ViewerProfiles.replaceSlice(
+                allHistory, pid, currentViewer(),
+                { it.profileId }, { it.viewerId }, updated,
+            )
             _state.update { it.copy(history = updated) }
-            viewModelScope.launch { store.saveHistory(updated) }
+            val full = allHistory
+            viewModelScope.launch { store.saveHistory(full) }
         }
     }
 
@@ -3653,6 +4662,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         updatedAt = System.currentTimeMillis(),
                         categoryId = request.categoryId,
                         isAdult = request.isAdult,
+                        viewerId = _state.value.activeViewerId,
                     )
                 )
             }
@@ -3673,17 +4683,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 finished = finished,
                 positionMs = positionMs, durationMs = durationMs,
                 categoryId = request.categoryId, isAdult = request.isAdult,
+                viewerId = _state.value.activeViewerId,
             )
             if (hIdx >= 0) history[hIdx] = progress else history.add(0, progress)
             val historyList = history.take(100)
             // Optimistic state: returning to the detail screen shows
             // Resume immediately, not after a DataStore round-trip.
+            allContinue = ViewerProfiles.replaceSlice(
+                allContinue, pid, currentViewer(),
+                { it.profileId }, { it.viewerId }, continueList,
+            )
+            allHistory = ViewerProfiles.replaceSlice(
+                allHistory, pid, currentViewer(),
+                { it.profileId }, { it.viewerId }, historyList,
+            )
             _state.update {
                 it.copy(continueWatching = continueList, history = historyList)
             }
+            val fullContinue = allContinue
+            val fullHistory = allHistory
             viewModelScope.launch {
-                store.saveContinue(continueList)
-                store.saveHistory(historyList)
+                store.saveContinue(fullContinue)
+                store.saveHistory(fullHistory)
             }
             if (request.url.startsWith("file://")) {
                 updateDownloads { downloads ->
@@ -3848,6 +4869,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (url.contains(".m3u8", ignoreCase = true)) return false // playlist, not a file
         val context = getApplication<Application>()
+        // Batch D free-space pre-check: with essentially no room
+        // even the .part cannot start. The service re-checks
+        // exactly once the total size is known (NO_SPACE).
+        val free = DownloadStorage.freeBytes(context)
+        if (free in 0 until DownloadStorage.SPACE_MARGIN_BYTES) {
+            return false
+        }
         val ext = XtreamApi.safeExt(request.ext)
         val safeTitle = request.title.replace(Regex("[\\/:*?\"<>|]"), "").trim()
             .take(80).ifBlank { "Streamora download" }
@@ -3922,6 +4950,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         if (reuseEntry != null) return false
+        // Batch D: the system DownloadManager cannot honour
+        // Wi-Fi-only / schedule / speed cap / metered Data saver
+        // / the SAF folder, so it is not a fallback while any of
+        // those is active — failing visibly beats silently
+        // downloading over metered data.
+        val settings = _state.value.settings
+        if (settings.downloadWifiOnly ||
+            settings.downloadScheduleEnabled ||
+            settings.downloadSpeedLimitKbps > 0 ||
+            settings.downloadFolderUri.isNotBlank() ||
+            !gateAllowed(GateAction.DOWNLOAD)
+        ) {
+            return false
+        }
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val dmRequest = DownloadManager.Request(Uri.parse(request.url))
             .setTitle(request.title)
@@ -3957,6 +4999,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * the player as if it were the finished episode.
      */
     fun downloadFile(entry: DownloadEntry): java.io.File? {
+        // Batch D: SAF-folder downloads have no app-folder file;
+        // use downloadPlayableUri for those.
+        if (entry.storageUri.isNotBlank()) return null
         val context = getApplication<Application>()
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
         val file = dir?.let { java.io.File(it, java.io.File(entry.fileName).name) }
@@ -3999,6 +5044,200 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Playable URI for a finished download: the SAF document URI
+     * when it lives in the user's folder, else the app file.
+     * Null when missing/incomplete (same completeness rules as
+     * [downloadFile]).
+     */
+    fun downloadPlayableUri(entry: DownloadEntry): Uri? {
+        if (entry.storageUri.isNotBlank()) {
+            val own = MediaDownloads.progress.value[entry.downloadId]
+            if (own != null && own.state != "done") return null
+            return Uri.parse(entry.storageUri).takeIf {
+                DownloadStorage.documentExists(
+                    getApplication<Application>(), entry.storageUri,
+                )
+            }
+        }
+        return downloadFile(entry)?.let { Uri.fromFile(it) }
+    }
+
+    /** Finished size for totals/UI (0 unknown). Call off-main:
+     *  SAF entries may query the provider. */
+    fun downloadSizeBytes(entry: DownloadEntry): Long {
+        if (entry.sizeBytes > 0) return entry.sizeBytes
+        if (entry.storageUri.isNotBlank()) {
+            return DownloadStorage.documentSize(
+                getApplication<Application>(), entry.storageUri,
+            ).coerceAtLeast(0L)
+        }
+        return downloadFile(entry)?.length() ?: 0L
+    }
+
+    // ---- Batch D download controls ----
+
+    fun pauseDownload(entry: DownloadEntry) {
+        if (entry.downloadId < 0) MediaDownloads.pause(entry.downloadId)
+    }
+
+    fun resumeDownload(entry: DownloadEntry) {
+        if (entry.downloadId < 0) MediaDownloads.resume(entry.downloadId)
+    }
+
+    fun isDownloadPaused(entry: DownloadEntry): Boolean =
+        MediaDownloads.isPaused(entry.downloadId)
+
+    /**
+     * Share a finished download through the system chooser.
+     * SAF documents share directly; app files go through the
+     * FileProvider with a read grant. False when not playable.
+     */
+    fun shareDownload(entry: DownloadEntry): Boolean {
+        val context = getApplication<Application>()
+        val uri = if (entry.storageUri.isNotBlank()) {
+            downloadPlayableUri(entry) ?: return false
+        } else {
+            val file = downloadFile(entry) ?: return false
+            runCatching {
+                androidx.core.content.FileProvider.getUriForFile(
+                    context, "${context.packageName}.fileprovider", file,
+                )
+            }.getOrNull() ?: return false
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = DownloadStorage.mimeFor(entry.fileName)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, entry.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return runCatching {
+            context.startActivity(
+                Intent.createChooser(intent, "Share download")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Export a finished download to a user-picked document. */
+    suspend fun exportDownload(entry: DownloadEntry, destination: Uri): Boolean =
+        withContext(Dispatchers.IO) {
+            DownloadStorage.exportTo(
+                getApplication<Application>(), entry, destination,
+            )
+        }
+
+    /** Copy a finished app-folder download into the chosen SAF
+     *  folder (entries already there are left alone). */
+    suspend fun exportDownloadToFolder(entry: DownloadEntry): Boolean {
+        val folder = _state.value.settings.downloadFolderUri
+        if (folder.isBlank() || entry.storageUri.isNotBlank()) return false
+        val file = downloadFile(entry) ?: return false
+        val context = getApplication<Application>()
+        val moved = withContext(Dispatchers.IO) {
+            if (!DownloadStorage.hasFolderGrant(context, folder)) {
+                null
+            } else {
+                DownloadStorage.copyToFolder(
+                    context, folder, file, entry.fileName,
+                )
+            }
+        } ?: return false
+        val updated = _state.value.downloads.map {
+            if (it.downloadId == entry.downloadId) {
+                it.copy(
+                    storageUri = moved,
+                    sizeBytes = file.length(),
+                )
+            } else {
+                it
+            }
+        }
+        _state.update { it.copy(downloads = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            store.saveDownloads(updated)
+        }
+        withContext(Dispatchers.IO) { runCatching { file.delete() } }
+        return true
+    }
+
+    /** Choose/clear the SAF download folder (persistable grant
+     *  is taken by the UI before calling this). */
+    fun setDownloadFolder(uri: String, name: String) {
+        updateSettings {
+            it.copy(downloadFolderUri = uri, downloadFolderName = name)
+        }
+    }
+
+    fun clearDownloadFolder() {
+        val context = getApplication<Application>()
+        val current = _state.value.settings.downloadFolderUri
+        if (current.isNotBlank()) {
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(current),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+        }
+        updateSettings {
+            it.copy(downloadFolderUri = "", downloadFolderName = "")
+        }
+    }
+
+    /**
+     * Storage totals for the Downloads header + Settings:
+     * finished bytes, partial bytes, free space and orphan
+     * count. Off-main (folder scan + SAF size queries).
+     */
+    suspend fun downloadStorageSummary(): DownloadStorage.StorageSummary =
+        withContext(Dispatchers.IO) {
+            val context = getApplication<Application>()
+            val entries = _state.value.downloads
+            val finished = entries.sumOf { downloadSizeBytes(it) }
+            val files = DownloadStorage.scanAppFolder(context)
+            val partial = files
+                .filter { it.name.endsWith(".part") }
+                .sumOf { it.sizeBytes }
+            val orphans = orphanFiles()
+            DownloadStorage.StorageSummary(
+                downloadCount = entries.size,
+                finishedBytes = finished,
+                partialBytes = partial,
+                freeBytes = DownloadStorage.freeBytes(context),
+                orphanCount = orphans.size,
+                orphanBytes = orphans.sumOf { it.sizeBytes },
+            )
+        }
+
+    /** App-folder files no entry owns (see DownloadStorage). */
+    private fun orphanFiles(): List<DownloadStorage.FolderFile> {
+        val context = getApplication<Application>()
+        val entries = _state.value.downloads
+        val activeNames = entries
+            .filter { MediaDownloads.isActive(it.downloadId) }
+            .flatMap {
+                val base = java.io.File(it.fileName).name
+                listOf(base, "$base.part", "$base.part.meta")
+            }
+            .toSet()
+        return DownloadStorage.planOrphans(
+            files = DownloadStorage.scanAppFolder(context),
+            entries = entries,
+            activeFileNames = activeNames,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    /** Delete orphaned app-folder files; returns bytes freed. */
+    suspend fun cleanUpOrphans(): Long = withContext(Dispatchers.IO) {
+        DownloadStorage.deleteOrphans(
+            getApplication<Application>(), orphanFiles(),
+        )
+    }
+
+    /**
      * Play a downloaded title INSIDE the app with our player, offline
      * from the local file. Null when the file is missing.
      */
@@ -4006,7 +5245,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         entry: DownloadEntry,
         siblings: List<DownloadEntry> = emptyList(),
     ): PlayRequest? {
-        val file = downloadFile(entry) ?: return null
+        val playableUri = downloadPlayableUri(entry) ?: return null
         val resume = entry.resumePositionMs.takeIf { it > 0 }
             ?: _state.value.continueWatching.firstOrNull {
                 it.profileId == _state.value.activeProfileId &&
@@ -4017,7 +5256,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (entry.type != ContentType.SERIES) {
             return PlayRequest(
                 title = entry.title,
-                url = Uri.fromFile(file).toString(),
+                url = playableUri.toString(),
                 type = ContentType.VOD,
                 itemId = entry.itemId,
                 icon = entry.poster,
@@ -4031,10 +5270,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val pool = (siblings.ifEmpty { listOf(entry) })
             .filter { it.type == ContentType.SERIES }
             .mapNotNull { sibling ->
-                downloadFile(sibling)?.let { sibling to it }
+                downloadPlayableUri(sibling)?.let { sibling to it }
             }
             .sortedWith(
-                compareBy<Pair<DownloadEntry, java.io.File>> {
+                compareBy<Pair<DownloadEntry, Uri>> {
                     DownloadGroups.seasonEpisode(it.first).first
                 }.thenBy {
                     DownloadGroups.seasonEpisode(it.first).second
@@ -4054,14 +5293,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val localUrls = pool.zip(episodes).associate { (pair, episode) ->
-            episode.id to Uri.fromFile(pair.second).toString()
+            episode.id to pair.second.toString()
         }
         val index = pool.indexOfFirst {
             it.first.downloadId == entry.downloadId
         }
         return PlayRequest(
             title = entry.title,
-            url = Uri.fromFile(file).toString(),
+            url = playableUri.toString(),
             type = ContentType.SERIES,
             itemId = entry.itemId,
             icon = entry.poster,
@@ -4162,12 +5401,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         // Optimistic synchronous apply: rapid taps (accent then pack)
         // must transform the latest settings, not stale pre-save state.
+        // The transform sees EFFECTIVE settings (global + active
+        // viewer's subset); on save the subset is captured back
+        // into the viewer and stripped from the persisted global
+        // settings, so accent/subtitles/home rows/My List prefs
+        // follow the viewer while locks/device settings stay global.
         val before = _state.value.settings.parentalEnabled
         val kidsBefore = _state.value.settings.kidsMode
         val next = transform(_state.value.settings)
+        val viewer = currentViewer()
+        if (viewer != null) {
+            allViewers = allViewers.map {
+                if (it.id == viewer.id) {
+                    it.copy(settings = ViewerSettings.from(next))
+                } else {
+                    it
+                }
+            }
+        }
+        val nextGlobal = if (viewer != null) {
+            ViewerSettings.stripFrom(next, globalSettings)
+        } else {
+            next
+        }
+        globalSettings = nextGlobal
         _state.update {
             it.copy(
                 settings = next,
+                viewerProfiles = ViewerProfiles.forServer(
+                    allViewers, it.activeProfileId,
+                ),
                 // Entering kids mode re-locks adult content: exiting
                 // kids with the PIN unlocks adult globally, so the
                 // next kids session must not inherit that unlock.
@@ -4178,8 +5441,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
+        val viewersToSave = allViewers
         viewModelScope.launch {
-            store.saveSettings(next)
+            store.saveSettings(nextGlobal)
+            if (viewer != null) store.saveViewerProfiles(viewersToSave)
             if (next.parentalEnabled != before) refreshDerived()
         }
     }
@@ -4306,7 +5571,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshCatalog()
     }
 
+    /** Catalog-cache bytes only; Settings uses [cacheBreakdown]. */
     fun cacheSizeBytes(): Long = store.cacheSizeBytes()
+
+    /** Honest cache sizes, measured off-main (Batch A). */
+    suspend fun cacheBreakdown(): com.neo.novastream.data.CacheBudget.Breakdown =
+        store.cacheBreakdown()
+
+    /**
+     * Clear poster (Coil), trailer (SimpleCache) and
+     * subtitle/update caches through their owners. Catalog,
+     * downloads, settings and profiles are untouched. Returns
+     * the fresh breakdown so the UI shows real remaining sizes.
+     */
+    suspend fun clearMediaCaches(): com.neo.novastream.data.CacheBudget.Breakdown {
+        val context = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val loader = coil3.SingletonImageLoader.get(context)
+                loader.diskCache?.clear()
+                loader.memoryCache?.clear()
+            }
+            runCatching {
+                com.neo.novastream.data.TrailerMediaCache.clear(context)
+            }
+        }
+        store.clearSubtitleAndUpdateCaches()
+        return store.cacheBreakdown()
+    }
 
     fun clearHistory() {
         updateHistory { emptyList() }
@@ -4328,6 +5620,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         name = item.name, icon = item.icon, ext = item.ext,
         directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
         categoryId = item.categoryId, isAdult = AdultFilter.isAdult(item),
+        viewerId = _state.value.activeViewerId,
     )
 
     // Heart = My List (merged v1.2.8): one list, one toggle.
@@ -4350,6 +5643,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Batch C taste signals ----
+
+    fun tasteSignalFor(item: StreamItem): TasteSignal? =
+        _state.value.tasteByKey[Taste.itemKey(item)]
+
+    /**
+     * Like / Not for me / Hide. Same synchronous-apply-then-persist
+     * pattern as favorites; tapping the active signal clears it.
+     * Home/browse/recs/similar read tasteByKey, so the change is
+     * visible immediately without recomputing the catalog.
+     */
+    fun setTasteSignal(item: StreamItem, signal: TasteSignal) {
+        val pid = _state.value.activeProfileId
+        if (pid.isBlank() || item.type == ContentType.LIVE) return
+        val next = Taste.apply(
+            _state.value.tasteSignals, pid, item, signal,
+            System.currentTimeMillis(),
+            viewerId = _state.value.activeViewerId,
+        ).takeLast(2000)
+        if (next == _state.value.tasteSignals) return
+        allTaste = ViewerProfiles.replaceSlice(
+            allTaste, pid, currentViewer(),
+            { it.profileId }, { it.viewerId }, next,
+        )
+        _state.update {
+            it.copy(
+                tasteSignals = next,
+                tasteByKey = Taste.byKey(next, pid),
+            )
+        }
+        synchronized(similarCache) { similarCache.clear() }
+        val full = allTaste
+        viewModelScope.launch { store.saveTasteSignals(full) }
+    }
+
     /**
      * Group mutations apply to state synchronously, then persist.
      * The old launch-then-read-state shape let two rapid toggles
@@ -4359,8 +5687,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateFavGroups(transform: (List<FavGroup>) -> List<FavGroup>) {
         val next = transform(_state.value.favGroups)
         if (next == _state.value.favGroups) return
+        allFavGroups = ViewerProfiles.replaceSlice(
+            allFavGroups, _state.value.activeProfileId, currentViewer(),
+            { it.profileId }, { it.viewerId }, next,
+        )
         _state.update { it.copy(favGroups = next) }
-        viewModelScope.launch { store.saveFavGroups(next) }
+        val full = allFavGroups
+        viewModelScope.launch { store.saveFavGroups(full) }
     }
 
     fun createFavGroup(name: String) {
@@ -4374,6 +5707,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 id = UUID.randomUUID().toString(),
                 profileId = profileId,
                 name = name.trim(),
+                viewerId = _state.value.activeViewerId,
             )
         }
     }
@@ -4440,7 +5774,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Schedule an EPG reminder 5 minutes before the programme. False if too late. */
     fun addReminder(channel: StreamItem, program: EpgProgram): Boolean {
-        val trigger = CatalogQuery.reminderTriggerMs(
+        CatalogQuery.reminderTriggerMs(
             program.start, System.currentTimeMillis()
         ) ?: return false
         val reminder = EpgReminder(
@@ -4451,19 +5785,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             programTitle = program.title,
             startEpochSec = program.start,
         )
-        val context = getApplication<Application>()
-        val intent = Intent(context, ReminderReceiver::class.java).apply {
-            putExtra(ReminderReceiver.EXTRA_CHANNEL, channel.name)
-            putExtra(ReminderReceiver.EXTRA_TITLE, program.title)
-        }
-        val pending = PendingIntent.getBroadcast(
-            context, reminder.id.hashCode(), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        runCatching {
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
-        }
+        // One scheduler for add / boot re-arm / backup restore,
+        // so the alarm PendingIntent (with Watch deep link)
+        // always matches what cancel/re-arm expect.
+        ReminderScheduler.schedule(getApplication<Application>(), reminder)
         updateReminders { reminders ->
             (reminders + reminder)
                 .filter { it.startEpochSec * 1000 > System.currentTimeMillis() }
@@ -4513,6 +5838,94 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return CatalogQuery.shufflePick(
             catalog, adultHiddenNow(), System.nanoTime(), type,
             hiddenKeys = hiddenKeysNow(),
+        )
+    }
+
+    /**
+     * Surprise Me v2: filtered random pick (type/genre/rating/
+     * unwatched/runtime). Pool filter runs off-main; [avoidKey]
+     * prevents an immediate repeat on re-roll.
+     */
+    suspend fun surprisePickFiltered(
+        filters: MediumLater.SurpriseFilters,
+        avoidKey: String = "",
+    ): StreamItem? {
+        val catalog = _state.value.catalog ?: return null
+        val watched = _state.value.watchedKeys
+        val hideAdult = adultHiddenNow()
+        val hidden = hiddenKeysNow()
+        return withContext(Dispatchers.Default) {
+            MediumLater.surprisePick(
+                pool = catalog.vod + catalog.series,
+                filters = filters,
+                watchedKeys = watched,
+                hideAdult = hideAdult,
+                seed = System.nanoTime(),
+                hiddenKeys = hidden,
+                avoidKey = avoidKey,
+            )
+        }
+    }
+
+    /** Reorder profiles (persisted list order is display order). */
+    fun moveProfile(id: String, delta: Int) {
+        val current = _state.value.profiles.toMutableList()
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val target = (index + delta).coerceIn(0, current.lastIndex)
+        if (target == index) return
+        val moved = current.removeAt(index)
+        current.add(target, moved)
+        _state.update { it.copy(profiles = current) }
+        viewModelScope.launch { store.saveProfiles(current) }
+    }
+
+    /** Mark/unmark one episode watched (detail episode rows). */
+    fun toggleEpisodeWatched(series: StreamItem, episode: Episode) {
+        val pid = _state.value.activeProfileId
+        updateHistory { history ->
+            MediumLater.toggleEpisodeWatched(
+                history, pid, series, episode,
+                System.currentTimeMillis(),
+            )
+        }
+    }
+
+    /** Shareable diagnostics (no credentials/URLs/titles). */
+    fun diagnosticsExport(): String {
+        val st = _state.value
+        val context = getApplication<Application>()
+        val version = runCatching {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+        val s = st.settings
+        return MediumLater.diagnosticsReport(
+            appVersion = version,
+            androidSdk = android.os.Build.VERSION.SDK_INT,
+            deviceModel = "${android.os.Build.MANUFACTURER} " +
+                android.os.Build.MODEL,
+            profileCount = st.profiles.size,
+            activeProfileType = st.activeProfile?.type?.name.orEmpty(),
+            catalogCounts = st.visibleCounts,
+            catalogFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
+            settingsSummary = mapOf(
+                "designTheme" to s.designTheme,
+                "themePack" to s.themePack,
+                "accent" to s.accent,
+                "streamFormat" to s.streamFormat.name,
+                "bufferProfile" to s.bufferProfile.name,
+                "refreshRate" to s.refreshRate,
+                "matchFrameRate" to s.matchFrameRate.toString(),
+                "autoPip" to s.autoPip.toString(),
+                "dataSaver" to s.dataSaver.toString(),
+                "reduceMotion" to s.reduceMotion.toString(),
+                "highContrast" to s.highContrast.toString(),
+                "appLanguage" to s.appLanguage.ifBlank { "system" },
+                "autoRefresh" to s.autoRefresh,
+            ),
+            cacheBytes = cacheSizeBytes(),
+            nowMs = System.currentTimeMillis(),
         )
     }
 
@@ -4581,16 +5994,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun lastLiveItem(): StreamItem? {
         val key = _state.value.lastLiveKey
-        val parts = key.split("|", limit = 2)
-        if (parts.size != 2 || parts[0] != _state.value.activeProfileId) return null
-        val item = _state.value.itemIndex["${ContentType.LIVE}_${parts[1]}"]
+        // "serverId|viewerId|channelId"; legacy "serverId|channelId"
+        // belongs to the default viewer, like every legacy row.
+        val parts = key.split("|")
+        val channelId = when {
+            parts.size == 3 &&
+                parts[0] == _state.value.activeProfileId &&
+                parts[1] == _state.value.activeViewerId -> parts[2]
+            parts.size == 2 &&
+                parts[0] == _state.value.activeProfileId &&
+                currentViewer()?.isDefault == true -> parts[1]
+            else -> return null
+        }
+        val item = _state.value.itemIndex["${ContentType.LIVE}_$channelId"]
             ?: return null
         return item.takeIf {
             Visibility.isVisible(it, adultHiddenNow(), hiddenKeysNow())
         }
     }
 
-    // ---- Backup (passwords are NEVER exported) ----
+    // ---- Backup (complete; Batch D) ----
+    // Plain export: passwords stripped, credential URLs redacted.
+    // Encrypted export (passphrase): complete, passwords included.
+    // Import always goes through a preview first in the UI.
 
     /** Strip credential query params / userinfo from URLs before export. */
     private fun redactUrl(url: String): String {
@@ -4606,67 +6032,310 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return out
     }
 
-    fun exportBackup(): String {
+    /**
+     * Build the complete backup payload. [includeSecrets] is
+     * only true for the encrypted flavour: profile passwords
+     * are decrypted from the device keystore into the payload
+     * (which is then passphrase-encrypted before it touches
+     * disk) and URLs stay unredacted. PIN/kids/app-lock state
+     * and the SAF folder grant are device-local and stripped
+     * either way.
+     */
+    private fun buildBackup(includeSecrets: Boolean): BackupData {
         val s = _state.value
-        val backup = BackupData(
-            profiles = s.profiles.map {
-                it.copy(passwordEnc = "", m3uUrl = redactUrl(it.m3uUrl))
+        fun url(value: String): String =
+            if (includeSecrets) value else redactUrl(value)
+        return BackupData(
+            exportedAtMs = System.currentTimeMillis(),
+            appVersion = installedVersion(),
+            includesPasswords = includeSecrets,
+            profiles = s.profiles.map { profile ->
+                profile.copy(
+                    passwordEnc = if (includeSecrets) {
+                        // Plain password inside the encrypted
+                        // envelope; re-encrypted with the new
+                        // device's keystore on import. The stored
+                        // keystore ciphertext would be useless on
+                        // another device.
+                        passwordFor(profile)
+                    } else {
+                        ""
+                    },
+                    m3uUrl = url(profile.m3uUrl),
+                )
             },
-            settings = s.settings.copy(
+            activeProfileId = s.activeProfileId,
+            // Global base settings: each viewer's subset travels
+            // inside viewerProfiles below, not flattened here.
+            settings = globalSettings.copy(
                 parentalPinHash = "", parentalEnabled = false,
                 parentalPinFailCount = 0, parentalPinLockUntilMs = 0L,
                 appLockPinHash = "", appLockEnabled = false,
                 appLockPinFailCount = 0, appLockPinLockUntilMs = 0L,
                 kidsMode = false,
+                downloadFolderUri = "", downloadFolderName = "",
             ),
-            favorites = s.favorites.map { it.copy(directUrl = redactUrl(it.directUrl)) },
-            history = s.history.map { it.copy(directUrl = redactUrl(it.directUrl)) },
+            // Full lists (every viewer, every server), with
+            // their viewerId stamps intact.
+            favorites = allFavorites.map {
+                it.copy(directUrl = url(it.directUrl))
+            },
+            history = allHistory.map {
+                it.copy(directUrl = url(it.directUrl))
+            },
+            continueWatching = allContinue.map {
+                it.copy(directUrl = url(it.directUrl))
+            },
+            watched = allWatched.map {
+                it.copy(directUrl = url(it.directUrl))
+            },
+            favGroups = allFavGroups,
+            viewerProfiles = allViewers,
+            activeViewers = rememberedViewers,
+            tasteSignals = allTaste,
+            hiddenCategories = s.hiddenCategories,
+            searchHistory = s.searchHistory,
+            reminders = s.reminders,
+            // Metadata only: files do not travel, and the SAF
+            // document URI is meaningless on another device.
+            downloads = s.downloads.map { it.copy(storageUri = "") },
         )
-        return JsonUtil.json.encodeToString(BackupData.serializer(), backup)
+    }
+
+    /** Plain complete backup (no passwords, redacted URLs). */
+    fun exportBackup(): String =
+        JsonUtil.json.encodeToString(
+            BackupData.serializer(), buildBackup(includeSecrets = false),
+        )
+
+    /**
+     * Passphrase-encrypted complete backup (passwords included).
+     * PBKDF2 runs off-main; returns the envelope JSON to write.
+     */
+    suspend fun exportBackupEncrypted(passphrase: String): String =
+        withContext(Dispatchers.Default) {
+            val plain = JsonUtil.json.encodeToString(
+                BackupData.serializer(),
+                buildBackup(includeSecrets = true),
+            )
+            JsonUtil.json.encodeToString(
+                EncryptedBackup.serializer(),
+                BackupCrypto.encrypt(plain, passphrase),
+            )
+        }
+
+    fun isEncryptedBackup(text: String): Boolean =
+        BackupCrypto.isEncrypted(text)
+
+    /**
+     * Parse (and decrypt when needed) a backup WITHOUT merging
+     * anything, for the import preview. Failure messages are
+     * user-safe: wrong passphrase is distinguished from a file
+     * that is not a backup at all.
+     */
+    suspend fun previewBackup(
+        text: String,
+        passphrase: String = "",
+    ): Result<BackupPreview> = withContext(Dispatchers.Default) {
+        try {
+            val encrypted = BackupCrypto.isEncrypted(text)
+            val plain = if (encrypted) {
+                val envelope = JsonUtil.json.decodeFromString(
+                    EncryptedBackup.serializer(), text,
+                )
+                BackupCrypto.decrypt(envelope, passphrase)
+                    ?: return@withContext Result.failure(
+                        Exception(
+                            "Wrong passphrase for this encrypted backup",
+                        ),
+                    )
+            } else {
+                require(
+                    "\"profiles\"" in text || "\"settings\"" in text,
+                ) { "not a backup" }
+                text
+            }
+            val backup = JsonUtil.json.decodeFromString(
+                BackupData.serializer(), plain,
+            )
+            // A plain file claiming to include passwords is not
+            // trusted: only the encrypted envelope proves it.
+            val trusted = if (encrypted) {
+                backup
+            } else {
+                backup.copy(includesPasswords = false)
+            }
+            Result.success(BackupPreview.of(trusted, encrypted))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                Exception("That file is not a Streamora backup"),
+            )
+        }
     }
 
     private val importMutex = Mutex()
 
+    /** Back-compat entry: parse + import without a preview. */
+    suspend fun importBackup(text: String): Result<Int> {
+        val preview = previewBackup(text).getOrElse {
+            return Result.failure(it)
+        }
+        return importBackup(preview)
+    }
+
     /**
-     * Import a backup and AWAIT every save before reporting the
-     * result (audit v1.2.83). The old shape launched the work and
-     * immediately returned success with the backup's total profile
-     * count: the UI toasted "Backup imported" even when the async
-     * saves later failed, and favorites/history kept pointing at
-     * pre-remap profile IDs (orphaned whenever an imported ID had
-     * to be replaced). Returns how many profiles were ADDED.
-     * Parsing/merging runs off-main; state is applied optimistically
-     * on the caller's (main) context before the saves are awaited,
-     * so a list mutation during the import builds on merged state
-     * and its DataStore edit queues after the import's.
+     * Import a previewed backup and AWAIT every save before
+     * reporting the result (audit v1.2.83). Every profile-scoped
+     * row is remapped to its final profile id; rows for unknown
+     * profiles are dropped instead of orphaned. Returns how
+     * many profiles were ADDED.
      */
-    suspend fun importBackup(text: String): Result<Int> =
+    suspend fun importBackup(preview: BackupPreview): Result<Int> =
         importMutex.withLock {
             try {
-                require("\"profiles\"" in text || "\"settings\"" in text) {
-                    "not a backup"
-                }
-                val backup = withContext(Dispatchers.Default) {
-                    JsonUtil.json.decodeFromString(BackupData.serializer(), text)
-                }
+                val backup = preview.backup
                 val current = _state.value
+                // Encrypted backups carry plain passwords: encrypt
+                // them with THIS device's keystore before merge.
+                // Plain backups have passwords stripped by merge.
+                val importProfiles = if (preview.encrypted &&
+                    backup.includesPasswords
+                ) {
+                    withContext(Dispatchers.Default) {
+                        backup.profiles.map { profile ->
+                            profile.copy(
+                                passwordEnc = if (
+                                    profile.passwordEnc.isBlank()
+                                ) {
+                                    ""
+                                } else {
+                                    Crypto.encrypt(profile.passwordEnc)
+                                        ?: ""
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    backup.profiles
+                }
                 val merge = BackupMerge.mergeProfiles(
-                    current.profiles, backup.profiles,
+                    current.profiles, importProfiles,
+                    keepPasswords = preview.encrypted &&
+                        backup.includesPasswords,
                 )
                 val existingIds = current.profiles.mapTo(HashSet()) { it.id }
-                val importedFavorites = BackupMerge.remapFavorites(
-                    backup.favorites, merge.idMap, existingIds,
+                // Viewers merge first: row stamps remap through
+                // the result, and legacy unstamped rows are
+                // stamped to the backup's default viewer.
+                val viewerMerge = BackupMerge.mergeViewers(
+                    allViewers, backup.viewerProfiles,
+                    merge.idMap, existingIds,
                 )
-                val importedHistory = BackupMerge.remapHistory(
-                    backup.history, merge.idMap, existingIds,
+                val viewerRemap = viewerMerge.remap
+                fun <T> merged(
+                    currentRows: List<T>,
+                    importedRows: List<T>,
+                    key: (T) -> Any,
+                ): List<T> =
+                    (currentRows + importedRows).distinctBy(key)
+
+                // Full current lists (every viewer), identity
+                // includes the viewer: the same title hearted by
+                // two viewers is two rows, never a collision.
+                val mergedFavorites = merged(
+                    allFavorites,
+                    BackupMerge.remapFavorites(
+                        backup.favorites, merge.idMap, existingIds,
+                        viewerRemap,
+                    ),
+                ) { listOf(it.profileId, it.viewerId, it.type, it.itemId) }
+                val mergedHistory = ViewerProfiles.capPerViewer(
+                    merged(
+                        allHistory,
+                        BackupMerge.remapHistory(
+                            backup.history, merge.idMap, existingIds,
+                            viewerRemap,
+                        ),
+                    ) {
+                        listOf(it.profileId, it.viewerId, it.type, it.itemId)
+                    },
+                    cap = 100,
+                    rowServerId = { it.profileId },
+                    rowViewerId = { it.viewerId },
                 )
-                val mergedFavorites =
-                    (current.favorites + importedFavorites)
-                        .distinctBy { Triple(it.profileId, it.type, it.itemId) }
-                val mergedHistory =
-                    (current.history + importedHistory)
-                        .distinctBy { Triple(it.profileId, it.type, it.itemId) }
-                        .take(100)
+                val mergedContinue = merged(
+                    allContinue,
+                    BackupMerge.remapContinue(
+                        backup.continueWatching, merge.idMap,
+                        existingIds, viewerRemap,
+                    ),
+                ) { Triple(it.profileId, it.viewerId, it.key) }
+                val mergedWatched = merged(
+                    allWatched,
+                    BackupMerge.remapFavorites(
+                        backup.watched, merge.idMap, existingIds,
+                        viewerRemap,
+                    ),
+                ) { listOf(it.profileId, it.viewerId, it.type, it.itemId) }
+                val mergedGroups = merged(
+                    allFavGroups,
+                    BackupMerge.remapGroups(
+                        backup.favGroups, merge.idMap, existingIds,
+                        viewerRemap,
+                    ),
+                ) { it.profileId to it.id }
+                val mergedTaste = ViewerProfiles.capPerViewer(
+                    merged(
+                        allTaste,
+                        BackupMerge.remapTaste(
+                            backup.tasteSignals, merge.idMap,
+                            existingIds, viewerRemap,
+                        ),
+                    ) {
+                        listOf(it.profileId, it.viewerId, it.type, it.itemId)
+                    },
+                    cap = 2000,
+                    rowServerId = { it.profileId },
+                    rowViewerId = { it.viewerId },
+                )
+                val mergedHidden = merged(
+                    current.hiddenCategories,
+                    BackupMerge.remapHidden(
+                        backup.hiddenCategories, merge.idMap, existingIds,
+                    ),
+                ) { Triple(it.profileId, it.type, it.categoryId) }
+                val mergedSearch = (backup.searchHistory +
+                    current.searchHistory)
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.lowercase() }
+                    .take(30)
+                val nowMs = System.currentTimeMillis()
+                val mergedReminders = ReminderScheduler.futureReminders(
+                    merged(
+                        current.reminders,
+                        BackupMerge.remapReminders(
+                            backup.reminders, merge.idMap, existingIds,
+                        ),
+                    ) { it.id },
+                    nowMs,
+                )
+                val mergedDownloads = merged(
+                    current.downloads,
+                    BackupMerge.remapDownloads(
+                        backup.downloads, merge.idMap, existingIds,
+                    ) {
+                        -(System.currentTimeMillis() * 1000L +
+                            downloadIdCounter.incrementAndGet() % 1000L)
+                    },
+                ) {
+                    listOf(
+                        it.profileId, it.type, it.itemId,
+                        it.episodeId, it.fileName,
+                    )
+                }.take(100)
                 val mergedSettings = backup.settings.copy(
                     gridColumns = backup.settings.gridColumns.coerceIn(2, 6),
                     fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.3f),
@@ -4684,45 +6353,116 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     autoRefresh = backup.settings.autoRefresh
                         .takeIf { it in AppSettings.AUTO_REFRESH_OPTIONS }
                         ?: "Daily",
-                    // PINs/kids mode are device-local security state:
-                    // a backup never changes them.
-                    parentalPinHash = current.settings.parentalPinHash,
-                    parentalEnabled = current.settings.parentalEnabled,
+                    downloadScheduleStartHour =
+                        backup.settings.downloadScheduleStartHour
+                            .coerceIn(0, 23),
+                    downloadScheduleEndHour =
+                        backup.settings.downloadScheduleEndHour
+                            .coerceIn(0, 23),
+                    downloadSpeedLimitKbps =
+                        backup.settings.downloadSpeedLimitKbps
+                            .takeIf {
+                                it in AppSettings
+                                    .DOWNLOAD_SPEED_OPTIONS_KBPS
+                            } ?: 0,
+                    // Device-local state never travels: PINs, kids
+                    // mode and the SAF folder grant stay as-is.
+                    parentalPinHash = globalSettings.parentalPinHash,
+                    parentalEnabled = globalSettings.parentalEnabled,
                     parentalPinFailCount =
-                        current.settings.parentalPinFailCount,
+                        globalSettings.parentalPinFailCount,
                     parentalPinLockUntilMs =
-                        current.settings.parentalPinLockUntilMs,
-                    appLockPinHash = current.settings.appLockPinHash,
-                    appLockEnabled = current.settings.appLockEnabled,
+                        globalSettings.parentalPinLockUntilMs,
+                    appLockPinHash = globalSettings.appLockPinHash,
+                    appLockEnabled = globalSettings.appLockEnabled,
                     appLockPinFailCount =
-                        current.settings.appLockPinFailCount,
+                        globalSettings.appLockPinFailCount,
                     appLockPinLockUntilMs =
-                        current.settings.appLockPinLockUntilMs,
-                    kidsMode = current.settings.kidsMode,
+                        globalSettings.appLockPinLockUntilMs,
+                    kidsMode = globalSettings.kidsMode,
+                    downloadFolderUri = globalSettings.downloadFolderUri,
+                    downloadFolderName =
+                        globalSettings.downloadFolderName,
                 )
+                // Activate the backup's profile only on a fresh
+                // setup; merging into an existing one never
+                // hijacks the active profile.
+                val restoredActiveId = if (
+                    current.profiles.isEmpty()
+                ) {
+                    BackupMerge.remapProfileId(
+                        backup.activeProfileId, merge.idMap, existingIds,
+                    ) ?: merge.profiles.firstOrNull()?.id.orEmpty()
+                } else {
+                    current.activeProfileId
+                }
+                // Adopt merged full lists, then publish only the
+                // active viewer's slice + effective settings.
+                allFavorites = mergedFavorites
+                allHistory = mergedHistory
+                allContinue = mergedContinue
+                allWatched = mergedWatched
+                allFavGroups = mergedGroups
+                allTaste = mergedTaste
+                allViewers = viewerMerge.viewers
+                globalSettings = mergedSettings
+                // Remembered active viewers: this device's choice
+                // wins; the backup fills servers it has none for
+                // (fresh restore brings the active viewer back).
+                val mergedRemembered = rememberedViewers.toMutableMap()
+                for ((serverId, viewerId) in backup.activeViewers) {
+                    val finalServer = BackupMerge.remapProfileId(
+                        serverId, merge.idMap, existingIds,
+                    ) ?: continue
+                    if (finalServer in mergedRemembered) continue
+                    val finalViewer =
+                        viewerRemap.viewerIdMap[viewerId] ?: viewerId
+                    if (allViewers.any {
+                            it.id == finalViewer &&
+                                it.serverProfileId == finalServer
+                        }
+                    ) {
+                        mergedRemembered[finalServer] = finalViewer
+                    }
+                }
+                rememberedViewers = mergedRemembered
                 _state.update {
                     it.copy(
                         profiles = merge.profiles,
-                        settings = mergedSettings,
-                        favorites = mergedFavorites,
-                        watchlist = mergedFavorites,
-                        favoriteKeys = favKeys(
-                            mergedFavorites, it.activeProfileId,
-                        ),
-                        watchlistKeys = favKeys(
-                            mergedFavorites, it.activeProfileId,
-                        ),
-                        history = mergedHistory,
+                        activeProfileId = restoredActiveId,
+                        hiddenCategories = mergedHidden,
+                        searchHistory = mergedSearch,
+                        reminders = mergedReminders,
+                        downloads = mergedDownloads,
                     )
                 }
+                ensureViewerDefaults()
+                publishViewerState()
+                if (_state.value.catalog != null) refreshDerived()
                 store.saveProfiles(merge.profiles)
+                if (restoredActiveId != current.activeProfileId &&
+                    restoredActiveId.isNotBlank()
+                ) {
+                    store.setActiveProfile(restoredActiveId)
+                }
                 store.saveSettings(mergedSettings)
-                if (importedFavorites.isNotEmpty()) {
-                    store.saveFavorites(mergedFavorites)
-                }
-                if (importedHistory.isNotEmpty()) {
-                    store.saveHistory(mergedHistory)
-                }
+                store.saveViewerProfiles(allViewers)
+                store.saveActiveViewers(rememberedViewers)
+                store.saveTasteSignals(mergedTaste)
+                store.saveFavorites(mergedFavorites)
+                store.saveHistory(mergedHistory)
+                store.saveContinue(mergedContinue)
+                store.saveWatched(mergedWatched)
+                store.saveFavGroups(mergedGroups)
+                store.saveHiddenCategories(mergedHidden)
+                store.saveSearchHistory(mergedSearch)
+                store.saveReminders(mergedReminders)
+                store.saveDownloads(mergedDownloads)
+                // Restored reminders need their alarms armed now,
+                // not after the next reboot.
+                ReminderScheduler.rearmAll(
+                    getApplication<Application>(), mergedReminders,
+                )
                 Result.success(merge.added)
             } catch (e: CancellationException) {
                 throw e

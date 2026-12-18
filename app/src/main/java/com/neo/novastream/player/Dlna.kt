@@ -184,6 +184,7 @@ object Dlna {
         isLive: Boolean = false, durationMs: Long = 0L,
         protocolInfo: String = protocolInfoFor(url, ext, isLive),
         sizeBytes: Long = 0L,
+        subtitleUrl: String = "",
     ): String {
         val poster = if (posterUrl.startsWith("http")) {
             "<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">" +
@@ -201,16 +202,36 @@ object Dlna {
         val bitrate = if (!isLive && sizeBytes > 0L && durationMs > 0L) {
             " bitrate=\"${sizeBytes * 8 / (durationMs / 1000).coerceAtLeast(1)}\""
         } else ""
+        // Samsung external-subtitle extension (Batch B, opt-in):
+        // CaptionInfoEx points the TV at the relay-served Arabic
+        // SRT sidecar; CaptionInfo + a text/srt res cover the
+        // other Samsung generations. Empty subtitleUrl = DIDL
+        // byte-identical to before.
+        val caption = if (subtitleUrl.isNotBlank()) {
+            "<sec:CaptionInfoEx sec:type=\"srt\">" +
+                escapeXml(subtitleUrl) + "</sec:CaptionInfoEx>" +
+                "<sec:CaptionInfo>" + escapeXml(subtitleUrl) +
+                "</sec:CaptionInfo>" +
+                "<res protocolInfo=\"http-get:*:text/srt:*\">" +
+                escapeXml(subtitleUrl) + "</res>"
+        } else {
+            ""
+        }
+        val secNs = if (subtitleUrl.isNotBlank()) {
+            " xmlns:sec=\"http://www.sec.co.kr/\""
+        } else {
+            ""
+        }
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
             "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
-            "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\">" +
+            "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\"" + secNs + ">" +
             "<item id=\"0\" parentID=\"-1\" restricted=\"1\">" +
             "<dc:title>${escapeXml(title)}</dc:title>" +
             "<upnp:class>object.item.videoItem.movie</upnp:class>" +
             poster +
             "<res protocolInfo=\"${escapeXml(protocolInfo)}\"$duration$size$bitrate>" +
-            escapeXml(url) + "</res></item></DIDL-Lite>"
+            escapeXml(url) + "</res>" + caption + "</item></DIDL-Lite>"
     }
 
     /** Sink protocolInfo entries a TV advertises (GetProtocolInfo). */
@@ -434,6 +455,7 @@ object Dlna {
         startMs: Long,
         isLive: Boolean,
         durationMs: Long = 0L,
+        subtitleUrl: String = "",
     ): Boolean {
         // Ask the TV what it actually accepts and mirror its own
         // protocolInfo string in the metadata (Samsung is strict).
@@ -463,8 +485,21 @@ object Dlna {
         // TV reaching the phone).
         val fetchUrls = listOf(relayUrl, url)
             .filter { it.isNotBlank() }.distinct()
+        // With an Arabic sidecar (opt-in) the relay attempt
+        // carries CaptionInfoEx first; if this TV generation
+        // rejects caption metadata, the same relay URL is retried
+        // without it, then with empty metadata — subtitles must
+        // never cost the cast itself. The sidecar only exists on
+        // the relay, so the direct-URL attempt never carries it.
         val attempts = fetchUrls.flatMap { fetchUrl ->
+            val caption = if (fetchUrl == relayUrl) subtitleUrl else ""
             listOf(
+                fetchUrl to didlMetadata(
+                    fetchUrl, ext, title, posterUrl, isLive,
+                    durationMs, advertised,
+                    sizeBytes = DlnaRelay.probedTotalBytes,
+                    subtitleUrl = caption,
+                ),
                 fetchUrl to didlMetadata(
                     fetchUrl, ext, title, posterUrl, isLive,
                     durationMs, advertised,
@@ -787,6 +822,7 @@ object Dlna {
         val metadata = didlMetadata(
             clip, ext, title, posterUrl, isLive = false,
             durationMs = remainingMs, sizeBytes = remainingBytes,
+            subtitleUrl = DlnaRelay.subtitleUrl(),
         )
         val ok = runCatching {
             runCatching { stop(device) }
@@ -825,7 +861,7 @@ object Dlna {
                     "SetAVTransportURI",
                     "<InstanceID>0</InstanceID>" +
                         "<CurrentURI>${escapeXml(full)}</CurrentURI>" +
-                        "<CurrentURIMetaData>${escapeXml(didlMetadata(full, ext, title, posterUrl, false, durationMs, sizeBytes = DlnaRelay.probedTotalBytes))}</CurrentURIMetaData>",
+                        "<CurrentURIMetaData>${escapeXml(didlMetadata(full, ext, title, posterUrl, false, durationMs, sizeBytes = DlnaRelay.probedTotalBytes, subtitleUrl = DlnaRelay.subtitleUrl()))}</CurrentURIMetaData>",
                 )
                 delay(300L)
                 soap(

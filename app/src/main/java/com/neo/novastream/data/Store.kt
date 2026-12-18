@@ -103,6 +103,16 @@ class Store(private val context: Context) {
         // instant episodes + Play colour on reopen/relaunch
         // (v1.2.133), refreshed in the background when stale.
         val SERIES_DETAIL_CACHE = stringPreferencesKey("series_detail_cache_v1")
+        // Batch C: Like / Not for me / Hide taste signals.
+        val TASTE_SIGNALS = stringPreferencesKey("taste_signals_v1")
+        // Batch C: "profileId_SERIES_id" -> comma-joined new episode
+        // ids (exact badges after a series detail refresh).
+        val NEW_EPISODES = stringPreferencesKey("new_episodes_v1")
+        // Viewer profiles under each server profile, plus the
+        // remembered active viewer per server ("serverId" ->
+        // "viewerId"). Rows keep their own viewerId stamps.
+        val VIEWER_PROFILES = stringPreferencesKey("viewer_profiles_v1")
+        val ACTIVE_VIEWERS = stringPreferencesKey("active_viewers_v1")
     }
 
     private val json = JsonUtil.json
@@ -457,6 +467,43 @@ class Store(private val context: Context) {
     suspend fun saveSeriesDetailCache(map: Map<String, String>) =
         saveStringMap(Keys.SERIES_DETAIL_CACHE, map, 40)
 
+    /** Like / Not for me / Hide signals (Batch C, per profile). */
+    val tasteSignals: Flow<List<TasteEntry>> =
+        keyFlow(Keys.TASTE_SIGNALS) { decodeList(it, TasteEntry.serializer()) }
+
+    suspend fun saveTasteSignals(list: List<TasteEntry>) =
+        // Sanity cap only: the ViewModel caps each viewer's
+        // slice, so this must never evict another viewer's
+        // signals when one viewer's list grows.
+        saveList(Keys.TASTE_SIGNALS, list.takeLast(10_000), TasteEntry.serializer())
+
+    /** Viewer profiles for every server (see ViewerProfiles). */
+    val viewerProfiles: Flow<List<ViewerProfile>> =
+        keyFlow(Keys.VIEWER_PROFILES) { raw ->
+            decodeList(raw, ViewerProfile.serializer())
+                .mapNotNull { ViewerProfiles.sanitized(it) }
+        }
+
+    suspend fun saveViewerProfiles(list: List<ViewerProfile>) =
+        saveList(
+            Keys.VIEWER_PROFILES, list.take(200),
+            ViewerProfile.serializer(),
+        )
+
+    /** serverProfileId -> remembered active viewerId. */
+    val activeViewers: Flow<Map<String, String>> get() =
+        stringMapFlow(Keys.ACTIVE_VIEWERS)
+
+    suspend fun saveActiveViewers(map: Map<String, String>) =
+        saveStringMap(Keys.ACTIVE_VIEWERS, map, 200)
+
+    /** "profileId_SERIES_id" -> comma-joined new episode ids. */
+    val newEpisodes: Flow<Map<String, String>> get() =
+        stringMapFlow(Keys.NEW_EPISODES)
+
+    suspend fun saveNewEpisodes(map: Map<String, String>) =
+        saveStringMap(Keys.NEW_EPISODES, map, 200)
+
     /** cacheKey -> "backdrop\nposter" wide-art fallback (BackdropArt). */
     val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART)
 
@@ -654,9 +701,59 @@ class Store(private val context: Context) {
         }
     }
 
+    /** Catalog-cache bytes only. Prefer [cacheBreakdown] (IO). */
     fun cacheSizeBytes(): Long =
         context.filesDir.listFiles { f -> f.name.startsWith("catalog_") }
             ?.sumOf { it.length() } ?: 0L
+
+    /**
+     * Honest cache breakdown (Batch A), measured on IO — the old
+     * UI listed files during composition on the main thread and
+     * reported only catalog KB while posters/trailers held far
+     * more. Downloads/settings/profiles are never counted.
+     */
+    suspend fun cacheBreakdown(): CacheBudget.Breakdown =
+        withContext(Dispatchers.IO) {
+            fun dirBytes(dir: File): Long =
+                if (!dir.exists()) 0L
+                else dir.walkTopDown()
+                    .filter { it.isFile }
+                    .sumOf { it.length() }
+            val catalog = context.filesDir
+                .listFiles { f -> f.name.startsWith("catalog_") }
+                ?.sumOf { it.length() } ?: 0L
+            val cacheDir = context.cacheDir
+            val named = setOf(
+                "image_cache", "trailer-media", "subtitles", "updates",
+            )
+            val other = cacheDir.listFiles()
+                ?.filter { it.name !in named }
+                ?.sumOf { dirBytes(it) } ?: 0L
+            CacheBudget.Breakdown(
+                catalogBytes = catalog,
+                posterBytes = dirBytes(File(cacheDir, "image_cache")),
+                trailerBytes = dirBytes(File(cacheDir, "trailer-media")),
+                subtitleBytes = dirBytes(File(cacheDir, "subtitles")) +
+                    dirBytes(File(cacheDir, "updates")),
+                otherBytes = other,
+            )
+        }
+
+    /**
+     * Delete subtitle/update cache files. Poster (Coil) and
+     * trailer (SimpleCache) caches are cleared through their
+     * owners in AppViewModel — deleting their files underneath
+     * a live cache would corrupt its index.
+     */
+    suspend fun clearSubtitleAndUpdateCaches() {
+        withContext(Dispatchers.IO) {
+            listOf("subtitles", "updates").forEach { name ->
+                runCatching {
+                    File(context.cacheDir, name).deleteRecursively()
+                }
+            }
+        }
+    }
 
     /**
      * LRU-trim catalog caches to [CacheBudget.CATALOG_TOTAL_BYTES]

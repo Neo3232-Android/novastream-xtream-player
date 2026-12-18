@@ -1320,12 +1320,38 @@ class XtreamApi(private val userAgent: String) {
     suspend fun fetchM3u(
         url: String,
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
-    ): Catalog = withRetry {
-        getParsed(url, label = "Playlist", onBytes = onBytes) { input ->
-            parseM3uLines(
-                BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
-                    .lineSequence()
-            )
+    ): Catalog {
+        // Local M3U file profile (imported file copied into app
+        // storage): read from disk, no network, no retry loop.
+        if (url.startsWith("file://")) {
+            return withContext(Dispatchers.IO) {
+                val file = File(
+                    java.net.URI(url).path ?: url.removePrefix("file://")
+                )
+                if (!file.isFile) {
+                    throw ApiException(
+                        "Playlist file is missing — re-import it " +
+                            "in Manage profiles"
+                    )
+                }
+                onBytes(file.length(), file.length())
+                file.inputStream().use { input ->
+                    parseM3uLines(
+                        BufferedReader(
+                            InputStreamReader(input, Charsets.UTF_8),
+                            64 * 1024,
+                        ).lineSequence()
+                    )
+                }
+            }
+        }
+        return withRetry {
+            getParsed(url, label = "Playlist", onBytes = onBytes) { input ->
+                parseM3uLines(
+                    BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
+                        .lineSequence()
+                )
+            }
         }
     }
 
@@ -1336,6 +1362,7 @@ class XtreamApi(private val userAgent: String) {
         epgUrl: String,
         channelId: String,
         limit: Int = 48,
+        includePast: Boolean = false,
     ): List<EpgProgram> {
         if (epgUrl.isBlank() || channelId.isBlank()) return emptyList()
         return runCatching {
@@ -1346,9 +1373,36 @@ class XtreamApi(private val userAgent: String) {
                     ).lineSequence(),
                     channelId,
                     limit,
+                    includePast = includePast,
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Whole XMLTV guide in one streaming pass (Batch B): the
+     * channel drawer needs now/next for many channels and the
+     * catch-up browser needs past programmes — fetching the guide
+     * once per channel would re-download a multi-MB file per row.
+     * Only programmes overlapping the archive window are retained.
+     */
+    suspend fun fetchXmltvGuide(
+        epgUrl: String,
+        fromEpochSec: Long,
+        toEpochSec: Long,
+    ): Map<String, List<EpgProgram>> {
+        if (epgUrl.isBlank()) return emptyMap()
+        return runCatching {
+            getParsed(epgUrl, label = "EPG") { input ->
+                M3uEpg.parseGuide(
+                    BufferedReader(
+                        InputStreamReader(input, Charsets.UTF_8), 64 * 1024,
+                    ).lineSequence(),
+                    fromEpochSec,
+                    toEpochSec,
+                )
+            }
+        }.getOrDefault(emptyMap())
     }
 
     internal fun parseM3uLines(lines: Sequence<String>): Catalog {
@@ -1362,6 +1416,14 @@ class XtreamApi(private val userAgent: String) {
         var pendingGroup = ""
         var pendingTvgId = ""
         var pendingCatchupDays = 0
+        var pendingCatchupType = ""
+        var pendingCatchupSource = ""
+        var pendingCatchupCorrection = 0.0
+        // #EXTM3U header catch-up defaults (channel attrs win).
+        var headerCatchupDays = 0
+        var headerCatchupType = ""
+        var headerCatchupSource = ""
+        var headerCatchupCorrection = 0.0
         var pendingHeaders = linkedMapOf<String, String>()
         val seenIds = mutableMapOf<String, Int>()
         for (rawLine in lines) {
@@ -1377,6 +1439,12 @@ class XtreamApi(private val userAgent: String) {
                             ?.substringBefore(',')
                             .orEmpty()
                     }
+                    headerCatchupType = catchupTypeAttr(line)
+                    headerCatchupSource = catchupSourceAttr(line)
+                    headerCatchupDays = catchupDaysAttr(line)
+                    headerCatchupCorrection =
+                        attr(line, "catchup-correction")
+                            .toDoubleOrNull() ?: 0.0
                 }
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> {
                     extGroup = line.substringAfter(':').trim()
@@ -1395,15 +1463,30 @@ class XtreamApi(private val userAgent: String) {
                     pendingLogo = attr(line, "tvg-logo")
                     pendingGroup = attr(line, "group-title")
                     pendingTvgId = attr(line, "tvg-id")
-                    val catchupDays = attr(line, "catchup-days")
-                        .toIntOrNull() ?: attr(line, "catchup_days")
-                        .toIntOrNull() ?: 0
-                    val catchup = attr(line, "catchup")
+                    // Catch-up (Batch B): mode + source template
+                    // are kept, not just the day count, so M3U
+                    // archive programmes are actually playable.
+                    // Header (#EXTM3U) values are the defaults.
+                    pendingCatchupType = catchupTypeAttr(line)
+                        .ifBlank { headerCatchupType }
+                    pendingCatchupSource = catchupSourceAttr(line)
+                        .ifBlank { headerCatchupSource }
+                    pendingCatchupCorrection =
+                        attr(line, "catchup-correction")
+                            .toDoubleOrNull() ?: headerCatchupCorrection
+                    val catchupDays = catchupDaysAttr(line)
+                        .takeIf { it > 0 } ?: headerCatchupDays
                     pendingCatchupDays = when {
+                        pendingCatchupType
+                            .equals("none", ignoreCase = true) -> 0
                         catchupDays > 0 -> catchupDays
-                        catchup.isNotBlank() &&
-                            !catchup.equals("none", ignoreCase = true) -> 1
+                        pendingCatchupType.isNotBlank() ||
+                            pendingCatchupSource.isNotBlank() -> 7
                         else -> 0
+                    }
+                    if (pendingCatchupDays == 0) {
+                        pendingCatchupType = ""
+                        pendingCatchupSource = ""
                     }
                     if (pendingName.isBlank()) pendingName = attr(line, "tvg-name")
                 }
@@ -1427,6 +1510,10 @@ class XtreamApi(private val userAgent: String) {
                             epgChannelId = pendingTvgId,
                             tvArchive = pendingCatchupDays > 0,
                             archiveDurationDays = pendingCatchupDays,
+                            catchupType = pendingCatchupType,
+                            catchupSource = pendingCatchupSource,
+                            catchupCorrectionHours =
+                                pendingCatchupCorrection,
                             isAdult = AdultFilter.isAdult(
                                 pendingName.ifBlank { "Channel" },
                             ) || AdultFilter.isAdultCategory(group),
@@ -1435,6 +1522,8 @@ class XtreamApi(private val userAgent: String) {
                     )
                     pendingName = ""; pendingLogo = ""; pendingGroup = ""
                     pendingTvgId = ""; pendingCatchupDays = 0
+                    pendingCatchupType = ""; pendingCatchupSource = ""
+                    pendingCatchupCorrection = 0.0
                     pendingHeaders = linkedMapOf()
                 }
             }
@@ -1487,6 +1576,27 @@ class XtreamApi(private val userAgent: String) {
     }
 
     private val attrRegexes = mutableMapOf<String, Regex>()
+
+    /** catchup / catchup-type / archive-type, lowercased. */
+    private fun catchupTypeAttr(line: String): String =
+        listOf("catchup-type", "catchup", "archive-type")
+            .firstNotNullOfOrNull { name ->
+                attr(line, name).takeIf { it.isNotBlank() }
+            }?.lowercase().orEmpty()
+
+    /** catchup-source / archive-source template (may hold credentials). */
+    private fun catchupSourceAttr(line: String): String =
+        listOf("catchup-source", "archive-source")
+            .firstNotNullOfOrNull { name ->
+                attr(line, name).takeIf { it.isNotBlank() }
+            }.orEmpty()
+
+    /** catchup-days / catchup_days / tvg-rec day count. */
+    private fun catchupDaysAttr(line: String): Int =
+        listOf("catchup-days", "catchup_days", "tvg-rec")
+            .firstNotNullOfOrNull { name ->
+                attr(line, name).toIntOrNull()?.takeIf { it > 0 }
+            } ?: 0
 
     private fun attr(line: String, name: String): String {
         val regex = attrRegexes.getOrPut(name) {

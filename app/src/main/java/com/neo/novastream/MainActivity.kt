@@ -8,8 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.neo.novastream.data.AppLog
 import com.neo.novastream.data.CacheBudget
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.DeepLink
 import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
 import com.neo.novastream.ui.NovaApp
@@ -127,6 +129,10 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Gated logging: debug builds only, URLs redacted.
+        AppLog.init(this)
+        // Launcher shortcut / notification deep link (Batch D).
+        vm.onDeepLink(DeepLink.fromIntent(intent))
         // Defensive: edge-to-edge must never take the app down at startup.
         runCatching { enableEdgeToEdge() }
         // Chromecast discovery/session resume (v1.2.63). Async init;
@@ -144,6 +150,13 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                 NovaToastHost()
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // singleTop: shortcut/notification taps land here.
+        vm.onDeepLink(DeepLink.fromIntent(intent))
     }
 
     override fun onResume() {
@@ -178,9 +191,12 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
         ) {
             runCatching {
                 enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .build()
+                    // Params from the player carry aspect ratio +
+                    // remote actions (play/pause, ±10s).
+                    PlayerHolder.pipParams
+                        ?: PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .build()
                 )
             }
         } else if (android.os.Build.VERSION.SDK_INT >=

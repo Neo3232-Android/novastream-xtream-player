@@ -688,7 +688,11 @@ private fun scaledTypography(scale: Float): Typography {
 
 @Composable
 fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
-    AnimationPrefs.bouncy = settings.bouncyAnimations && !settings.dataSaver
+    // Reduce motion (opt-in, default off): calms bouncy/ambient
+    // animation through the same gate as Data saver. Animation v2
+    // itself is untouched — with the toggle off nothing changes.
+    AnimationPrefs.bouncy = settings.bouncyAnimations &&
+        !settings.dataSaver && !settings.reduceMotion
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
     DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"
@@ -798,9 +802,32 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     } else {
         NovaColors.applyAccent(settings.accent)
     }
+    // High contrast (opt-in, default off): secondary/tertiary text
+    // and outlines move to full-strength values. Off = exact
+    // previous tokens (applyPack defaults restored below).
+    if (settings.highContrast) {
+        NovaColors.TextSecondary =
+            if (dark) Color.White else Color(0xFF1A1A2E)
+        NovaColors.TextTertiary =
+            if (dark) Color(0xFFE8E8F5) else Color(0xFF2A2A44)
+    } else {
+        NovaColors.TextSecondary = Color(0xFFC9C9DC)
+        NovaColors.TextTertiary = Color(0xFFA7A7BE)
+    }
+    val effectiveScheme = if (settings.highContrast) {
+        colorScheme.copy(
+            onSurface = if (dark) Color.White else Color.Black,
+            onSurfaceVariant =
+                if (dark) Color(0xFFF0F0FA) else Color(0xFF14142A),
+            onBackground = if (dark) Color.White else Color.Black,
+            outline = if (dark) Color(0xFFB8B8D8) else Color(0xFF44445E),
+            outlineVariant =
+                if (dark) Color(0xFF8A8AB0) else Color(0xFF6A6A88),
+        )
+    } else colorScheme
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = effectiveScheme,
             typography = remember(settings.fontScale) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.3f)) },
             shapes = NovaShapes,
         ) {
@@ -809,8 +836,8 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             // exactly the black-on-dark bug seen on device.
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = colorScheme.background,
-                contentColor = colorScheme.onBackground,
+                color = effectiveScheme.background,
+                contentColor = effectiveScheme.onBackground,
                 content = content,
             )
         }

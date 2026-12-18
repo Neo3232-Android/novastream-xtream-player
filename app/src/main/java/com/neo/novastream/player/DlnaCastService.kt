@@ -142,6 +142,7 @@ class DlnaCastService : Service() {
                 isLive = DlnaRelay.castIsLive,
                 durationMs = DlnaRelay.lastDurationMs
                     .coerceAtLeast(DlnaRelay.castDurationMs),
+                subtitleUrl = DlnaRelay.subtitleUrl(),
             )
         }.isSuccess
         DlnaRelay.noteEvent(

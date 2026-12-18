@@ -81,6 +81,8 @@ import androidx.fragment.app.FragmentActivity
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.MediumLater
+import com.neo.novastream.data.PersonBio
 import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.StreamItem
@@ -197,6 +199,41 @@ fun ActorScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(10.dp))
+            val followed = MediumLater.isFollowed(
+                state.settings.followedActors, person.name,
+            )
+            NovaChip(
+                label = if (followed) "Following ✓" else "Follow",
+                selected = followed,
+                neonGlow = true,
+            ) {
+                vm.updateSettings {
+                    it.copy(
+                        followedActors = MediumLater.toggleFollowed(
+                            it.followedActors, person.name, knownPhoto,
+                        )
+                    )
+                }
+            }
+            // Biography (Wikipedia summary, one request, cached;
+            // empty until/unless it lands — never blocks the page).
+            val bio by produceState(initialValue = "", person.name) {
+                value = PersonBio.fetch(
+                    CatalogQuery.canonicalPersonName(person.name)
+                )
+            }
+            if (bio.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    bio,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (filmographyLoading) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -296,6 +333,7 @@ fun MyListScreen(
     state: UiState,
     onBack: () -> Unit,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onOpenActor: (CastMember) -> Unit = {},
 ) {
     // Groups always show in My List — even when the heart list is
     // empty — and group items resolve from the catalog, so a title
@@ -355,8 +393,54 @@ fun MyListScreen(
                 else -> false
             }
         }
+    // Sort/filter/pin (persisted in settings; pinned stay on top).
+    val view = remember(
+        shown, state.settings.myListSort, state.settings.myListFilter,
+        state.settings.myListPinnedKeys, state.activeProfileId,
+        state.watchedKeys, savedByKey,
+    ) {
+        MediumLater.myListView(
+            items = shown,
+            sort = state.settings.myListSort,
+            filter = state.settings.myListFilter,
+            pinnedKeys = state.settings.myListPinnedKeys,
+            profileId = state.activeProfileId,
+            addedAtByKey = savedByKey.mapValues { it.value.addedAt },
+            watchedKeys = state.watchedKeys,
+        )
+    }
+    val followedActors = remember(state.settings.followedActors) {
+        MediumLater.decodeFollowed(state.settings.followedActors)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("My List", onBack)
+        if (followedActors.isNotEmpty()) {
+            Text(
+                "Following",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    followedActors,
+                    key = { it.personKey },
+                    contentType = { "followed" },
+                ) { actor ->
+                    NovaChip(actor.name, false, neonGlow = true) {
+                        onOpenActor(
+                            CastMember(actor.name, photoUrl = actor.photoUrl)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         if (groups.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -381,12 +465,60 @@ fun MyListScreen(
             }
             Spacer(Modifier.height(10.dp))
         }
-        if (shown.isEmpty()) {
+        // Filter + sort chips (choices persist across launches).
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(
+                listOf(
+                    "all" to "All", "live" to "Live",
+                    "movie" to "Movies", "series" to "Series",
+                    "unwatched" to "Unwatched",
+                ),
+                key = { it.first },
+                contentType = { "filter" },
+            ) { (id, label) ->
+                NovaChip(
+                    label,
+                    state.settings.myListFilter == id,
+                ) {
+                    vm.updateSettings { it.copy(myListFilter = id) }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(
+                listOf(
+                    "added" to "Recently added", "name" to "A–Z",
+                    "rating" to "Top rated", "year" to "Newest year",
+                ),
+                key = { it.first },
+                contentType = { "sort" },
+            ) { (id, label) ->
+                NovaChip(
+                    "Sort: $label",
+                    state.settings.myListSort == id,
+                ) {
+                    vm.updateSettings { it.copy(myListSort = id) }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (view.isEmpty()) {
             EmptyState(
-                if (selectedGroup != null) {
-                    "Nothing in \"${selectedGroup.name}\" yet."
-                } else {
-                    "Your list is empty. Tap the heart on any title to add it."
+                when {
+                    shown.isNotEmpty() ->
+                        "Nothing matches this filter in your list."
+                    selectedGroup != null ->
+                        "Nothing in \"${selectedGroup.name}\" yet."
+                    else ->
+                        "Your list is empty. Tap the heart on any " +
+                            "title to add it."
                 }
             )
             return@Column
@@ -398,14 +530,37 @@ fun MyListScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(shown, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
-                ItemGridCard(
-                    item = streamItem,
-                    isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
-                    onClick = { onOpenItem(streamItem, emptyList()) },
-                    onToggleFavorite = { vm.toggleFavorite(streamItem) },
-                    watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
-                )
+            items(view, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
+                val pinned = MediumLater.pinnedKey(
+                    state.activeProfileId, streamItem,
+                ) in state.settings.myListPinnedKeys
+                Column {
+                    ItemGridCard(
+                        item = streamItem,
+                        isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
+                        onClick = { onOpenItem(streamItem, view) },
+                        onToggleFavorite = { vm.toggleFavorite(streamItem) },
+                        watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    NovaChip(
+                        label = if (pinned) "Pinned ✓" else "Pin to top",
+                        selected = pinned,
+                        modifier = Modifier.fillMaxWidth(),
+                        fillWidth = true,
+                    ) {
+                        vm.updateSettings {
+                            it.copy(
+                                myListPinnedKeys =
+                                    MediumLater.togglePinned(
+                                        it.myListPinnedKeys,
+                                        state.activeProfileId,
+                                        streamItem,
+                                    )
+                            )
+                        }
+                    }
+                }
             }
         }
     }

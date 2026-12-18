@@ -218,4 +218,27 @@ object TrailerMediaCache {
             }
         }
     }
+
+    /**
+     * Clear every cached trailer segment through the cache
+     * itself (Batch A honest cache UI). Deleting the directory
+     * under a live SimpleCache would corrupt its index; when the
+     * cache was never opened this session, removing the folder
+     * is safe. Blocking; call on IO.
+     */
+    fun clear(context: Context) {
+        val existing = cache
+        if (existing == null) {
+            runCatching {
+                File(context.cacheDir, "trailer-media").deleteRecursively()
+            }
+            return
+        }
+        runCatching {
+            // Copy: removeResource mutates the key set.
+            existing.keys.toList().forEach { key ->
+                runCatching { existing.removeResource(key) }
+            }
+        }
+    }
 }

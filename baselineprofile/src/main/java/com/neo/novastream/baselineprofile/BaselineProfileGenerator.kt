@@ -49,5 +49,26 @@ class BaselineProfileGenerator {
             )
             device.waitForIdle(2_000)
         }
+        // Horizontal pager/row path (Home rows, Featured) without
+        // tapping anything account-dependent.
+        repeat(2) {
+            device.swipe(
+                (width * 0.80).toInt(), height / 2,
+                (width * 0.20).toInt(), height / 2,
+                12,
+            )
+            device.waitForIdle(2_000)
+        }
+        // Warm relaunch: the update/foreground path Mohammed hits
+        // most, including snapshot paint and gate checks.
+        pressHome()
+        startActivityAndWait()
+        device.waitForIdle(5_000)
+        device.swipe(
+            width / 2, (height * 0.75).toInt(),
+            width / 2, (height * 0.30).toInt(),
+            12,
+        )
+        device.waitForIdle(2_000)
     }
 }
