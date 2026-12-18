@@ -123,11 +123,18 @@ jobs:
           if [ "$SIZE" -gt 33554432 ]; then
             echo "::warning::release APK over 32 MiB ($SIZE bytes); check for bloat"
           fi
-          # Baseline Profile must be bundled for ProfileInstaller.
+          # Baseline Profile must be bundled for ProfileInstaller;
+          # the generation-only seed activity must never ship.
           if unzip -l "$APK" | grep -q 'assets/dexopt/baseline.prof'; then
             echo "Baseline Profile bundled: assets/dexopt/baseline.prof" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::no assets/dexopt/baseline.prof in release APK"
+            echo "ERROR: no assets/dexopt/baseline.prof in release APK"
+            exit 1
+          fi
+          AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort | tail -1)"
+          if "$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml | grep -q BaselineSeedActivity; then
+            echo "ERROR: BaselineSeedActivity leaked into release APK"
+            exit 1
           fi
 
       - name: Upload APK

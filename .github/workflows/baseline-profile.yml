@@ -49,12 +49,6 @@ jobs:
       - name: Generate Baseline Profile
         run: ./gradlew :app:generateBaselineProfile --stacktrace
 
-      - name: Debug seed in generation APK
-        if: always()
-        run: |
-          grep -rl BaselineSeedActivity app/build/intermediates/merged_manifest* app/build/intermediates/packaged_manifests 2>/dev/null || echo "seed NOT in merged manifest"
-          ls app/build/outputs/apk/nonMinifiedRelease/ 2>/dev/null || true
-
       - name: Validate generated profile
         run: |
           DIR=app/src/main/generated/baselineProfiles
