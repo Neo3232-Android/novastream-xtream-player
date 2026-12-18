@@ -14,9 +14,15 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 156
-        versionName = "1.2.152"
+        versionCode = 157
+        versionName = "1.2.153"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // FFmpeg ships native audio decoders. Keep the ABIs real
+        // phones/TV boxes and the x86_64 CI emulator use; dropping
+        // dead 32-bit x86 saves ~1.9 MB of universal APK.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
     // ONE stable signing key for every shipped APK. CI decodes it from
@@ -139,6 +145,11 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.session)
     implementation(libs.media3.datasource.okhttp)
+    // LGPL FFmpeg audio fallback (AC-3/E-AC-3/DTS/TrueHD/etc.)
+    // for copies the phone's MediaCodec cannot decode. Renderer
+    // mode ON keeps MediaCodec first; see PlayerScreen + About
+    // licenses/source notice.
+    implementation(libs.media3.ffmpeg.decoder)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

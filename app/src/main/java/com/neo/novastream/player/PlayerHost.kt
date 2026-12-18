@@ -17,6 +17,8 @@ data class PlayerHostConfig(
     val backgroundAudio: Boolean,
     val useDelayProcessor: Boolean,
     val useSubtitleDelayRenderer: Boolean,
+    /** FFmpeg unsupported-audio fallback (extension mode ON). */
+    val useFfmpegFallback: Boolean = true,
 )
 
 /**

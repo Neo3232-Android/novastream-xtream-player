@@ -197,6 +197,7 @@ object TrailerMediaCache {
         stream: TrailerStream,
         audio: Boolean,
         bytes: Long,
+        shouldContinue: () -> Boolean = { true },
     ) {
         val url = if (audio) stream.audioUrl else stream.videoUrl
         if (url.isNullOrBlank() || bytes <= 0L) return
@@ -215,7 +216,10 @@ object TrailerMediaCache {
                 )
                 val buffer = ByteArray(64 * 1024)
                 var left = bytes
-                while (left > 0) {
+                // Playback starting flips shouldContinue off:
+                // stop within one 64KiB read instead of pulling
+                // the full ~4MiB against the real stream.
+                while (left > 0 && shouldContinue()) {
                     val read = source.read(
                         buffer, 0, minOf(buffer.size.toLong(), left).toInt(),
                     )

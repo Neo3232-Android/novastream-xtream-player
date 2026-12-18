@@ -865,6 +865,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWatching(watching: Boolean) {
         watchingNow = watching
+        // Playback wins instantly: trailer segment warming is
+        // ~4MiB of parallel downloads and must never compete
+        // with stream startup/buffering. Cancelling here (the
+        // moment Play is pressed) + the warm loop's
+        // shouldContinue check stops it within one read.
+        if (watching) cancelTrailerPreloads()
+    }
+
+    private fun cancelTrailerPreloads() {
+        val jobs = synchronized(trailerPreloadInFlight) {
+            trailerPreloadJobs.values.toList()
+        }
+        jobs.forEach { it.cancel() }
     }
 
     init {
@@ -2566,6 +2579,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun checkAutoRefresh(watching: Boolean) {
         watchingNow = watching
+        if (watching) cancelTrailerPreloads()
         val st = _state.value
         val profile = st.activeProfile ?: return
         if (st.catalogLoading || st.showLoadingScreen) return
@@ -3291,6 +3305,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * first. Search/ranking in TrailerSearch; never leaves the app.
      */
     private val trailerPreloadInFlight = mutableSetOf<String>()
+    private val trailerPreloadJobs = mutableMapOf<String, Job>()
 
     /**
      * v1.2.102: warm the trailer (search + stream resolve) in the
@@ -3300,6 +3315,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @androidx.media3.common.util.UnstableApi
     fun preloadTrailer(item: StreamItem) {
         if (item.type == ContentType.LIVE) return
+        // Never start warming over playback.
+        if (watchingNow) return
         // Data saver/metered: never download ~4MiB of trailer
         // segments for a title he may not trailer (polish audit).
         if (!gateAllowed(GateAction.PREFETCH)) return
@@ -3307,12 +3324,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         synchronized(trailerPreloadInFlight) {
             if (!trailerPreloadInFlight.add(key)) return
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
+        val job = viewModelScope.launch(
+            Dispatchers.IO,
+            kotlinx.coroutines.CoroutineStart.LAZY,
+        ) {
+            try {
+                if (watchingNow) return@launch
                 val candidates = fetchTrailers(item)
+                if (watchingNow) return@launch
                 candidates.firstOrNull()?.let { candidate ->
                     val attempts =
                         TrailerSearch.resolveStream(candidate.videoId)
+                    if (watchingNow) return@launch
                     // Warm first segments into the disk cache so
                     // tapping Trailer starts from disk: 480p
                     // video+audio, plus the 720p ramp head.
@@ -3330,27 +3353,59 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             ?: attempts.firstOrNull()
                         chosen?.let { first ->
                             launch(Dispatchers.IO) {
+                                val warmJob =
+                                    currentCoroutineContext()[Job]
                                 com.neo.novastream.data.TrailerMediaCache.warm(
                                     app, candidate.videoId, first,
                                     audio = false, bytes = 3L * 1024 * 1024,
+                                    shouldContinue = {
+                                        !watchingNow &&
+                                            warmJob?.isActive != false
+                                    },
                                 )
                             }
                             launch(Dispatchers.IO) {
+                                val warmJob =
+                                    currentCoroutineContext()[Job]
                                 com.neo.novastream.data.TrailerMediaCache.warm(
                                     app, candidate.videoId, first,
                                     audio = true, bytes = 1024L * 1024,
+                                    shouldContinue = {
+                                        !watchingNow &&
+                                            warmJob?.isActive != false
+                                    },
                                 )
                             }
                         }
                     }
                 }
-            }
-            synchronized(trailerPreloadInFlight) {
-                trailerPreloadInFlight.remove(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Warming is best-effort; tapping Trailer still
+                // resolves on demand exactly as before.
+            } finally {
+                synchronized(trailerPreloadInFlight) {
+                    trailerPreloadInFlight.remove(key)
+                    trailerPreloadJobs.remove(key)
+                }
             }
         }
+        synchronized(trailerPreloadInFlight) {
+            trailerPreloadJobs[key] = job
+        }
+        // Covers cancel-before-start, where the body/finally
+        // never runs.
+        job.invokeOnCompletion {
+            synchronized(trailerPreloadInFlight) {
+                trailerPreloadInFlight.remove(key)
+                if (trailerPreloadJobs[key] === job) {
+                    trailerPreloadJobs.remove(key)
+                }
+            }
+        }
+        job.start()
     }
-
     suspend fun fetchTrailers(item: StreamItem): List<TrailerCandidate> {
         // Cache-first: a previously chosen official trailer starts
         // resolving immediately; no search round-trip on tap.
@@ -3682,6 +3737,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Fire-and-forget prefetch; deduped, max 2 concurrent, drops
      *  excess so scrolling never queues a request storm. */
     fun prefetchDetail(item: StreamItem) {
+        // Warm DNS/TCP/TLS to the stream origin on press intent
+        // (HEAD "/" only, throttled per host, no credentials or
+        // stream URL): Play then skips the handshake even when
+        // tapped immediately on the detail screen.
+        preconnectPlayback(item)
         // Series prefetch even when the catalog carries a plot
         // (v1.2.133): episodes are the slow part, and skipping
         // prefetch left Play grey until the panel answered.

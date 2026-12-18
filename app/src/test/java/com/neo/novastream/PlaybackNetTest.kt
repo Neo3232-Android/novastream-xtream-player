@@ -13,10 +13,50 @@ import java.net.InetAddress
 class PlaybackNetTest {
     @Test fun tuningStartsFastThenBuffersDeep() {
         val d = PlaybackTuning.forProfile(BufferProfile.DEFAULT)
-        assertTrue(d.bufferForPlaybackMs <= 1_000)
+        // Fast first frame + fast stall recovery, deep ahead
+        // buffer, and a real back buffer for seek-back.
+        assertEquals(500, d.bufferForPlaybackMs)
+        assertEquals(1_600, d.bufferForPlaybackAfterRebufferMs)
+        assertEquals(30_000, d.backBufferMs)
         assertTrue(d.maxBufferMs >= 60_000)
         assertTrue(PlaybackTuning.forProfile(BufferProfile.LOW).bufferForPlaybackMs < d.bufferForPlaybackMs)
         assertTrue(PlaybackTuning.forProfile(BufferProfile.HIGH).maxBufferMs > d.maxBufferMs)
+        assertTrue(
+            PlaybackTuning.forProfile(BufferProfile.HIGH).backBufferMs >
+                d.backBufferMs
+        )
+    }
+
+    @Test fun mimeTypeUsesPathSuffixOnly() {
+        assertEquals(
+            "video/x-matroska",
+            PlaybackTuning.mimeTypeFor(
+                "http://example.com/movie/u/p/123.mkv?token=.ts"
+            ),
+        )
+        assertEquals(
+            "application/x-mpegURL",
+            PlaybackTuning.mimeTypeFor(
+                "http://example.com/live/u/p/42.M3U8"
+            ),
+        )
+        assertEquals(
+            "video/mp2t",
+            PlaybackTuning.mimeTypeFor(
+                "http://example.com/live/u/p/42.ts?x=.mkv"
+            ),
+        )
+        assertEquals(
+            "video/mp4",
+            PlaybackTuning.mimeTypeFor("file:///downloads/episode.mp4"),
+        )
+        // Extension only in the query must not force a source type.
+        assertNull(
+            PlaybackTuning.mimeTypeFor(
+                "http://example.com/movie/u/p/123?file=.ts"
+            )
+        )
+        assertNull(PlaybackTuning.mimeTypeFor("http://example.com/movie/u/p/123"))
     }
 
     @Test fun originStripsCredentialsPath() {

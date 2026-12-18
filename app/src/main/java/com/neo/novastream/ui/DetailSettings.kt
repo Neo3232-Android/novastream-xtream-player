@@ -755,7 +755,10 @@ fun ItemDetailScreen(
         // Description fetch starts immediately (v1.2.34) — no
         // entrance delay. Only cast/preconnect wait for the
         // entrance to settle (v1.2.33 hiccup fix).
-        launch { delay(420); vm.preconnectPlayback(item); vm.loadTmdbCast(item) }
+        // Preconnect immediately (async HEAD to origin only);
+        // cast still waits for the entrance to settle.
+        vm.preconnectPlayback(item)
+        launch { delay(420); vm.loadTmdbCast(item) }
         // Warm official trailer in background (v1.2.102), but
         // only once entry/scroll/posters settle (v1.2.135): it
         // downloads ~4 MiB of segments and starting 150ms after
@@ -4302,6 +4305,32 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     var backupPreview by remember { mutableStateOf<BackupPreview?>(null) }
     var pendingImportText by remember { mutableStateOf<String?>(null) }
     var showExportPassphrase by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
+    var licensesText by remember { mutableStateOf("") }
+    LaunchedEffect(showLicenses) {
+        if (showLicenses && licensesText.isBlank()) {
+            licensesText = withContext(Dispatchers.IO) {
+                runCatching {
+                    listOf(
+                        "licenses/README-ffmpeg.txt",
+                        "licenses/NOTICE-media3-ffmpeg-decoder.txt",
+                        "licenses/FFMPEG-LICENSE.md",
+                        "licenses/COPYING.LGPLv2.1.txt",
+                        "licenses/LICENSE-media3-ffmpeg-decoder.txt",
+                    ).joinToString("\n\n----------------\n\n") { path ->
+                        context.assets.open(path).bufferedReader()
+                            .use { it.readText() }
+                    }
+                }.getOrDefault(
+                    "FFmpeg is licensed under LGPL-2.1-or-later. " +
+                        "Source: https://repo1.maven.org/maven2/" +
+                        "io/put/media3-ffmpeg-decoder/1.11.1+2/" +
+                        "media3-ffmpeg-decoder-1.11.1+2-" +
+                        "ffmpeg-source.tar.xz"
+                )
+            }
+        }
+    }
     var pendingExportPassphrase by remember { mutableStateOf("") }
     var downloadSummary by remember {
         mutableStateOf<DownloadStorage.StorageSummary?>(null)
@@ -5631,6 +5660,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            SettingsRow(
+                title = "Open-source licenses",
+                subtitle = "FFmpeg audio decoder (LGPL) • notices & source",
+                onClick = { showLicenses = true },
+            )
             Spacer(Modifier.height(4.dp))
         }
                 }
@@ -5646,6 +5680,53 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     expanded = false,
                     onToggle = { settingsQuery = "" },
                 ) {}
+            }
+        }
+    }
+
+    if (showLicenses) {
+        val clipboard = LocalClipboardManager.current
+        val ffmpegSourceUrl =
+            "https://repo1.maven.org/maven2/io/put/" +
+                "media3-ffmpeg-decoder/1.11.1+2/" +
+                "media3-ffmpeg-decoder-1.11.1+2-" +
+                "ffmpeg-source.tar.xz"
+        NovaDialog(
+            onDismissRequest = { showLicenses = false },
+            icon = Icons.Filled.Description,
+            title = "Open-source licenses",
+            subtitle = "FFmpeg • LGPL-2.1-or-later",
+            buttons = {
+                GlassButton(
+                    text = "Copy source link",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(ffmpegSourceUrl))
+                        NovaToast.makeText(
+                            context, "FFmpeg source link copied",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                GradientButton(
+                    text = "Done",
+                    fitText = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showLicenses = false },
+                )
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    licensesText.ifBlank { "Loading notices…" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -5933,7 +6014,7 @@ private val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
     "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language",
     "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock",
     "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics support log",
-    "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u"
+    "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u licenses ffmpeg open source lgpl"
 )
 
 private fun settingsGroupVisible(query: String, keywords: String): Boolean {

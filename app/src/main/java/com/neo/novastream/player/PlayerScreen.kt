@@ -21,6 +21,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -39,6 +42,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -197,7 +201,6 @@ import com.neo.novastream.ui.NovaChip
 import com.neo.novastream.ui.NovaLogo
 import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.NovaColors
-import com.neo.novastream.ui.bouncyEntrance
 import com.neo.novastream.ui.popEntrance
 import com.neo.novastream.ui.pressBounce
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -301,6 +304,7 @@ private fun formatTime(ms: Long): String {
 }
 
 @androidx.media3.common.util.UnstableApi
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun PlayerScreen(
     request: PlayRequest,
@@ -373,8 +377,9 @@ fun PlayerScreen(
     }
     // Subtitle delay (Batch A): state lives before the player so
     // crossing zero rebuilds with/without DelayedTextRenderer,
-    // exactly like the audio-delay processor below. At 0 the
-    // stock renderers factory is used — default path untouched.
+    // exactly like the audio-delay processor below. At 0 no delay
+    // wrapper is installed; MediaCodec remains first and FFmpeg
+    // is only the unsupported-audio fallback.
     var subtitleDelayMs by remember(request.url) {
         mutableLongStateOf(
             PlaybackRecovery.clampSubtitleDelay(session.subtitleDelayMs)
@@ -416,6 +421,12 @@ fun PlayerScreen(
     var useDelayProcessor by remember(request.url) {
         mutableStateOf(delayPrefsEarly.getLong(delayKeyEarly, 0L) != 0L)
     }
+    // FFmpeg fallback safety valve: a decoder-init/decode error
+    // rebuilds once with extension renderers OFF at the same
+    // position instead of looping recovery on a broken codec.
+    var useFfmpegFallback by remember(request.url) {
+        mutableStateOf(true)
+    }
     // Position to restore when the player rebuilds (delay toggled
     // on/off, or automatic fallback after an audio-chain error).
     var rebuildResumeMs by remember(request.url) { mutableLongStateOf(-1L) }
@@ -433,7 +444,8 @@ fun PlayerScreen(
         playerHost?.audioDelayProcessor ?: localAudioDelayProcessor
     val player = remember(
         settings.bufferProfile, settings.effectiveUserAgent(),
-        useDelayProcessor, useSubtitleDelayRenderer, request.httpHeaders,
+        useDelayProcessor, useSubtitleDelayRenderer,
+        useFfmpegFallback, request.httpHeaders,
         settings.backgroundAudio,
     ) {
         // Host reuse: identical construction config returns the
@@ -446,6 +458,7 @@ fun PlayerScreen(
             backgroundAudio = settings.backgroundAudio,
             useDelayProcessor = useDelayProcessor,
             useSubtitleDelayRenderer = useSubtitleDelayRenderer,
+            useFfmpegFallback = useFfmpegFallback,
         )
         fun createPlayer(): ExoPlayer {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
@@ -456,6 +469,9 @@ fun PlayerScreen(
                 tuning.bufferForPlaybackAfterRebufferMs,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
+            // Retain behind the playhead so -10s/seek-back does
+            // not refetch and rebuffer on a slow server.
+            .setBackBuffer(tuning.backBufferMs, true)
             .build()
         // DefaultDataSource routes file:// / content:// (downloaded
         // episodes, played offline) to the local file and http(s) to
@@ -473,64 +489,81 @@ fun PlayerScreen(
                     }
                 },
         )
-        val builder = if (useDelayProcessor || useSubtitleDelayRenderer) {
-            val renderersFactory =
-                object : DefaultRenderersFactory(context) {
-                    override fun buildAudioSink(
-                        context: android.content.Context,
-                        enableFloatOutput: Boolean,
-                        enableAudioTrackPlaybackParams: Boolean,
-                    ): AudioSink {
-                        if (!useDelayProcessor) {
-                            // Subtitle-delay-only rebuild: stock
-                            // audio sink, exactly as default.
-                            return super.buildAudioSink(
-                                context, enableFloatOutput,
-                                enableAudioTrackPlaybackParams,
-                            ) ?: DefaultAudioSink.Builder(context).build()
-                        }
-                        return DefaultAudioSink.Builder(context)
-                            .setEnableFloatOutput(enableFloatOutput)
-                            .setEnableAudioTrackPlaybackParams(
-                                enableAudioTrackPlaybackParams
-                            )
-                            .setAudioProcessors(
-                                arrayOf(audioDelayProcessor)
-                            )
-                            .build()
+        // Always install our renderers factory so the FFmpeg
+        // audio extension can rescue copies whose only audio
+        // codec MediaCodec cannot decode (Breaking Bad: AC-3 /
+        // E-AC-3 / DTS / TrueHD-class tracks). Mode ON indexes
+        // FFmpeg AFTER MediaCodec: supported AAC/MP3/etc. keep
+        // hardware/platform decoding exactly as before, and
+        // FFmpeg only takes tracks reported unsupported. PREFER
+        // would software-decode everything and hurt battery.
+        // The shared AudioSink means audio delay/EQ still apply
+        // to FFmpeg-decoded PCM; subtitle delay wrapping is
+        // unchanged. Decoder errors flip useFfmpegFallback off
+        // and rebuild once without extension renderers.
+        val renderersFactory =
+            object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    context: android.content.Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink {
+                    if (!useDelayProcessor) {
+                        // No delay: stock audio sink, exactly as
+                        // the default path has always used.
+                        return super.buildAudioSink(
+                            context, enableFloatOutput,
+                            enableAudioTrackPlaybackParams,
+                        ) ?: DefaultAudioSink.Builder(context).build()
                     }
-
-                    override fun buildTextRenderers(
-                        context: android.content.Context,
-                        output: TextOutput,
-                        outputLooper: android.os.Looper,
-                        extensionRendererMode: Int,
-                        out: ArrayList<Renderer>,
-                    ) {
-                        super.buildTextRenderers(
-                            context, output, outputLooper,
-                            extensionRendererMode, out,
+                    return DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(
+                            enableAudioTrackPlaybackParams
                         )
-                        if (useSubtitleDelayRenderer) {
-                            // Wrap the stock text renderer so cue
-                            // timing shifts by the user's delay
-                            // (embedded + downloaded subtitles).
-                            for (i in out.indices) {
-                                val renderer = out[i]
-                                if (renderer is TextRenderer) {
-                                    out[i] = DelayedTextRenderer(
-                                        renderer, subtitleDelayHolder,
-                                    )
-                                }
+                        .setAudioProcessors(
+                            arrayOf(audioDelayProcessor)
+                        )
+                        .build()
+                }
+
+                override fun buildTextRenderers(
+                    context: android.content.Context,
+                    output: TextOutput,
+                    outputLooper: android.os.Looper,
+                    extensionRendererMode: Int,
+                    out: ArrayList<Renderer>,
+                ) {
+                    super.buildTextRenderers(
+                        context, output, outputLooper,
+                        extensionRendererMode, out,
+                    )
+                    if (useSubtitleDelayRenderer) {
+                        // Wrap the stock text renderer so cue
+                        // timing shifts by the user's delay
+                        // (embedded + downloaded subtitles).
+                        for (i in out.indices) {
+                            val renderer = out[i]
+                            if (renderer is TextRenderer) {
+                                out[i] = DelayedTextRenderer(
+                                    renderer, subtitleDelayHolder,
+                                )
                             }
                         }
                     }
                 }
-            ExoPlayer.Builder(context, renderersFactory)
-        } else {
-            // Exactly the v1.2.62 construction.
-            ExoPlayer.Builder(context)
-        }
+            }.apply {
+                setExtensionRendererMode(
+                    if (useFfmpegFallback) {
+                        DefaultRenderersFactory
+                            .EXTENSION_RENDERER_MODE_ON
+                    } else {
+                        DefaultRenderersFactory
+                            .EXTENSION_RENDERER_MODE_OFF
+                    }
+                )
+            }
+        val builder = ExoPlayer.Builder(context, renderersFactory)
         return builder
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
@@ -1270,12 +1303,11 @@ fun PlayerScreen(
     // (watchdog below) or a player error.
 
     fun mediaItemFor(url: String): MediaItem {
-        val mime = when {
-            url.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
-            url.contains(".mpd") -> MimeTypes.APPLICATION_MPD
-            url.contains(".ts") -> MimeTypes.VIDEO_MP2T
-            else -> null
-        }
+        // Path-suffix only (query/fragment ignored) + real
+        // Matroska/WebM/MP4 types: no wrong-source detour from
+        // a ".ts" substring in a query, no extractor sniff wait
+        // for the common Xtream containers.
+        val mime = PlaybackTuning.mimeTypeFor(url)
         return MediaItem.Builder()
             .setUri(url)
             .apply { if (mime != null) setMimeType(mime) }
@@ -1843,6 +1875,29 @@ fun PlayerScreen(
                     isBuffering = true
                     return
                 }
+                // FFmpeg safety valve: a decoder error with the
+                // extension enabled rebuilds once with extension
+                // renderers OFF (MediaCodec only) at the same
+                // spot. Network errors never take this path, so
+                // normal recovery/buffering is untouched.
+                if (useFfmpegFallback && error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                        PlaybackException.ERROR_CODE_DECODING_FAILED,
+                        PlaybackException
+                            .ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                        PlaybackException
+                            .ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    )
+                ) {
+                    rebuildResumeMs =
+                        runCatching { player.currentPosition }
+                            .getOrDefault(0L).takeIf { it > 0L } ?: -1L
+                    useFfmpegFallback = false
+                    errorText = null
+                    isBuffering = true
+                    return
+                }
                 // Bounded auto-recovery (Batch A): retry, flip
                 // live format, backup server — then stop and
                 // show the real error below. Never an endless
@@ -2259,13 +2314,42 @@ fun PlayerScreen(
         }
     }
 
-    // Position polling + periodic continue-watching saves + PiP detection
+    // Position polling + periodic continue-watching saves + PiP
+    // detection. State writes are change-gated: writing position/
+    // duration/buffered/PiP every 250ms recomposed this huge
+    // screen four times a second even with controls hidden,
+    // stealing CPU from decoding/buffering. Visible controls
+    // still update at 250ms (smooth seek bar); hidden controls
+    // update position about once a second (skip-intro/next/
+    // auto-next/save logic unchanged), buffered only on big
+    // moves, duration/PiP only when they actually change.
     LaunchedEffect(player) {
         var tick = 0
         while (true) {
             delay(250)
             tick++
-            lastPlayWhenReady = player.playWhenReady
+            if (lastPlayWhenReady != player.playWhenReady) {
+                lastPlayWhenReady = player.playWhenReady
+            }
+            val controlsVisible = showControls && !locked && !inPip
+            // Exact Skip Intro/Next Episode buttons appear with
+            // controls hidden: keep 250ms position while segment
+            // data exists so boundaries stay exact.
+            val segmentWatch = settings.skipSegmentsEnabled &&
+                skipSegments != null
+            fun publishPosition(newPos: Long) {
+                if (scrubbing || newPos == positionMs) return
+                if (controlsVisible || segmentWatch || newPos == 0L ||
+                    kotlin.math.abs(newPos - positionMs) >= 900L
+                ) {
+                    positionMs = newPos
+                }
+            }
+            fun publishDuration(newDur: Long) {
+                if (newDur > 0L && newDur != durationMs) {
+                    durationMs = newDur
+                }
+            }
             if (dlnaActiveState.value) {
                 // TV is playing: its polled progress (below) is
                 // persisted; never overwrite it with the paused
@@ -2280,8 +2364,8 @@ fun PlayerScreen(
                 val castDur = session?.let {
                     CastSupport.durationMs(it)
                 } ?: 0L
-                if (!scrubbing && castPos > 0L) positionMs = castPos
-                if (castDur > 0L) durationMs = castDur
+                if (castPos > 0L) publishPosition(castPos)
+                publishDuration(castDur)
                 if (tick % 20 == 0 && castPos > 0L &&
                     !castMismatchState.value
                 ) {
@@ -2295,21 +2379,29 @@ fun PlayerScreen(
                     )
                 }
             } else {
-                if (!scrubbing) {
-                    positionMs = player.currentPosition.coerceAtLeast(0)
-                }
-                durationMs = player.duration.coerceAtLeast(0)
+                publishPosition(
+                    player.currentPosition.coerceAtLeast(0)
+                )
+                publishDuration(player.duration.coerceAtLeast(0))
                 if (tick % 20 == 0) {
                     saveContinueState.value(
                         player.currentPosition, player.duration,
                     )
                 }
             }
-            bufferedMs = player.bufferedPosition.coerceAtLeast(0)
-            inPip = activity?.isInPictureInPictureMode == true
+            val newBuffered =
+                player.bufferedPosition.coerceAtLeast(0)
+            if (newBuffered != bufferedMs &&
+                (controlsVisible ||
+                    kotlin.math.abs(newBuffered - bufferedMs) >= 5_000L)
+            ) {
+                bufferedMs = newBuffered
+            }
+            val newInPip =
+                activity?.isInPictureInPictureMode == true
+            if (newInPip != inPip) inPip = newInPip
         }
     }
-
 
     // Stall watchdog (Batch A): continuous buffering past the
     // threshold is a stall, not "loading forever". One timer
@@ -3725,14 +3817,125 @@ fun PlayerScreen(
         val nowProgram = epgPrograms.firstOrNull { it.start <= nowSec && nowSec < it.end }
         val nextProgram = epgPrograms.firstOrNull { it.start > nowSec }
 
+        // Premium one-shot controls choreography (Mohammed:
+        // really cool fade in/out, NO constant animation). The
+        // old whole-overlay scale+slide moved every control as
+        // one block and the center row ALSO replayed the card
+        // bouncyEntrance, so it felt busy and distorted. Now
+        // each zone settles in with a short stagger — top drops
+        // in, center fades with a soft scale, side controls
+        // glide from the edge, bottom rises — then everything
+        // is perfectly still. Exit is faster and reverses, so
+        // hiding feels instant. Transform/alpha only: no layout
+        // size animation, no neighbour movement, Animation v2
+        // elsewhere untouched. Reduce-motion/data-saver (bouncy
+        // off) gets a calm fade only.
+        val controlsPremium = AnimationPrefs.bouncy
+        val controlsEnterEasing =
+            CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+        val controlsExitEasing =
+            CubicBezierEasing(0.4f, 0f, 1f, 1f)
+        val topControlsEnter: EnterTransition =
+            if (controlsPremium) {
+                fadeIn(tween(260, easing = controlsEnterEasing)) +
+                    slideInVertically(
+                        tween(340, easing = controlsEnterEasing)
+                    ) { -it / 3 }
+            } else {
+                fadeIn(tween(140))
+            }
+        val topControlsExit: ExitTransition =
+            if (controlsPremium) {
+                fadeOut(tween(170, easing = controlsExitEasing)) +
+                    slideOutVertically(
+                        tween(190, easing = controlsExitEasing)
+                    ) { -it / 4 }
+            } else {
+                fadeOut(tween(120))
+            }
+        val centerControlsEnter: EnterTransition =
+            if (controlsPremium) {
+                fadeIn(
+                    tween(
+                        280, delayMillis = 45,
+                        easing = controlsEnterEasing,
+                    )
+                ) + scaleIn(
+                    tween(
+                        340, delayMillis = 45,
+                        easing = controlsEnterEasing,
+                    ),
+                    initialScale = 0.9f,
+                )
+            } else {
+                fadeIn(tween(140))
+            }
+        val centerControlsExit: ExitTransition =
+            if (controlsPremium) {
+                fadeOut(tween(160, easing = controlsExitEasing)) +
+                    scaleOut(
+                        tween(180, easing = controlsExitEasing),
+                        targetScale = 0.96f,
+                    )
+            } else {
+                fadeOut(tween(120))
+            }
+        val sideControlsEnter: EnterTransition =
+            if (controlsPremium) {
+                fadeIn(
+                    tween(
+                        260, delayMillis = 55,
+                        easing = controlsEnterEasing,
+                    )
+                ) + slideInHorizontally(
+                    tween(
+                        330, delayMillis = 55,
+                        easing = controlsEnterEasing,
+                    )
+                ) { it }
+            } else {
+                fadeIn(tween(140))
+            }
+        val sideControlsExit: ExitTransition =
+            if (controlsPremium) {
+                fadeOut(tween(160, easing = controlsExitEasing)) +
+                    slideOutHorizontally(
+                        tween(180, easing = controlsExitEasing)
+                    ) { it / 2 }
+            } else {
+                fadeOut(tween(120))
+            }
+        val bottomControlsEnter: EnterTransition =
+            if (controlsPremium) {
+                fadeIn(
+                    tween(
+                        280, delayMillis = 70,
+                        easing = controlsEnterEasing,
+                    )
+                ) + slideInVertically(
+                    tween(
+                        350, delayMillis = 70,
+                        easing = controlsEnterEasing,
+                    )
+                ) { it / 3 }
+            } else {
+                fadeIn(tween(140))
+            }
+        val bottomControlsExit: ExitTransition =
+            if (controlsPremium) {
+                fadeOut(tween(170, easing = controlsExitEasing)) +
+                    slideOutVertically(
+                        tween(190, easing = controlsExitEasing)
+                    ) { it / 4 }
+            } else {
+                fadeOut(tween(120))
+            }
         AnimatedVisibility(
             visible = showControls && !locked && !inPip,
-            enter = fadeIn(AnimationPrefs.springSpec()) +
-                scaleIn(AnimationPrefs.popSpec(), initialScale = 0.82f) +
-                slideInVertically(AnimationPrefs.springSpec()) { it / 4 },
-            exit = fadeOut(AnimationPrefs.springSpec()) +
-                scaleOut(AnimationPrefs.springSpec(), targetScale = 0.9f) +
-                slideOutVertically(AnimationPrefs.springSpec()) { it / 5 },
+            // Zones animate themselves via animateEnterExit;
+            // the parent must not scale/slide the whole overlay.
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
             modifier = Modifier.fillMaxSize(),
         ) {
           Box(modifier = Modifier.fillMaxSize()) {
@@ -3741,6 +3944,10 @@ fun PlayerScreen(
             // Top bar: cinematic scrim + glass controls
             Column(
                 modifier = Modifier
+                    .animateEnterExit(
+                        enter = topControlsEnter,
+                        exit = topControlsExit,
+                    )
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
@@ -3865,8 +4072,11 @@ fun PlayerScreen(
             // Center controls
             Row(
                 modifier = Modifier
+                    .animateEnterExit(
+                        enter = centerControlsEnter,
+                        exit = centerControlsExit,
+                    )
                     .align(Alignment.Center)
-                    .bouncyEntrance(0)
                     // Landscape: sit clear above the compact bottom strip.
                     .offset(y = CatalogQuery.playerCenterOffsetDp(landscape).dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3981,6 +4191,10 @@ fun PlayerScreen(
             ) {
                 Column(
                     modifier = Modifier
+                        .animateEnterExit(
+                            enter = sideControlsEnter,
+                            exit = sideControlsExit,
+                        )
                         .align(Alignment.CenterEnd)
                         .padding(end = 8.dp),
                 ) {
@@ -4025,6 +4239,10 @@ fun PlayerScreen(
                         gestureHint = "Skipped ${settings.skipIntroSeconds}s"
                     },
                     modifier = Modifier
+                        .animateEnterExit(
+                            enter = sideControlsEnter,
+                            exit = sideControlsExit,
+                        )
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 16.dp,
@@ -4048,6 +4266,10 @@ fun PlayerScreen(
             // Bottom glass control bar with hero seek bar
             Column(
                 modifier = Modifier
+                    .animateEnterExit(
+                        enter = bottomControlsEnter,
+                        exit = bottomControlsExit,
+                    )
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(

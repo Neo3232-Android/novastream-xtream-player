@@ -23,3 +23,8 @@
 
 # Chromecast OptionsProvider is instantiated reflectively by class name (v1.2.63)
 -keep class com.neo.novastream.player.CastOptionsProvider { *; }
+
+# Media3 loads FfmpegAudioRenderer by Class.forName reflection.
+# If R8 renamed/stripped it, FFmpeg would silently never load and
+# unsupported-audio copies would stay silent in release only.
+-keep class androidx.media3.decoder.ffmpeg.** { *; }

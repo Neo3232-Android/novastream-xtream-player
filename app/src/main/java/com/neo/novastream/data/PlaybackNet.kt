@@ -16,17 +16,52 @@ data class BufferTuning(
     val maxBufferMs: Int,
     val bufferForPlaybackMs: Int,
     val bufferForPlaybackAfterRebufferMs: Int,
+    val backBufferMs: Int,
 )
 
 object PlaybackTuning {
     fun forProfile(profile: BufferProfile): BufferTuning = when (profile) {
-        // Start after ~0.5s of media; keep a modest ceiling.
-        BufferProfile.LOW -> BufferTuning(8_000, 30_000, 500, 1_000)
-        // Default: ~1s to first frame, then buffer up to 90s ahead so
-        // brief network dips don't stall playback.
-        BufferProfile.DEFAULT -> BufferTuning(20_000, 90_000, 1_000, 2_000)
-        // High: still starts fast, buffers deepest for unstable servers.
-        BufferProfile.HIGH -> BufferTuning(30_000, 180_000, 1_500, 3_000)
+        // Fast first frame, modest ceiling, short seek-back cache.
+        BufferProfile.LOW ->
+            BufferTuning(8_000, 30_000, 350, 900, 15_000)
+        // Default: start on ~0.5s of media instead of waiting for
+        // a full second, recover on 1.6s after a stall, then keep
+        // buffering up to 90s ahead so brief network dips do not
+        // stall playback. 30s back buffer makes -10s / seek-back
+        // instant instead of refetching from the server.
+        BufferProfile.DEFAULT ->
+            BufferTuning(20_000, 90_000, 500, 1_600, 30_000)
+        // High: still starts fast, buffers deepest for unstable
+        // servers, and retains more behind the playhead.
+        BufferProfile.HIGH ->
+            BufferTuning(30_000, 180_000, 750, 2_400, 45_000)
+    }
+
+    /**
+     * Container MIME from the URL *path* suffix only.
+     *
+     * The old substring check could force HLS/DASH/TS from a query
+     * string or credential-looking path segment, sending ExoPlayer
+     * down the wrong media-source path and making loading crawl.
+     * Returning the real Matroska/WebM/MP4 type also lets the
+     * progressive source pick its extractor immediately instead
+     * of sniffing. Unknown/no extension returns null (sniff).
+     */
+    fun mimeTypeFor(url: String): String? {
+        val path = url.substringBefore('?').substringBefore('#')
+            .trimEnd('/')
+        val segment = path.substringAfterLast('/')
+        val extension = segment.substringAfterLast('.', "")
+            .lowercase()
+        return when (extension) {
+            "m3u8" -> "application/x-mpegURL"
+            "mpd" -> "application/dash+xml"
+            "ts", "m2ts", "mts" -> "video/mp2t"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mp4", "m4v" -> "video/mp4"
+            else -> null
+        }
     }
 
     /** Origin only (scheme://host:port/) — never carries credentials. */
