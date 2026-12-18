@@ -1452,7 +1452,7 @@ fun GlassButton(
  */
 @Composable
 fun SeeAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) =
-    SectionPillButton(label, "See all", onClick, modifier)
+    SectionPillButton("See all ›", "See all", onClick, modifier)
 
 /**
  * Clear-all pill: identical small stylish shape to See all
