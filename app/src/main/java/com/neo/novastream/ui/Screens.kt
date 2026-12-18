@@ -4469,8 +4469,40 @@ fun SearchScreen(
                     if (typeFilter != null && typeFilter != type) {
                         return emptyList()
                     }
-                    val filteredPool = pool(items, categoryNames, applyFilters)
-                    val found = if (closest) {
+                    // Indexed path (structural phase): exact same
+                    // results as searchFiltered, candidate-narrowed.
+                    // Genre/Arabic filter paths and closest-match
+                    // keep the scan; no index yet also scans.
+                    val indexed = if (
+                        !closest && applyFilters &&
+                        genreFilter.isBlank() && !arabicOnly &&
+                        query.isNotBlank()
+                    ) {
+                        vm.searchIndexFor(catalog)?.let { index ->
+                            CatalogQuery.searchIndexed(
+                                index, type, query, hideAdult,
+                                hiddenKeys = hidden,
+                                shouldContinue = shouldContinue,
+                            ) { item ->
+                                com.neo.novastream.data.ImdbRatings
+                                    .effectiveRating(
+                                        item, imdbCache, tmdbCache,
+                                    ) >= minRating &&
+                                    (year == null ||
+                                        CatalogQuery.yearOf(item) == year)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                    val filteredPool = if (indexed != null) {
+                        items
+                    } else {
+                        pool(items, categoryNames, applyFilters)
+                    }
+                    val found = if (indexed != null) {
+                        indexed
+                    } else if (closest) {
                         CatalogQuery.closestFiltered(
                             filteredPool, query, hideAdult,
                             if (applyFilters) minRating else 0.0,

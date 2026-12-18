@@ -328,19 +328,36 @@ object CatalogQuery {
         if (queryTokens.isEmpty()) return null
         val titleTokens = searchTokens(title)
         if (titleTokens.isEmpty()) return null
-        val titleKey = titleTokens.joinToString(" ")
+        return smartMatchScoreTokens(
+            queryTokens, titleTokens,
+            titleTokens.joinToString(" "),
+            titleTokens.joinToString(""),
+        )
+    }
+
+    /**
+     * Token-based core of [smartMatchScore] with precomputed title
+     * tokens/joined/compact forms (search index path). Identical
+     * scoring: the index only narrows candidates, never re-ranks.
+     */
+    internal fun smartMatchScoreTokens(
+        queryTokens: List<String>,
+        titleTokens: List<String>,
+        titleJoined: String,
+        titleCompact: String,
+    ): Double? {
+        if (queryTokens.isEmpty() || titleTokens.isEmpty()) return null
         val queryKey = queryTokens.joinToString(" ")
         var score = 0.0
-        if (titleKey.contains(queryKey)) score += 40.0
+        if (titleJoined.contains(queryKey)) score += 40.0
         var total = 0.0
         for (qt in queryTokens) {
             val best = titleTokens.mapNotNull { tokenMatchScore(qt, it) }
                 .maxOrNull() ?: run {
                     // Missing-space query token spanning title tokens.
-                    val compact = titleTokens.joinToString("")
-                    if (qt.length >= 5 && compact.contains(qt)) 70.0
+                    if (qt.length >= 5 && titleCompact.contains(qt)) 70.0
                     else if (qt.length >= 6 &&
-                        editDistance(qt, compact.take(qt.length + 2), 2) <= 2
+                        editDistance(qt, titleCompact.take(qt.length + 2), 2) <= 2
                     ) 62.0
                     else return null
                 }
@@ -378,6 +395,217 @@ object CatalogQuery {
             if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
             if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
             smartMatchScore(query, item.name)?.let { scored.add(item to it) }
+        }
+        if (!shouldContinue()) return emptyList()
+        return scored
+            .sortedWith(
+                compareByDescending<Pair<StreamItem, Double>> { it.second }
+                    .thenByDescending { normalizeRating(it.first.rating) }
+                    .thenByDescending { it.first.added }
+                    .thenBy { it.first.name.lowercase() }
+            )
+            .take(limit)
+            .map { it.first }
+    }
+
+    /**
+     * Inverted search index (structural phase): per-section entries
+     * with precomputed tokens/joined/compact forms, distinct-token
+     * postings, phonetic postings and compact-trigram postings.
+     * Candidate generation covers every [tokenMatchScore] tier plus
+     * the missing-space compact fallback, then candidates are scored
+     * with the exact [smartMatchScoreTokens] math and the exact
+     * [smartSearch] comparator/limit — results must be identical to
+     * the scan, only faster. Built off-main per catalog; callers
+     * fall back to [searchFiltered] until it is ready.
+     */
+    class SearchIndex internal constructor(
+        private val sections: Map<ContentType, Section>,
+    ) {
+        internal class Entry(
+            val item: StreamItem,
+            val tokens: List<String>,
+            val joined: String,
+            val compact: String,
+        )
+
+        internal class Section(
+            val entries: List<Entry>,
+            /** distinct title token -> entry indices */
+            val postings: Map<String, IntArray>,
+            /** phonetic key -> entry indices */
+            val phoneticPostings: Map<String, IntArray>,
+            /** compact-title trigram -> entry indices */
+            val compactTrigrams: Map<String, IntArray>,
+        )
+
+        val entryCount: Int get() = sections.values.sumOf { it.entries.size }
+        val vocabularySize: Int
+            get() = sections.values.sumOf { it.postings.size }
+
+        internal fun section(type: ContentType): Section? = sections[type]
+    }
+
+    fun buildSearchIndex(catalog: Catalog): SearchIndex {
+        fun section(items: List<StreamItem>): SearchIndex.Section {
+            val entries = ArrayList<SearchIndex.Entry>(items.size)
+            val postings = HashMap<String, MutableList<Int>>()
+            val phonetic = HashMap<String, MutableList<Int>>()
+            val trigrams = HashMap<String, MutableList<Int>>()
+            for ((index, item) in items.withIndex()) {
+                val tokens = searchTokens(item.name)
+                val joined = tokens.joinToString(" ")
+                val compact = tokens.joinToString("")
+                entries.add(SearchIndex.Entry(item, tokens, joined, compact))
+                for (token in tokens.toSet()) {
+                    postings.getOrPut(token) { ArrayList() }.add(index)
+                    phonetic.getOrPut(phoneticKey(token)) { ArrayList() }
+                        .add(index)
+                }
+                if (compact.length >= 3) {
+                    val seen = HashSet<String>()
+                    for (i in 0..compact.length - 3) {
+                        val tri = compact.substring(i, i + 3)
+                        if (seen.add(tri)) {
+                            trigrams.getOrPut(tri) { ArrayList() }.add(index)
+                        }
+                    }
+                }
+            }
+            fun freeze(
+                map: Map<String, MutableList<Int>>,
+            ): Map<String, IntArray> =
+                map.mapValues { (_, v) -> v.toIntArray() }
+            return SearchIndex.Section(
+                entries, freeze(postings), freeze(phonetic), freeze(trigrams),
+            )
+        }
+        return SearchIndex(
+            mapOf(
+                ContentType.LIVE to section(catalog.live),
+                ContentType.VOD to section(catalog.vod),
+                ContentType.SERIES to section(catalog.series),
+            ),
+        )
+    }
+
+    /**
+     * Indexed equivalent of [smartSearch] over one section, with an
+     * extra candidate [filter] (rating/year) applied before the
+     * limit exactly as [searchFiltered]'s pool does. Returns null
+     * when the section is not indexed (caller falls back to the
+     * scan); empty on cancellation, matching [smartSearch].
+     */
+    fun searchIndexed(
+        index: SearchIndex,
+        type: ContentType,
+        query: String,
+        hideAdult: Boolean,
+        limit: Int = 500,
+        hiddenKeys: Set<String> = emptySet(),
+        shouldContinue: () -> Boolean = { true },
+        filter: (StreamItem) -> Boolean = { true },
+    ): List<StreamItem>? {
+        val section = index.section(type) ?: return null
+        if (query.isBlank() || limit <= 0) return emptyList()
+        val queryTokens = searchTokens(query)
+        if (queryTokens.isEmpty()) return emptyList()
+        var candidates: java.util.BitSet? = null
+        for (qt in queryTokens) {
+            val forToken = java.util.BitSet(section.entries.size)
+            // Distinct-vocabulary scan with safe prunes: every
+            // tokenMatchScore tier is exact/prefix (either way),
+            // transposition/edit (length diff <= 2), substring, or
+            // phonetic (served by phoneticPostings below).
+            var scanned = 0
+            for ((token, posting) in section.postings) {
+                if (++scanned % 4096 == 0 && !shouldContinue()) {
+                    return emptyList()
+                }
+                val plausible = token == qt ||
+                    (qt.length >= 3 && token.startsWith(qt)) ||
+                    (token.length >= 3 && qt.startsWith(token)) ||
+                    kotlin.math.abs(token.length - qt.length) <= 2 ||
+                    (qt.length >= 4 && token.contains(qt))
+                if (plausible && tokenMatchScore(qt, token) != null) {
+                    for (entryIndex in posting) forToken.set(entryIndex)
+                }
+            }
+            section.phoneticPostings[phoneticKey(qt)]?.let { posting ->
+                for (entryIndex in posting) forToken.set(entryIndex)
+            }
+            // Missing-space compact fallback candidates.
+            if (qt.length >= 5) {
+                var compactCandidates: java.util.BitSet? = null
+                for (i in 0..qt.length - 3) {
+                    val posting = section.compactTrigrams[
+                        qt.substring(i, i + 3),
+                    ]
+                    if (posting == null) {
+                        compactCandidates = java.util.BitSet()
+                        break
+                    }
+                    val bits = java.util.BitSet(section.entries.size)
+                    for (entryIndex in posting) bits.set(entryIndex)
+                    if (compactCandidates == null) {
+                        compactCandidates = bits
+                    } else {
+                        compactCandidates.and(bits)
+                    }
+                }
+                compactCandidates?.let { bits ->
+                    var entryIndex = bits.nextSetBit(0)
+                    while (entryIndex >= 0) {
+                        if (section.entries[entryIndex].compact.contains(qt)) {
+                            forToken.set(entryIndex)
+                        }
+                        entryIndex = bits.nextSetBit(entryIndex + 1)
+                    }
+                }
+            }
+            if (qt.length >= 6) {
+                // Edit-distance compact fallback has no exact
+                // posting form; scan compact strings with the
+                // bounded distance (early row exit) only.
+                var scannedCompact = 0
+                for ((entryIndex, entry) in section.entries.withIndex()) {
+                    if (++scannedCompact % 4096 == 0 && !shouldContinue()) {
+                        return emptyList()
+                    }
+                    if (forToken.get(entryIndex)) continue
+                    if (entry.compact.length < qt.length - 2) continue
+                    if (editDistance(
+                            qt, entry.compact.take(qt.length + 2), 2,
+                        ) <= 2
+                    ) {
+                        forToken.set(entryIndex)
+                    }
+                }
+            }
+            if (candidates == null) {
+                candidates = forToken
+            } else {
+                candidates.and(forToken)
+            }
+            if (candidates.isEmpty) return emptyList()
+        }
+        val bits = candidates ?: return emptyList()
+        val scored = ArrayList<Pair<StreamItem, Double>>()
+        var scanned = 0
+        var entryIndex = bits.nextSetBit(0)
+        while (entryIndex >= 0) {
+            if (++scanned % 512 == 0 && !shouldContinue()) {
+                return emptyList()
+            }
+            val entry = section.entries[entryIndex]
+            if (Visibility.isVisible(entry.item, hideAdult, hiddenKeys) &&
+                filter(entry.item)
+            ) {
+                smartMatchScoreTokens(
+                    queryTokens, entry.tokens, entry.joined, entry.compact,
+                )?.let { scored.add(entry.item to it) }
+            }
+            entryIndex = bits.nextSetBit(entryIndex + 1)
         }
         if (!shouldContinue()) return emptyList()
         return scored

@@ -288,6 +288,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var featuredCache: Pair<Int, List<Featured.PopularTitle>>? = null
     private var networkListener: ((NetSnapshot) -> Unit)? = null
     private var indexJob: Job? = null
+
+    /**
+     * Inverted search index (structural phase), deliberately NOT in
+     * UiState: publishing it must not recompose the root. Keyed by
+     * catalog identity; search falls back to the scan until ready
+     * or whenever the catalog object changes.
+     */
+    @Volatile
+    private var searchIndex: CatalogQuery.SearchIndex? = null
+
+    @Volatile
+    private var searchIndexCatalog: Catalog? = null
+
+    fun searchIndexFor(catalog: Catalog): CatalogQuery.SearchIndex? =
+        if (searchIndexCatalog === catalog) searchIndex else null
+
+    private fun clearSearchIndex() {
+        searchIndex = null
+        searchIndexCatalog = null
+    }
     private var lastHomeSnapshot: HomeSnapshot? = null
     private var cachedApi: Pair<String, XtreamApi>? = null
 
@@ -904,6 +924,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadedProfileId = active.id
                     if (switching) {
                         // Never show/play previous profile's catalog.
+                        clearSearchIndex()
                         _state.update {
                             it.copy(
                                 catalog = null, catalogError = null,
@@ -911,6 +932,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 topRated = emptyList(), spotlightItems = emptyList(), spotlightTitle = "",
                                 smartCollections = emptyList(), smartCollectionsKey = "",
                                 itemIndex = emptyMap(), titleIndex = null,
+                                // search index cleared below
                                 catalogDiff = Discovery.CatalogDiff(),
                                 versionsByItemKey = emptyMap(),
                             )
@@ -1505,6 +1527,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             catalogJob?.cancel()
         }
         if (_state.value.activeProfileId == id) {
+            clearSearchIndex()
             _catalogLoadState.update { it.copy(loadStep = "") }
             _state.update {
                 it.copy(
@@ -1749,6 +1772,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val catalog = rawCatalog
+        if (searchIndexCatalog !== catalog) clearSearchIndex()
         catalogProfileId = profileId
         val baselineJob = ensureVisitBaseline(profileId, catalog)
         val hiddenKeys = hiddenKeysNow()
@@ -2213,7 +2237,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val title = withContext(Dispatchers.Default) {
                 CatalogQuery.buildTitleIndex(catalog)
             }
+            val search = withContext(Dispatchers.Default) {
+                CatalogQuery.buildSearchIndex(catalog)
+            }
             if (_state.value.catalog !== catalog) return@launch
+            searchIndex = search
+            searchIndexCatalog = catalog
             _state.update { it.copy(titleIndex = title) }
             AppLog.d("StreamoraPerf") {
                 "cast-db+title indexes in " +
@@ -6012,6 +6041,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         catalogLoadGuard.invalidate()
         catalogJob?.cancel()
         store.clearCatalogCaches()
+        clearSearchIndex()
         _catalogLoadState.update { it.copy(loadStep = "") }
         _state.update {
             it.copy(
