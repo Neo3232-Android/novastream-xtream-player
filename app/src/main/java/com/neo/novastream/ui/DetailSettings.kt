@@ -5526,12 +5526,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 },
             )
             SettingsRow(
-                title = "Clear poster, trailer & subtitle cache",
+                title = "Clear poster, trailer, playback & subtitle cache",
                 subtitle = when {
                     cacheClearing -> "Clearing…"
                     breakdown == null -> "Measuring…"
                     else -> "Posters ${fmt(breakdown.posterBytes)} · " +
                         "trailers ${fmt(breakdown.trailerBytes)} · " +
+                        "playback ${fmt(breakdown.playbackBytes)} · " +
                         "subtitles ${fmt(breakdown.subtitleBytes)}"
                 },
                 onClick = {
@@ -5544,7 +5545,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                             cacheClearing = false
                             NovaToast.makeText(
                                 context,
-                                "Poster, trailer & subtitle cache cleared",
+                                "Poster, trailer, playback & subtitle cache cleared",
                                 NovaToast.LENGTH_SHORT,
                             ).show()
                         }

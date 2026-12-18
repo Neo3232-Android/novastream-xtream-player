@@ -144,8 +144,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -154,6 +156,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.SeekParameters
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
@@ -175,6 +178,7 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.EpisodeSegments
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.MediumLater
+import com.neo.novastream.data.PlaybackMediaCache
 import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.data.SkipSegments
@@ -190,6 +194,7 @@ import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.neo.novastream.ui.AnimationPrefs
 import com.neo.novastream.ui.RefreshRate
@@ -446,7 +451,7 @@ fun PlayerScreen(
         settings.bufferProfile, settings.effectiveUserAgent(),
         useDelayProcessor, useSubtitleDelayRenderer,
         useFfmpegFallback, request.httpHeaders,
-        settings.backgroundAudio,
+        settings.backgroundAudio, request.type, request.isCatchup,
     ) {
         // Host reuse: identical construction config returns the
         // SAME player across zap/episode (no codec/session cold
@@ -459,6 +464,18 @@ fun PlayerScreen(
             useDelayProcessor = useDelayProcessor,
             useSubtitleDelayRenderer = useSubtitleDelayRenderer,
             useFfmpegFallback = useFfmpegFallback,
+            // VOD/episode/catch-up ranges are cached on disk so
+            // seeks and recovery reloads reuse fetched bytes
+            // instead of reopening the max-1 connection. Live
+            // never caches (stale segments, live-edge damage).
+            usePlaybackCache =
+                (request.type != ContentType.LIVE ||
+                    request.isCatchup) &&
+                    PlaybackTuning.mimeTypeFor(request.url) !in
+                    setOf(
+                        "application/x-mpegURL",
+                        "application/dash+xml",
+                    ),
         )
         fun createPlayer(): ExoPlayer {
         val tuning = PlaybackTuning.forProfile(settings.bufferProfile)
@@ -477,17 +494,22 @@ fun PlayerScreen(
         // episodes, played offline) to the local file and http(s) to
         // OkHttp. OkHttp alone cannot open file:// — downloaded titles
         // failed with the generic stream-offline error even online.
+        val httpFactory = OkHttpDataSource.Factory(PlaybackNet.client)
+            .setUserAgent(settings.effectiveUserAgent())
+            // M3U per-stream headers (empty for Xtream: default
+            // playback construction unchanged).
+            .apply {
+                if (request.httpHeaders.isNotEmpty()) {
+                    setDefaultRequestProperties(request.httpHeaders)
+                }
+            }
         val dataSourceFactory = DefaultDataSource.Factory(
             context,
-            OkHttpDataSource.Factory(PlaybackNet.client)
-                .setUserAgent(settings.effectiveUserAgent())
-                // M3U per-stream headers (empty for Xtream: default
-                // playback construction unchanged).
-                .apply {
-                    if (request.httpHeaders.isNotEmpty()) {
-                        setDefaultRequestProperties(request.httpHeaders)
-                    }
-                },
+            if (hostConfig.usePlaybackCache) {
+                PlaybackMediaCache.factory(context, httpFactory)
+            } else {
+                httpFactory
+            },
         )
         // Always install our renderers factory so the FFmpeg
         // audio extension can rescue copies whose only audio
@@ -566,6 +588,20 @@ fun PlayerScreen(
         val builder = ExoPlayer.Builder(context, renderersFactory)
         return builder
             .setLoadControl(loadControl)
+            // Sync-tolerant VOD seeks: exact seeks in MKV/MP4
+            // force the extractor to hunt the precise frame
+            // over a fresh range request, which is where
+            // forward-a-few-seconds stalls came from. A 2s
+            // tolerance lets it land on the nearby keyframe
+            // from data it already has. Live keeps exact
+            // (live-edge) behaviour.
+            .apply {
+                if (hostConfig.usePlaybackCache) {
+                    setSeekParameters(
+                        SeekParameters(2_000_000L, 2_000_000L)
+                    )
+                }
+            }
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
             )
@@ -740,6 +776,31 @@ fun PlayerScreen(
     }
     var subtitleAutoAttempted by remember(request.url) {
         mutableStateOf(false)
+    }
+    // Searched/local subtitles render as an overlay from
+    // parsed cues — applying one never reloads the media
+    // item, never discards the buffer and never opens a
+    // second max-1 connection (the old reload + immediate
+    // seek-back + user forward-seek sequence stalled).
+    var externalCues by remember(request.url) {
+        mutableStateOf<List<ExternalSubtitles.Cue>>(emptyList())
+    }
+    var externalCueText by remember(request.url) {
+        mutableStateOf("")
+    }
+    // Seek generation: every user seek/load restarts the
+    // stall watchdog, so time spent buffering BEFORE the
+    // seek can never declare the post-seek load stalled.
+    var seekGeneration by remember(request.url) {
+        mutableIntStateOf(0)
+    }
+    // Coalesced relative seeks: rapid +10s taps accumulate
+    // into ONE seek instead of one range request per tap.
+    var pendingSeekTargetMs by remember(request.url) {
+        mutableLongStateOf(-1L)
+    }
+    var pendingSeekJob by remember(request.url) {
+        mutableStateOf<Job?>(null)
     }
     // True while this title is playing on the TV: Continue
     // Watching must persist the CAST position, never the paused
@@ -1261,6 +1322,70 @@ fun PlayerScreen(
         else CastSupport.pause(session)
     }
 
+    /**
+     * One phone seek, watchdog-aware. Seeking inside the
+     * already-buffered range is instant and needs no network;
+     * seeking outside it restarts the stall clock so the new
+     * load gets its own full patience.
+     */
+    fun phoneSeekTo(targetMs: Long) {
+        val target = targetMs.coerceAtLeast(0L)
+        pendingSeekJob?.cancel()
+        pendingSeekJob = null
+        pendingSeekTargetMs = -1L
+        seekGeneration += 1
+        if (!isLive) {
+            // Distance-aware sync tolerance (seconds or
+            // minutes): exact inside the buffer, nearby
+            // keyframe outside it instead of exact-frame
+            // hunting over a fresh range request.
+            val current = runCatching { player.currentPosition }
+                .getOrDefault(positionMs)
+            val buffered = runCatching { player.bufferedPosition }
+                .getOrDefault(0L)
+            val inBuffer = target in
+                (current - 30_000L)..buffered
+            val tolerance = PlaybackRecovery.seekToleranceMs(
+                kotlin.math.abs(target - current), inBuffer,
+            )
+            runCatching {
+                player.setSeekParameters(
+                    if (tolerance == 0L) {
+                        SeekParameters.EXACT
+                    } else {
+                        SeekParameters(
+                            tolerance * 1_000L,
+                            tolerance * 1_000L,
+                        )
+                    }
+                )
+            }
+        }
+        player.seekTo(target)
+        positionMs = target
+    }
+
+    /**
+     * Exact seek for resume / recovery / Watch Together /
+     * Skip Intro, where landing up to 2s off would break the
+     * promise. Transport seeks keep the sync tolerance.
+     */
+    fun exactPhoneSeekTo(targetMs: Long) {
+        if (!isLive) {
+            runCatching {
+                player.setSeekParameters(SeekParameters.EXACT)
+            }
+        }
+        phoneSeekTo(targetMs)
+        if (!isLive) {
+            runCatching {
+                player.setSeekParameters(
+                    SeekParameters(2_000_000L, 2_000_000L)
+                )
+            }
+        }
+    }
+
     /** Route a relative seek to whoever owns playback. */
     fun transportSeekBy(deltaMs: Long) {
         if (castGateHeld() && dlnaDevice == null && !castActive) {
@@ -1272,11 +1397,34 @@ fun PlayerScreen(
             CastOwnership.Owner.CHROMECAST ->
                 requestCastSeekBy(deltaMs)
             CastOwnership.Owner.PHONE -> {
-                player.seekTo(
-                    (player.currentPosition + deltaMs)
-                        .coerceAtLeast(0L),
-                )
-                positionMs = player.currentPosition.coerceAtLeast(0L)
+                // Coalesce rapid taps: accumulate onto the
+                // pending target and issue ONE seek after a
+                // short quiet window. One range request per
+                // tap on a max-1 account is how seeks stalled.
+                // A target already inside the buffer seeks
+                // immediately (no network involved).
+                val base = if (pendingSeekTargetMs >= 0L) {
+                    pendingSeekTargetMs
+                } else {
+                    maxOf(player.currentPosition, positionMs)
+                }
+                val target = (base + deltaMs).coerceAtLeast(0L)
+                positionMs = target
+                val buffered = runCatching {
+                    player.bufferedPosition
+                }.getOrDefault(0L)
+                if (target <= buffered) {
+                    phoneSeekTo(target)
+                } else {
+                    pendingSeekTargetMs = target
+                    pendingSeekJob?.cancel()
+                    pendingSeekJob = playerScope.launch {
+                        delay(300L)
+                        if (pendingSeekTargetMs == target) {
+                            phoneSeekTo(target)
+                        }
+                    }
+                }
             }
         }
     }
@@ -1291,7 +1439,7 @@ fun PlayerScreen(
             CastOwnership.Owner.DLNA -> requestDlnaSeek(targetMs)
             CastOwnership.Owner.CHROMECAST ->
                 requestCastSeek(targetMs)
-            CastOwnership.Owner.PHONE -> player.seekTo(targetMs)
+            CastOwnership.Owner.PHONE -> phoneSeekTo(targetMs)
         }
         positionMs = targetMs.coerceAtLeast(0L)
     }
@@ -1342,28 +1490,11 @@ fun PlayerScreen(
                     )
                 }
             }
-            .apply {
-                if (appliedSubtitleUri.isNotBlank()) {
-                    setSubtitleConfigurations(
-                        listOf(
-                            MediaItem.SubtitleConfiguration
-                                .Builder(Uri.parse(appliedSubtitleUri))
-                                .setMimeType(
-                                    appliedSubtitleMime.ifBlank {
-                                        MimeTypes.APPLICATION_SUBRIP
-                                    }
-                                )
-                                .setLanguage(
-                                    appliedSubtitleLanguage.ifBlank { "und" }
-                                )
-                                .setSelectionFlags(
-                                    C.SELECTION_FLAG_DEFAULT
-                                )
-                                .build()
-                        )
-                    )
-                }
-            }
+            // No external SubtitleConfiguration: searched/local
+            // subtitles render from parsed cues as an overlay,
+            // so recovery/rebuild reloads never re-attach (and
+            // never duplicate) them, and applying one never
+            // reloads this item at all.
             .build()
     }
 
@@ -1374,13 +1505,14 @@ fun PlayerScreen(
             return
         }
         activePlaybackUrl = url
+        seekGeneration += 1
         localStoppedForHandoff = false
         errorText = null
         isBuffering = true
         if (hint != null) gestureHint = hint
         player.setMediaItem(mediaItemFor(url))
         player.prepare()
-        if (!isLive && resumeMs > 0L) player.seekTo(resumeMs)
+        if (!isLive && resumeMs > 0L) exactPhoneSeekTo(resumeMs)
         player.playWhenReady = true
     }
 
@@ -1446,6 +1578,15 @@ fun PlayerScreen(
         errorText = null
         isBuffering = true
         gestureHint = hint
+        // Stop the dying loader NOW, before the backoff: the
+        // wait only frees the max-1 slot if the old connection
+        // is actually closed during it. The old code waited
+        // with the stalled connection still open, then opened
+        // the retry against it.
+        pendingSeekJob?.cancel()
+        pendingSeekJob = null
+        pendingSeekTargetMs = -1L
+        runCatching { player.stop() }
         playerScope.launch {
             delay(PlaybackRecovery.backoffMs(attemptIndex))
             // User may have paused, handed off, or started
@@ -1496,10 +1637,12 @@ fun PlayerScreen(
     }
 
     /**
-     * Apply an online subtitle result at the current position.
-     * The file is downloaded unshifted; subtitle delay is
-     * applied by DelayedTextRenderer so changing delay later
-     * works live for online and embedded subtitles alike.
+     * Apply an online subtitle result WITHOUT touching the
+     * stream: download, parse cues, render as an overlay.
+     * The old path replaced the media item, discarded the
+     * buffer, reopened the max-1 connection and seeked back;
+     * forwarding a few seconds during that reload stalled
+     * playback dead. Subtitle delay shifts cue lookup live.
      */
     suspend fun applyOnlineSubtitle(
         result: SubtitleSearch.Result,
@@ -1507,9 +1650,16 @@ fun PlayerScreen(
         val file = runCatching {
             SubtitleSearch.download(result, context.cacheDir, 0L)
         }.getOrNull() ?: return false
-        val pos = runCatching { player.currentPosition }
-            .getOrDefault(0L).coerceAtLeast(0L)
-        val wasPlaying = player.playWhenReady
+        val cues = runCatching {
+            kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO,
+            ) {
+                ExternalSubtitles.parse(
+                    file.readBytes(), result.format,
+                )
+            }
+        }.getOrDefault(emptyList())
+        if (cues.isEmpty()) return false
         appliedSubtitleUri = Uri.fromFile(file).toString()
         appliedSubtitleMime = when (result.format) {
             "vtt" -> MimeTypes.TEXT_VTT
@@ -1517,14 +1667,13 @@ fun PlayerScreen(
             else -> MimeTypes.APPLICATION_SUBRIP
         }
         appliedSubtitleLanguage = result.language
+        externalCues = cues
+        externalCueText = ""
+        // Embedded text off so two subtitle lines never stack.
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
-        player.setMediaItem(mediaItemFor(activePlaybackUrl))
-        player.prepare()
-        if (!isLive && pos > 0L) player.seekTo(pos)
-        player.playWhenReady = wasPlaying
         lastSubtitleUrl = result.downloadUrl
         lastSubtitleLanguage = result.language
         saveSession {
@@ -1543,7 +1692,10 @@ fun PlayerScreen(
         subtitleDelayMs = clamped
         subtitleDelayHolder.delayMs = clamped
         saveSession { it.copy(subtitleDelayMs = clamped) }
-        val needsRenderer = clamped != 0L
+        // Overlay cues shift by lookup, so external subtitles
+        // never need the delay renderer (or its player
+        // rebuild/reload) at all.
+        val needsRenderer = clamped != 0L && externalCues.isEmpty()
         if (needsRenderer != useSubtitleDelayRenderer) {
             // Crossing zero (or re-enabling after an error
             // fallback) rebuilds the player at this position,
@@ -1634,7 +1786,7 @@ fun PlayerScreen(
                     castPos
                 }
                 player.prepare()
-                if (!isLive && ownPos > 0L) player.seekTo(ownPos)
+                if (!isLive && ownPos > 0L) exactPhoneSeekTo(ownPos)
                 player.play()
                 dlnaStatus = "Casting ended — back on your phone"
             } else {
@@ -2118,7 +2270,7 @@ fun PlayerScreen(
             isLive = isLive,
         )
         rebuildResumeMs = -1L
-        if (startMs > 0) player.seekTo(startMs)
+        if (startMs > 0) exactPhoneSeekTo(startMs)
         player.playWhenReady =
             if (castOwnsPlayback) false
             else lastPlayWhenReady ?: true
@@ -2403,6 +2555,25 @@ fun PlayerScreen(
         }
     }
 
+    // External-subtitle cue ticker: only while overlay cues
+    // exist, reads the playhead 10x/s and writes state only
+    // when the visible line actually changes.
+    LaunchedEffect(externalCues, subtitleDelayMs) {
+        if (externalCues.isEmpty()) {
+            externalCueText = ""
+            return@LaunchedEffect
+        }
+        while (true) {
+            val pos = runCatching { player.currentPosition }
+                .getOrDefault(0L)
+            val text = ExternalSubtitles.activeText(
+                externalCues, pos, subtitleDelayMs,
+            )
+            if (text != externalCueText) externalCueText = text
+            delay(100L)
+        }
+    }
+
     // Stall watchdog (Batch A): continuous buffering past the
     // threshold is a stall, not "loading forever". One timer
     // per buffering episode — no polling, no main-thread scans,
@@ -2412,6 +2583,7 @@ fun PlayerScreen(
     LaunchedEffect(
         isBuffering, activePlaybackUrl, recoveryAttempt,
         localStoppedForHandoff, dlnaDevice, castActive,
+        seekGeneration,
     ) {
         if (!isBuffering || localStoppedForHandoff ||
             dlnaDevice != null || castActive || errorText != null
@@ -2453,15 +2625,21 @@ fun PlayerScreen(
             val position = runCatching {
                 player.currentPosition
             }.getOrDefault(lastPosition)
-            if (buffered > lastBuffered + 250L ||
-                position > lastPosition + 250L
+            if (PlaybackRecovery.bufferingProgress(
+                    lastBuffered, buffered,
+                    lastPosition, position,
+                )
             ) {
                 msSinceProgress = 0L
             } else {
                 msSinceProgress += 1_000L
             }
-            lastBuffered = maxOf(lastBuffered, buffered)
-            lastPosition = maxOf(lastPosition, position)
+            // Previous-sample baseline, never the maximum:
+            // after a seek bufferedPosition resets lower, and
+            // a max baseline counted arriving bytes as no
+            // progress until they passed the pre-seek peak.
+            lastBuffered = buffered
+            lastPosition = position
         }
         if (!isBuffering || localStoppedForHandoff ||
             dlnaDevice != null || castActive || errorText != null ||
@@ -2564,23 +2742,9 @@ fun PlayerScreen(
                 episode = episode?.episodeNum,
             )
             val best = results.firstOrNull() ?: return@runCatching false
-            // Applying reloads the media item (full rebuffer
-            // from the seek point). Wait until playback is
-            // stable with a deep buffer ahead — or a bounded
-            // 45s — so auto-apply never restarts the initial
-            // load seconds after Play (a buffering spike every
-            // episode since v1.2.138).
-            var waitedMs = 0
-            while (waitedMs < 45_000) {
-                val bufferedAhead = runCatching {
-                    player.bufferedPosition - player.currentPosition
-                }.getOrDefault(0L)
-                if (hasPlayedThisTitle && bufferedAhead >= 15_000L) {
-                    break
-                }
-                delay(500L)
-                waitedMs += 500
-            }
+            // Applying is overlay-only now (no media-item
+            // reload, no rebuffer), so it can land as soon as
+            // the search returns — no stable-buffer wait.
             if (localStoppedForHandoff || dlnaDevice != null ||
                 castActive
             ) {
@@ -2673,7 +2837,7 @@ fun PlayerScreen(
                     castPos
                 }
                 player.prepare()
-                if (!isLive && ownPos > 0L) player.seekTo(ownPos)
+                if (!isLive && ownPos > 0L) exactPhoneSeekTo(ownPos)
                 player.play()
                 break
             }
@@ -2780,13 +2944,10 @@ fun PlayerScreen(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.getIntExtra(PIP_EXTRA, 0)) {
-                    1 -> player.seekTo(
-                        (player.currentPosition - 10_000)
-                            .coerceAtLeast(0)
-                    )
+                    1 -> transportSeekBy(-10_000L)
                     2 -> if (player.isPlaying) player.pause()
                         else player.play()
-                    3 -> player.seekTo(player.currentPosition + 10_000)
+                    3 -> transportSeekBy(10_000L)
                 }
             }
         }
@@ -3027,13 +3188,13 @@ fun PlayerScreen(
         ) {
             WatchTogether.SyncAction.PAUSE -> player.pause()
             WatchTogether.SyncAction.HARD_SEEK -> {
-                player.seekTo(hostPositionNow)
+                exactPhoneSeekTo(hostPositionNow)
             }
             WatchTogether.SyncAction.SCHEDULED_RESUME -> {
                 // Pre-buffer paused at the future host position, then
                 // start together at the scheduled moment.
                 player.pause()
-                player.seekTo(
+                exactPhoneSeekTo(
                     WatchTogether.scheduledSeekTarget(
                         hostPositionNow, waitMs,
                     )
@@ -3112,24 +3273,59 @@ fun PlayerScreen(
                 name.endsWith(".ass") || name.endsWith(".ssa") -> MimeTypes.TEXT_SSA
                 else -> MimeTypes.APPLICATION_SUBRIP
             }
-            val pos = player.currentPosition
-            val wasPlaying = player.playWhenReady
-            // Kept across recovery reloads/rebuilds; a file is
-            // episode-specific, so online auto-apply turns off.
-            appliedSubtitleUri = uri.toString()
-            appliedSubtitleMime = mime
-            appliedSubtitleLanguage =
-                settings.preferredSubtitleLanguage.ifBlank { "und" }
-            saveSession { it.copy(autoApplySubtitles = false) }
-            player.trackSelectionParameters =
-                player.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .build()
-            player.setMediaItem(mediaItemFor(activePlaybackUrl))
-            player.prepare()
-            if (!isLive && pos > 0L) player.seekTo(pos)
-            player.playWhenReady = wasPlaying
-            gestureHint = "Subtitle loaded"
+            // Parse to overlay cues off-main; the stream, its
+            // buffer and the max-1 connection are untouched.
+            // A file is episode-specific, so online auto-apply
+            // turns off.
+            val format = when (mime) {
+                MimeTypes.TEXT_VTT -> "vtt"
+                MimeTypes.TEXT_SSA -> "ass"
+                else -> "srt"
+            }
+            playerScope.launch {
+                val cues = runCatching {
+                    kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.Dispatchers.IO,
+                    ) {
+                        val bytes = context.contentResolver
+                            .openInputStream(uri)?.use { input ->
+                                val out =
+                                    java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    out.write(buffer, 0, read)
+                                    if (out.size() > 5_000_000) {
+                                        break
+                                    }
+                                }
+                                if (out.size() > 5_000_000) {
+                                    ByteArray(0)
+                                } else {
+                                    out.toByteArray()
+                                }
+                            } ?: ByteArray(0)
+                        ExternalSubtitles.parse(bytes, format)
+                    }
+                }.getOrDefault(emptyList())
+                if (cues.isEmpty()) {
+                    gestureHint = "Couldn't read that subtitle file"
+                    return@launch
+                }
+                appliedSubtitleUri = uri.toString()
+                appliedSubtitleMime = mime
+                appliedSubtitleLanguage =
+                    settings.preferredSubtitleLanguage.ifBlank { "und" }
+                externalCues = cues
+                externalCueText = ""
+                saveSession { it.copy(autoApplySubtitles = false) }
+                player.trackSelectionParameters =
+                    player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                gestureHint = "Subtitle loaded"
+            }
         }
     }
 
@@ -3546,6 +3742,55 @@ fun PlayerScreen(
             )
         }
 
+        // Searched/local subtitle overlay (no stream reload).
+        // Same size/colour/background choices as embedded
+        // subtitles; sits above the gesture layer, below
+        // controls, and never intercepts touches.
+        if (externalCueText.isNotBlank() && !inPip) {
+            val cueColor = when (settings.subtitleColor) {
+                "Yellow" -> Color.Yellow
+                "Cyan" -> Color.Cyan
+                "Green" -> Color.Green
+                else -> Color.White
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(
+                        start = 24.dp, end = 24.dp,
+                        bottom = if (showControls) 118.dp else 40.dp,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    externalCueText,
+                    color = cueColor,
+                    fontSize = subtitleSizeSp.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black,
+                            offset = androidx.compose.ui.geometry
+                                .Offset(1.5f, 1.5f),
+                            blurRadius = 3f,
+                        ),
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (settings.subtitleBackground) {
+                                Color.Black.copy(alpha = 0.63f)
+                            } else {
+                                Color.Transparent
+                            }
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+
         if (isBuffering && errorText == null && !inPip) {
             Box(
                 modifier = Modifier
@@ -3744,7 +3989,7 @@ fun PlayerScreen(
                 positionMs >= introSeg.startMs && positionMs < introSeg.endMs -> {
                 TextButton(
                     onClick = {
-                        player.seekTo(introSeg.endMs)
+                        exactPhoneSeekTo(introSeg.endMs)
                         positionMs = introSeg.endMs
                         gestureHint = "Intro skipped"
                     },
@@ -4530,6 +4775,8 @@ fun PlayerScreen(
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
                             appliedSubtitleUri = ""
+                            externalCues = emptyList()
+                            externalCueText = ""
                             saveSession {
                                 it.copy(
                                     subtitlesOff = true,
@@ -4617,6 +4864,8 @@ fun PlayerScreen(
                                     // Embedded choice replaces any
                                     // online auto-apply intent.
                                     appliedSubtitleUri = ""
+                                    externalCues = emptyList()
+                                    externalCueText = ""
                                 }
                                 saveSession {
                                     if (showAudioDialog) {
@@ -5707,7 +5956,7 @@ fun PlayerScreen(
                                             }
                                             player.prepare()
                                             if (!isLive && ownPos > 0) {
-                                                player.seekTo(ownPos)
+                                                exactPhoneSeekTo(ownPos)
                                             }
                                             player.play()
                                             dlnaPositionMs = 0L
@@ -6095,7 +6344,7 @@ fun PlayerScreen(
                                                                 "the stream"
                                                         player.prepare()
                                                         if (startPos > 0) {
-                                                            player.seekTo(
+                                                            exactPhoneSeekTo(
                                                                 startPos,
                                                             )
                                                         }
@@ -6291,7 +6540,7 @@ fun PlayerScreen(
                                                     if (!isLive &&
                                                         castStartMs > 0
                                                     ) {
-                                                        player.seekTo(
+                                                        exactPhoneSeekTo(
                                                             castStartMs,
                                                         )
                                                     }
@@ -6429,7 +6678,7 @@ fun PlayerScreen(
                                                 if (!isLive &&
                                                     ownPos > 0
                                                 ) {
-                                                    player.seekTo(ownPos)
+                                                    exactPhoneSeekTo(ownPos)
                                                 }
                                                 player.play()
                                                 castActive = false
@@ -6488,7 +6737,7 @@ fun PlayerScreen(
                                                 if (!isLive &&
                                                     ownPos > 0
                                                 ) {
-                                                    player.seekTo(ownPos)
+                                                    exactPhoneSeekTo(ownPos)
                                                 }
                                                 player.play()
                                             }

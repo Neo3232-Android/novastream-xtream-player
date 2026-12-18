@@ -6240,6 +6240,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 com.neo.novastream.data.TrailerMediaCache.clear(context)
             }
+            runCatching {
+                com.neo.novastream.data.PlaybackMediaCache.clear(context)
+            }
         }
         store.clearSubtitleAndUpdateCaches()
         return store.cacheBreakdown()

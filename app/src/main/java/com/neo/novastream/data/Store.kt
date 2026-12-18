@@ -1045,6 +1045,7 @@ class Store(rawContext: Context) {
             val cacheDir = context.cacheDir
             val named = setOf(
                 "image_cache", "trailer-media", "subtitles", "updates",
+                PlaybackMediaCache.DIR_NAME,
             )
             val other = (cacheDir.listFiles()
                 ?.filter { it.name !in named }
@@ -1064,6 +1065,9 @@ class Store(rawContext: Context) {
                 trailerBytes = dirBytes(File(cacheDir, "trailer-media")),
                 subtitleBytes = dirBytes(File(cacheDir, "subtitles")) +
                     dirBytes(File(cacheDir, "updates")),
+                playbackBytes = dirBytes(
+                    File(cacheDir, PlaybackMediaCache.DIR_NAME)
+                ),
                 otherBytes = other,
             )
         }

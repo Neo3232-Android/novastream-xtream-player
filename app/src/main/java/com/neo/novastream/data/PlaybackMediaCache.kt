@@ -1,0 +1,95 @@
+package com.neo.novastream.data
+
+import android.content.Context
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.database.StandaloneDatabaseProvider
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * Bounded on-disk cache for VOD/series playback ranges.
+ *
+ * Why: on a max-1 Xtream account, every seek outside the
+ * in-memory buffer and every recovery reload opens another
+ * stream connection while the server may still be holding the
+ * previous one. Caching the ranges already fetched means
+ * seek-back, seek-forward into downloaded media, subtitle
+ * changes and recovery reloads can reuse bytes instead of
+ * fighting for the single connection again. Live is never
+ * cached (stale segments / live-edge damage); the player only
+ * installs this factory for movies, episodes and catch-up.
+ *
+ * Cache keys are SHA-256 hashes of the request URI: Xtream
+ * URLs embed credentials, and neither the key nor the cache
+ * index may store them in plain text. Different copies /
+ * qualities have different URLs, so they never alias.
+ */
+@UnstableApi
+object PlaybackMediaCache {
+
+    const val MAX_BYTES = 768L * 1024L * 1024L
+    const val DIR_NAME = "playback-media"
+
+    @Volatile
+    private var cache: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache =
+        cache ?: synchronized(this) {
+            cache ?: SimpleCache(
+                File(context.cacheDir, DIR_NAME),
+                LeastRecentlyUsedCacheEvictor(MAX_BYTES),
+                StandaloneDatabaseProvider(context),
+            ).also { cache = it }
+        }
+
+    /** Opaque, credential-free cache key for one request. */
+    fun keyFor(uri: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(uri.toByteArray(Charsets.UTF_8))
+        return "vod-" + digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private val keyFactory = CacheKeyFactory { spec: DataSpec ->
+        // An explicit DataSpec key (trailers/downloads) wins;
+        // playback requests carry none, so hash the URI.
+        spec.key ?: keyFor(spec.uri.toString())
+    }
+
+    /**
+     * Cache -> [upstream] factory. Cache errors are ignored
+     * (playback falls through to network) and reads never block
+     * waiting for another writer: on max-1, waiting is exactly
+     * the stall this cache exists to prevent.
+     */
+    fun factory(
+        context: Context,
+        upstream: DataSource.Factory,
+    ): DataSource.Factory =
+        CacheDataSource.Factory()
+            .setCache(get(context))
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheKeyFactory(keyFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    /** Clear through the cache itself; never delete under it. */
+    fun clear(context: Context) {
+        val existing = cache
+        if (existing == null) {
+            runCatching {
+                File(context.cacheDir, DIR_NAME).deleteRecursively()
+            }
+            return
+        }
+        runCatching {
+            existing.keys.toList().forEach { key ->
+                runCatching { existing.removeResource(key) }
+            }
+        }
+    }
+}

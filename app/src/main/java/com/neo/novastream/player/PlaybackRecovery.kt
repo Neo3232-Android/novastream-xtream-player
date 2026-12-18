@@ -29,13 +29,27 @@ object PlaybackRecovery {
      *
      * Live with backup: retry → flip HLS/TS → backup server
      * (same format as the flipped attempt) → flip back on backup.
-     * VOD/series: retry → backup. Local files: retry once.
+     * VOD/series: retry → retry → backup (or a third retry with
+     * no backup). The extra VOD retry matters on max-1
+     * accounts: the first reload can still collide with the
+     * server holding the previous connection, and giving up
+     * after that one collision was Mohammed's exact stall
+     * screen. Local files share the same bounded steps; their
+     * reloads are cheap and cannot loop forever.
      */
     fun steps(canFlipFormat: Boolean, hasBackup: Boolean): List<Action> =
         buildList {
             add(Action.RETRY_SAME)
-            if (canFlipFormat) add(Action.FLIP_FORMAT)
-            if (hasBackup) add(Action.TRY_BACKUP)
+            if (canFlipFormat) {
+                add(Action.FLIP_FORMAT)
+            } else {
+                add(Action.RETRY_SAME)
+            }
+            if (hasBackup) {
+                add(Action.TRY_BACKUP)
+            } else if (!canFlipFormat) {
+                add(Action.RETRY_SAME)
+            }
             if (canFlipFormat && hasBackup) add(Action.FLIP_FORMAT)
         }
 
@@ -50,9 +64,19 @@ object PlaybackRecovery {
     fun maxAttempts(canFlipFormat: Boolean, hasBackup: Boolean): Int =
         steps(canFlipFormat, hasBackup).size
 
-    /** Backoff before attempt [attempt] (0-based): 1s, 2s, 4s, 4s. */
-    fun backoffMs(attempt: Int): Long =
-        (1_000L shl attempt.coerceIn(0, 2)).coerceAtMost(4_000L)
+    /**
+     * Backoff before attempt [attempt] (0-based): 2.5s, 5s,
+     * 8s, 8s. The player is STOPPED before this wait (see
+     * PlayerScreen.attemptRecovery), so the wait is time for
+     * the server to release the max-1 slot held by the dying
+     * connection. The old 1s wait ran while the old loader
+     * was still connected, so the retry fought it.
+     */
+    fun backoffMs(attempt: Int): Long = when (attempt) {
+        0 -> 2_500L
+        1 -> 5_000L
+        else -> 8_000L
+    }
 
     /**
      * How long continuous buffering counts as a stall. The first
@@ -62,8 +86,12 @@ object PlaybackRecovery {
      * so a dead stream reaches the real error in bounded time.
      */
     fun stallThresholdMs(attempt: Int, hasPlayed: Boolean): Long = when {
-        attempt > 0 -> 12_000L
-        hasPlayed -> 10_000L
+        // Recovery reloads get MORE patience, not less: they
+        // start while the server may still be freeing the
+        // max-1 slot, and 12s declared Mohammed's stream dead
+        // while it was still legitimately reconnecting.
+        attempt > 0 -> 25_000L
+        hasPlayed -> 20_000L
         // First load: 30s of NO progress. The old 15s tore down
         // slow-but-working Xtream starts (MKV cue seek, server
         // spin-up, max-1 slot freeing), discarded every buffered
@@ -90,10 +118,51 @@ object PlaybackRecovery {
 
     /** Absolute cap for one buffering episode before recovery. */
     fun stallCapMs(attempt: Int, hasPlayed: Boolean): Long = when {
-        attempt > 0 -> 45_000L
-        hasPlayed -> 45_000L
-        else -> 90_000L
+        attempt > 0 -> 90_000L
+        hasPlayed -> 90_000L
+        else -> 120_000L
     }
+
+    /**
+     * Did this buffering sample make progress versus the
+     * PREVIOUS sample? Comparing against the maximum ever
+     * seen (the old watchdog) broke after every seek/reload:
+     * bufferedPosition resets below the old maximum, so bytes
+     * arriving again counted as "no progress" until they
+     * passed the pre-seek peak — a seek a few seconds forward
+     * after applying subtitles therefore declared a stall on
+     * a stream that was loading fine. A drop in buffered or
+     * position is a seek/reload reset and also counts as
+     * activity (the caller re-baselines and restarts its
+     * stall clock). Any forward movement counts: a 4K stream
+     * on a slow server can advance buffered media by far less
+     * than the old 250ms-per-second bar while still loading.
+     */
+    fun bufferingProgress(
+        previousBufferedMs: Long,
+        bufferedMs: Long,
+        previousPositionMs: Long,
+        positionMs: Long,
+    ): Boolean =
+        bufferedMs != previousBufferedMs ||
+            positionMs > previousPositionMs + 50L
+
+    /**
+     * Keyframe tolerance for a user seek. Inside the buffer
+     * the seek is exact and instant. Outside it, exact-frame
+     * hunting over a fresh range request is the slow path:
+     * a few seconds of tolerance lets the extractor land on
+     * the nearby sync sample. Longer jumps (minutes) get a
+     * little more tolerance, where a few seconds either way
+     * is invisible but a stall is not.
+     */
+    fun seekToleranceMs(distanceMs: Long, inBuffer: Boolean): Long =
+        when {
+            inBuffer -> 0L
+            distanceMs <= 15_000L -> 2_000L
+            distanceMs <= 60_000L -> 3_000L
+            else -> 5_000L
+        }
 
     fun isLocalUrl(url: String): Boolean =
         url.startsWith("file:") || url.startsWith("content:")

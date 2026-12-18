@@ -19,6 +19,8 @@ data class PlayerHostConfig(
     val useSubtitleDelayRenderer: Boolean,
     /** FFmpeg unsupported-audio fallback (extension mode ON). */
     val useFfmpegFallback: Boolean = true,
+    /** VOD range cache in the data-source chain (never live). */
+    val usePlaybackCache: Boolean = false,
 )
 
 /**

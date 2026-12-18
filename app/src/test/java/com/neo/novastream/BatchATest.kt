@@ -41,28 +41,33 @@ class BatchATest {
         assertEquals(
             listOf(
                 PlaybackRecovery.Action.RETRY_SAME,
+                PlaybackRecovery.Action.RETRY_SAME,
                 PlaybackRecovery.Action.TRY_BACKUP,
             ),
             PlaybackRecovery.steps(canFlipFormat = false, hasBackup = true),
         )
         assertEquals(
-            listOf(PlaybackRecovery.Action.RETRY_SAME),
+            listOf(
+                PlaybackRecovery.Action.RETRY_SAME,
+                PlaybackRecovery.Action.RETRY_SAME,
+                PlaybackRecovery.Action.RETRY_SAME,
+            ),
             PlaybackRecovery.steps(canFlipFormat = false, hasBackup = false),
         )
         assertEquals(
             PlaybackRecovery.Action.GIVE_UP,
-            PlaybackRecovery.nextAction(1, false, false),
+            PlaybackRecovery.nextAction(3, false, false),
         )
     }
 
     @Test fun backoffAndStallThresholdsAreBounded() {
-        assertEquals(1_000L, PlaybackRecovery.backoffMs(0))
-        assertEquals(2_000L, PlaybackRecovery.backoffMs(1))
-        assertEquals(4_000L, PlaybackRecovery.backoffMs(2))
-        assertEquals(4_000L, PlaybackRecovery.backoffMs(99))
+        assertEquals(2_500L, PlaybackRecovery.backoffMs(0))
+        assertEquals(5_000L, PlaybackRecovery.backoffMs(1))
+        assertEquals(8_000L, PlaybackRecovery.backoffMs(2))
+        assertEquals(8_000L, PlaybackRecovery.backoffMs(99))
         assertEquals(30_000L, PlaybackRecovery.stallThresholdMs(0, false))
-        assertEquals(10_000L, PlaybackRecovery.stallThresholdMs(0, true))
-        assertEquals(12_000L, PlaybackRecovery.stallThresholdMs(2, true))
+        assertEquals(20_000L, PlaybackRecovery.stallThresholdMs(0, true))
+        assertEquals(25_000L, PlaybackRecovery.stallThresholdMs(2, true))
         // Progress-aware: bytes arriving = slow, not stalled.
         assertEquals(
             false,
@@ -77,7 +82,7 @@ class BatchATest {
             true,
             PlaybackRecovery.stallDeclared(0L, 30_000L, 90_000L, 90_000L),
         )
-        assertEquals(90_000L, PlaybackRecovery.stallCapMs(0, false))
+        assertEquals(120_000L, PlaybackRecovery.stallCapMs(0, false))
     }
 
     // ---- Format flip + per-channel memory ----

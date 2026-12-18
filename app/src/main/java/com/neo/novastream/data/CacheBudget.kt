@@ -24,11 +24,13 @@ object CacheBudget {
         val posterBytes: Long = 0L,
         val trailerBytes: Long = 0L,
         val subtitleBytes: Long = 0L,
+        val playbackBytes: Long = 0L,
         val otherBytes: Long = 0L,
     ) {
         /** Exactly what "Clear poster/trailer/subtitle cache" removes. */
         val mediaBytes: Long
-            get() = posterBytes + trailerBytes + subtitleBytes
+            get() = posterBytes + trailerBytes + subtitleBytes +
+                playbackBytes
         val totalBytes: Long get() = catalogBytes + mediaBytes + otherBytes
     }
 
