@@ -7,6 +7,7 @@ import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.PersonBio
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.WikidataFranchise
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -306,6 +307,93 @@ class MediumLaterTest {
             listOf("d1", "dp"),
             MediumLater.franchiseTitles(dune2, dunePool).map { it.id },
         )
+        // Metadata-first (v1.2.145, Mohammed's screenshots):
+        // King & Conqueror / New Girl / The Furious must NEVER
+        // enter Fast X — surname collisions and a lone
+        // expansion word are not proof. Real members come from
+        // Wikidata collection data; Hobbs & Shaw (no P179) and
+        // Spy Racers arrive via the strict fallback.
+        val ensembleCast = "Vin Diesel, Michelle Rodriguez, " +
+            "Tyrese Gibson, Ludacris, Dwayne Johnson, " +
+            "Jason Statham, Helen Mirren"
+        val metaPool = listOf(
+            fast("fx", "Fast X 2023", "2023-05-17", ensembleCast),
+            fast(
+                "f1", "The Fast and the Furious", "2001-06-22",
+                ensembleCast,
+            ),
+            fast("f7", "Furious 7", "2015-04-03", ensembleCast),
+            fast(
+                "f8", "The Fate of the Furious", "2017-04-14",
+                ensembleCast,
+            ),
+            fast(
+                "hs", "Hobbs & Shaw", "2019-08-02",
+                "Dwayne Johnson, Jason Statham, Idris Elba, " +
+                    "Vanessa Kirby, Helen Mirren",
+            ),
+            item(
+                "spy", "Fast & Furious Spy Racers",
+                type = ContentType.SERIES, genre = "Animation",
+                year = "2019-12-26",
+            ),
+            item(
+                "king", "King & Conqueror",
+                type = ContentType.SERIES, genre = "Drama",
+                year = "2025-08-24",
+            ).copy(
+                cast = "James Norton, Nikolaj Coster-Waldau, " +
+                    "Emily Beecham, Michael Johnson, " +
+                    "Sarah Brown, David Smith, Anna Williams, " +
+                    "Tom Wilson",
+            ),
+            item(
+                "girl", "New Girl", type = ContentType.SERIES,
+                genre = "Comedy", year = "2011-09-20",
+            ).copy(
+                cast = "Zooey Deschanel, Jake Johnson, " +
+                    "Max Greenfield, Hannah Simone, " +
+                    "Lamorne Morris, Damon Wayans Jr.",
+            ),
+            item(
+                "furious", "The Furious", genre = "Action",
+                year = "2025-01-01",
+            ).copy(cast = "Unknown Actor, Other Person"),
+        )
+        val members = listOf(
+            WikidataFranchise.Member(
+                listOf("The Fast and the Furious"), 2001,
+                listOf(2001), "tt0232500",
+            ),
+            WikidataFranchise.Member(
+                listOf("Furious 7"), 2015, listOf(2015),
+                "tt2820852",
+            ),
+            WikidataFranchise.Member(
+                listOf("The Fate of the Furious", "Fast & Furious 8"),
+                2017, listOf(2017), "tt4630562",
+            ),
+            WikidataFranchise.Member(
+                listOf("Fast X"), 2023, listOf(2023), "tt5433140",
+            ),
+        )
+        assertEquals(
+            listOf("f1", "f7", "f8", "spy", "hs"),
+            MediumLater.franchiseTitles(
+                metaPool.first(), metaPool,
+                metadataMembers = members,
+            ).map { it.id },
+        )
+        // Same pool, metadata unavailable: strict fallback alone
+        // still rejects the three false positives.
+        val fallbackIds = MediumLater.franchiseTitles(
+            metaPool.first(), metaPool,
+        ).map { it.id }
+        assertFalse("king" in fallbackIds)
+        assertFalse("girl" in fallbackIds)
+        assertFalse("furious" in fallbackIds)
+        assertTrue("spy" in fallbackIds)
+
         val facts = MediumLater.detailFacts(
             item = item(
                 "9", "Dune 4K", genre = "Sci-Fi",

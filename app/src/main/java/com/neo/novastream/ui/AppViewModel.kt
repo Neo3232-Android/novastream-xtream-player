@@ -1049,6 +1049,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             delay(900)
             SkipSegments.loadCached(store.skipSegments.first())
         }
+        com.neo.novastream.data.WikidataFranchise.persist =
+            debouncedPersist { store.saveFranchiseMembers(it) }
+        viewModelScope.launch {
+            com.neo.novastream.data.WikidataFranchise.loadCached(
+                store.franchiseMembers.first(),
+            )
+        }
     }
 
     /**
@@ -3881,13 +3888,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val hideAdult = adultHiddenNow()
         val hiddenKeys = hiddenKeysNow()
         val pool = catalog.vod + catalog.series
+        // Metadata-first (v1.2.145): real Wikidata collection
+        // membership by IMDb ID, strict title fallback fills
+        // gaps. A failed lookup (null) still shows the strict
+        // fallback row but is not session-cached, so reopening
+        // online retries the metadata.
+        val imdbId = runCatching {
+            ImdbRatings.ensureImdbId(item)
+        }.getOrNull()
+        val metadata = imdbId?.let {
+            com.neo.novastream.data.WikidataFranchise.membersFor(it)
+        }
         val result = withContext(Dispatchers.Default) {
             com.neo.novastream.data.MediumLater.franchiseTitles(
                 item, pool,
                 hideAdult = hideAdult, hiddenKeys = hiddenKeys,
+                metadataMembers = metadata.orEmpty(),
             )
         }
-        if (_state.value.catalog === catalog) {
+        if (_state.value.catalog === catalog &&
+            (imdbId == null || metadata != null)
+        ) {
             synchronized(franchiseCache) {
                 franchiseCache[franchiseKey(item, hideAdult)] = result
             }

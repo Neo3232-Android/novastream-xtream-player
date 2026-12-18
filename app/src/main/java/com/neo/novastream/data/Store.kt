@@ -120,6 +120,9 @@ class Store(rawContext: Context) {
         // "viewerId"). Rows keep their own viewerId stamps.
         val VIEWER_PROFILES = stringPreferencesKey("viewer_profiles_v1")
         val ACTIVE_VIEWERS = stringPreferencesKey("active_viewers_v1")
+        // imdbId -> Wikidata franchise members (P179 collection).
+        val FRANCHISE_MEMBERS =
+            stringPreferencesKey("franchise_members_v1")
     }
 
     private val json = JsonUtil.json
@@ -527,6 +530,13 @@ class Store(rawContext: Context) {
 
     suspend fun saveBackdropArt(map: Map<String, String>) =
         saveStringMap(Keys.BACKDROP_ART, map, 5000)
+
+    /** imdbId -> "epochDay\n<members JSON>" (WikidataFranchise). */
+    val franchiseMembers: Flow<Map<String, String>> get() =
+        stringMapFlow(Keys.FRANCHISE_MEMBERS)
+
+    suspend fun saveFranchiseMembers(map: Map<String, String>) =
+        saveStringMap(Keys.FRANCHISE_MEMBERS, map, 2000)
 
     /** Last Home rows, for instant first paint on relaunch. */
     val homeSnapshot: Flow<HomeSnapshot?> = keyFlow(Keys.HOME_SNAPSHOT) { raw0 ->

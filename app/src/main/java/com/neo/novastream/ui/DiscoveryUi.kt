@@ -1,6 +1,7 @@
 package com.neo.novastream.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -91,19 +92,21 @@ fun TasteSignalRow(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        // Quiet premium label: a short aurora tick, no glow.
+        // Section-style label (Mohammed: vertical line like the
+        // other sections): same 4x20 aurora tick as SectionHeader,
+        // aligned with the pill below, no glow.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(start = 2.dp, bottom = 7.dp),
         ) {
             Box(
                 Modifier
-                    .width(18.dp)
-                    .height(3.dp)
+                    .width(4.dp)
+                    .height(20.dp)
                     .clip(RoundedCornerShape(50))
                     .background(NovaColors.accentGradient),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 "Tune recommendations",
                 style = MaterialTheme.typography.labelLarge,
@@ -184,9 +187,29 @@ private fun TasteSegment(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
+    // Cool one-shot tap pop (Mohammed): when this segment
+    // becomes the chosen one it springs up once and settles —
+    // never constant animation, animation v2 untouched
+    // elsewhere. No pop on first composition.
+    val pop = remember { Animatable(1f) }
+    var wasSelected by remember { mutableStateOf(selected) }
+    LaunchedEffect(selected) {
+        if (selected && !wasSelected) {
+            pop.snapTo(0.92f)
+            pop.animateTo(
+                1f,
+                spring(dampingRatio = 0.42f, stiffness = 520f),
+            )
+        }
+        wasSelected = selected
+    }
     Box(
         modifier = modifier
             .heightIn(min = 44.dp)
+            .graphicsLayer {
+                scaleX = pop.value
+                scaleY = pop.value
+            }
             .pressBounce(interaction, 0.96f)
             .clip(shape)
             .then(

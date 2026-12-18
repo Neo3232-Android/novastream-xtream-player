@@ -1578,80 +1578,131 @@ fun ItemDetailScreen(
                                                 ),
                                             ),
                                     )
-                                    facts.chunked(2).forEach { pair ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth(),
-                                            horizontalArrangement =
-                                                Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            pair.forEach { (label, value) ->
-                                                Column(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(
-                                                            RoundedCornerShape(
-                                                                14.dp,
-                                                            ),
-                                                        )
-                                                        .background(
-                                                            MaterialTheme
-                                                                .colorScheme
-                                                                .onSurface
-                                                                .copy(
-                                                                    alpha =
-                                                                        0.045f,
-                                                                ),
-                                                        )
-                                                        .border(
-                                                            0.75.dp,
-                                                            MaterialTheme
-                                                                .colorScheme
-                                                                .outlineVariant
-                                                                .copy(
-                                                                    alpha =
-                                                                        0.45f,
-                                                                ),
-                                                            RoundedCornerShape(
-                                                                14.dp,
-                                                            ),
-                                                        )
-                                                        .padding(
-                                                            horizontal = 12.dp,
-                                                            vertical = 9.dp,
-                                                        ),
-                                                ) {
-                                                    Text(
-                                                        label.uppercase(),
-                                                        style = MaterialTheme
-                                                            .typography
-                                                            .labelSmall,
-                                                        fontWeight =
-                                                            FontWeight.Bold,
-                                                        color = NovaColors
-                                                            .Magenta
-                                                            .copy(alpha = 0.9f),
-                                                        letterSpacing = 0.8.sp,
-                                                    )
-                                                    Spacer(
-                                                        Modifier.height(3.dp),
-                                                    )
-                                                    Text(
-                                                        value,
-                                                        style = MaterialTheme
-                                                            .typography
-                                                            .bodyMedium,
-                                                        fontWeight =
-                                                            FontWeight
-                                                                .SemiBold,
-                                                        color = MaterialTheme
-                                                            .colorScheme
-                                                            .onSurface,
-                                                    )
+                                    // Smart stack (Mohammed: no wasted
+                                    // space, no cutoff): two masonry
+                                    // columns balanced by estimated
+                                    // cell height, each cell natural
+                                    // height — a short fact (Year)
+                                    // never leaves a tall empty gap
+                                    // beside a long one (Genre /
+                                    // Category), and values wrap in
+                                    // full, never ellipsized.
+                                    val factColumns = remember(facts) {
+                                        val columns = listOf(
+                                            ArrayList<Pair<String, String>>(),
+                                            ArrayList<Pair<String, String>>(),
+                                        )
+                                        val heights = intArrayOf(0, 0)
+                                        for (fact in facts) {
+                                            // ~17 chars/line at half
+                                            // width; label + padding
+                                            // count as 2 units.
+                                            val lines = maxOf(
+                                                1,
+                                                (fact.second.length + 16) / 17,
+                                            )
+                                            val target =
+                                                if (heights[0] <= heights[1]) {
+                                                    0
+                                                } else {
+                                                    1
                                                 }
-                                            }
-                                            if (pair.size == 1) {
-                                                Spacer(Modifier.weight(1f))
+                                            columns[target] += fact
+                                            heights[target] += lines + 2
+                                        }
+                                        columns
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(8.dp),
+                                        verticalAlignment =
+                                            Alignment.Top,
+                                    ) {
+                                        factColumns.forEach { columnFacts ->
+                                            Column(
+                                                modifier =
+                                                    Modifier.weight(1f),
+                                                verticalArrangement =
+                                                    Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                columnFacts.forEach {
+                                                    (label, value) ->
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(
+                                                                RoundedCornerShape(
+                                                                    14.dp,
+                                                                ),
+                                                            )
+                                                            .background(
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurface
+                                                                    .copy(
+                                                                        alpha =
+                                                                            0.045f,
+                                                                    ),
+                                                            )
+                                                            .border(
+                                                                0.75.dp,
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .outlineVariant
+                                                                    .copy(
+                                                                        alpha =
+                                                                            0.45f,
+                                                                    ),
+                                                                RoundedCornerShape(
+                                                                    14.dp,
+                                                                ),
+                                                            )
+                                                            .padding(
+                                                                horizontal =
+                                                                    12.dp,
+                                                                vertical =
+                                                                    9.dp,
+                                                            ),
+                                                    ) {
+                                                        Text(
+                                                            label.uppercase(),
+                                                            style =
+                                                                MaterialTheme
+                                                                    .typography
+                                                                    .labelSmall,
+                                                            fontWeight =
+                                                                FontWeight
+                                                                    .Bold,
+                                                            color = NovaColors
+                                                                .Magenta
+                                                                .copy(
+                                                                    alpha =
+                                                                        0.9f,
+                                                                ),
+                                                            letterSpacing =
+                                                                0.8.sp,
+                                                        )
+                                                        Spacer(
+                                                            Modifier
+                                                                .height(3.dp),
+                                                        )
+                                                        Text(
+                                                            value,
+                                                            style =
+                                                                MaterialTheme
+                                                                    .typography
+                                                                    .bodyMedium,
+                                                            fontWeight =
+                                                                FontWeight
+                                                                    .SemiBold,
+                                                            color =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurface,
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
