@@ -772,6 +772,20 @@ fun HomeScreen(
         state.smartCollectionsKey.startsWith(state.activeProfileId + "|")
     } ?: emptyList()
     var showWatchTogetherJoin by remember { mutableStateOf(false) }
+    // Memoized (v1.2.135): visibleHistory re-scanned history on
+    // every Home recomposition (it sat in the LazyColumn DSL).
+    val homeHiddenKeys = remember(
+        state.hiddenCategories, state.activeProfileId,
+    ) { hiddenKeys(state) }
+    val recent = remember(
+        state.history, state.activeProfileId, state.itemIndex,
+        hideAdultRecs, homeHiddenKeys,
+    ) {
+        Visibility.visibleHistory(
+            state.history, state.activeProfileId, state.itemIndex,
+            hideAdultRecs, homeHiddenKeys,
+        ).take(20)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
@@ -1311,8 +1325,12 @@ fun HomeScreen(
                         ItemGridCard(
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
-                            onClick = { onOpenItem(streamItem, emptyList()) },
-                            onToggleFavorite = { vm.toggleFavorite(streamItem) },
+                            onClick = remember(streamItem.id) {
+                                { onOpenItem(streamItem, emptyList()) }
+                            },
+                            onToggleFavorite = remember(streamItem.id) {
+                                { vm.toggleFavorite(streamItem) }
+                            },
                             modifier = Modifier.width(130.dp),
                             watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
                         )
@@ -1321,10 +1339,6 @@ fun HomeScreen(
             }
         }
 
-        val recent = Visibility.visibleHistory(
-            state.history, state.activeProfileId, state.itemIndex,
-            adultHidden(state), hiddenKeys(state),
-        ).take(20)
         if (recent.isNotEmpty() && catalog != null) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1351,8 +1365,12 @@ fun HomeScreen(
                         ItemGridCard(
                             item = streamItem,
                             isFavorite = vm.isFavorite(streamItem),
-                            onClick = { onOpenItem(streamItem, emptyList()) },
-                            onToggleFavorite = { vm.toggleFavorite(streamItem) },
+                            onClick = remember(streamItem.id) {
+                                { onOpenItem(streamItem, emptyList()) }
+                            },
+                            onToggleFavorite = remember(streamItem.id) {
+                                { vm.toggleFavorite(streamItem) }
+                            },
                             modifier = Modifier.width(130.dp),
                             watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
                             onRemove = {
@@ -1384,8 +1402,12 @@ fun HomeScreen(
                                 item = item,
                                 isFavorite = "${item.type}_${item.id}" in
                                     state.favoriteKeys,
-                                onClick = { onOpenItem(item, recommendations) },
-                                onToggleFavorite = { vm.toggleFavorite(item) },
+                                onClick = remember(item.id, recommendations) {
+                                    { onOpenItem(item, recommendations) }
+                                },
+                                onToggleFavorite = remember(item.id) {
+                                    { vm.toggleFavorite(item) }
+                                },
                                 modifier = Modifier.width(130.dp),
                                 watched = "${item.type}_${item.id}" in
                                     state.watchedKeys,
@@ -1407,8 +1429,12 @@ fun HomeScreen(
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                            onClick = { onOpenItem(item, state.recentlyAdded) },
-                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            onClick = remember(item.id, state.recentlyAdded) {
+                                { onOpenItem(item, state.recentlyAdded) }
+                            },
+                            onToggleFavorite = remember(item.id) {
+                                { vm.toggleFavorite(item) }
+                            },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
                         )
@@ -1427,8 +1453,12 @@ fun HomeScreen(
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                            onClick = { onOpenItem(item, state.topRated) },
-                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            onClick = remember(item.id, state.topRated) {
+                                { onOpenItem(item, state.topRated) }
+                            },
+                            onToggleFavorite = remember(item.id) {
+                                { vm.toggleFavorite(item) }
+                            },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
                         )
@@ -1455,8 +1485,12 @@ fun HomeScreen(
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                            onClick = { onOpenItem(item, collection.items) },
-                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            onClick = remember(item.id, collection.items) {
+                                { onOpenItem(item, collection.items) }
+                            },
+                            onToggleFavorite = remember(item.id) {
+                                { vm.toggleFavorite(item) }
+                            },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
                         )
@@ -1478,8 +1512,12 @@ fun HomeScreen(
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                            onClick = { onOpenItem(item, state.spotlightItems) },
-                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            onClick = remember(item.id, state.spotlightItems) {
+                                { onOpenItem(item, state.spotlightItems) }
+                            },
+                            onToggleFavorite = remember(item.id) {
+                                { vm.toggleFavorite(item) }
+                            },
                             modifier = Modifier.width(130.dp),
                             watched = "${item.type}_${item.id}" in state.watchedKeys,
                         )
@@ -2104,17 +2142,31 @@ fun BrowseScreen(
             if (valid != selectedCategory) selectedCategory = valid
         }
 
-        val categoryCounts = remember(catalog, type, hiddenIds, hideAdult) {
+        // Off-main (v1.2.135): counting scanned the whole section
+        // in composition (32k items, AdultFilter tokenising every
+        // name when parental hid adult, hiddenKeys(state) rebuilt
+        // per item) on entering Movies/Series.
+        val browseHiddenKeys = remember(
+            state.hiddenCategories, state.activeProfileId,
+        ) { hiddenKeys(state) }
+        // Previous counts stay while recomputing (v1.2.135):
+        // produceState reset to emptyMap, flashing 0 counts.
+        var categoryCounts by remember {
+            mutableStateOf<Map<String, Int>>(emptyMap())
+        }
+        LaunchedEffect(catalog, type, browseHiddenKeys, hideAdult) {
             val items = when (type) {
                 ContentType.LIVE -> catalog.live
                 ContentType.VOD -> catalog.vod
                 ContentType.SERIES -> catalog.series
             }
-            items.asSequence()
-                .filter {
-                    Visibility.isVisible(it, hideAdult, hiddenKeys(state))
-                }
-                .groupingBy { it.categoryId }.eachCount()
+            categoryCounts = withContext(Dispatchers.Default) {
+                items.asSequence()
+                    .filter {
+                        Visibility.isVisible(it, hideAdult, browseHiddenKeys)
+                    }
+                    .groupingBy { it.categoryId }.eachCount()
+            }
         }
 
         val allItems = remember(catalog, type, hiddenIds) {
@@ -2128,14 +2180,14 @@ fun BrowseScreen(
         // Previous list stays on screen while the new one computes.
         var sorted by uiState::sorted
         var querying by uiState::querying
-        LaunchedEffect(allItems, selectedCategory, query, sort, hideAdult) {
+        LaunchedEffect(allItems, selectedCategory, query, sort, hideAdult, browseHiddenKeys) {
             querying = true
             if (query.isNotBlank()) delay(160)
             val browseJob = currentCoroutineContext()[kotlinx.coroutines.Job]
             sorted = withContext(Dispatchers.Default) {
                 CatalogQuery.filterAndSort(
                     allItems, selectedCategory, query, sort, hideAdult,
-                    hiddenKeys = hiddenKeys(state),
+                    hiddenKeys = browseHiddenKeys,
                     shouldContinue = { browseJob?.isActive != false },
                 )
             }
@@ -2203,10 +2255,15 @@ fun BrowseScreen(
         val sortedState = rememberUpdatedState(sorted)
         val openState = rememberUpdatedState(onOpenItem)
         var visibleCount by scroll::visibleCount
-        val windowed = remember(sorted, visibleCount, hideAdult, state.hiddenCategories) {
-            sorted.filter {
-                Visibility.isVisible(it, hideAdult, hiddenKeys(state))
-            }.take(visibleCount)
+        // Window expansion is a cheap take() (v1.2.135 root
+        // cause): this used to re-filter the whole ~32k catalog
+        // for visibility on the MAIN thread every time the
+        // scroll window expanded (+150), exactly mid-fling —
+        // even though filterAndSort already visibility-filtered
+        // `sorted` off-main (and now re-runs when hidden
+        // categories change, via browseHiddenKeys above).
+        val windowed = remember(sorted, visibleCount) {
+            sorted.take(visibleCount)
         }
 
         // Rating ahead-prefetch (v1.2.122): resolve the next

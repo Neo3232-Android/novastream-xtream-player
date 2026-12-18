@@ -34,6 +34,7 @@ data class AccountInfo(
     val createdAt: Long = 0L,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class CastMember(
     val name: String,
@@ -125,6 +126,7 @@ data class StreamItem(
     val httpHeaders: Map<String, String> = emptyMap(),
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class Episode(
     val id: String,
@@ -139,6 +141,7 @@ data class Episode(
     val rating: Double = 0.0,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class SeriesDetail(
     val item: StreamItem,

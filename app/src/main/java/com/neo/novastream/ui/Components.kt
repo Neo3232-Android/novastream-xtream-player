@@ -144,11 +144,15 @@ import java.util.Locale
  * (index 0..8); cards scrolled into view bounce immediately.
  */
 @Composable
-fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
-    val progress = remember { Animatable(0f) }
-    var finished by remember { mutableStateOf(false) }
+fun Modifier.bouncyEntrance(
+    index: Int,
+    stagger: Boolean = true,
+    animateEntrance: Boolean = true,
+): Modifier {
+    val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
+    var finished by remember { mutableStateOf(!animateEntrance) }
     LaunchedEffect(Unit) {
-        if (AnimationPrefs.bouncy) {
+        if (animateEntrance && AnimationPrefs.bouncy) {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
             // mid-fling: waiting out the delay at progress 0 left it
@@ -303,13 +307,26 @@ fun Modifier.cardMotion(
     // tap opens from cache. Animation untouched.
     LaunchedEffect(item.id, item.type) {
         if (item.type == com.neo.novastream.data.ContentType.SERIES) {
-            kotlinx.coroutines.delay(500)
+            // Dwell means ON SCREEN AND NOT SCROLLING (v1.2.135):
+            // 500ms composed during a slow scroll fired episode
+            // fetches for cards merely passing by, competing with
+            // poster decode mid-fling. Wait for a still screen;
+            // fast-scroll cards dispose before this ever fires.
+            var stillMs = 0L
+            while (stillMs < 500L) {
+                kotlinx.coroutines.delay(100)
+                stillMs = if (ScrollGate.scrolling) 0L else stillMs + 100L
+            }
             DetailPrefetcher.handler?.invoke(item, false)
         }
     }
     val press = remember { Animatable(1f) }
     var pressSettled by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
+        // Skip the spurious at-rest spring (v1.2.135): first
+        // composition ran animateTo(1f) unpressed, giving every
+        // card a second hardware layer for ~half a second.
+        if (!pressed && press.value == 1f) return@LaunchedEffect
         pressSettled = false
         press.animateTo(
             if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
@@ -342,6 +359,7 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
     val scale = remember { Animatable(1f) }
     var settled by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
+        if (!pressed && scale.value == 1f) return@LaunchedEffect
         settled = false
         scale.animateTo(
             if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
@@ -1594,12 +1612,15 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             // poster loading settles (capped, so a slow poster
             // never blocks its chip for long). Scrolling away
             // cancels before any network fires.
-            var waitedMs = 0
-            while (com.neo.novastream.data.PosterLoads
-                    .shouldYieldNow() && waitedMs < 800
+            // No forcing cap (v1.2.135): the old 800ms cap fired
+            // rating requests DURING poster loading/scrolling
+            // anyway. Prefetch-ahead covers most chips; a still-
+            // unknown chip resolves the moment the screen settles
+            // (effect cancels if the card scrolls away first).
+            while (ScrollGate.scrolling ||
+                com.neo.novastream.data.PosterLoads.shouldYieldNow()
             ) {
-                kotlinx.coroutines.delay(80)
-                waitedMs += 80
+                kotlinx.coroutines.delay(120)
             }
             ImdbRatings.resolve(item)
             if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
@@ -2213,20 +2234,32 @@ fun PersonAvatar(
                 .joinToString("") { it.first().uppercase() }
                 .ifBlank { "?" }
         }
-        Text(
-            initials,
-            color = Color.White,
-            fontWeight = FontWeight.ExtraBold,
-            style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
-            else MaterialTheme.typography.titleMedium,
-        )
+        var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
+        // Fallback only until the photo lands (v1.2.135): gradient
+        // + initials drawn under every loaded avatar was pure
+        // overdraw in cast/director rows; a failed/slow photo
+        // still shows them exactly as before.
+        if (!photoLoaded) {
+            Text(
+                initials,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
+                else MaterialTheme.typography.titleMedium,
+            )
+        }
         if (photoUrl.isNotBlank()) {
             val context = LocalContext.current
             val request = remember(photoUrl) {
                 ImageRequest.Builder(context)
                     .data(photoUrl)
-                    .size(320, 320)
-                    .crossfade(250)
+                    // 76dp avatar ≈ 228px on GT 6; 320 was decode
+                    // + GPU upload headroom nobody could see.
+                    .size(240, 240)
+                    // No crossfade: 250ms alpha layers on every
+                    // cast photo landing during detail scroll.
+                    .crossfade(false)
+                    .allowHardware(true)
                     .build()
             }
             AsyncImage(
@@ -2235,6 +2268,8 @@ fun PersonAvatar(
                 contentScale = ContentScale.Crop,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
+                onSuccess = { photoLoaded = true },
+                onError = { photoLoaded = false },
                 modifier = Modifier.fillMaxSize(),
             )
         }

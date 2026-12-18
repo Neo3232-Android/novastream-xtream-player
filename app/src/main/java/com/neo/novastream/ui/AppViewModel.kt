@@ -239,10 +239,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // instantly on open before any other collector/catalog work
         // can race ahead of it (v1.2.10).
         viewModelScope.launch {
-            store.homeSnapshot.collect { snapshot ->
-                lastHomeSnapshot = snapshot
-                tryApplyHomeSnapshot()
-            }
+            // One-shot (v1.2.135 stutter hunt): this VM owns every
+            // later snapshot write; collecting forever re-decoded
+            // it and re-ran tryApplyHomeSnapshot on each save.
+            val snapshot = store.homeSnapshot.first()
+            lastHomeSnapshot = snapshot
+            tryApplyHomeSnapshot()
         }
         // In-app updater: check on launch, throttled to once per 6h.
         viewModelScope.launch { delay(1500); checkForUpdates(manual = false) }
@@ -379,12 +381,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(900)
-            store.castIndex.collect { list -> _state.update { it.copy(castIndex = list) } }
+            // One-shot: recordCastIndex updates state itself;
+            // collecting re-decoded the whole index after every
+            // detail open that saved it.
+            val list = store.castIndex.first()
+            // Merge under the same mutex recordCastIndex uses:
+            // a record landing before this load must not be
+            // overwritten, and persisted entries must not be lost.
+            castIndexMutex.withLock {
+                val current = _state.value.castIndex
+                val merged = if (current.isEmpty()) list
+                else withContext(Dispatchers.Default) {
+                    CatalogQuery.mergeCastIndex(list, current)
+                }
+                _state.update { it.copy(castIndex = merged) }
+            }
         }
         viewModelScope.launch {
             delay(900)
-            store.personPhotos.collect { map ->
-                _state.update { it.copy(personPhotos = map) }
+            // One-shot: resolvePersonPhoto/loadTmdbCast own state
+            // after this; collecting overwrote newer photos with
+            // the just-saved map and recomposed the whole UI.
+            val map = store.personPhotos.first()
+            _state.update {
+                // Merge, never overwrite photos resolved meanwhile.
+                it.copy(personPhotos = map + it.personPhotos)
             }
         }
         viewModelScope.launch {
@@ -394,7 +415,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // No startup delay and parallel decode (v1.2.134): the
             // old 250ms delay + serial decode meant a fast tap
             // after relaunch still waited on the panel.
-            store.seriesDetailCache.collect { map ->
+            // One-shot ONLY (v1.2.135 root cause): collecting
+            // forever meant EVERY dwell-prefetch cache save
+            // (700ms debounce) re-decoded all 40 persisted series
+            // in parallel on Dispatchers.Default, competing with
+            // poster decode/scroll exactly while browsing Series.
+            // This VM already has each fetched detail in memory.
+            val map = store.seriesDetailCache.first()
+            run {
                 val decoded = withContext(Dispatchers.Default) {
                     coroutineScope {
                         map.entries.map { (key, raw) ->
@@ -425,28 +453,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(900)
-            store.tmdbCast.collect { map ->
-                val decoded = map.mapValues { (_, raw) ->
+            // One-shot + off-main decode: collecting re-decoded
+            // every cached cast list on Main after each save.
+            val map = store.tmdbCast.first()
+            val decoded = withContext(Dispatchers.Default) {
+                map.mapValues { (_, raw) ->
                     runCatching {
                         JsonUtil.json.decodeFromString(
                             kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()), raw,
                         )
                     }.getOrDefault(emptyList())
                 }.filterValues { it.isNotEmpty() }
-                _state.update { it.copy(tmdbCast = it.tmdbCast + decoded) }
             }
+            _state.update { it.copy(tmdbCast = decoded + it.tmdbCast) }
         }
         viewModelScope.launch {
             delay(900)
-            store.filmography.collect { map ->
-                _state.update { it.copy(filmographyCache = map) }
-            }
+            val map = store.filmography.first()
+            _state.update { it.copy(filmographyCache = map + it.filmographyCache) }
         }
         viewModelScope.launch {
             delay(900)
-            store.trailerCache.collect { map ->
-                _state.update { it.copy(trailerCache = map) }
-            }
+            val map = store.trailerCache.first()
+            _state.update { it.copy(trailerCache = map + it.trailerCache) }
         }
         ChannelLogos.init(application, emptyMap())
         // Debounced cache persistence (v1.2.57): every rating/logo
@@ -498,18 +527,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(900)
-            store.channelLogos.collect { map -> ChannelLogos.loadCached(map) }
+            ChannelLogos.loadCached(store.channelLogos.first())
         }
         // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
         // delay meant even cached chips popped in after launch.
         viewModelScope.launch {
-            store.imdbRatings.collect { map -> ImdbRatings.loadCached(map) }
+            // One-shot: collecting re-decoded the 20k-entry map
+            // and re-iterated it on Main after every persist.
+            ImdbRatings.loadCached(store.imdbRatings.first())
         }
         TmdbRatings.persist = debouncedPersistLazy {
             store.saveTmdbRatings(TmdbRatings.resolved.toMap())
         }
         viewModelScope.launch {
-            store.tmdbRatings.collect { map -> TmdbRatings.loadCached(map) }
+            TmdbRatings.loadCached(store.tmdbRatings.first())
         }
         com.neo.novastream.data.BackdropArt.persist =
             debouncedPersist { store.saveBackdropArt(it) }
@@ -524,7 +555,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         SkipSegments.persist = debouncedPersist { store.saveSkipSegments(it) }
         viewModelScope.launch {
             delay(900)
-            store.skipSegments.collect { map -> SkipSegments.loadCached(map) }
+            SkipSegments.loadCached(store.skipSegments.first())
         }
     }
 
@@ -1797,6 +1828,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Detail / EPG (suspend, called from UI) ----
 
+    private val castIndexMutex = Mutex()
     private val photoFetchInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
     // Coalesced person-photo persistence (v1.2.133 stutter fix):
@@ -1804,6 +1836,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // used to DataStore-write the WHOLE photo map immediately.
     // One write 2s after the burst settles instead.
     private var personPhotosSaveJob: kotlinx.coroutines.Job? = null
+    // Batched person-photo STATE updates (v1.2.135): each photo
+    // landing used to copy the whole map + update UiState, which
+    // recomposed the entire detail screen (whole-state collect)
+    // once per cast member during entry/scroll. Flush at most
+    // every 300ms as one update; photos still appear promptly.
+    private val pendingPersonPhotos = HashMap<String, String>()
+    private var personPhotosFlushJob: kotlinx.coroutines.Job? = null
+    private fun queuePersonPhoto(key: String, stored: String) {
+        synchronized(pendingPersonPhotos) {
+            pendingPersonPhotos[key] = stored
+            if (personPhotosFlushJob?.isActive == true) return
+            personPhotosFlushJob = viewModelScope.launch {
+                // Loop (v1.2.135): a photo queued after the batch
+                // copy but before job end used to be stranded,
+                // because queuePersonPhoto saw the job active.
+                while (true) {
+                    delay(300)
+                    val batch = synchronized(pendingPersonPhotos) {
+                        val copy = HashMap(pendingPersonPhotos)
+                        pendingPersonPhotos.clear()
+                        copy
+                    }
+                    if (batch.isNotEmpty()) {
+                        _state.update {
+                            it.copy(personPhotos = it.personPhotos + batch)
+                        }
+                        schedulePersonPhotosSave()
+                    }
+                    val done = synchronized(pendingPersonPhotos) {
+                        if (pendingPersonPhotos.isEmpty()) {
+                            personPhotosFlushJob = null
+                            true
+                        } else false
+                    }
+                    if (done) break
+                }
+            }
+        }
+    }
     private fun schedulePersonPhotosSave() {
         personPhotosSaveJob?.cancel()
         personPhotosSaveJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1998,12 +2069,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     result.networkError -> "~${System.currentTimeMillis()}"
                     else -> "!$today"
                 }
-                var updated: Map<String, String> = emptyMap()
-                _state.update {
-                    updated = it.personPhotos + (key to stored)
-                    it.copy(personPhotos = updated)
-                }
-                schedulePersonPhotosSave()
+                queuePersonPhoto(key, stored)
             } finally {
                 photoFetchInFlight.remove(key)
             }
@@ -2042,19 +2108,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val updatedCast = _state.value.tmdbCast + (itemKey to cast)
                 _state.update { it.copy(tmdbCast = updatedCast, personPhotos = photos) }
-                store.savePersonPhotos(photos)
-                val cacheKey = imdbId ?: ImdbRatings.cacheKey(item)
-                val raw = JsonUtil.json.encodeToString(
-                    kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()),
-                    cast.take(40),
-                )
-                val persisted = _state.value.tmdbCast.entries.associate { (k, v) ->
-                    k to JsonUtil.json.encodeToString(
+                // Encode+persist off-main (v1.2.135): re-encoding
+                // EVERY cached cast list ran on Main (viewModelScope
+                // default) each time a title's cast landed.
+                val castSnapshot = _state.value.tmdbCast
+                withContext(Dispatchers.IO) {
+                    store.savePersonPhotos(photos)
+                    val cacheKey = imdbId ?: ImdbRatings.cacheKey(item)
+                    val raw = JsonUtil.json.encodeToString(
                         kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()),
-                        v.take(40),
+                        cast.take(40),
                     )
-                } + (cacheKey to raw) + (itemKey to raw)
-                store.saveTmdbCast(persisted)
+                    val persisted = castSnapshot.entries.associate { (k, v) ->
+                        k to JsonUtil.json.encodeToString(
+                            kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()),
+                            v.take(40),
+                        )
+                    } + (cacheKey to raw) + (itemKey to raw)
+                    store.saveTmdbCast(persisted)
+                }
             } finally {
                 tmdbCastInFlight.remove(itemKey)
             }
@@ -2252,6 +2324,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val seriesDetailListeners =
         HashMap<String, MutableList<(SeriesDetail) -> Unit>>()
     private var seriesCacheSaveJob: kotlinx.coroutines.Job? = null
+    private val seriesEncodedCache =
+        HashMap<String, Pair<SeriesDetail, String>>()
 
     private fun cacheSeriesDetail(
         key: String,
@@ -2288,10 +2362,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .take(40)
                     .map { it.first }
             }
+            // Reuse encoded strings for unchanged instances
+            // (v1.2.135): every save re-encoded all 40 series.
             val encoded = snapshot.associate { (key, fetchedAt, detail) ->
-                key to "$fetchedAt\n" + JsonUtil.json.encodeToString(
-                    SeriesDetail.serializer(), detail,
-                )
+                val cached = synchronized(seriesEncodedCache) {
+                    seriesEncodedCache[key]
+                }
+                val raw = if (cached != null && cached.first === detail &&
+                    cached.second.startsWith("$fetchedAt\n")
+                ) cached.second else {
+                    val fresh = "$fetchedAt\n" +
+                        JsonUtil.json.encodeToString(
+                            SeriesDetail.serializer(), detail,
+                        )
+                    synchronized(seriesEncodedCache) {
+                        seriesEncodedCache[key] = detail to fresh
+                    }
+                    fresh
+                }
+                key to raw
             }
             runCatching { store.saveSeriesDetailCache(encoded) }
         }
@@ -2340,7 +2429,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             episodePrefetchQueue.addLast(item)
             episodePrefetchQueuedKeys += key
-            if (episodePrefetchWorkers < 3) {
+            if (episodePrefetchWorkers < 2) {
                 episodePrefetchWorkers++
                 viewModelScope.launch { episodePrefetchWorker() }
             }
@@ -2355,6 +2444,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 else episodePrefetchQueuedKeys.remove(detailKey(next))
                 next
             } ?: return
+            if (cachedSeriesDetail(item) != null) continue
+            // Yield to scroll + posters (v1.2.135): dwell fetches
+            // are background warmth, never a reason to miss a
+            // frame. Press/open bypasses this queue entirely.
+            while (ScrollGate.scrolling ||
+                com.neo.novastream.data.PosterLoads.shouldYieldNow()
+            ) delay(150)
             if (cachedSeriesDetail(item) != null) continue
             runCatching { fetchSeriesDetail(item) }
         }
@@ -2473,7 +2569,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 synchronized(seriesCache) {
                     seriesCacheAccessAt[key] = System.currentTimeMillis()
                 }
-                scheduleSeriesCacheSave()
+                // No save for an access touch (v1.2.135): it
+                // re-encoded all 40 series + rewrote DataStore
+                // 700ms after every cached open, exactly as the
+                // user started scrolling. Access order is picked
+                // up by the next real cache save.
             }
             val fetchedAt = synchronized(seriesCache) {
                 seriesCacheAt[key] ?: 0L
@@ -2699,11 +2799,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         key: String,
         detail: SeriesDetail,
     ) {
-        if (detail.episodes.none {
-                EpisodeTitles.needsTitle(it.title) || it.icon.isBlank()
-            }
-        ) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
+            // needsTitle regex scan over all episodes off-main
+            // (v1.2.135); it ran on Main on every cached open.
+            if (detail.episodes.none {
+                    EpisodeTitles.needsTitle(it.title) || it.icon.isBlank()
+                }
+            ) return@launch
             val enriched = runCatching { EpisodeTitles.enrich(detail) }
                 .getOrDefault(detail)
             if (enriched != detail) {
@@ -2860,14 +2962,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            // Atomic merge: two detail fetches landing together
-            // must not each merge over the same stale index.
-            var merged: List<CastIndexEntry> = emptyList()
-            _state.update {
-                merged = CatalogQuery.mergeCastIndex(it.castIndex, entries)
-                it.copy(castIndex = merged)
+            // Merge off-main (v1.2.135): sorting/copying up to
+            // 6,000 index entries inside _state.update ran on
+            // Main on every detail fetch landing. Serialized by
+            // castIndexMutex so two fetches cannot merge over
+            // the same stale index.
+            castIndexMutex.withLock {
+                val merged = withContext(Dispatchers.Default) {
+                    CatalogQuery.mergeCastIndex(
+                        _state.value.castIndex, entries,
+                    )
+                }
+                _state.update { it.copy(castIndex = merged) }
+                withContext(Dispatchers.IO) {
+                    store.saveCastIndex(merged)
+                }
             }
-            store.saveCastIndex(merged)
         }
     }
 

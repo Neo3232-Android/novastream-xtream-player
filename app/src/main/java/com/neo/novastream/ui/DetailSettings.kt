@@ -365,7 +365,26 @@ internal fun personDisplayName(name: String): String {
  */
 internal data class EpisodeSummary(val text: String, val trimmed: Boolean)
 
+// Bounded summary cache (v1.2.135): the sentence scan re-ran on
+// every lazy re-entry of an episode card during scroll.
+private val episodeSummaryCache: MutableMap<String, EpisodeSummary> =
+    java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, EpisodeSummary>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, EpisodeSummary>?,
+            ): Boolean = size > 300
+        }
+    )
+
 internal fun episodeSummary(plot: String, maxChars: Int = 195): EpisodeSummary {
+    val key = "$maxChars\n$plot"
+    episodeSummaryCache[key]?.let { return it }
+    val computed = computeEpisodeSummary(plot, maxChars)
+    episodeSummaryCache[key] = computed
+    return computed
+}
+
+private fun computeEpisodeSummary(plot: String, maxChars: Int): EpisodeSummary {
     val full = plot.trim().replace(Regex("\\s+"), " ")
     if (full.length <= maxChars) return EpisodeSummary(full, trimmed = false)
 
@@ -487,8 +506,22 @@ private fun PersonDisplayName(name: String, maxWidth: androidx.compose.ui.unit.D
  */
 @Composable
 private fun rememberMergedGenre(detail: StreamItem): String {
-    val imdbGenres = com.neo.novastream.data.ImdbRatings.genresFor(detail)
-    val tmdbGenres = TmdbRatings.genresFor(detail)
+    // Cache key remembered (v1.2.135): genresFor() re-normalized
+    // the title (cacheKey) on every recomposition, twice (hero +
+    // body). Read this title's entries directly by the one key.
+    val ratingKey = remember(detail.type, detail.name) {
+        com.neo.novastream.data.ImdbRatings.cacheKey(detail)
+    }
+    val imdbRaw = com.neo.novastream.data.ImdbRatings.resolved[ratingKey]
+    val tmdbRaw = TmdbRatings.resolved[ratingKey]
+    val imdbGenres = remember(imdbRaw) {
+        imdbRaw?.split('|')?.getOrNull(2)
+            ?.split('/')?.map { it.trim() }?.filter { it.isNotBlank() }
+            .orEmpty()
+    }
+    val tmdbGenres = remember(tmdbRaw) {
+        TmdbRatings.genresFromCacheValue(tmdbRaw)
+    }
     return remember(detail.type, detail.id, detail.genre, imdbGenres, tmdbGenres) {
         com.neo.novastream.data.ImdbRatings
             .mergeGenres(detail.genre, imdbGenres + tmdbGenres)
@@ -636,6 +669,15 @@ fun ItemDetailScreen(
     onOpenActor: (CastMember) -> Unit = {},
 ) {
     val context = LocalContext.current
+    // Stable card callbacks (v1.2.135): fresh lambdas per episode/
+    // cast/similar card made them non-skippable, so every
+    // enrichment state update (photos, cast, episodes landing)
+    // recomposed every visible card mid-scroll.
+    val onPlayState = androidx.compose.runtime.rememberUpdatedState(onPlay)
+    val onOpenActorState =
+        androidx.compose.runtime.rememberUpdatedState(onOpenActor)
+    val onOpenItemState =
+        androidx.compose.runtime.rememberUpdatedState(onOpenItem)
     // Instant description: cached detail (prefetched / previously
     // opened) or catalog plot shows on first frame, no "Loading".
     var detail by remember(item.id) { mutableStateOf(vm.cachedDetail(item) ?: item) }
@@ -683,8 +725,19 @@ fun ItemDetailScreen(
         // entrance delay. Only cast/preconnect wait for the
         // entrance to settle (v1.2.33 hiccup fix).
         launch { delay(420); vm.preconnectPlayback(item); vm.loadTmdbCast(item) }
-        // Warm official trailer in background (v1.2.102).
-        launch { delay(150); vm.preloadTrailer(item) }
+        // Warm official trailer in background (v1.2.102), but
+        // only once entry/scroll/posters settle (v1.2.135): it
+        // downloads ~4 MiB of segments and starting 150ms after
+        // open competed with episodes/cast/posters for network
+        // and CPU during the entrance. Tapping Trailer earlier
+        // still resolves on demand exactly as before.
+        launch {
+            delay(2_500)
+            while (ScrollGate.scrolling ||
+                com.neo.novastream.data.PosterLoads.shouldYieldNow()
+            ) delay(200)
+            vm.preloadTrailer(item)
+        }
         when (item.type) {
             ContentType.VOD -> {
                 detail = vm.fetchVodDetail(item)
@@ -755,10 +808,29 @@ fun ItemDetailScreen(
     // Index photos scanned only when the cast index itself changes
     // (v1.2.133 stutter fix): this filter+associate over the whole
     // index used to re-run on EVERY person-photo resolution.
-    val indexPhotos = remember(state.castIndex) {
-        state.castIndex
-            .filter { it.photoUrl.isNotBlank() }
-            .associate { it.personKey to it.photoUrl }
+    // Only the directors on screen are needed, computed off-main
+    // (v1.2.135): filtering+associating the whole 6,000-entry
+    // cast index ran in composition on every index change.
+    val directorKeys = remember(directors) {
+        directors.map { CatalogQuery.personKey(it) }.toSet()
+    }
+    val indexPhotos by androidx.compose.runtime.produceState(
+        initialValue = emptyMap<String, String>(),
+        state.castIndex, directorKeys,
+    ) {
+        value = if (directorKeys.isEmpty()) emptyMap()
+        else kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.Default,
+        ) {
+            val out = HashMap<String, String>()
+            for (entry in state.castIndex) {
+                if (entry.personKey in directorKeys &&
+                    entry.photoUrl.isNotBlank() &&
+                    entry.personKey !in out
+                ) out[entry.personKey] = entry.photoUrl
+            }
+            out
+        }
     }
     val directorPhotoByKey = remember(directors, tmdbCast, state.personPhotos, indexPhotos) {
         directors.associate { director ->
@@ -819,7 +891,20 @@ fun ItemDetailScreen(
             .orEmpty()
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    // Report detail scrolling to the same gate browse/Home use
+    // (v1.2.135), so rating/trailer/dwell background work yields
+    // while title details scroll too, not only poster grids.
+    val detailListState =
+        androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(detailListState) {
+        androidx.compose.runtime.snapshotFlow {
+            detailListState.isScrollInProgress
+        }.collect { ScrollGate.scrolling = it }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ScrollGate.scrolling = false }
+    }
+    LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero", contentType = "hero") {
             DetailHero(detail = detail, onBack = onBack)
         }
@@ -1179,7 +1264,7 @@ fun ItemDetailScreen(
                                 // when it fits, first name only when
                                 // the full name would wrap.
                                 .width(102.dp)
-                                .clickable { onOpenActor(member) },
+                                .clickable { onOpenActorState.value(member) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             PersonAvatar(
@@ -1233,7 +1318,9 @@ fun ItemDetailScreen(
                             modifier = Modifier
                                 .width(92.dp)
                                 .clickable {
-                                    onOpenActor(CastMember(director, photoUrl = knownPhoto))
+                                    onOpenActorState.value(
+                                        CastMember(director, photoUrl = knownPhoto)
+                                    )
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -1413,21 +1500,38 @@ fun ItemDetailScreen(
                     key = { _, episode -> episode.id },
                     contentType = { _, _ -> "episode" },
                 ) { index, episode ->
+                    val detailState =
+                        androidx.compose.runtime.rememberUpdatedState(detail)
+                    val episodesState =
+                        androidx.compose.runtime.rememberUpdatedState(sd.episodes)
                     EpisodeRow(
                         episode = episode,
+                        entranceKey = "${detail.id}_${episode.id}",
                         index = index,
-                        onPlay = {
-                            onPlay(vm.playRequestForEpisode(detail, episode, sd.episodes))
+                        onPlay = remember(episode.id) {
+                            {
+                                onPlayState.value(
+                                    vm.playRequestForEpisode(
+                                        detailState.value, episode,
+                                        episodesState.value,
+                                    )
+                                )
+                            }
                         },
-                        onDownload = {
-                            val ok = vm.download(
-                                vm.playRequestForEpisode(detail, episode, sd.episodes)
-                            )
-                            NovaToast.makeText(
-                                context,
-                                if (ok) "Download started" else "This stream can't be downloaded",
-                                NovaToast.LENGTH_SHORT,
-                            ).show()
+                        onDownload = remember(episode.id) {
+                            {
+                                val ok = vm.download(
+                                    vm.playRequestForEpisode(
+                                        detailState.value, episode,
+                                        episodesState.value,
+                                    )
+                                )
+                                NovaToast.makeText(
+                                    context,
+                                    if (ok) "Download started" else "This stream can't be downloaded",
+                                    NovaToast.LENGTH_SHORT,
+                                ).show()
+                            }
                         },
                     )
                 }
@@ -1463,13 +1567,20 @@ fun ItemDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(similarList, key = { "sim_${it.type}_${it.id}" }, contentType = { "card" }) { sim ->
+                            val simKey = "${sim.type}_${sim.id}"
+                            val similarState =
+                                androidx.compose.runtime.rememberUpdatedState(similarList)
                             ItemGridCard(
                                 item = sim,
-                                isFavorite = "${sim.type}_${sim.id}" in state.favoriteKeys,
-                                onClick = { onOpenItem(sim, similarList) },
-                                onToggleFavorite = { vm.toggleFavorite(sim) },
+                                isFavorite = simKey in state.favoriteKeys,
+                                onClick = remember(simKey) {
+                                    { onOpenItemState.value(sim, similarState.value) }
+                                },
+                                onToggleFavorite = remember(simKey) {
+                                    { vm.toggleFavorite(sim) }
+                                },
                                 modifier = Modifier.width(130.dp),
-                                watched = "${sim.type}_${sim.id}" in state.watchedKeys,
+                                watched = simKey in state.watchedKeys,
                             )
                         }
                     }
@@ -1877,8 +1988,31 @@ private fun EpisodeTitleText(title: String, episodeNum: Int) {
         }
     }
 }
+// Episodes that already played their entrance this process
+// (v1.2.135): lazy re-entry replayed the full 3D bounce every
+// time a card scrolled back into composition. First entry is
+// pixel-identical animation v2; re-entry is still. Bounded.
+private val episodeEntranceSeen: MutableSet<String> =
+    java.util.Collections.synchronizedSet(
+        object : LinkedHashSet<String>() {
+            override fun add(element: String): Boolean {
+                if (size >= 600) iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
+                return super.add(element)
+            }
+        }
+    )
+
 @Composable
-private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun EpisodeRow(
+    episode: Episode,
+    entranceKey: String,
+    index: Int,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    val animateEntrance = remember(entranceKey) {
+        episodeEntranceSeen.add(entranceKey)
+    }
     // Approved episode preview (Mohammed, 2026-12-17): thumbnail
     // left; E badge beside the full flowing gradient title; the
     // time/date in a centred gradient pill below the title (no
@@ -1893,7 +2027,7 @@ private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownl
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .bouncyEntrance(index),
+            .bouncyEntrance(index, animateEntrance = animateEntrance),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
