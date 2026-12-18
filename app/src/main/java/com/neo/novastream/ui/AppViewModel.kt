@@ -1635,19 +1635,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             ),
                         )
-                    } ?: emptyList(),
+                    } ?: emptyList<SmartCollections.Collection>(),
                     // Smart rows build in the deferred idle pass:
                     // Home titles must paint instantly like before,
                     // not wait behind another full-catalog pass.
                     // Diff + versions deferred to idle (below);
                     // placeholders keep the Quint shape.
                     Discovery.CatalogDiff(),
-                    emptyMap(),
+                    emptyMap<String, List<StreamItem>>(),
                 )
             }
             val home = derivedAll.a
             val itemIndex = derivedAll.b
-            val smartCollections = if (tasteHiddenKeys.isEmpty()) {
+            val smartCollections: List<SmartCollections.Collection> =
+                if (tasteHiddenKeys.isEmpty()) {
                 derivedAll.c
             } else {
                 derivedAll.c.mapNotNull { row ->
