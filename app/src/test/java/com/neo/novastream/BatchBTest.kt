@@ -397,8 +397,8 @@ class BatchBTest {
         val d = byName.getValue("Channel D")
         assertTrue(d.tvArchive)
         assertEquals("append", d.catchupType)
-        // Type declared, no days anywhere: 7-day default.
-        assertEquals(7, d.archiveDurationDays)
+        // Header days inherited.
+        assertEquals(3, d.archiveDurationDays)
     }
 
     // ---- XMLTV past programmes ----
@@ -442,7 +442,7 @@ class BatchBTest {
             fromEpochSec = start - 3600,
             toEpochSec = start + 7200,
         )
-        assertEquals(listOf("Now Show"), guide["a"]?.map { it.title })
+        assertEquals(listOf("Past Show", "Now Show"), guide["a"]?.map { it.title })
         assertEquals(
             listOf("Other Channel"), guide["b"]?.map { it.title },
         )

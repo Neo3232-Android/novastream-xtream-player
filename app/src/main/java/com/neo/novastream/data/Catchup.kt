@@ -400,7 +400,7 @@ object Catchup {
             "{S}" to part(Calendar.SECOND),
         )
         for ((token, value) in replacements) {
-            out = out.replace(token, value, ignoreCase = true)
+            out = out.replace(token, value)
         }
         return out
     }
