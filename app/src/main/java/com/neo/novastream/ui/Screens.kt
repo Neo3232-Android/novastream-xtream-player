@@ -1069,6 +1069,8 @@ fun HomeScreen(
     onGuide: () -> Unit = {},
 ) {
     val profile = state.activeProfile
+    // Hot progress slice collected at Home/LiveNow leaves only.
+    val progress by vm.progressState.collectAsState()
     var selectedGroupId by remember(
         state.activeProfileId, state.activeViewerId,
     ) {
@@ -1095,7 +1097,7 @@ fun HomeScreen(
     // their genres/cast away and never appear. Computed off-main;
     // previous row stays while it recomputes, posters win.
     val recommendations by produceState<List<ExplainedItem>>(
-        initialValue = emptyList(), state.history, catalog,
+        initialValue = emptyList(), progress.history, catalog,
         state.itemIndex, state.watchedKeys, hideAdultRecs,
         state.activeProfileId, state.hiddenCategories,
         state.tasteSignals, state.activeViewerId,
@@ -1128,7 +1130,7 @@ fun HomeScreen(
                         weight = 3.0, prefix = "Because you liked",
                     )
                 }
-            val historySeeds = state.history
+            val historySeeds = progress.history
                 .filter { it.profileId == profileId }
                 .mapNotNull { state.itemIndex["${it.type}_${it.itemId}"] }
                 .distinctBy { Taste.itemKey(it) }
@@ -1154,7 +1156,7 @@ fun HomeScreen(
                 Taste.excludedKeys(state.tasteSignals, profileId) +
                 taste.filter { it.signal == TasteSignal.LIKE }
                     .map { it.itemKey }.toSet() +
-                state.history.filter { it.profileId == profileId }
+                progress.history.filter { it.profileId == profileId }
                     .map { "${it.type}_${it.itemId}" }.toSet()
             Discovery.recommendationsExplained(
                 positiveSeeds = likedSeeds + historySeeds,
@@ -1197,22 +1199,22 @@ fun HomeScreen(
         state.hiddenCategories, state.activeProfileId,
     ) { hiddenKeys(state) }
     val recent = remember(
-        state.history, state.activeProfileId, state.itemIndex,
+        progress.history, state.activeProfileId, state.itemIndex,
         hideAdultRecs, homeHiddenKeys, state.activeViewerId,
     ) {
         Visibility.visibleHistory(
-            state.history, state.activeProfileId, state.itemIndex,
+            progress.history, state.activeProfileId, state.itemIndex,
             hideAdultRecs, homeHiddenKeys,
         ).take(20)
     }
     // Home derivations remembered (v1.2.136): these ran unremembered
     // in the LazyColumn DSL on every whole-state update.
     val continueItems = remember(
-        state.continueWatching, state.activeProfileId, state.itemIndex,
+        progress.continueWatching, state.activeProfileId, state.itemIndex,
         hideAdultRecs, homeHiddenKeys, state.activeViewerId,
     ) {
         Visibility.visibleContinue(
-            state.continueWatching, state.activeProfileId, state.itemIndex,
+            progress.continueWatching, state.activeProfileId, state.itemIndex,
             hideAdultRecs, homeHiddenKeys,
         )
     }
@@ -2597,7 +2599,7 @@ fun HomeScreen(
                     modifier = Modifier.weight(1.15f),
                     onClick = {
                         if (which == "Continue Watching") {
-                            val removed = state.continueWatching.filter {
+                            val removed = progress.continueWatching.filter {
                                 it.profileId == state.activeProfileId
                             }
                             vm.clearContinueWatching()
@@ -2605,7 +2607,7 @@ fun HomeScreen(
                                 vm.restoreContinueWatching(removed)
                             }
                         } else {
-                            val removed = state.history.filter {
+                            val removed = progress.history.filter {
                                 it.profileId == state.activeProfileId
                             }
                             vm.clearRecentWatched()
@@ -5970,8 +5972,9 @@ private fun LiveNowRow(
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onPlay: (PlayRequest) -> Unit,
 ) {
+    val progress by vm.progressState.collectAsState()
     val channels = remember(
-        state.favorites, state.history, state.itemIndex, state.activeProfileId,
+        state.favorites, progress.history, state.itemIndex, state.activeProfileId,
         state.settings.parentalEnabled, state.adultUnlocked,
         state.hiddenCategories,
     ) {
@@ -5988,7 +5991,7 @@ private fun LiveNowRow(
         state.favorites
             .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
             .forEach { add(state.itemIndex["${it.type}_${it.itemId}"]) }
-        state.history
+        progress.history
             .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
             .forEach { add(state.itemIndex["${it.type}_${it.itemId}"]) }
         out.take(20)

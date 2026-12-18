@@ -176,14 +176,12 @@ data class MetadataState(
     val personPhotos: Map<String, String> = emptyMap(),
     /** itemKey -> TMDB cast with photos (one request per title). */
     val tmdbCast: Map<String, List<CastMember>> = emptyMap(),
-    /** personKey -> cached external filmography credits. */
-    val filmographyCache: Map<String, FilmographyCacheEntry> = emptyMap(),
     /** personKey -> catalog titles matched from external filmography. */
     val externalActorTitles: Map<String, List<StreamItem>> = emptyMap(),
     /** personKeys whose external filmography is currently loading. */
     val filmographyLoading: Set<String> = emptySet(),
-    /** "titleKey|year" -> chosen trailer "videoId|title|channel". */
-    val trailerCache: Map<String, String> = emptyMap(),
+    /** Detail-open cast index entries (actor search/photos). */
+    val castIndex: List<CastIndexEntry> = emptyList(),
 )
 
 /**
@@ -194,6 +192,18 @@ data class MetadataState(
  */
 data class DownloadsState(
     val downloads: List<DownloadEntry> = emptyList(),
+)
+
+/**
+ * Hot progress state, split out of [UiState] (structural
+ * phase): Continue/History publish every ~5s during playback;
+ * in UiState each tick copied the root state and re-invoked
+ * the player screen with fresh lambdas. Collected only by
+ * Home, title detail, Settings counts and Live Now.
+ */
+data class ProgressState(
+    val history: List<HistoryItem> = emptyList(),
+    val continueWatching: List<ContinueItem> = emptyList(),
 )
 
 data class UiState(
@@ -207,8 +217,6 @@ data class UiState(
     val catalogLoading: Boolean = false,
     val catalogError: String? = null,
     val favorites: List<FavItem> = emptyList(),
-    val history: List<HistoryItem> = emptyList(),
-    val continueWatching: List<ContinueItem> = emptyList(),
     val adultUnlocked: Boolean = false,
     val ready: Boolean = false,
     /** O(1) favorite lookups: "TYPE_id" keys for the active profile. */
@@ -255,9 +263,6 @@ data class UiState(
     val showLoadingScreen: Boolean = false,
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
-    val castIndex: List<CastIndexEntry> = emptyList(),
-    /** Inverted actor/director index, built off-main per catalog load. */
-    val peopleIndex: CatalogQuery.PeopleIndex? = null,
     /** Catalog title index for instant filmography matching, off-main. */
     val titleIndex: CatalogQuery.TitleIndex? = null,
     // ---- Batch C discovery ----
@@ -294,6 +299,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _downloadsState = MutableStateFlow(DownloadsState())
     val downloadsState: StateFlow<DownloadsState> =
         _downloadsState.asStateFlow()
+    private val _progressState = MutableStateFlow(ProgressState())
+    val progressState: StateFlow<ProgressState> =
+        _progressState.asStateFlow()
+
+    // Trailer/filmography caches have no UI readers: private
+    // vars (searchIndex precedent), never state, so resolving a
+    // trailer recomposes nothing.
+    @Volatile
+    private var filmographyCache: Map<String, FilmographyCacheEntry> =
+        emptyMap()
+
+    @Volatile
+    private var trailerCache: Map<String, String> = emptyMap()
 
     private var loadedProfileId: String = ""
     /** Per-section sort chosen this session; fresh launch uses defaults. */
@@ -629,10 +647,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val maturity = viewer?.maturity ?: ViewerMaturity.ADULT
         val maturityChanged = Visibility.activeMaturity != maturity
         Visibility.activeMaturity = maturity
+        val progress = _progressState.value
         if (st.viewerProfiles == siblings &&
             st.activeViewerId == (viewer?.id ?: "") &&
-            st.favorites == favorites && st.history == history &&
-            st.continueWatching == continueWatching &&
+            st.favorites == favorites && progress.history == history &&
+            progress.continueWatching == continueWatching &&
             st.watched == watched && st.favGroups == groups &&
             st.tasteSignals == taste && st.settings == effective &&
             st.ready == ready
@@ -647,8 +666,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 watchlist = favorites,
                 favoriteKeys = favKeys(favorites, serverId),
                 watchlistKeys = favKeys(favorites, serverId),
-                history = history,
-                continueWatching = continueWatching,
                 watched = watched,
                 watchedKeys = favKeys(watched, serverId),
                 favGroups = groups,
@@ -657,6 +674,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 settings = effective,
                 ready = ready,
             )
+        }
+        // Synchronous with the root publish above: a viewer
+        // switch can never paint one viewer's Continue row
+        // under another viewer's favorites for a frame.
+        _progressState.update {
+            it.copy(history = history, continueWatching = continueWatching)
         }
         // Only recompute when the published catalog belongs to
         // the active server: during a server switch the old
@@ -1115,12 +1138,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // a record landing before this load must not be
             // overwritten, and persisted entries must not be lost.
             castIndexMutex.withLock {
-                val current = _state.value.castIndex
+                val current = _metadataState.value.castIndex
                 val merged = if (current.isEmpty()) list
                 else withContext(Dispatchers.Default) {
                     CatalogQuery.mergeCastIndex(list, current)
                 }
-                _state.update { it.copy(castIndex = merged) }
+                _metadataState.update { it.copy(castIndex = merged) }
             }
         }
         viewModelScope.launch {
@@ -1196,12 +1219,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             delay(900)
             val map = store.filmography.first()
-            _metadataState.update { it.copy(filmographyCache = map + it.filmographyCache) }
+            filmographyCache = map + filmographyCache
         }
         viewModelScope.launch {
             delay(900)
             val map = store.trailerCache.first()
-            _metadataState.update { it.copy(trailerCache = map + it.trailerCache) }
+            trailerCache = map + trailerCache
         }
         ChannelLogos.init(application, emptyMap())
         // Debounced cache persistence (v1.2.57): every rating/logo
@@ -1594,7 +1617,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 groups = allFavGroups,
                 hiddenCategories = st.hiddenCategories,
                 reminders = st.reminders,
-                castIndex = st.castIndex,
+                castIndex = _metadataState.value.castIndex,
                 downloads = _downloadsState.value.downloads,
                 lastLiveKey = st.lastLiveKey,
                 homeSnapshotProfileId = lastHomeSnapshot?.profileId ?: "",
@@ -2962,7 +2985,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .mapNotNull { st.itemIndex[it] }
                     .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
                 ensureActive()
-                val fromCastIndex = st.castIndex
+                val fromCastIndex = _metadataState.value.castIndex
                     .filter {
                         it.profileId == st.activeProfileId &&
                             CatalogQuery.personMatches(personName, it.personName)
@@ -2995,12 +3018,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 CatalogQuery.dedupeActorTitles(
                     CatalogQuery.actorTitles(
-                        index = st.castIndex,
+                        index = _metadataState.value.castIndex,
                         profileId = st.activeProfileId,
                         personName = personName,
                         catalogItems = catalog.vod + catalog.series,
                         hideAdult = hideAdult,
-                        peopleIndex = st.peopleIndex,
+                        peopleIndex = null,
                         hiddenKeys = hiddenKeys,
                         shouldContinue = shouldContinue,
                     )
@@ -3036,7 +3059,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(emptyList())
             ensureActive()
             val dbCandidates = if (fromDb.isNotEmpty()) {
-                val photoByKey = st.castIndex
+                val photoByKey = _metadataState.value.castIndex
                     .filter { it.photoUrl.isNotBlank() }
                     .associate { it.personKey to it.photoUrl }
                 fromDb.map { hit ->
@@ -3059,7 +3082,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // a person known only from adult (or legacy
                 // unproven) cast entries must not surface in search
                 // while locked, and counts exclude hidden titles.
-                st.castIndex
+                _metadataState.value.castIndex
                     .filter {
                         it.profileId == st.activeProfileId &&
                             Visibility.isCastEntryVisible(
@@ -3199,7 +3222,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _metadataState.update { it.copy(filmographyLoading = it.filmographyLoading + key) }
         viewModelScope.launch {
             try {
-                val cached = _metadataState.value.filmographyCache[key]
+                val cached = filmographyCache[key]
                 val freshMs = 30L * 86_400_000L
                 val entry = if (cached != null && cached.entries.isNotEmpty() &&
                     System.currentTimeMillis() - cached.fetchedAt < freshMs
@@ -3208,8 +3231,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val fetched = PersonPhoto.fetchFilmography(name)
                     if (fetched.entries.isNotEmpty()) {
-                        val updated = _metadataState.value.filmographyCache + (key to fetched)
-                        _metadataState.update { it.copy(filmographyCache = updated) }
+                        filmographyCache =
+                            filmographyCache + (key to fetched)
                         store.saveFilmography(updated)
                         fetched
                     } else {
@@ -3310,7 +3333,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun fetchTrailers(item: StreamItem): List<TrailerCandidate> {
         // Cache-first: a previously chosen official trailer starts
         // resolving immediately; no search round-trip on tap.
-        val cachedRaw = _metadataState.value.trailerCache[trailerCacheKey(item)]
+        val cachedRaw = trailerCache[trailerCacheKey(item)]
         val cachedParts = cachedRaw?.split('|', limit = 3)
         if (cachedParts != null && cachedParts.size == 3 &&
             cachedParts[0].isNotBlank()
@@ -3324,14 +3347,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             year = CatalogQuery.yearOf(item),
             serverTrailer = item.trailer,
         )
-        val cachedId = _metadataState.value.trailerCache[trailerCacheKey(item)]
+        val cachedId = trailerCache[trailerCacheKey(item)]
             ?.substringBefore('|').orEmpty()
         if (cachedId.isBlank()) {
             ranked.firstOrNull()?.let { cacheTrailerChoice(item, it) }
             return ranked
         }
         val cached = ranked.firstOrNull { it.videoId == cachedId }
-            ?: _metadataState.value.trailerCache[trailerCacheKey(item)]
+            ?: trailerCache[trailerCacheKey(item)]
                 ?.split('|', limit = 3)
                 ?.takeIf { it.size == 3 && it[0].isNotBlank() }
                 ?.let { TrailerCandidate(it[0], it[1], it[2]) }
@@ -3343,8 +3366,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val key = trailerCacheKey(item)
         val value = listOf(candidate.videoId, candidate.title, candidate.channel)
             .joinToString("|") { it.replace('|', ' ') }
-        val updated = _metadataState.value.trailerCache + (key to value)
-        _metadataState.update { it.copy(trailerCache = updated) }
+        trailerCache = trailerCache + (key to value)
         viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(updated) }
     }
 
@@ -4241,10 +4263,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             castIndexMutex.withLock {
                 val merged = withContext(Dispatchers.Default) {
                     CatalogQuery.mergeCastIndex(
-                        _state.value.castIndex, entries,
+                        _metadataState.value.castIndex, entries,
                     )
                 }
-                _state.update { it.copy(castIndex = merged) }
+                _metadataState.update { it.copy(castIndex = merged) }
                 withContext(Dispatchers.IO) {
                     store.saveCastIndex(merged)
                 }
@@ -4434,7 +4456,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Recently watched live channel ids, most recent first. */
     fun recentLiveIds(): List<String> {
         val pid = _state.value.activeProfileId
-        return _state.value.history.asSequence()
+        return _progressState.value.history.asSequence()
             .filter { it.profileId == pid && it.type == ContentType.LIVE }
             .map { it.itemId }
             .distinct()
@@ -4508,7 +4530,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playRequestFor(item: StreamItem, siblings: List<StreamItem> = emptyList()): PlayRequest {
-        val resume = _state.value.continueWatching.firstOrNull {
+        val resume = _progressState.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId &&
                 it.type == item.type && it.itemId == item.id
         }?.positionMs ?: 0L
@@ -4576,8 +4598,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     seriesId = item.id,
                     profileId = _state.value.activeProfileId,
                     episodes = it.episodes,
-                    continueWatching = _state.value.continueWatching,
-                    history = _state.value.history,
+                    continueWatching = _progressState.value.continueWatching,
+                    history = _progressState.value.history,
                 )
             }
             if (sd != null && target != null) {
@@ -4595,7 +4617,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         resumeOverrideMs: Long? = null,
     ): PlayRequest {
         val (url, fallbackUrl) = episodeUrls(episode)
-        val resume = resumeOverrideMs ?: _state.value.continueWatching.firstOrNull {
+        val resume = resumeOverrideMs ?: _progressState.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId && it.episodeId == episode.id
         }?.positionMs ?: 0L
         return PlayRequest(
@@ -5029,13 +5051,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun updateHistory(transform: (List<HistoryItem>) -> List<HistoryItem>) {
-        val next = transform(_state.value.history)
-        if (next == _state.value.history) return
+        val next = transform(_progressState.value.history)
+        if (next == _progressState.value.history) return
         allHistory = ViewerProfiles.replaceSlice(
             allHistory, _state.value.activeProfileId, currentViewer(),
             { it.profileId }, { it.viewerId }, next,
         )
-        _state.update { it.copy(history = next) }
+        _progressState.update { it.copy(history = next) }
         // Explicit mutation (remove/restore/clear): flush now.
         queueContinueHistoryPersist(immediate = true)
     }
@@ -5043,13 +5065,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateContinue(
         transform: (List<ContinueItem>) -> List<ContinueItem>,
     ) {
-        val next = transform(_state.value.continueWatching)
-        if (next == _state.value.continueWatching) return
+        val next = transform(_progressState.value.continueWatching)
+        if (next == _progressState.value.continueWatching) return
         allContinue = ViewerProfiles.replaceSlice(
             allContinue, _state.value.activeProfileId, currentViewer(),
             { it.profileId }, { it.viewerId }, next,
         )
-        _state.update { it.copy(continueWatching = next) }
+        _progressState.update { it.copy(continueWatching = next) }
         // Explicit mutation (remove/restore/clear): flush now.
         queueContinueHistoryPersist(immediate = true)
     }
@@ -5128,7 +5150,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // written for this title (the two race at playback
             // start); starting playback must not erase it or mark
             // the episode watched (v1.2.40 resume fix).
-            val existing = _state.value.history.firstOrNull {
+            val existing = _progressState.value.history.firstOrNull {
                 it.profileId == pid && it.type == request.type &&
                     it.itemId == request.itemId && it.name == request.title
             }
@@ -5144,7 +5166,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             // Cap is per viewer now: this slice's 100 never
             // evict another viewer's history.
-            val updated = (listOf(entry) + _state.value.history.filterNot {
+            val updated = (listOf(entry) + _progressState.value.history.filterNot {
                 it.profileId == pid && it.type == entry.type &&
                     it.itemId == entry.itemId && it.name == entry.name
             }).take(100)
@@ -5152,7 +5174,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 allHistory, pid, currentViewer(),
                 { it.profileId }, { it.viewerId }, updated,
             )
-            _state.update { it.copy(history = updated) }
+            _progressState.update { it.copy(history = updated) }
             queueContinueHistoryPersist(immediate = true)
         }
     }
@@ -5171,8 +5193,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 positionMs.toFloat() / durationMs.toFloat()
             } else 0f
             val finished0 = durationMs > 0L && fraction0 > 0.95f
-            val front = _state.value.continueWatching.firstOrNull()
-            val historyEntry = _state.value.history.firstOrNull {
+            val front = _progressState.value.continueWatching.firstOrNull()
+            val historyEntry = _progressState.value.history.firstOrNull {
                 it.profileId == pid && it.type == request.type &&
                     it.itemId == request.itemId && it.name == request.title
             }
@@ -5192,7 +5214,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 return
             }
-            val current = _state.value.continueWatching.toMutableList()
+            val current = _progressState.value.continueWatching.toMutableList()
             current.removeAll { it.profileId == pid && it.key == key }
             // Keep the entry from 5s in — even when the stream
             // reports no duration, and even under the old 2%
@@ -5223,7 +5245,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Mirror progress into history so SeriesPlay can resume
             // the same episode even if the Continue entry is gone,
             // and only counts it watched once actually finished.
-            val history = _state.value.history.toMutableList()
+            val history = _progressState.value.history.toMutableList()
             val hIdx = history.indexOfFirst {
                 it.profileId == pid && it.type == request.type &&
                     it.itemId == request.itemId && it.name == request.title
@@ -5250,7 +5272,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 allHistory, pid, currentViewer(),
                 { it.profileId }, { it.viewerId }, historyList,
             )
-            _state.update {
+            _progressState.update {
                 it.copy(continueWatching = continueList, history = historyList)
             }
             // Steady ticks coalesce; the finished transition
@@ -5763,7 +5785,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ): PlayRequest? {
         val playableUri = downloadPlayableUri(entry) ?: return null
         val resume = entry.resumePositionMs.takeIf { it > 0 }
-            ?: _state.value.continueWatching.firstOrNull {
+            ?: _progressState.value.continueWatching.firstOrNull {
                 it.profileId == _state.value.activeProfileId &&
                     it.itemId == entry.itemId && entry.itemId.isNotBlank() &&
                     (entry.episodeId.isBlank() ||

@@ -116,11 +116,14 @@ fun ActorScreen(
     var visibleCount by remember(person.name) { mutableIntStateOf(90) }
     val catalog = state.catalog
     val hideAdult = adultHidden(state)
+    // Hot metadata slice collected at this leaf only.
+    val metadata by vm.metadataState.collectAsState()
     // Instant inverted-index lookup (fuzzy for misspellings); the old
     // per-tap scan of ~48k titles with regex normalization is gone.
     val titles by produceState<List<StreamItem>?>(
-        initialValue = null, person.name, catalog, state.castIndex, state.itemIndex,
-        state.peopleIndex, hideAdult,
+        initialValue = null, person.name, catalog,
+        metadata.castIndex, state.itemIndex,
+        hideAdult,
     ) {
         value = vm.actorTitlesFor(person.name)
     }
@@ -131,19 +134,17 @@ fun ActorScreen(
         vm.loadActorFilmography(person.name)
     }
     val personKey = CatalogQuery.personKey(person.name)
-    // Hot metadata slice collected at this leaf only.
-    val metadata by vm.metadataState.collectAsState()
     val externalTitles = metadata.externalActorTitles[personKey].orEmpty()
     val filmographyLoading = personKey in metadata.filmographyLoading
     val knownPhoto = remember(
-        person.photoUrl, personKey, metadata.personPhotos, state.castIndex,
+        person.photoUrl, personKey, metadata.personPhotos, metadata.castIndex,
     ) {
         person.photoUrl.ifBlank {
             metadata.personPhotos[personKey]
                 ?.takeUnless { it.startsWith("!") || it.startsWith("~") }
                 .orEmpty()
         }.ifBlank {
-            state.castIndex.firstOrNull {
+            metadata.castIndex.firstOrNull {
                 it.personKey == personKey && it.photoUrl.isNotBlank()
             }?.photoUrl.orEmpty()
         }

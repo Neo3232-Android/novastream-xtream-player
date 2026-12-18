@@ -813,6 +813,7 @@ fun ItemDetailScreen(
     // merges on every recomposition fed detail scroll jank.
     // Hot metadata slice collected at this leaf only.
     val metadata by vm.metadataState.collectAsState()
+    val progress by vm.progressState.collectAsState()
     val tmdbCast = metadata.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
     val castMembers = remember(detail.castMembers, detail.cast, tmdbCast) {
         TmdbCast.mergeCast(
@@ -849,14 +850,14 @@ fun ItemDetailScreen(
     }
     val indexPhotos by androidx.compose.runtime.produceState(
         initialValue = emptyMap<String, String>(),
-        state.castIndex, directorKeys,
+        metadata.castIndex, directorKeys,
     ) {
         value = if (directorKeys.isEmpty()) emptyMap()
         else kotlinx.coroutines.withContext(
             kotlinx.coroutines.Dispatchers.Default,
         ) {
             val out = HashMap<String, String>()
-            for (entry in state.castIndex) {
+            for (entry in metadata.castIndex) {
                 if (entry.personKey in directorKeys &&
                     entry.photoUrl.isNotBlank() &&
                     entry.personKey !in out
@@ -924,10 +925,10 @@ fun ItemDetailScreen(
             .orEmpty()
     }
     val watchedEpisodeSet = remember(
-        state.history, state.activeProfileId, detail.id,
+        progress.history, state.activeProfileId, detail.id,
     ) {
         MediumLater.watchedEpisodes(
-            state.history, state.activeProfileId, detail.id,
+            progress.history, state.activeProfileId, detail.id,
         )
     }
     // Batch C NEW episode badges: exact ids from detail refresh;
@@ -1017,15 +1018,15 @@ fun ItemDetailScreen(
                     // the moment they arrive.
                     val target = remember(
                         seriesDetail, detail.id, state.activeProfileId,
-                        state.continueWatching, state.history,
+                        progress.continueWatching, progress.history,
                     ) {
                         seriesDetail?.let { sd ->
                             SeriesPlay.target(
                                 seriesId = detail.id,
                                 profileId = state.activeProfileId,
                                 episodes = sd.episodes,
-                                continueWatching = state.continueWatching,
-                                history = state.history,
+                                continueWatching = progress.continueWatching,
+                                history = progress.history,
                             )
                         }
                     }
@@ -1052,8 +1053,8 @@ fun ItemDetailScreen(
                                             profileId = state.activeProfileId,
                                             episodes = it.episodes,
                                             continueWatching =
-                                                state.continueWatching,
-                                            history = state.history,
+                                                progress.continueWatching,
+                                            history = progress.history,
                                         )
                                     }
                                     if (loaded != null &&
@@ -4269,9 +4270,11 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
 fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     val context = LocalContext.current
     val settings = state.settings
-    // Hot downloads slice: only Settings (summary refresh) and
-    // the Downloads screen collect it, never the root.
+    // Hot downloads/progress slices: only Settings (summary
+    // refresh, clear-row counts) and the Downloads screen
+    // collect them, never the root.
     val downloadsState by vm.downloadsState.collectAsState()
+    val progress by vm.progressState.collectAsState()
     var showPinSetup by remember { mutableStateOf(false) }
     var showViewers by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
@@ -5533,7 +5536,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsRow(
                 title = "Clear watch history",
-                subtitle = "${state.history.size} entries" +
+                subtitle = "${progress.history.size} entries" +
                         (state.activeViewer?.let { " • ${it.name}" } ?: ""),
                 onClick = {
                     vm.clearHistory()
@@ -5551,7 +5554,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsRow(
                 title = "Clear continue watching",
-                subtitle = "${state.continueWatching.size} items" +
+                subtitle = "${progress.continueWatching.size} items" +
                         (state.activeViewer?.let { " • ${it.name}" } ?: ""),
                 onClick = {
                     vm.clearContinue()
