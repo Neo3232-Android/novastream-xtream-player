@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.retryWhen
@@ -189,6 +190,68 @@ class Store(rawContext: Context) {
     ) {
         context.cacheDataStore.edit { it[key] = value }
         context.dataStore.edit { it.remove(key) }
+    }
+
+    /**
+     * SQLite-backed disposable string-map cache (structural
+     * phase): row-per-entry in [CacheDb], diff writes, one-time
+     * import from the cache/legacy DataStore blob on first touch.
+     * The flow re-reads only when a save bumps the cache version.
+     */
+    private fun sqliteCacheFlow(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+    ): Flow<Map<String, String>> =
+        cacheVersions.map { it[key.name] ?: 0L }
+            .distinctUntilChanged()
+            .map {
+                ensureSqliteMigrated(key)
+                CacheDb.get(context).readAll(key.name)
+            }
+            .flowOn(Dispatchers.IO)
+
+    private suspend fun ensureSqliteMigrated(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+    ) {
+        synchronized(sqliteMigrated) {
+            if (key.name in sqliteMigrated) return
+            sqliteMigrated.add(key.name)
+        }
+        val db = CacheDb.get(context)
+        if (!db.isEmpty(key.name)) return
+        // Import the DataStore blob (cache store wins over legacy
+        // main store, same precedence as cacheKeyFlow), then drop
+        // both copies so the blob stops being rewritten forever.
+        val raw = runCatching {
+            context.safeCacheData.map { it[key] }.first()
+                ?: context.safeData.map { it[key] }.first()
+        }.getOrNull() ?: return
+        val entries = StoreRecovery.salvageStringMap(json, raw)
+        if (entries.isEmpty()) return
+        if (db.replaceAll(key.name, entries)) {
+            runCatching { context.cacheDataStore.edit { it.remove(key) } }
+            runCatching { context.dataStore.edit { it.remove(key) } }
+            bumpCacheVersion(key.name)
+        }
+    }
+
+    private fun bumpCacheVersion(name: String) {
+        synchronized(cacheVersions) {
+            cacheVersions.value =
+                cacheVersions.value + (name to (cacheVersions.value[name] ?: 0L) + 1L)
+        }
+    }
+
+    private suspend fun saveSqliteCache(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        entries: Map<String, String>,
+    ) {
+        ensureSqliteMigrated(key)
+        if (CacheDb.get(context).replaceAll(key.name, entries)) {
+            bumpCacheVersion(key.name)
+            // Legacy blob cleanup (no-op once migrated).
+            runCatching { context.cacheDataStore.edit { it.remove(key) } }
+            runCatching { context.dataStore.edit { it.remove(key) } }
+        }
     }
 
 
@@ -437,9 +500,8 @@ class Store(rawContext: Context) {
     val updateDismissed: Flow<String> = keyFlow(Keys.UPDATE_DISMISSED) { it ?: "" }
     val castIndex: Flow<List<CastIndexEntry>> = cacheKeyFlow(Keys.CAST_INDEX) { decodeList(it, CastIndexEntry.serializer()) }
     /** personKey -> photo URL; "!epochDay" = genuine miss, "~epochMs" = network error (retry soon). */
-    val personPhotos: Flow<Map<String, String>> = cacheKeyFlow(Keys.PERSON_PHOTOS) { raw ->
-        StoreRecovery.salvageStringMap(json, raw)
-    }
+    val personPhotos: Flow<Map<String, String>> =
+        sqliteCacheFlow(Keys.PERSON_PHOTOS)
 
     /** personKey -> cached external filmography (Wikidata credits). */
     val filmography: Flow<Map<String, FilmographyCacheEntry>> =
@@ -496,31 +558,21 @@ class Store(rawContext: Context) {
     }
 
     /** "titleKey|year" -> "videoId|title|channel" chosen trailer. */
-    val trailerCache: Flow<Map<String, String>> = cacheKeyFlow(Keys.TRAILER_CACHE) { raw ->
-        StoreRecovery.salvageStringMap(json, raw)
-    }
+    val trailerCache: Flow<Map<String, String>> =
+        sqliteCacheFlow(Keys.TRAILER_CACHE)
 
-    suspend fun saveTrailerCache(map: Map<String, String>) {
-        val capped = trimStringCacheBytes(map, 1000, 2L * 1024 * 1024)
-        saveCacheString(
-            Keys.TRAILER_CACHE,
-            json.encodeToString(
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.serializer<String>(),
-                    kotlinx.serialization.serializer<String>(),
-                ), capped,
-            ),
+    suspend fun saveTrailerCache(map: Map<String, String>) =
+        saveStringMap(
+            Keys.TRAILER_CACHE, map, 1000, cache = true,
+            maxBytes = 2L * 1024 * 1024,
         )
-    }
 
     private fun stringMapFlow(
         key: androidx.datastore.preferences.core.Preferences.Key<String>,
         cache: Boolean = false,
     ): Flow<Map<String, String>> =
         if (cache) {
-            cacheKeyFlow(key) { raw ->
-                StoreRecovery.salvageStringMap(json, raw)
-            }
+            sqliteCacheFlow(key)
         } else {
             keyFlow(key) { raw ->
                 StoreRecovery.salvageStringMap(json, raw)
@@ -537,15 +589,16 @@ class Store(rawContext: Context) {
         // Count cap AND byte budget (see trimStringCacheBytes):
         // JSON-list values make count-only caps meaningless.
         val capped = trimStringCacheBytes(map, cap, maxBytes)
-        val encoded = json.encodeToString(
-            kotlinx.serialization.builtins.MapSerializer(
-                kotlinx.serialization.serializer<String>(),
-                kotlinx.serialization.serializer<String>(),
-            ), capped,
-        )
         if (cache) {
-            saveCacheString(key, encoded)
+            // Row-per-entry SQLite, diff write (see CacheDb).
+            withContext(Dispatchers.IO) { saveSqliteCache(key, capped) }
         } else {
+            val encoded = json.encodeToString(
+                kotlinx.serialization.builtins.MapSerializer(
+                    kotlinx.serialization.serializer<String>(),
+                    kotlinx.serialization.serializer<String>(),
+                ), capped,
+            )
             context.dataStore.edit { it[key] = encoded }
         }
     }
@@ -823,19 +876,12 @@ class Store(rawContext: Context) {
             Keys.CAST_INDEX, list.takeLast(100_000),
             CastIndexEntry.serializer(), 16L * 1024 * 1024,
         )
-    suspend fun savePersonPhotos(map: Map<String, String>) {
+    suspend fun savePersonPhotos(map: Map<String, String>) =
         // Cap growth: most recent 2000 entries, byte-bounded.
-        val capped = trimStringCacheBytes(map, 2000, 2L * 1024 * 1024)
-        saveCacheString(
-            Keys.PERSON_PHOTOS,
-            json.encodeToString(
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.serializer<String>(),
-                    kotlinx.serialization.serializer<String>(),
-                ), capped,
-            ),
+        saveStringMap(
+            Keys.PERSON_PHOTOS, map, 2000, cache = true,
+            maxBytes = 2L * 1024 * 1024,
         )
-    }
     suspend fun setUpdateLastCheck(epochMs: Long) {
         context.dataStore.edit { it[Keys.UPDATE_LAST_CHECK] = epochMs.toString() }
     }
@@ -1067,6 +1113,29 @@ class Store(rawContext: Context) {
             "skip_segments_v1", "tmdb_cast_v3", "backdrop_art_v1",
             "series_detail_cache_v1", "franchise_members_v1",
         )
+
+        /**
+         * Disposable caches stored row-per-entry in SQLite
+         * ([CacheDb]). Subset of [CACHE_KEY_NAMES]; cast_index
+         * (list) and filmography (typed map) stay in the cache
+         * DataStore. Pinned by unit test: no user-data key may
+         * ever join this set.
+         */
+        val SQLITE_CACHE_NAMES: Set<String> = setOf(
+            "person_photos_v4", "trailer_cache_v1",
+            "channel_logos_v1", "imdb_ratings_v2",
+            "tmdb_ratings_v3", "skip_segments_v1",
+            "tmdb_cast_v3", "backdrop_art_v1",
+            "series_detail_cache_v1", "franchise_members_v1",
+        )
+
+        // Process-wide SQLite cache invalidation + one-time
+        // DataStore->SQLite migration guards (Store instances
+        // are constructed freely, so these cannot be instance
+        // state or collectors would miss each other's saves).
+        private val cacheVersions =
+            MutableStateFlow<Map<String, Long>>(emptyMap())
+        private val sqliteMigrated = HashSet<String>()
 
         // Single-catalog sanity cap; the 50 MB total budget above is
         // the real limit, this only rejects a corrupt/huge file.
