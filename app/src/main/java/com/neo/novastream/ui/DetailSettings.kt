@@ -102,6 +102,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -5604,19 +5605,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SettingsRow(
-                title = if (state.updateAvailable) {
-                    "Update available: v" +
-                        state.availableUpdates.first().versionName
-                } else "Check for updates",
-                subtitle = when {
-                    state.updateChecking -> "Checking…"
-                    state.updateStatus.isNotBlank() -> state.updateStatus
-                    else -> "Streamora checks automatically and " +
-                        "shows all missed patch notes"
-                },
-                onClick = { vm.openUpdateDialog() },
-            )
+            UpdateSettingsRow(vm = vm)
             Text(
                 "Streamora " + remember {
                     runCatching {
@@ -6458,4 +6447,28 @@ private fun SettingsSwitch(
             ),
         )
     }
+}
+
+
+/**
+ * Settings update row as a leaf collector for the split
+ * UpdateState (structural phase 3): checking/progress ticks
+ * recompose only this row, not the whole Settings list.
+ */
+@Composable
+fun UpdateSettingsRow(vm: AppViewModel) {
+    val update by vm.updateState.collectAsState()
+    SettingsRow(
+        title = if (update.updateAvailable) {
+            "Update available: v" +
+                update.availableUpdates.first().versionName
+        } else "Check for updates",
+        subtitle = when {
+            update.updateChecking -> "Checking…"
+            update.updateStatus.isNotBlank() -> update.updateStatus
+            else -> "Streamora checks automatically and " +
+                "shows all missed patch notes"
+        },
+        onClick = { vm.openUpdateDialog() },
+    )
 }

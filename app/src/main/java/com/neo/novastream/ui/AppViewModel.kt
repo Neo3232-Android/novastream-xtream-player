@@ -126,6 +126,33 @@ data class TestProfileResult(
     val primaryErrorMessage: String? = null,
 )
 
+/**
+ * Hot catalog-load progress, split out of [UiState] (structural
+ * phase 3): percent ticks during a download used to copy the whole
+ * UiState and recompose the root. Only CatalogLoadingScreen
+ * collects this. showLoadingScreen/catalogUpdating stay in UiState
+ * because NovaApp branches on them and they change rarely.
+ */
+data class CatalogLoadState(
+)
+
+/**
+ * Hot updater state, split out of [UiState] (structural phase 3):
+ * download-percent ticks recomposed the whole app. Collected only
+ * by the update dialog host, the nav badge wrappers and the
+ * Settings update row.
+ */
+data class UpdateState(
+    /** All releases newer than installed, newest first (skipped included). */
+    val availableUpdates: List<ReleaseInfo> = emptyList(),
+    val showUpdateDialog: Boolean = false,
+    val updateChecking: Boolean = false,
+    /** Download progress 0..100, -1 = not downloading / unknown. */
+    val updateProgress: Int = -1,
+    val updateStatus: String = "",
+) {
+}
+
 data class UiState(
     val profiles: List<Profile> = emptyList(),
     val activeProfileId: String = "",
@@ -184,14 +211,6 @@ data class UiState(
     val serverNotice: String? = null,
     /** Dedicated loading screen state (manual refresh / first load). */
     val showLoadingScreen: Boolean = false,
-    val loadStep: String = "",
-    val loadedLiveCount: Int = -1,
-    val loadedVodCount: Int = -1,
-    val loadedSeriesCount: Int = -1,
-    /** Per-section download percent 0..100 (v1.2.60). */
-    val loadLivePercent: Int = 0,
-    val loadVodPercent: Int = 0,
-    val loadSeriesPercent: Int = 0,
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
     val castIndex: List<CastIndexEntry> = emptyList(),
@@ -222,16 +241,7 @@ data class UiState(
     val versionsByItemKey: Map<String, List<StreamItem>> = emptyMap(),
     /** "profileId_SERIES_id" -> exact new episode ids. */
     val newEpisodeIds: Map<String, Set<String>> = emptyMap(),
-    // ---- In-app updater ----
-    /** All releases newer than installed, newest first (skipped included). */
-    val availableUpdates: List<ReleaseInfo> = emptyList(),
-    val showUpdateDialog: Boolean = false,
-    val updateChecking: Boolean = false,
-    /** Download progress 0..100, -1 = not downloading / unknown. */
-    val updateProgress: Int = -1,
-    val updateStatus: String = "",
 ) {
-    val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
     val activeViewer: ViewerProfile?
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
@@ -243,6 +253,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val castDb by lazy { CastIndexDb(application) }
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
+    private val _catalogLoadState = MutableStateFlow(CatalogLoadState())
+    val catalogLoadState: StateFlow<CatalogLoadState> =
+        _catalogLoadState.asStateFlow()
+    private val _updateState = MutableStateFlow(UpdateState())
+    val updateState: StateFlow<UpdateState> = _updateState.asStateFlow()
 
     private var loadedProfileId: String = ""
     /** Per-section sort chosen this session; fresh launch uses defaults. */
@@ -906,11 +921,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadedProfileId = ""
                     catalogLoadGuard.invalidate()
                     catalogJob?.cancel()
+                    _catalogLoadState.update { it.copy(loadStep = "") }
                     _state.update {
                         it.copy(
                             catalog = null, catalogError = null,
                             catalogLoading = false, showLoadingScreen = false,
-                            catalogUpdating = false, loadStep = "",
+                            catalogUpdating = false,
                             smartCollections = emptyList(),
                             smartCollectionsKey = "",
                         )
@@ -1489,11 +1505,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             catalogJob?.cancel()
         }
         if (_state.value.activeProfileId == id) {
+            _catalogLoadState.update { it.copy(loadStep = "") }
             _state.update {
                 it.copy(
                     catalog = null, catalogError = null,
                     catalogLoading = false, showLoadingScreen = false,
-                    catalogUpdating = false, loadStep = "",
+                    catalogUpdating = false,
                     heroItems = emptyList(), recentlyAdded = emptyList(),
                     topRated = emptyList(), spotlightItems = emptyList(),
                     spotlightTitle = "", smartCollections = emptyList(),
@@ -2257,20 +2274,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * aggregated.
      */
     suspend fun checkForUpdates(manual: Boolean) {
-        if (_state.value.updateChecking) return
+        if (_updateState.value.updateChecking) return
         // Batch D: automatic checks wait on metered data while
         // Data saver is on; a manual tap always checks.
         if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
         val now = System.currentTimeMillis()
         if (!manual && now - lastAutoUpdateCheckMs < 60_000L) return
         if (!manual) lastAutoUpdateCheckMs = now
-        _state.update { it.copy(updateChecking = true) }
+        _updateState.update { it.copy(updateChecking = true) }
         try {
             val releases = Updater.fetchReleases()
             store.setUpdateLastCheck(now)
             val newer = Updater.newerReleases(releases, installedVersion())
             if (newer.isEmpty()) {
-                _state.update {
+                _updateState.update {
                     it.copy(
                         availableUpdates = emptyList(),
                         updateStatus = if (manual) {
@@ -2294,7 +2311,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val suppressed = !manual &&
                 dismissedVersion == newer.first().versionName &&
                 now - dismissedAt < 24 * 60 * 60 * 1000L
-            _state.update {
+            _updateState.update {
                 it.copy(
                     availableUpdates = newer,
                     showUpdateDialog = !suppressed,
@@ -2303,7 +2320,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         } finally {
-            _state.update { it.copy(updateChecking = false) }
+            _updateState.update { it.copy(updateChecking = false) }
         }
     }
 
@@ -2317,8 +2334,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openUpdateDialog() {
-        if (_state.value.availableUpdates.isNotEmpty()) {
-            _state.update { it.copy(showUpdateDialog = true) }
+        if (_updateState.value.availableUpdates.isNotEmpty()) {
+            _updateState.update { it.copy(showUpdateDialog = true) }
         } else {
             checkForUpdatesManual()
         }
@@ -2334,10 +2351,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * cancels the download job and resets progress.
      */
     fun dismissUpdate() {
-        val latest = _state.value.availableUpdates.firstOrNull()
+        val latest = _updateState.value.availableUpdates.firstOrNull()
         updateDownloadJob?.cancel()
         updateDownloadJob = null
-        _state.update {
+        _updateState.update {
             it.copy(
                 showUpdateDialog = false,
                 updateProgress = -1,
@@ -2363,8 +2380,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * from the already-downloaded file.
      */
     fun downloadAndInstallUpdate() {
-        val latest = _state.value.availableUpdates.firstOrNull() ?: return
-        if (_state.value.updateProgress >= 0) return
+        val latest = _updateState.value.availableUpdates.firstOrNull() ?: return
+        if (_updateState.value.updateProgress >= 0) return
         val app = getApplication<Application>()
         // Batch D: the APK download waits on metered data while
         // Data saver is on — but installing an already-downloaded
@@ -2373,25 +2390,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (gateReason != null &&
             Updater.cachedApk(app, latest) == null
         ) {
-            _state.update {
+            _updateState.update {
                 it.copy(updateProgress = -1, updateStatus = gateReason)
             }
             return
         }
         updateDownloadJob = viewModelScope.launch {
-            _state.update {
+            _updateState.update {
                 it.copy(updateProgress = 0, updateStatus = "Downloading…")
             }
             val file = try {
                 Updater.downloadApk(app, latest) { percent ->
-                    _state.update { it.copy(updateProgress = percent) }
+                    _updateState.update { it.copy(updateProgress = percent) }
                 }
             } catch (e: CancellationException) {
                 // "Later" cancelled us; dismissUpdate already reset UI.
                 throw e
             }
             if (file == null) {
-                _state.update {
+                _updateState.update {
                     it.copy(
                         updateProgress = -1,
                         updateStatus = "Download failed — check connection " +
@@ -2401,7 +2418,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             when (Updater.installApk(app, file)) {
-                Updater.InstallResult.Launched -> _state.update {
+                Updater.InstallResult.Launched -> _updateState.update {
                     it.copy(
                         updateProgress = -1,
                         showUpdateDialog = false,
@@ -2409,7 +2426,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 Updater.InstallResult.NeedsPermission -> {
-                    _state.update {
+                    _updateState.update {
                         it.copy(
                             updateProgress = -1,
                             updateStatus = "Allow Streamora to install " +
@@ -2418,7 +2435,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     Updater.openInstallPermissionSettings(app)
                 }
-                Updater.InstallResult.Failed -> _state.update {
+                Updater.InstallResult.Failed -> _updateState.update {
                     it.copy(
                         updateProgress = -1,
                         updateStatus = "Couldn't open the installer",
@@ -2504,8 +2521,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // they cannot clear a newer load's state or save over it.
         catalogLoadGuard.invalidate()
         catalogJob?.cancel()
+        _catalogLoadState.update { it.copy(loadStep = "") }
         _state.update {
-            it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+            it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false)
         }
         // The load cleared derived indexes while streaming; rebuild
         // them for the catalog we kept (only that profile's catalog).
@@ -2591,18 +2609,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (!isCurrent()) return@launch
+            _catalogLoadState.value = CatalogLoadState(loadStep = "account")
             _state.update {
                 it.copy(
                     catalogLoading = true,
                     showLoadingScreen = !background,
                     catalogUpdating = background,
-                    loadStep = "account",
-                    loadedLiveCount = -1,
-                    loadedVodCount = -1,
-                    loadedSeriesCount = -1,
-                    loadLivePercent = 0,
-                    loadVodPercent = 0,
-                    loadSeriesPercent = 0,
                     serverNotice = null,
                     // Keep old indexes alive until replacements swap
                     // in at publish (polish audit): clearing them made
@@ -2637,7 +2649,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val onProgress: (String, Int) -> Unit = progress@{ step, count ->
                 if (!isCurrent()) return@progress
                 shownPercent[step] = 100
-                _state.update { st ->
+                _catalogLoadState.update { st ->
                     when (step) {
                         "live" -> st.copy(
                             loadStep = "vod", loadedLiveCount = count, loadLivePercent = 100,
@@ -2675,7 +2687,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (changed) {
-                    _state.update { st ->
+                    _catalogLoadState.update { st ->
                         st.copy(
                             loadLivePercent = shownPercent["live"] ?: st.loadLivePercent,
                             loadVodPercent = shownPercent["vod"] ?: st.loadVodPercent,
@@ -2736,8 +2748,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     store.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
                 }
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
+                    _catalogLoadState.update { it.copy(loadStep = "") }
                     _state.update {
-                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false)
                     }
                     // Publish first; encoding/writing a 60k-title
                     // cache delayed the visible result (audit).
@@ -2758,8 +2771,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // superseded load's handler used to clear the new
                 // load's loading flags and republish the old catalog.
                 if (isCurrent()) {
+                    _catalogLoadState.update { it.copy(loadStep = "") }
                     _state.update {
-                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
+                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false)
                     }
                     if (catalogProfileId == profile.id) {
                         _state.value.catalog?.let { publishCatalog(it, profile.id) }
@@ -2770,12 +2784,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Includes OutOfMemoryError: degrade to an error state with
                 // the old catalog intact instead of crashing.
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
+                    _catalogLoadState.update { it.copy(loadStep = "") }
                     _state.update {
                         it.copy(
                             catalogLoading = false,
                             showLoadingScreen = false,
                             catalogUpdating = false,
-                            loadStep = "",
                             catalogError = if (it.catalog == null) {
                                 if (e is OutOfMemoryError) {
                                     "Catalog is too large for available memory. " +
@@ -5998,11 +6012,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         catalogLoadGuard.invalidate()
         catalogJob?.cancel()
         store.clearCatalogCaches()
+        _catalogLoadState.update { it.copy(loadStep = "") }
         _state.update {
             it.copy(
                 catalog = null, itemIndex = emptyMap(), titleIndex = null,
                 catalogLoading = false, showLoadingScreen = false,
-                catalogUpdating = false, loadStep = "",
+                catalogUpdating = false,
             )
         }
         refreshCatalog()

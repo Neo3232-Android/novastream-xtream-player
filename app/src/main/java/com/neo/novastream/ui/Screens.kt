@@ -805,10 +805,10 @@ fun NovaApp(vm: AppViewModel) {
                 containerColor = Color.Transparent,
                 bottomBar = {
                     if (!wide && detailItem == null && actorPerson == null) {
-                        FloatingGlassNav(
+                        UpdateAwareFloatingGlassNav(
+                            vm = vm,
                             current = currentSection,
                             onSelect = { section = it },
-                            updateAvailable = state.updateAvailable,
                         )
                     }
                 },
@@ -824,10 +824,10 @@ fun NovaApp(vm: AppViewModel) {
                         .consumeWindowInsets(padding)
                 ) {
                     if (wide && detailItem == null && actorPerson == null) {
-                        GlassRail(
+                        UpdateAwareGlassRail(
+                            vm = vm,
                             current = currentSection,
                             onSelect = { section = it },
-                            updateAvailable = state.updateAvailable,
                         )
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -871,11 +871,7 @@ fun NovaApp(vm: AppViewModel) {
                                 )
                             }
                         }
-                        if (state.showUpdateDialog &&
-                            state.availableUpdates.isNotEmpty()
-                        ) {
-                            UpdateDialog(vm = vm, state = state)
-                        }
+                        UpdateDialogHost(vm = vm)
                         val actor = actorPerson
                         val detail = detailItem
                         // Screen entrance (v1.2.31): keyed so each new
@@ -5401,6 +5397,47 @@ fun PinDialog(
 
 // ------------------------------------------------------------ premium chrome
 
+/**
+ * Leaf collectors for the split UpdateState (structural phase 3):
+ * the nav badge and dialog observe update ticks here so percent
+ * changes never recompose NovaApp. Visuals unchanged.
+ */
+@Composable
+fun UpdateAwareFloatingGlassNav(
+    vm: AppViewModel,
+    current: Section,
+    onSelect: (Section) -> Unit,
+) {
+    val update by vm.updateState.collectAsState()
+    FloatingGlassNav(
+        current = current,
+        onSelect = onSelect,
+        updateAvailable = update.updateAvailable,
+    )
+}
+
+@Composable
+fun UpdateAwareGlassRail(
+    vm: AppViewModel,
+    current: Section,
+    onSelect: (Section) -> Unit,
+) {
+    val update by vm.updateState.collectAsState()
+    GlassRail(
+        current = current,
+        onSelect = onSelect,
+        updateAvailable = update.updateAvailable,
+    )
+}
+
+@Composable
+fun UpdateDialogHost(vm: AppViewModel) {
+    val update by vm.updateState.collectAsState()
+    if (update.showUpdateDialog && update.availableUpdates.isNotEmpty()) {
+        UpdateDialog(vm = vm, state = update)
+    }
+}
+
 /** Floating glass bottom navigation with a springy gradient pill. */
 @Composable
 fun FloatingGlassNav(
@@ -6012,7 +6049,7 @@ private fun LiveNowRow(
  * notes, stops at a max height, and long notes scroll inside.
  */
 @Composable
-fun UpdateDialog(vm: AppViewModel, state: UiState) {
+fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
     val latest = state.availableUpdates.firstOrNull() ?: return
     val downloading = state.updateProgress >= 0
     val shape = RoundedCornerShape(28.dp)

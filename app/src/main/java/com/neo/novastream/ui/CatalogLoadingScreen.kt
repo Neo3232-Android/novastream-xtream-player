@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import java.util.Locale
  */
 @Composable
 fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
+    val load by vm.catalogLoadState.collectAsState()
     val lively = AnimationPrefs.bouncy && !state.settings.dataSaver
     val transition = rememberInfiniteTransition(label = "loadingAmbient")
     val pulse by transition.animateFloat(
@@ -89,9 +91,9 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
     // Sections download one by one; the active row shows its percent
     // and the bar averages done + active progress.
     val steps = listOf(
-        Triple("live", "Live TV", state.loadedLiveCount) to state.loadLivePercent,
-        Triple("vod", "Movies", state.loadedVodCount) to state.loadVodPercent,
-        Triple("series", "Series", state.loadedSeriesCount) to state.loadSeriesPercent,
+        Triple("live", "Live TV", load.loadedLiveCount) to load.loadLivePercent,
+        Triple("vod", "Movies", load.loadedVodCount) to load.loadVodPercent,
+        Triple("series", "Series", load.loadedSeriesCount) to load.loadSeriesPercent,
     )
     val targetProgress = (steps.sumOf { (step, percent) ->
         if (step.third >= 0) 100 else percent
@@ -169,8 +171,8 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             steps.forEachIndexed { index, (step, percent) ->
                 val (key, label, count) = step
                 val done = count >= 0
-                val active = !done && (state.loadStep == key ||
-                    (key == "live" && state.loadStep == "account"))
+                val active = !done && (load.loadStep == key ||
+                    (key == "live" && load.loadStep == "account"))
                 LoadingStepRow(
                     label = label,
                     count = count,
