@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Baseline Profile generation variant ONLY. This manifest and
+     BaselineSeedActivity exist solely in nonMinifiedRelease (the
+     variant the baselineprofile plugin generates from); the
+     shipped release APK never contains them. CI asserts the seed
+     activity is absent from the release APK. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.neo.novastream.baseline.BaselineSeedActivity"
+            android:exported="true" />
+    </application>
+</manifest>

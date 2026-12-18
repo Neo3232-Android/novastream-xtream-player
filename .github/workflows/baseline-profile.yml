@@ -49,6 +49,18 @@ jobs:
       - name: Generate Baseline Profile
         run: ./gradlew :app:generateBaselineProfile --stacktrace
 
+      - name: Validate generated profile
+        run: |
+          DIR=app/src/main/generated/baselineProfiles
+          test -s "$DIR/baseline-prof.txt"
+          test -s "$DIR/startup-prof.txt"
+          grep -q 'com/neo/novastream/MainActivity' "$DIR/startup-prof.txt"
+          grep -q 'com/neo/novastream/ui/' "$DIR/baseline-prof.txt"
+          if grep -qi 'BaselineSeed' "$DIR"/*.txt; then
+            echo "ERROR: seed classes leaked into profile"; exit 1
+          fi
+          wc -l "$DIR"/*.txt
+
       - name: Show generated profile
         if: always()
         run: |
@@ -63,5 +75,5 @@ jobs:
           path: |
             app/src/main/generated/baselineProfiles/**
             baselineprofile/build/outputs/**
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
