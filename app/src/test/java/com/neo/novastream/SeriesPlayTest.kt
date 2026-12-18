@@ -79,7 +79,7 @@ class SeriesPlayTest {
         )
         assertEquals("e2", target?.episode?.id)
         assertEquals(1_450_000L, target?.resumePositionMs)
-        assertEquals("Resume S1 E2 · 24:10", target?.label())
+        assertEquals("Resume S1 E2", target?.label())
     }
 
     @Test
@@ -108,13 +108,13 @@ class SeriesPlayTest {
             listOf(history("Show — S1 E1 x"), history("Show — S1 E2 x")),
         )
         assertEquals("Play E3", next?.label())
-        // Resume one season: episode number only, no season.
+        // Resume: S/E code, no time (fits the button, no cutoff).
         val resume = SeriesPlay.target(
             "s1", "p1", oneSeason,
             listOf(cont("e2", positionMs = 600_000)),
             emptyList(),
         )
-        assertEquals("Resume E2 · 10:00", resume?.label())
+        assertEquals("Resume S1 E2", resume?.label())
     }
 
     @Test
@@ -134,7 +134,7 @@ class SeriesPlayTest {
         )
         assertEquals("e1", target?.episode?.id)
         assertEquals(548_000L, target?.resumePositionMs)
-        assertEquals("Resume S1 E1 · 9:08", target?.label())
+        assertEquals("Resume S1 E1", target?.label())
     }
 
     @Test
@@ -166,7 +166,7 @@ class SeriesPlayTest {
             ),
         )
         assertEquals("e2", target?.episode?.id)
-        assertEquals("Resume E2 · 10:00", target?.label())
+        assertEquals("Resume S1 E2", target?.label())
     }
 
     @Test

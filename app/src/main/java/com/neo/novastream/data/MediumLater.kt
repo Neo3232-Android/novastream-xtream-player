@@ -505,18 +505,32 @@ object MediumLater {
             nameHits += candidate to core
         }
         if (seed.isNotEmpty()) {
-            val distinctCores = nameHits
-                .map { (candidate, core) ->
-                    core to CatalogQuery.yearOf(candidate)
-                }.distinct()
-            val coreCounts = HashMap<List<String>, Int>()
-            for ((core, _) in distinctCores) {
-                if (core.size >= 2 && seed.first() in core) {
-                    coreCounts[core] = (coreCounts[core] ?: 0) + 1
+            // Two-word prefix repeated by distinct titles
+            // ("fast furious" in Fast 1 and Spy Racers, whose
+            // full cores differ), confirmed by a returning full
+            // cast name on at least one of them — two unrelated
+            // "Fast Food" titles share no cast with Fast X and
+            // establish nothing.
+            val prefixTitles =
+                HashMap<List<String>, MutableSet<String>>()
+            val prefixConfirmed = HashSet<List<String>>()
+            for ((candidate, core) in nameHits) {
+                if (core.size < 2) continue
+                val prefix = core.take(2)
+                if (seed.first() !in prefix) continue
+                prefixTitles.getOrPut(prefix) { HashSet() } +=
+                    core.joinToString(" ") + "|" +
+                    (CatalogQuery.yearOf(candidate)?.toString() ?: "")
+                if (peopleFullNames(candidate)
+                        .intersect(ensemblePeople).isNotEmpty()
+                ) {
+                    prefixConfirmed += prefix
                 }
             }
-            for ((core, count) in coreCounts) {
-                if (count >= 2) phrases += core
+            for ((prefix, titles) in prefixTitles) {
+                if (titles.size >= 2 && prefix in prefixConfirmed) {
+                    phrases += prefix
+                }
             }
         }
         val expansionTokens2 = phrases.flatten()
