@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -130,13 +131,15 @@ fun ActorScreen(
         vm.loadActorFilmography(person.name)
     }
     val personKey = CatalogQuery.personKey(person.name)
-    val externalTitles = state.externalActorTitles[personKey].orEmpty()
-    val filmographyLoading = personKey in state.filmographyLoading
+    // Hot metadata slice collected at this leaf only.
+    val metadata by vm.metadataState.collectAsState()
+    val externalTitles = metadata.externalActorTitles[personKey].orEmpty()
+    val filmographyLoading = personKey in metadata.filmographyLoading
     val knownPhoto = remember(
-        person.photoUrl, personKey, state.personPhotos, state.castIndex,
+        person.photoUrl, personKey, metadata.personPhotos, state.castIndex,
     ) {
         person.photoUrl.ifBlank {
-            state.personPhotos[personKey]
+            metadata.personPhotos[personKey]
                 ?.takeUnless { it.startsWith("!") || it.startsWith("~") }
                 .orEmpty()
         }.ifBlank {

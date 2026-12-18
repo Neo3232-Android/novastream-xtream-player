@@ -163,6 +163,26 @@ data class UpdateState(
     val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()
 }
 
+/**
+ * Hot metadata-cache state, split out of [UiState] (structural
+ * phase): person photos / TMDB cast / filmography / trailer
+ * entries resolve continuously while browsing and opening
+ * titles; in UiState every resolved photo copied the whole root
+ * state and recomposed the app. Collected only by the detail
+ * and actor leaves that read them.
+ */
+data class MetadataState(
+)
+
+/**
+ * Hot downloads state, split out of [UiState] (structural
+ * phase): progress ticks during a download copied the whole
+ * root state. Collected only by the Downloads screen and the
+ * Settings downloads row.
+ */
+data class DownloadsState(
+)
+
 data class UiState(
     val profiles: List<Profile> = emptyList(),
     val activeProfileId: String = "",
@@ -268,6 +288,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _catalogLoadState.asStateFlow()
     private val _updateState = MutableStateFlow(UpdateState())
     val updateState: StateFlow<UpdateState> = _updateState.asStateFlow()
+    private val _metadataState = MutableStateFlow(MetadataState())
+    val metadataState: StateFlow<MetadataState> =
+        _metadataState.asStateFlow()
+    private val _downloadsState = MutableStateFlow(DownloadsState())
+    val downloadsState: StateFlow<DownloadsState> =
+        _downloadsState.asStateFlow()
 
     private var loadedProfileId: String = ""
     /** Per-section sort chosen this session; fresh launch uses defaults. */
@@ -869,7 +895,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             MediaDownloads.completions.collect { completions ->
                 if (completions.isEmpty()) return@collect
-                val current = _state.value.downloads
+                val current = _downloadsState.value.downloads
                 var changed = false
                 val updated = current.map { entry ->
                     val done = completions[entry.downloadId]
@@ -887,7 +913,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (changed) {
-                    _state.update { it.copy(downloads = updated) }
+                    _downloadsState.update { it.copy(downloads = updated) }
                     store.saveDownloads(updated)
                 }
             }
@@ -998,7 +1024,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.downloads.collect { list ->
-                _state.update { it.copy(downloads = list) }
+                _downloadsState.update { it.copy(downloads = list) }
             }
         }
         // v1.2.8: Heart favorites + My List merged into ONE list
@@ -1103,7 +1129,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // after this; collecting overwrote newer photos with
             // the just-saved map and recomposed the whole UI.
             val map = store.personPhotos.first()
-            _state.update {
+            _metadataState.update {
                 // Merge, never overwrite photos resolved meanwhile.
                 it.copy(personPhotos = map + it.personPhotos)
             }
@@ -1165,17 +1191,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrDefault(emptyList())
                 }.filterValues { it.isNotEmpty() }
             }
-            _state.update { it.copy(tmdbCast = decoded + it.tmdbCast) }
+            _metadataState.update { it.copy(tmdbCast = decoded + it.tmdbCast) }
         }
         viewModelScope.launch {
             delay(900)
             val map = store.filmography.first()
-            _state.update { it.copy(filmographyCache = map + it.filmographyCache) }
+            _metadataState.update { it.copy(filmographyCache = map + it.filmographyCache) }
         }
         viewModelScope.launch {
             delay(900)
             val map = store.trailerCache.first()
-            _state.update { it.copy(trailerCache = map + it.trailerCache) }
+            _metadataState.update { it.copy(trailerCache = map + it.trailerCache) }
         }
         ChannelLogos.init(application, emptyMap())
         // Debounced cache persistence (v1.2.57): every rating/logo
@@ -1569,7 +1595,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 hiddenCategories = st.hiddenCategories,
                 reminders = st.reminders,
                 castIndex = st.castIndex,
-                downloads = st.downloads,
+                downloads = _downloadsState.value.downloads,
                 lastLiveKey = st.lastLiveKey,
                 homeSnapshotProfileId = lastHomeSnapshot?.profileId ?: "",
             )
@@ -1637,10 +1663,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             store.deleteCatalogCache(id)
             runCatching { castDb.deleteProfile(id) }
-            _state.update {
-                it.copy(
-                    externalActorTitles = emptyMap(),
-                )
+            _metadataState.update {
+                it.copy(externalActorTitles = emptyMap())
             }
             synchronized(similarCache) { similarCache.clear() }
             if (st.activeProfileId == id) {
@@ -2279,10 +2303,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 recentlyAdded = emptyList(), topRated = emptyList(),
                 spotlightItems = emptyList(), spotlightTitle = "",
                 smartCollections = emptyList(), smartCollectionsKey = "",
-                externalActorTitles = emptyMap(),
                 catalogDiff = Discovery.CatalogDiff(),
             )
         }
+        _metadataState.update { it.copy(externalActorTitles = emptyMap()) }
         synchronized(similarCache) { similarCache.clear() }
         publishCatalog(catalog)
     }
@@ -2883,7 +2907,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         copy
                     }
                     if (batch.isNotEmpty()) {
-                        _state.update {
+                        _metadataState.update {
                             it.copy(personPhotos = it.personPhotos + batch)
                         }
                         schedulePersonPhotosSave()
@@ -2903,7 +2927,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         personPhotosSaveJob?.cancel()
         personPhotosSaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(2_000)
-            store.savePersonPhotos(_state.value.personPhotos)
+            store.savePersonPhotos(_metadataState.value.personPhotos)
         }
     }
 
@@ -3019,7 +3043,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     hit.copy(
                         photoUrl = photoByKey[
                             CatalogQuery.personKey(hit.name)
-                        ] ?: st.personPhotos[
+                        ] ?: _metadataState.value.personPhotos[
                             CatalogQuery.personKey(hit.name)
                         ]?.takeUnless {
                             it.startsWith("!") || it.startsWith("~")
@@ -3065,7 +3089,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun resolvePersonPhoto(name: String) {
         val key = CatalogQuery.personKey(name)
         if (key.isBlank()) return
-        val cached = _state.value.personPhotos[key]
+        val cached = _metadataState.value.personPhotos[key]
         if (cached != null) {
             when {
                 cached.startsWith("!") -> {
@@ -3113,25 +3137,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun loadTmdbCast(item: StreamItem) {
         if (item.type == ContentType.LIVE) return
         val itemKey = "${item.type}_${item.id}"
-        if (_state.value.tmdbCast.containsKey(itemKey)) return
+        if (_metadataState.value.tmdbCast.containsKey(itemKey)) return
         if (!tmdbCastInFlight.add(itemKey)) return
         viewModelScope.launch {
             try {
                 val imdbId = ImdbRatings.ensureImdbId(item)
                 val cast = TmdbCast.fetchCast(item, imdbId)
                 if (cast.isEmpty()) return@launch
-                val photos = _state.value.personPhotos.toMutableMap()
+                val photos = _metadataState.value.personPhotos.toMutableMap()
                 for (member in cast) {
                     if (member.photoUrl.isNotBlank()) {
                         photos[CatalogQuery.personKey(member.name)] = member.photoUrl
                     }
                 }
-                val updatedCast = _state.value.tmdbCast + (itemKey to cast)
-                _state.update { it.copy(tmdbCast = updatedCast, personPhotos = photos) }
+                val updatedCast = _metadataState.value.tmdbCast + (itemKey to cast)
+                _metadataState.update {
+                    it.copy(tmdbCast = updatedCast, personPhotos = photos)
+                }
                 // Encode+persist off-main (v1.2.135): re-encoding
                 // EVERY cached cast list ran on Main (viewModelScope
                 // default) each time a title's cast landed.
-                val castSnapshot = _state.value.tmdbCast
+                val castSnapshot = _metadataState.value.tmdbCast
                 withContext(Dispatchers.IO) {
                     store.savePersonPhotos(photos)
                     val cacheKey = imdbId ?: ImdbRatings.cacheKey(item)
@@ -3170,10 +3196,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val key = CatalogQuery.personKey(name)
         if (key.isBlank()) return
         if (!filmographyInFlight.add(key)) return
-        _state.update { it.copy(filmographyLoading = it.filmographyLoading + key) }
+        _metadataState.update { it.copy(filmographyLoading = it.filmographyLoading + key) }
         viewModelScope.launch {
             try {
-                val cached = _state.value.filmographyCache[key]
+                val cached = _metadataState.value.filmographyCache[key]
                 val freshMs = 30L * 86_400_000L
                 val entry = if (cached != null && cached.entries.isNotEmpty() &&
                     System.currentTimeMillis() - cached.fetchedAt < freshMs
@@ -3182,8 +3208,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val fetched = PersonPhoto.fetchFilmography(name)
                     if (fetched.entries.isNotEmpty()) {
-                        val updated = _state.value.filmographyCache + (key to fetched)
-                        _state.update { it.copy(filmographyCache = updated) }
+                        val updated = _metadataState.value.filmographyCache + (key to fetched)
+                        _metadataState.update { it.copy(filmographyCache = updated) }
                         store.saveFilmography(updated)
                         fetched
                     } else {
@@ -3196,7 +3222,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val matched = withContext(Dispatchers.Default) {
                         CatalogQuery.matchFilmography(entry.entries, index, hideAdult, hiddenKeysNow())
                     }
-                    _state.update {
+                    _metadataState.update {
                         it.copy(
                             externalActorTitles =
                                 it.externalActorTitles + (key to matched),
@@ -3205,7 +3231,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 filmographyInFlight.remove(key)
-                _state.update {
+                _metadataState.update {
                     it.copy(filmographyLoading = it.filmographyLoading - key)
                 }
             }
@@ -3284,7 +3310,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun fetchTrailers(item: StreamItem): List<TrailerCandidate> {
         // Cache-first: a previously chosen official trailer starts
         // resolving immediately; no search round-trip on tap.
-        val cachedRaw = _state.value.trailerCache[trailerCacheKey(item)]
+        val cachedRaw = _metadataState.value.trailerCache[trailerCacheKey(item)]
         val cachedParts = cachedRaw?.split('|', limit = 3)
         if (cachedParts != null && cachedParts.size == 3 &&
             cachedParts[0].isNotBlank()
@@ -3298,14 +3324,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             year = CatalogQuery.yearOf(item),
             serverTrailer = item.trailer,
         )
-        val cachedId = _state.value.trailerCache[trailerCacheKey(item)]
+        val cachedId = _metadataState.value.trailerCache[trailerCacheKey(item)]
             ?.substringBefore('|').orEmpty()
         if (cachedId.isBlank()) {
             ranked.firstOrNull()?.let { cacheTrailerChoice(item, it) }
             return ranked
         }
         val cached = ranked.firstOrNull { it.videoId == cachedId }
-            ?: _state.value.trailerCache[trailerCacheKey(item)]
+            ?: _metadataState.value.trailerCache[trailerCacheKey(item)]
                 ?.split('|', limit = 3)
                 ?.takeIf { it.size == 3 && it[0].isNotBlank() }
                 ?.let { TrailerCandidate(it[0], it[1], it[2]) }
@@ -3317,8 +3343,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val key = trailerCacheKey(item)
         val value = listOf(candidate.videoId, candidate.title, candidate.channel)
             .joinToString("|") { it.replace('|', ' ') }
-        val updated = _state.value.trailerCache + (key to value)
-        _state.update { it.copy(trailerCache = updated) }
+        val updated = _metadataState.value.trailerCache + (key to value)
+        _metadataState.update { it.copy(trailerCache = updated) }
         viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(updated) }
     }
 
@@ -3488,7 +3514,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun warmVersions(current: StreamItem, versions: List<StreamItem>) {
         if (current.type == ContentType.LIVE) return
         val source = cachedDetail(current) ?: current
-        val sourceCast = _state.value.tmdbCast[
+        val sourceCast = _metadataState.value.tmdbCast[
             "${source.type}_${source.id}"
         ]
         val sourceSimilar = cachedSimilar(source)
@@ -3525,9 +3551,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (sourceCast != null &&
-                "${target.type}_${target.id}" !in _state.value.tmdbCast
+                "${target.type}_${target.id}" !in _metadataState.value.tmdbCast
             ) {
-                val aliases = castAliases ?: _state.value.tmdbCast
+                val aliases = castAliases ?: _metadataState.value.tmdbCast
                     .toMutableMap().also { castAliases = it }
                 aliases["${target.type}_${target.id}"] = sourceCast
             }
@@ -3548,7 +3574,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             prefetchDetail(target)
         }
         castAliases?.let { aliases ->
-            _state.update { it.copy(tmdbCast = aliases) }
+            _metadataState.update { it.copy(tmdbCast = aliases) }
         }
     }
 
@@ -4801,7 +4827,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val episode = current.episodes.getOrNull(nextIdx) ?: return null
         val localUrl = current.localEpisodeUrls[episode.id]
         if (!localUrl.isNullOrBlank()) {
-            val resume = _state.value.downloads.firstOrNull {
+            val resume = _downloadsState.value.downloads.firstOrNull {
                 it.title.startsWith(
                     "${current.seriesName} — S${episode.season} " +
                         "E${episode.episodeNum}"
@@ -5057,9 +5083,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateDownloads(
         transform: (List<DownloadEntry>) -> List<DownloadEntry>,
     ) {
-        val next = transform(_state.value.downloads)
-        if (next == _state.value.downloads) return
-        _state.update { it.copy(downloads = next) }
+        val next = transform(_downloadsState.value.downloads)
+        if (next == _downloadsState.value.downloads) return
+        _downloadsState.update { it.copy(downloads = next) }
         viewModelScope.launch { store.saveDownloads(next) }
     }
 
@@ -5316,7 +5342,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Returns how many episodes were queued.
      */
     fun downloadSeason(requests: List<PlayRequest>): Int {
-        val existingTitles = _state.value.downloads.map { it.title }.toSet()
+        val existingTitles = _downloadsState.value.downloads.map { it.title }.toSet()
         var started = 0
         requests.forEach { request ->
             if (request.title !in existingTitles && download(request)) {
@@ -5440,14 +5466,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Legacy DownloadManager entry retried in-app:
                 // point the entry at the new in-app download id so
                 // progress/status track the retry.
-                val updated = _state.value.downloads.map {
+                val updated = _downloadsState.value.downloads.map {
                     if (it.downloadId == reuseEntry.downloadId) {
                         it.copy(downloadId = ownId)
                     } else {
                         it
                     }
                 }
-                _state.update { it.copy(downloads = updated) }
+                _downloadsState.update { it.copy(downloads = updated) }
                 viewModelScope.launch(Dispatchers.IO) {
                     store.saveDownloads(updated)
                 }
@@ -5466,8 +5492,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         season = episode?.season ?: 0,
                         episodeNum = episode?.episodeNum ?: 0,
                     )
-                ) + _state.value.downloads).take(100)
-                _state.update { it.copy(downloads = updated) }
+                ) + _downloadsState.value.downloads).take(100)
+                _downloadsState.update { it.copy(downloads = updated) }
                 viewModelScope.launch(Dispatchers.IO) {
                     store.saveDownloads(updated)
                 }
@@ -5512,8 +5538,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 season = episode?.season ?: 0,
                 episodeNum = episode?.episodeNum ?: 0,
             )
-        ) + _state.value.downloads).take(100)
-        _state.update { it.copy(downloads = updated) }
+        ) + _downloadsState.value.downloads).take(100)
+        _downloadsState.update { it.copy(downloads = updated) }
         viewModelScope.launch(Dispatchers.IO) { store.saveDownloads(updated) }
         return true
     }
@@ -5684,7 +5710,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun downloadStorageSummary(): DownloadStorage.StorageSummary =
         withContext(Dispatchers.IO) {
             val context = getApplication<Application>()
-            val entries = _state.value.downloads
+            val entries = _downloadsState.value.downloads
             val finished = entries.sumOf { downloadSizeBytes(it) }
             val files = DownloadStorage.scanAppFolder(context)
             val partial = files
@@ -5704,7 +5730,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** App-folder files no entry owns (see DownloadStorage). */
     private fun orphanFiles(): List<DownloadStorage.FolderFile> {
         val context = getApplication<Application>()
-        val entries = _state.value.downloads
+        val entries = _downloadsState.value.downloads
         val activeNames = entries
             .filter { MediaDownloads.isActive(it.downloadId) }
             .flatMap {
@@ -6579,7 +6605,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             reminders = s.reminders,
             // Metadata only: files do not travel, and the SAF
             // document URI is meaningless on another device.
-            downloads = s.downloads.map { it.copy(storageUri = "") },
+            downloads = _downloadsState.value.downloads.map { it.copy(storageUri = "") },
         )
     }
 
@@ -6815,7 +6841,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     nowMs,
                 )
                 val mergedDownloads = merged(
-                    current.downloads,
+                    _downloadsState.value.downloads,
                     BackupMerge.remapDownloads(
                         backup.downloads, merge.idMap, existingIds,
                     ) {
@@ -6925,8 +6951,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         hiddenCategories = mergedHidden,
                         searchHistory = mergedSearch,
                         reminders = mergedReminders,
-                        downloads = mergedDownloads,
                     )
+                }
+                _downloadsState.update {
+                    it.copy(downloads = mergedDownloads)
                 }
                 ensureViewerDefaults()
                 publishViewerState()

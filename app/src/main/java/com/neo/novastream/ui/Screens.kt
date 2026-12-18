@@ -1040,6 +1040,21 @@ fun browseBadgeLabel(state: UiState, item: StreamItem): String? =
         ].orEmpty().isNotEmpty(),
     )
 
+/**
+ * Home Downloads-card count, collecting the hot downloads slice
+ * at this leaf so progress ticks recompose only this text, not
+ * Home or the root.
+ */
+@Composable
+private fun DownloadsCountText(vm: AppViewModel, state: UiState, cacheMb: Long) {
+    val downloadsState by vm.downloadsState.collectAsState()
+    Text(
+        "${Visibility.visibleDownloads(downloadsState.downloads, state.activeProfileId, state.itemIndex, adultHidden(state), hiddenKeys(state)).size} saved · catalog cache ${cacheMb} MB",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
@@ -2343,11 +2358,7 @@ fun HomeScreen(
                                         vm.cacheSizeBytes() / (1024 * 1024)
                                     }
                                 }
-                            Text(
-                                "${Visibility.visibleDownloads(state.downloads, state.activeProfileId, state.itemIndex, adultHidden(state), hiddenKeys(state)).size} saved · catalog cache ${cacheMb} MB",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            DownloadsCountText(vm, state, cacheMb)
                         }
                     }
                 }
@@ -3298,19 +3309,20 @@ fun BrowseScreen(
         val categoryNames = remember(allCategories) {
             allCategories.associate { it.id to it.name }
         }
+        val downloadsState by vm.downloadsState.collectAsState()
         val downloadedKeys = remember(
-            state.downloads, state.activeProfileId,
+            downloadsState.downloads, state.activeProfileId,
             filters.downloadedOnly, type,
         ) {
             // Only built while the Downloaded filter is on:
-            // download progress updates state.downloads often,
+            // download progress updates downloadsState often,
             // and rebuilding this set (then re-running the whole
             // browse filter below) for a filter that is off was
             // pure churn.
             if (type == ContentType.LIVE || !filters.downloadedOnly) {
                 emptySet()
             } else {
-                state.downloads
+                downloadsState.downloads
                     .filter {
                         it.profileId.isBlank() ||
                             it.profileId == state.activeProfileId

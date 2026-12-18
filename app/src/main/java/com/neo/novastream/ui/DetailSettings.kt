@@ -811,7 +811,9 @@ fun ItemDetailScreen(
 
     // Memoized derivations (v1.2.52): recomputing cast/director
     // merges on every recomposition fed detail scroll jank.
-    val tmdbCast = state.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
+    // Hot metadata slice collected at this leaf only.
+    val metadata by vm.metadataState.collectAsState()
+    val tmdbCast = metadata.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
     val castMembers = remember(detail.castMembers, detail.cast, tmdbCast) {
         TmdbCast.mergeCast(
             CatalogQuery.mergeCastMembers(
@@ -827,11 +829,11 @@ fun ItemDetailScreen(
     // Photo lookups precomputed once per change (v1.2.58):
     // personKey() + a linear castIndex scan ran per cast/
     // director item on every recomposition while scrolling.
-    val castPhotoByKey = remember(castMembers, state.personPhotos) {
+    val castPhotoByKey = remember(castMembers, metadata.personPhotos) {
         castMembers.associate { member ->
             val key = CatalogQuery.personKey(member.name)
             key to member.photoUrl.ifBlank {
-                state.personPhotos[key]
+                metadata.personPhotos[key]
                     ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
             }
         }
@@ -863,11 +865,11 @@ fun ItemDetailScreen(
             out
         }
     }
-    val directorPhotoByKey = remember(directors, tmdbCast, state.personPhotos, indexPhotos) {
+    val directorPhotoByKey = remember(directors, tmdbCast, metadata.personPhotos, indexPhotos) {
         directors.associate { director ->
             val key = CatalogQuery.personKey(director)
             key to TmdbCast.photoFor(director, tmdbCast).ifBlank {
-                state.personPhotos[key]
+                metadata.personPhotos[key]
                     ?.takeUnless { it.startsWith("!") || it.startsWith("~") }.orEmpty()
                     .ifBlank { indexPhotos[key].orEmpty() }
             }
@@ -3505,6 +3507,8 @@ private fun DownloadBulkActions(
 @Composable
 fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
+    // Hot downloads slice collected at this leaf only.
+    val downloadsState by vm.downloadsState.collectAsState()
     // downloadId -> (status, progress%, speedText)
     var statuses by remember {
         mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
@@ -3526,13 +3530,13 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         mutableStateOf<Pair<List<DownloadEntry>, String>?>(null)
     }
     val visibleDownloads = remember(
-        state.downloads, state.activeProfileId, state.itemIndex,
+        downloadsState.downloads, state.activeProfileId, state.itemIndex,
         state.settings.parentalEnabled, state.adultUnlocked,
         state.hiddenCategories, state.activeViewerId,
         state.viewerProfiles,
     ) {
         Visibility.visibleDownloads(
-            state.downloads, state.activeProfileId, state.itemIndex,
+            downloadsState.downloads, state.activeProfileId, state.itemIndex,
             adultHidden(state), hiddenKeys(state),
         )
     }
@@ -3542,7 +3546,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
     var storageSummary by remember {
         mutableStateOf<DownloadStorage.StorageSummary?>(null)
     }
-    LaunchedEffect(state.downloads) {
+    LaunchedEffect(downloadsState.downloads) {
         storageSummary = vm.downloadStorageSummary()
     }
     var pendingExport by remember { mutableStateOf<DownloadEntry?>(null) }
@@ -4265,6 +4269,9 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
 fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     val context = LocalContext.current
     val settings = state.settings
+    // Hot downloads slice: only Settings (summary refresh) and
+    // the Downloads screen collect it, never the root.
+    val downloadsState by vm.downloadsState.collectAsState()
     var showPinSetup by remember { mutableStateOf(false) }
     var showViewers by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
@@ -4303,7 +4310,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             settingsQuery, SETTINGS_KEYWORDS.getValue("downloads"),
         ) && "downloads" !in searchCollapsed
     }
-    LaunchedEffect(downloadsGroupOpen, state.downloads) {
+    LaunchedEffect(downloadsGroupOpen, downloadsState.downloads) {
         if (downloadsGroupOpen) {
             downloadSummary = runCatching {
                 vm.downloadStorageSummary()
