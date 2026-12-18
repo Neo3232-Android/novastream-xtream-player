@@ -588,19 +588,19 @@ object CatalogQuery {
             // screen resolves the top of this list in the background
             // and re-sorts as real ratings land.
             SortMode.RATING -> {
-                class Decorated(
+                class RatingDecorated(
                     val item: StreamItem,
                     val known: Double,
                     val server: Double,
                     val nameLower: String,
                 )
                 filtered.map {
-                    Decorated(
+                    RatingDecorated(
                         it, knownRating(it),
                         normalizeRating(it.rating), it.name.lowercase(),
                     )
                 }.sortedWith(
-                    compareByDescending<Decorated> { it.known }
+                    compareByDescending<RatingDecorated> { it.known }
                         .thenByDescending { it.server }
                         .thenByDescending { it.item.added }
                         .thenBy { it.nameLower }
