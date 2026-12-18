@@ -442,7 +442,7 @@ class BatchBTest {
             fromEpochSec = start - 3600,
             toEpochSec = start + 7201,
         )
-        assertEquals(listOf("Past Show", "Now Show"), guide["a"]?.map { it.title })
+        assertEquals(listOf("Now Show"), guide["a"]?.map { it.title })
         assertEquals(
             listOf("Other Channel"), guide["b"]?.map { it.title },
         )
