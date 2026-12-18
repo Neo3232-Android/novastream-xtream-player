@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.neo.novastream.ui
 
 import android.app.Application
@@ -5585,8 +5587,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * downloads, settings and profiles are untouched. Returns
      * the fresh breakdown so the UI shows real remaining sizes.
      */
-    @OptIn(androidx.media3.common.util.UnstableApi::class)
-    suspend fun clearMediaCaches(): com.neo.novastream.data.CacheBudget.Breakdown {
+        suspend fun clearMediaCaches(): com.neo.novastream.data.CacheBudget.Breakdown {
         val context = getApplication<Application>()
         withContext(Dispatchers.IO) {
             runCatching {

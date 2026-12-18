@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.neo.novastream.player
 
 import android.app.NotificationChannel
@@ -43,7 +45,6 @@ import com.neo.novastream.R
  * player screen registers; a [ForwardingPlayer] advertises those
  * commands, which a single-item ExoPlayer otherwise would not.
  */
-@OptIn(androidx.media3.common.util.UnstableApi::class)
 object BackgroundAudio {
 
     @Volatile
