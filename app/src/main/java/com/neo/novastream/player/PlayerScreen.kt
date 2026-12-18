@@ -831,6 +831,13 @@ fun PlayerScreen(
     var externalCueText by remember(request.url) {
         mutableStateOf("")
     }
+    // Retained-but-inactive external subtitle: switching to Off or
+    // an embedded track keeps the downloaded subtitle in the
+    // selector (unselected); tapping it reactivates instantly
+    // from retained cues — no re-download, no stream reload.
+    var externalActive by remember(request.url) {
+        mutableStateOf(false)
+    }
     // Seek generation: every user seek/load restarts the
     // stall watchdog, so time spent buffering BEFORE the
     // seek can never declare the post-seek load stalled.
@@ -1028,7 +1035,7 @@ fun PlayerScreen(
         }
         // 1) Already-applied external subtitle (downloaded or
         // picked file), when it is Arabic.
-        if (appliedSubtitleUri.isNotBlank()) {
+        if (externalActive && appliedSubtitleUri.isNotBlank()) {
             val bytes = runCatching {
                 context.contentResolver.openInputStream(
                     Uri.parse(appliedSubtitleUri)
@@ -1714,6 +1721,7 @@ fun PlayerScreen(
         appliedSubtitleSource = "Online subtitle"
         externalCues = cues
         externalCueText = ""
+        externalActive = true
         // Embedded text off so two subtitle lines never stack.
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
@@ -1740,7 +1748,8 @@ fun PlayerScreen(
         // Overlay cues shift by lookup, so external subtitles
         // never need the delay renderer (or its player
         // rebuild/reload) at all.
-        val needsRenderer = clamped != 0L && externalCues.isEmpty()
+        val needsRenderer = clamped != 0L &&
+            !(externalActive && externalCues.isNotEmpty())
         if (needsRenderer != useSubtitleDelayRenderer) {
             // Crossing zero (or re-enabling after an error
             // fallback) rebuilds the player at this position,
@@ -2242,7 +2251,8 @@ fun PlayerScreen(
                         }
                         applyChoice(C.TRACK_TYPE_AUDIO, session.audioTrackLanguage)
                         if (!session.subtitlesOff &&
-                            externalCues.isEmpty()
+                            !(externalActive &&
+                                externalCues.isNotEmpty())
                         ) {
                             applyChoice(
                                 C.TRACK_TYPE_TEXT, session.subtitleTrackLanguage,
@@ -2272,10 +2282,15 @@ fun PlayerScreen(
             }
             val textLang = session.subtitleTrackLanguage
                 .ifBlank { settings.preferredSubtitleLanguage }
-            if (textLang.isNotBlank()) {
+            // Player rebuilds (delay crossing zero, decoder
+            // fallback) must not resurrect embedded text under
+            // the overlay subtitle.
+            val externalShowing = externalActive &&
+                externalCues.isNotEmpty()
+            if (textLang.isNotBlank() && !externalShowing) {
                 builder.setPreferredTextLanguage(textLang)
             }
-            if (session.subtitlesOff) {
+            if (session.subtitlesOff || externalShowing) {
                 builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             }
             player.trackSelectionParameters = builder.build()
@@ -2606,8 +2621,8 @@ fun PlayerScreen(
     // embedded text track stays disabled AND its SubtitleView is
     // hidden, so the same line can never render twice (overlay +
     // embedded) after a track/session re-apply.
-    LaunchedEffect(externalCues.isNotEmpty()) {
-        if (externalCues.isNotEmpty()) {
+    LaunchedEffect(externalActive, externalCues.isNotEmpty()) {
+        if (externalActive && externalCues.isNotEmpty()) {
             runCatching {
                 player.trackSelectionParameters =
                     player.trackSelectionParameters.buildUpon()
@@ -2625,8 +2640,8 @@ fun PlayerScreen(
     // External-subtitle cue ticker: only while overlay cues
     // exist, reads the playhead 10x/s and writes state only
     // when the visible line actually changes.
-    LaunchedEffect(externalCues, subtitleDelayMs) {
-        if (externalCues.isEmpty()) {
+    LaunchedEffect(externalCues, externalActive, subtitleDelayMs) {
+        if (externalCues.isEmpty() || !externalActive) {
             externalCueText = ""
             return@LaunchedEffect
         }
@@ -3397,6 +3412,7 @@ fun PlayerScreen(
                 appliedSubtitleSource = "Subtitle file"
                 externalCues = cues
                 externalCueText = ""
+                externalActive = true
                 saveSession { it.copy(autoApplySubtitles = false) }
                 player.trackSelectionParameters =
                     player.trackSelectionParameters.buildUpon()
@@ -3516,7 +3532,9 @@ fun PlayerScreen(
                         else -> android.graphics.Color.WHITE
                     }
                     view.subtitleView?.visibility =
-                        if (externalCues.isNotEmpty()) {
+                        if (externalActive &&
+                            externalCues.isNotEmpty()
+                        ) {
                             android.view.View.GONE
                         } else {
                             android.view.View.VISIBLE
@@ -3841,7 +3859,7 @@ fun PlayerScreen(
         // Same size/colour/background choices as embedded
         // subtitles; sits above the gesture layer, below
         // controls, and never intercepts touches.
-        if (externalCueText.isNotBlank() && !inPip) {
+        if (externalActive && externalCueText.isNotBlank() && !inPip) {
             val cueColor = subtitleComposeColor(subtitleColorName)
             Box(
                 modifier = Modifier
@@ -4328,6 +4346,9 @@ fun PlayerScreen(
             } else {
                 fadeOut(tween(120))
             }
+        // Center row is fade-only: its scale layer was the
+        // clipping-capable transform behind the rotation
+        // half-cut row. Top/side/bottom keep their slides.
         val centerControlsEnter: EnterTransition =
             if (controlsPremium) {
                 fadeIn(
@@ -4335,23 +4356,13 @@ fun PlayerScreen(
                         280, delayMillis = 45,
                         easing = controlsEnterEasing,
                     )
-                ) + scaleIn(
-                    tween(
-                        340, delayMillis = 45,
-                        easing = controlsEnterEasing,
-                    ),
-                    initialScale = 0.9f,
                 )
             } else {
                 fadeIn(tween(140))
             }
         val centerControlsExit: ExitTransition =
             if (controlsPremium) {
-                fadeOut(tween(160, easing = controlsExitEasing)) +
-                    scaleOut(
-                        tween(180, easing = controlsExitEasing),
-                        targetScale = 0.96f,
-                    )
+                fadeOut(tween(160, easing = controlsExitEasing))
             } else {
                 fadeOut(tween(120))
             }
@@ -4936,16 +4947,15 @@ fun PlayerScreen(
                             ),
                             icon = Icons.Filled.ClosedCaption,
                             selected = session.subtitlesOff &&
-                                appliedSubtitleUri.isBlank(),
+                                !externalActive,
                         ) {
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
-                            appliedSubtitleUri = ""
-                            appliedSubtitleLabel = ""
-                            appliedSubtitleSource = ""
-                            externalCues = emptyList()
+                            // Keep the downloaded subtitle in
+                            // the selector for instant re-use.
+                            externalActive = false
                             externalCueText = ""
                             saveSession {
                                 it.copy(
@@ -4969,15 +4979,37 @@ fun PlayerScreen(
                             },
                             subtitle = listOf(
                                 appliedSubtitleSource,
-                                "Selected · now showing",
+                                if (externalActive) {
+                                    "Selected · now showing"
+                                } else {
+                                    "Tap to show again"
+                                },
                             ).filter { it.isNotBlank() }
                                 .joinToString(" · "),
                             icon = Icons.Filled.ClosedCaption,
-                            selected = true,
+                            selected = externalActive,
                         ) {
-                            // Already showing; keep the sheet open
-                            // so the look controls below can be
-                            // adjusted against the live preview.
+                            if (!externalActive) {
+                                externalActive = true
+                                player.trackSelectionParameters =
+                                    player.trackSelectionParameters
+                                        .buildUpon()
+                                        .setTrackTypeDisabled(
+                                            C.TRACK_TYPE_TEXT, true,
+                                        )
+                                        .build()
+                                saveSession {
+                                    it.copy(
+                                        subtitlesOff = false,
+                                        autoApplySubtitles =
+                                            appliedSubtitleSource ==
+                                                "Online subtitle",
+                                    )
+                                }
+                            }
+                            // Keep the sheet open so the look
+                            // controls below can be adjusted
+                            // against the live preview.
                         }
                     }
                     if (groups.isEmpty() &&
@@ -5037,8 +5069,7 @@ fun PlayerScreen(
                                     ""
                                 },
                                 selected = group.isTrackSelected(i) &&
-                                    (showAudioDialog ||
-                                        appliedSubtitleUri.isBlank()),
+                                    (showAudioDialog || !externalActive),
                                 // Unsupported tracks render grey
                                 // and cannot be selected — picking
                                 // one used to silence the title.
@@ -5061,11 +5092,10 @@ fun PlayerScreen(
                                 val chosenLanguage = format.language.orEmpty()
                                 if (!showAudioDialog) {
                                     // Embedded choice replaces any
-                                    // online auto-apply intent.
-                                    appliedSubtitleUri = ""
-                                    appliedSubtitleLabel = ""
-                                    appliedSubtitleSource = ""
-                                    externalCues = emptyList()
+                                    // online auto-apply intent; the
+                                    // downloaded subtitle stays in
+                                    // the selector for instant reuse.
+                                    externalActive = false
                                     externalCueText = ""
                                 }
                                 saveSession {
@@ -5967,15 +5997,19 @@ fun PlayerScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     subtitleResults.forEach { result ->
-                        val isApplied =
+                        val isApplied = externalActive &&
                             appliedSubtitleUri.isNotBlank() &&
                                 result.downloadUrl == lastSubtitleUrl
+                        val isRetained = !externalActive &&
+                            appliedSubtitleUri.isNotBlank() &&
+                            result.downloadUrl == lastSubtitleUrl
                         SheetOption(
                             label = result.label,
-                            subtitle = if (isApplied) {
-                                "Selected · now showing"
-                            } else {
-                                ""
+                            subtitle = when {
+                                isApplied -> "Selected · now showing"
+                                isRetained ->
+                                    "Downloaded · tap to show again"
+                                else -> ""
                             },
                             icon = Icons.Filled.ClosedCaption,
                             selected = isApplied,
