@@ -64,7 +64,35 @@ object PlaybackRecovery {
     fun stallThresholdMs(attempt: Int, hasPlayed: Boolean): Long = when {
         attempt > 0 -> 12_000L
         hasPlayed -> 10_000L
-        else -> 15_000L
+        // First load: 30s of NO progress. The old 15s tore down
+        // slow-but-working Xtream starts (MKV cue seek, server
+        // spin-up, max-1 slot freeing), discarded every buffered
+        // byte and restarted on a fresh connection — perceived
+        // as much longer loading/more buffering since v1.2.138.
+        else -> 30_000L
+    }
+
+    /**
+     * Progress-aware stall declaration: buffering with bytes
+     * still arriving (buffered position advancing) is slow
+     * loading, not a stall, and must never be reloaded. Only
+     * [thresholdMs] with no progress declares a stall, with an
+     * absolute [capMs] so a trickle that never becomes playable
+     * still reaches bounded recovery/error.
+     */
+    fun stallDeclared(
+        msSinceProgress: Long,
+        thresholdMs: Long,
+        totalBufferingMs: Long,
+        capMs: Long,
+    ): Boolean =
+        msSinceProgress >= thresholdMs || totalBufferingMs >= capMs
+
+    /** Absolute cap for one buffering episode before recovery. */
+    fun stallCapMs(attempt: Int, hasPlayed: Boolean): Long = when {
+        attempt > 0 -> 45_000L
+        hasPlayed -> 45_000L
+        else -> 90_000L
     }
 
     fun isLocalUrl(url: String): Boolean =

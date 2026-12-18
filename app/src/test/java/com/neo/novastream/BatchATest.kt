@@ -60,9 +60,24 @@ class BatchATest {
         assertEquals(2_000L, PlaybackRecovery.backoffMs(1))
         assertEquals(4_000L, PlaybackRecovery.backoffMs(2))
         assertEquals(4_000L, PlaybackRecovery.backoffMs(99))
-        assertEquals(15_000L, PlaybackRecovery.stallThresholdMs(0, false))
+        assertEquals(30_000L, PlaybackRecovery.stallThresholdMs(0, false))
         assertEquals(10_000L, PlaybackRecovery.stallThresholdMs(0, true))
         assertEquals(12_000L, PlaybackRecovery.stallThresholdMs(2, true))
+        // Progress-aware: bytes arriving = slow, not stalled.
+        assertEquals(
+            false,
+            PlaybackRecovery.stallDeclared(5_000L, 30_000L, 60_000L, 90_000L),
+        )
+        assertEquals(
+            true,
+            PlaybackRecovery.stallDeclared(30_000L, 30_000L, 30_000L, 90_000L),
+        )
+        // Trickle cap still reaches bounded recovery.
+        assertEquals(
+            true,
+            PlaybackRecovery.stallDeclared(0L, 30_000L, 90_000L, 90_000L),
+        )
+        assertEquals(90_000L, PlaybackRecovery.stallCapMs(0, false))
     }
 
     // ---- Format flip + per-channel memory ----

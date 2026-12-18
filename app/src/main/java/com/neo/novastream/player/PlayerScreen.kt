@@ -2421,7 +2421,48 @@ fun PlayerScreen(
         val threshold = PlaybackRecovery.stallThresholdMs(
             recoveryAttempt, hasPlayedThisTitle,
         )
-        delay(threshold)
+        val cap = PlaybackRecovery.stallCapMs(
+            recoveryAttempt, hasPlayedThisTitle,
+        )
+        // Progress-aware: poll buffered/position once a second
+        // (only while buffering) and reset the stall clock
+        // whenever bytes are still arriving. Reloading a
+        // slow-but-progressing load discards the buffer and
+        // restarts the connection — the v1.2.138 watchdog did
+        // exactly that at 15s on first load.
+        var lastBuffered = runCatching {
+            player.bufferedPosition
+        }.getOrDefault(0L)
+        var lastPosition = runCatching {
+            player.currentPosition
+        }.getOrDefault(0L)
+        var msSinceProgress = 0L
+        var totalBufferingMs = 0L
+        while (isBuffering && !localStoppedForHandoff &&
+            dlnaDevice == null && !castActive &&
+            errorText == null && player.playWhenReady &&
+            !PlaybackRecovery.stallDeclared(
+                msSinceProgress, threshold, totalBufferingMs, cap,
+            )
+        ) {
+            delay(1_000L)
+            totalBufferingMs += 1_000L
+            val buffered = runCatching {
+                player.bufferedPosition
+            }.getOrDefault(lastBuffered)
+            val position = runCatching {
+                player.currentPosition
+            }.getOrDefault(lastPosition)
+            if (buffered > lastBuffered + 250L ||
+                position > lastPosition + 250L
+            ) {
+                msSinceProgress = 0L
+            } else {
+                msSinceProgress += 1_000L
+            }
+            lastBuffered = maxOf(lastBuffered, buffered)
+            lastPosition = maxOf(lastPosition, position)
+        }
         if (!isBuffering || localStoppedForHandoff ||
             dlnaDevice != null || castActive || errorText != null ||
             !player.playWhenReady
@@ -2523,11 +2564,20 @@ fun PlayerScreen(
                 episode = episode?.episodeNum,
             )
             val best = results.firstOrNull() ?: return@runCatching false
-            // Applying reloads the media item; wait (bounded)
-            // until the episode is actually playing so auto-apply
-            // never restarts the initial load.
+            // Applying reloads the media item (full rebuffer
+            // from the seek point). Wait until playback is
+            // stable with a deep buffer ahead — or a bounded
+            // 45s — so auto-apply never restarts the initial
+            // load seconds after Play (a buffering spike every
+            // episode since v1.2.138).
             var waitedMs = 0
-            while (!hasPlayedThisTitle && waitedMs < 15_000) {
+            while (waitedMs < 45_000) {
+                val bufferedAhead = runCatching {
+                    player.bufferedPosition - player.currentPosition
+                }.getOrDefault(0L)
+                if (hasPlayedThisTitle && bufferedAhead >= 15_000L) {
+                    break
+                }
                 delay(500L)
                 waitedMs += 500
             }

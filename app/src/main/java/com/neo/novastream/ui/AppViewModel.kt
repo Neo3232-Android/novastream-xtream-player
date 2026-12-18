@@ -870,7 +870,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // with stream startup/buffering. Cancelling here (the
         // moment Play is pressed) + the warm loop's
         // shouldContinue check stops it within one read.
-        if (watching) cancelTrailerPreloads()
+        if (watching) {
+            cancelTrailerPreloads()
+            // A catalog refresh already running keeps pulling
+            // sequential Live/Movies/Series JSON against the
+            // stream. Playback wins: cancel the refresh (old
+            // catalog stays, refresh can run after exit).
+            // Never cancel the initial loading-screen load.
+            val st = _state.value
+            if (st.catalogLoading && !st.showLoadingScreen &&
+                st.catalog != null
+            ) {
+                cancelRefresh()
+                _state.update { it.copy(pendingAutoRefresh = true) }
+            }
+        }
     }
 
     private fun cancelTrailerPreloads() {

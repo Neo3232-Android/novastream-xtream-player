@@ -441,6 +441,11 @@ fun NovaApp(vm: AppViewModel) {
         // Movies first (instant titles), Series after a quiet
         // beat so both 32k dedupes never compete with Home.
         for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
+            // Playback wins: 32k dedupe on Dispatchers.Default
+            // must never land mid-playback when he plays quickly
+            // after launch/catalog publish. Wait out the player;
+            // browse lists prewarm after exit instead.
+            while (playState.value != null) delay(500)
             if (type == ContentType.SERIES) {
                 var waitedMs = 0
                 while ((ScrollGate.scrolling ||
@@ -449,6 +454,7 @@ fun NovaApp(vm: AppViewModel) {
                 ) {
                     delay(250); waitedMs += 250
                 }
+                while (playState.value != null) delay(500)
             }
             withContext(Dispatchers.Default) {
                 val hiddenIds = state.hiddenCategories
