@@ -2453,10 +2453,9 @@ fun ItemGridCard(
     badgeLabel: String? = null,
     versionsCount: Int = 0,
     onVersionsClick: (() -> Unit)? = null,
-    // Top 10 rank (1-10): rendered on the POSTER's bottom-start
-    // corner inside the card. It used to be overlaid on the whole
-    // card's bottom corner by the caller, exactly over the rating
-    // chip in the meta row (v1.2.146).
+    // Top 10 rank (1-10): rendered beside the title in the text
+    // area below the poster, so it never covers poster art or the
+    // rating chip in the meta row.
     rank: Int? = null,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
@@ -2558,7 +2557,7 @@ fun ItemGridCard(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(
-                                start = if (rank != null) 46.dp else 8.dp,
+                                start = 8.dp,
                                 bottom = 8.dp,
                             )
                             .heightIn(min = 48.dp)
@@ -2595,35 +2594,6 @@ fun ItemGridCard(
                                 softWrap = false,
                             )
                         }
-                    }
-                }
-                if (rank != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(NovaColors.accentGradient)
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.35f),
-                                CircleShape,
-                            )
-                            .semantics {
-                                contentDescription =
-                                    "Rank $rank in Top 10 today"
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "$rank",
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
                     }
                 }
                 // 48dp labelled touch target; 42dp visual circle.
@@ -2685,15 +2655,49 @@ fun ItemGridCard(
                     .padding(horizontal = 10.dp, vertical = 9.dp)
                     .height(62.dp),
             ) {
-                Text(
-                    item.name,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
                     modifier = Modifier.height(40.dp),
-                )
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (rank != null) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(NovaColors.accentGradient)
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.35f),
+                                    CircleShape,
+                                )
+                                .semantics {
+                                    contentDescription =
+                                        "Rank $rank in Top 10 today"
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "$rank",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    Text(
+                        item.name,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 val meta = remember(item.releaseDate, item.genre) {
                     listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
                         .filter { it.isNotBlank() }.joinToString(" · ")
