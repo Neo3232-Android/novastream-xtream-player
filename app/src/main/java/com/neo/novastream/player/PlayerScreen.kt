@@ -1075,7 +1075,8 @@ fun PlayerScreen(
                     if (!ok) {
                         releaseCast(token)
                         player.prepare()
-                        if (!isLive &&
+                        if (!(request.type == ContentType.LIVE &&
+                                !request.isCatchup) &&
                             request.resumePositionMs > 0L
                         ) {
                             player.seekTo(request.resumePositionMs)
