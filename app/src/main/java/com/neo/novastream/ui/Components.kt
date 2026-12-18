@@ -1451,7 +1451,25 @@ fun GlassButton(
  * 48dp tall around it. Existing pressBounce only.
  */
 @Composable
-fun SeeAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SeeAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) =
+    SectionPillButton(label, "See all", onClick, modifier)
+
+/**
+ * Clear-all pill: identical small stylish shape to See all
+ * (Mohammed: Clear all like See all, minimal, all rows) --
+ * the old GlassButton circle dwarfed the section title.
+ */
+@Composable
+fun ClearAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) =
+    SectionPillButton("Clear all", "Clear all", onClick, modifier)
+
+@Composable
+private fun SectionPillButton(
+    label: String,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
     Box(
@@ -1460,7 +1478,7 @@ fun SeeAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .pressBounce(interaction, 0.94f)
             .semantics {
                 role = Role.Button
-                contentDescription = "See all"
+                contentDescription = description
             }
             .clickable(interactionSource = interaction, indication = null) {
                 onClick()
@@ -1477,7 +1495,7 @@ fun SeeAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "See all ›",
+                label,
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,

@@ -1692,8 +1692,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Continue watching")
                     }
-                    GlassButton(
-                        text = "Clear all", small = true, compact = true,
+                    ClearAllButton(
                         onClick = { confirmClear = "Continue Watching" },
                     )
                 }
@@ -2224,8 +2223,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Recently watched")
                     }
-                    GlassButton(
-                        text = "Clear all", small = true, compact = true,
+                    ClearAllButton(
                         onClick = { confirmClear = "Recently Watched" },
                     )
                 }
