@@ -1357,45 +1357,182 @@ fun ItemDetailScreen(
                     )
                 }
                 if (facts.isNotEmpty()) {
+                    // Compact collapsible Facts (v1.2.140, Mohammed:
+                    // nice but busy). Collapsed: one calm row with a
+                    // Year · Runtime · Genre summary. Expanded:
+                    // compact two-column label/value grid. Same
+                    // spring as the season picker; animation v2
+                    // definitions untouched.
+                    var factsExpanded by remember(detail.id) {
+                        mutableStateOf(false)
+                    }
+                    val factsChevron by animateFloatAsState(
+                        targetValue = if (factsExpanded) 180f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.72f, stiffness = 400f,
+                        ),
+                        label = "factsChevron",
+                    )
+                    val factsSummary = remember(facts) {
+                        listOf("Year", "Runtime", "Genre")
+                            .mapNotNull { label ->
+                                facts.firstOrNull {
+                                    it.first == label
+                                }?.second
+                            }
+                            .joinToString(" · ")
+                    }
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 12.dp),
                         cornerRadius = 20.dp,
+                        contentPadding = PaddingValues(0.dp),
                     ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                "Facts",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            facts.forEach { (label, value) ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement =
-                                        Arrangement.SpaceBetween,
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable {
+                                        factsExpanded = !factsExpanded
+                                    }
+                                    .padding(
+                                        horizontal = 16.dp,
+                                        vertical = 10.dp,
+                                    ),
+                                verticalAlignment =
+                                    Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Facts",
+                                    style = MaterialTheme.typography
+                                        .titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                if (!factsExpanded &&
+                                    factsSummary.isNotBlank()
                                 ) {
                                     Text(
-                                        label,
+                                        factsSummary,
                                         style = MaterialTheme.typography
                                             .bodyMedium,
                                         color = MaterialTheme.colorScheme
                                             .onSurfaceVariant,
-                                    )
-                                    Text(
-                                        value,
-                                        style = MaterialTheme.typography
-                                            .bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme
-                                            .onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(start = 16.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                        modifier = Modifier
+                                            .weight(2f)
+                                            .padding(start = 12.dp),
                                     )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Icon(
+                                    Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = if (factsExpanded) {
+                                        "Collapse facts"
+                                    } else {
+                                        "Expand facts"
+                                    },
+                                    tint = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            rotationZ = factsChevron
+                                        },
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = factsExpanded,
+                                enter = expandVertically(
+                                    spring(
+                                        dampingRatio = 0.85f,
+                                        stiffness = 380f,
+                                    ),
+                                ) + fadeIn(tween(160)),
+                                exit = shrinkVertically(
+                                    spring(
+                                        dampingRatio = 0.9f,
+                                        stiffness = 420f,
+                                    ),
+                                ) + fadeOut(tween(120)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(
+                                        start = 16.dp, end = 16.dp,
+                                        bottom = 14.dp,
+                                    ),
+                                    verticalArrangement =
+                                        Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(
+                                                MaterialTheme.colorScheme
+                                                    .outlineVariant
+                                                    .copy(alpha = 0.5f),
+                                            ),
+                                    )
+                                    facts.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth(),
+                                            horizontalArrangement =
+                                                Arrangement.spacedBy(16.dp),
+                                        ) {
+                                            pair.forEach { (label, value) ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f),
+                                                    verticalAlignment =
+                                                        Alignment
+                                                            .CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        label,
+                                                        style = MaterialTheme
+                                                            .typography
+                                                            .bodySmall,
+                                                        color = MaterialTheme
+                                                            .colorScheme
+                                                            .onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier
+                                                            .width(62.dp),
+                                                    )
+                                                    Text(
+                                                        value,
+                                                        style = MaterialTheme
+                                                            .typography
+                                                            .bodyMedium,
+                                                        fontWeight =
+                                                            FontWeight
+                                                                .SemiBold,
+                                                        color = MaterialTheme
+                                                            .colorScheme
+                                                            .onSurface,
+                                                        maxLines = 1,
+                                                        overflow =
+                                                            TextOverflow
+                                                                .Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
