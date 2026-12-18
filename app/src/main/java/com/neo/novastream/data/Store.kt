@@ -151,21 +151,6 @@ class Store(rawContext: Context) {
 
     private val json = JsonUtil.json
 
-    companion object {
-        /**
-         * Exact disposable keys moved to the cache DataStore.
-         * Pinned by unit test: no user-data key may ever join
-         * this set.
-         */
-        val CACHE_KEY_NAMES: Set<String> = setOf(
-            "cast_index", "person_photos_v4", "filmography_v1",
-            "trailer_cache_v1", "channel_logos_v1",
-            "imdb_ratings_v2", "tmdb_ratings_v3",
-            "skip_segments_v1", "tmdb_cast_v3", "backdrop_art_v1",
-            "series_detail_cache_v1", "franchise_members_v1",
-        )
-    }
-
     // Perf (v1.2.76): decode only when THIS key changes, off-main.
     // Before, any DataStore edit re-decoded every JSON blob on Main.
     private fun <T> keyFlow(
@@ -767,7 +752,12 @@ class Store(rawContext: Context) {
             kotlinx.serialization.serializer<String>(),
             kotlinx.serialization.serializer<String>(),
         )
-        val encoded = listOf(
+        val encoded: List<
+            Pair<
+                androidx.datastore.preferences.core.Preferences.Key<String>,
+                String,
+                >,
+            > = listOf(
             Keys.PROFILES to encodeList(
                 profiles.map { it.storedForm() }, Profile.serializer(),
             ),
@@ -1068,6 +1058,19 @@ class Store(rawContext: Context) {
     }
 
     companion object {
+        /**
+         * Exact disposable keys moved to the cache DataStore.
+         * Pinned by unit test: no user-data key may ever join
+         * this set.
+         */
+        val CACHE_KEY_NAMES: Set<String> = setOf(
+            "cast_index", "person_photos_v4", "filmography_v1",
+            "trailer_cache_v1", "channel_logos_v1",
+            "imdb_ratings_v2", "tmdb_ratings_v3",
+            "skip_segments_v1", "tmdb_cast_v3", "backdrop_art_v1",
+            "series_detail_cache_v1", "franchise_members_v1",
+        )
+
         // Single-catalog sanity cap; the 50 MB total budget above is
         // the real limit, this only rejects a corrupt/huge file.
         private const val MAX_CACHE_BYTES = 96L * 1024 * 1024

@@ -135,6 +135,14 @@ data class TestProfileResult(
  * because NovaApp branches on them and they change rarely.
  */
 data class CatalogLoadState(
+    val loadStep: String = "",
+    val loadedLiveCount: Int = -1,
+    val loadedVodCount: Int = -1,
+    val loadedSeriesCount: Int = -1,
+    /** Per-section download percent 0..100 (v1.2.60). */
+    val loadLivePercent: Int = 0,
+    val loadVodPercent: Int = 0,
+    val loadSeriesPercent: Int = 0,
 )
 
 /**
@@ -152,6 +160,7 @@ data class UpdateState(
     val updateProgress: Int = -1,
     val updateStatus: String = "",
 ) {
+    val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()
 }
 
 data class UiState(
