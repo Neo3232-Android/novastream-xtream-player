@@ -1507,6 +1507,78 @@ private fun SectionPillButton(
     }
 }
 
+/**
+ * Quality picker shape (replaces the old Versions chip text):
+ * clear "Quality" label + copy count on the left, the CURRENT
+ * selected quality in gradient + chevron on the right, so it
+ * reads as a picker at a glance. Same glass/aurora-rim family
+ * as See all / Clear all. Opens the existing Versions picker.
+ */
+@Composable
+fun QualityPickerButton(
+    currentQuality: String,
+    copies: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .pressBounce(interaction, 0.97f)
+            .semantics {
+                role = Role.Button
+                contentDescription =
+                    "Quality, currently $currentQuality, " +
+                        "$copies copies. Tap to change"
+            }
+            .clip(shape)
+            .background(Color(0xFF1C1E3E).copy(alpha = 0.72f))
+            .border(1.dp, NovaColors.auroraRim, shape)
+            .clickable(
+                interactionSource = interaction, indication = null,
+            ) { onClick() }
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Quality",
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "$copies copies",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            currentQuality,
+            style = MaterialTheme.typography.labelLarge.copy(
+                brush = NovaColors.accentGradient,
+            ),
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "›",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
 /** Circular glass icon button (top bars, card overlays). */
 @Composable
 fun GlassIconButton(

@@ -1293,15 +1293,12 @@ fun ItemDetailScreen(
                     ].orEmpty()
                     if (versions.size > 1) {
                         Spacer(Modifier.height(8.dp))
-                        NovaChip(
-                            label = "Versions · ${versions.size} copies" +
-                                " · this is " +
+                        QualityPickerButton(
+                            currentQuality =
                                 Discovery.qualityLabel(detail),
-                            selected = false,
-                            modifier = Modifier.fillMaxWidth(),
-                            neonGlow = true,
-                            fillWidth = true,
-                        ) { showVersions = true }
+                            copies = versions.size,
+                            onClick = { showVersions = true },
+                        )
                     }
                 }
             }
