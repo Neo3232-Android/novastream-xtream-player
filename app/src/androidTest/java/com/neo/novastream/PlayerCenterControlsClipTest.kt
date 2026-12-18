@@ -14,8 +14,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewTreeLifecycleOwner
-import androidx.savedstate.ViewTreeSavedStateRegistryOwner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.neo.novastream.player.playerCenterControls
@@ -50,8 +48,8 @@ class PlayerCenterControlsClipTest {
                 val width = 1600
                 val height = 800
                 val composeView = ComposeView(activity)
-                ViewTreeLifecycleOwner.set(composeView, activity)
-                ViewTreeSavedStateRegistryOwner.set(composeView, activity)
+                // Attached under the activity decor below, so
+                // lifecycle/saved-state owners are inherited.
                 composeView.setContent {
                     Box(
                         modifier = Modifier
