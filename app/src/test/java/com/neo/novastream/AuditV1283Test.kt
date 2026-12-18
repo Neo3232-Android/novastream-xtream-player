@@ -32,7 +32,7 @@ class AuditV1283Test {
             Profile(id = "../evil", name = "Dup invalid"),
         )
         var counter = 0
-        val merge = BackupMerge.mergeProfiles(existing, imported) {
+        val merge = BackupMerge.mergeProfiles(existing, imported, false) {
             "22222222-2222-2222-2222-22222222222${counter++}"
         }
         assertEquals(1, merge.added)
