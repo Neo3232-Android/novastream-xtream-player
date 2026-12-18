@@ -42,10 +42,27 @@ object DataStoreBackup {
 
     private fun file(): File? = dir?.let { File(it, FILE_NAME) }
 
+    // Disposable caches excluded from the corruption backup
+    // (v1.2.136): re-encoding ratings/cast/series caches (MBs of
+    // JSON) 2s after every save burst was global scroll churn.
+    // User data (profiles/settings/favorites/history/…) is what
+    // the backup exists to protect; caches refetch.
+    private val cacheKeys = setOf(
+        "cast_index", "person_photos_v4", "filmography_v1",
+        "trailer_cache_v1", "channel_logos_v1", "imdb_ratings_v2",
+        "tmdb_ratings_v3", "skip_segments_v1", "tmdb_cast_v3",
+        "backdrop_art_v1", "home_snapshot_v1",
+        "catalog_section_bytes_v1", "series_detail_cache_v1",
+    )
+
+    fun userKeyCount(prefs: Preferences): Int =
+        prefs.asMap().keys.count { it.name !in cacheKeys }
+
     /** Serialize raw preferences to a small typed JSON envelope. */
     fun encode(prefs: Preferences): String {
         val root = buildJsonObject {
             for ((key, value) in prefs.asMap()) {
+                if (key.name in cacheKeys) continue
                 put(key.name, buildJsonObject {
                     when (value) {
                         is String -> { put("t", "s"); put("v", value) }
@@ -146,7 +163,7 @@ object DataStoreBackup {
                 }.getOrDefault(0)
             } ?: 0
             if (!shouldWriteBackup(
-                    previousCount, prefs.asMap().size, previousJson, newJson,
+                    previousCount, userKeyCount(prefs), previousJson, newJson,
                 )
             ) return
             val tmp = File(target.parentFile, "$FILE_NAME.tmp")

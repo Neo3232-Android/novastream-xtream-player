@@ -50,6 +50,9 @@ object RatingPrefetch {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = LinkedHashMap<String, StreamItem>()
+    // Browse-ahead titles drain first without rebuilding the
+    // whole tail queue on every window expansion (v1.2.136).
+    private val frontQueue = LinkedHashMap<String, StreamItem>()
     private var worker: Job? = null
 
     /** A title needs prefetch work only while it has no chip yet:
@@ -119,18 +122,9 @@ object RatingPrefetch {
         val fresh = items.filter { needsWork(it) }
         if (fresh.isEmpty()) return
         synchronized(queue) {
-            if (front) {
-                val rebuilt = LinkedHashMap<String, StreamItem>()
-                for (item in fresh) {
-                    rebuilt.putIfAbsent(ImdbRatings.cacheKey(item), item)
-                }
-                for ((k, v) in queue) rebuilt.putIfAbsent(k, v)
-                queue.clear()
-                queue.putAll(rebuilt)
-            } else {
-                for (item in fresh) {
-                    queue.putIfAbsent(ImdbRatings.cacheKey(item), item)
-                }
+            val target = if (front) frontQueue else queue
+            for (item in fresh) {
+                target.putIfAbsent(ImdbRatings.cacheKey(item), item)
             }
             if (worker?.isActive != true) {
                 worker = scope.launch { drain() }
@@ -155,8 +149,9 @@ object RatingPrefetch {
         while (true) {
             awaitIdle()
             val chunk = synchronized(queue) {
-                val taken = queue.values.take(CHUNK)
-                for (item in taken) queue.remove(ImdbRatings.cacheKey(item))
+                val source = if (frontQueue.isNotEmpty()) frontQueue else queue
+                val taken = source.values.take(CHUNK)
+                for (item in taken) source.remove(ImdbRatings.cacheKey(item))
                 taken
             }
             if (chunk.isEmpty()) return

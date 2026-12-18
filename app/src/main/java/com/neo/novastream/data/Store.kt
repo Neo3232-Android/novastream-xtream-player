@@ -128,7 +128,7 @@ class Store(private val context: Context) {
             context.safeData.collect { prefs ->
                 pending?.cancel()
                 pending = scope.launch {
-                    kotlinx.coroutines.delay(2_000)
+                    kotlinx.coroutines.delay(30_000)
                     DataStoreBackup.write(prefs)
                 }
             }

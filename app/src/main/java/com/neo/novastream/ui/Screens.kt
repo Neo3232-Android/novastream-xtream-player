@@ -344,10 +344,27 @@ fun NovaApp(vm: AppViewModel) {
     }
 
     val activityContext = androidx.compose.ui.platform.LocalContext.current
+    val refreshRateState = rememberUpdatedState(state.settings.refreshRate)
     LaunchedEffect(state.settings.refreshRate) {
         (activityContext as? android.app.Activity)?.let {
             RefreshRate.apply(it, state.settings.refreshRate)
         }
+    }
+    // Re-apply on resume (v1.2.136): LTPO panels can vote the
+    // app down after player exit/background; a one-time hint
+    // read as scroll stutter.
+    val lifecycleOwner = activityContext as? androidx.lifecycle.LifecycleOwner
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner == null) return@DisposableEffect onDispose {}
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                (activityContext as? android.app.Activity)?.let {
+                    RefreshRate.apply(it, refreshRateState.value)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.ready, state.settings.startSection) {
         if (state.ready && section == null) {
@@ -786,6 +803,64 @@ fun HomeScreen(
             hideAdultRecs, homeHiddenKeys,
         ).take(20)
     }
+    // Home derivations remembered (v1.2.136): these ran unremembered
+    // in the LazyColumn DSL on every whole-state update.
+    val continueItems = remember(
+        state.continueWatching, state.activeProfileId, state.itemIndex,
+        hideAdultRecs, homeHiddenKeys,
+    ) {
+        Visibility.visibleContinue(
+            state.continueWatching, state.activeProfileId, state.itemIndex,
+            hideAdultRecs, homeHiddenKeys,
+        )
+    }
+    val groups = remember(state.favGroups, state.activeProfileId) {
+        state.favGroups.filter { it.profileId == state.activeProfileId }
+    }
+    val visibleFavorites = remember(
+        state.favorites, state.watchlist, state.activeProfileId,
+        state.itemIndex, groups, selectedGroupId,
+        hideAdultRecs, homeHiddenKeys,
+    ) {
+        // Group items resolve from the catalog — visible even when
+        // not hearted (filtering favorites hid them). Section shows
+        // whenever favorites OR groups exist.
+        val savedByKey = (state.favorites + state.watchlist)
+            .filter { it.profileId == state.activeProfileId }
+            .associateBy { "${it.type}_${it.itemId}" }
+        // "All" = hearted titles + every group title (de-duplicated),
+        // matching My List; hearted-only made All look empty while a
+        // group showed its items.
+        // A deleted group must fall back to All, not an empty row
+        // with no chip selected.
+        val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
+        val shownKeys = if (selectedGroup == null) {
+            CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
+        } else {
+            selectedGroup.itemKeys.distinct()
+        }
+        val favorites: List<StreamItem> = shownKeys.mapNotNull { key ->
+            state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
+                StreamItem(
+                    id = fav.itemId, name = fav.name, icon = fav.icon,
+                    type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
+                )
+            }
+        }
+        favorites.filter { item ->
+            val saved = savedByKey["${item.type}_${item.id}"]
+            if (state.itemIndex["${item.type}_${item.id}"] != null) {
+                Visibility.isVisible(item, hideAdultRecs, homeHiddenKeys)
+            } else if (saved != null) {
+                Visibility.isRowVisible(
+                    saved.type, saved.categoryId, saved.isAdult, saved.name,
+                    hideAdultRecs, homeHiddenKeys,
+                )
+            } else {
+                Visibility.isVisible(item, hideAdultRecs, homeHiddenKeys)
+            }
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
@@ -1145,10 +1220,6 @@ fun HomeScreen(
             }
         }
 
-        val continueItems = Visibility.visibleContinue(
-            state.continueWatching, state.activeProfileId, state.itemIndex,
-            adultHidden(state), hiddenKeys(state),
-        )
         if (continueItems.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1252,46 +1323,6 @@ fun HomeScreen(
             }
         }
 
-        val allFavorites = state.favorites.filter { it.profileId == state.activeProfileId }
-        val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
-        // Group items resolve from the catalog — visible even when
-        // not hearted (filtering favorites hid them). Section shows
-        // whenever favorites OR groups exist.
-        val savedByKey = (state.favorites + state.watchlist)
-            .filter { it.profileId == state.activeProfileId }
-            .associateBy { "${it.type}_${it.itemId}" }
-        // "All" = hearted titles + every group title (de-duplicated),
-        // matching My List; hearted-only made All look empty while a
-        // group showed its items.
-        // A deleted group must fall back to All, not an empty row
-        // with no chip selected.
-        val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
-        val shownKeys = if (selectedGroup == null) {
-            CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
-        } else {
-            selectedGroup.itemKeys.distinct()
-        }
-        val favorites: List<StreamItem> = shownKeys.mapNotNull { key ->
-            state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
-                StreamItem(
-                    id = fav.itemId, name = fav.name, icon = fav.icon,
-                    type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
-                )
-            }
-        }
-        val visibleFavorites = favorites.filter { item ->
-            val saved = savedByKey["${item.type}_${item.id}"]
-            if (state.itemIndex["${item.type}_${item.id}"] != null) {
-                Visibility.isVisible(item, adultHidden(state), hiddenKeys(state))
-            } else if (saved != null) {
-                Visibility.isRowVisible(
-                    saved.type, saved.categoryId, saved.isAdult, saved.name,
-                    adultHidden(state), hiddenKeys(state),
-                )
-            } else {
-                Visibility.isVisible(item, adultHidden(state), hiddenKeys(state))
-            }
-        }
         if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {

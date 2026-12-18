@@ -225,12 +225,18 @@ object CatalogQuery {
     // ---- Smart fuzzy search (pure, unit-tested) ----
 
     /** Normalized search tokens for a title/query (cached per name). */
-    private val searchTokenCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val searchTokenCache: MutableMap<String, List<String>> =
+        java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, List<String>>(256, 0.75f, true) {
+                override fun removeEldestEntry(
+                    e: MutableMap.MutableEntry<String, List<String>>?,
+                ) = size > 15_000
+            }
+        )
 
     fun searchTokens(text: String): List<String> {
         searchTokenCache[text]?.let { return it }
         val tokens = titleKey(text).split(' ').filter { it.isNotBlank() }
-        if (searchTokenCache.size > 80_000) searchTokenCache.clear()
         searchTokenCache[text] = tokens
         return tokens
     }
@@ -1952,7 +1958,14 @@ object CatalogQuery {
     // major part of the v1.2.4 Home skeleton hang.
     private val possessiveRegex = Regex("""(?i)'s\b""")
     private val bracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
-    private val titleKeyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val titleKeyCache: MutableMap<String, String> =
+        java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, String>(256, 0.75f, true) {
+                override fun removeEldestEntry(
+                    e: MutableMap.MutableEntry<String, String>?,
+                ) = size > 15_000
+            }
+        )
 
     private fun isYearToken(token: String): Boolean =
         token.length == 4 &&
@@ -1988,7 +2001,6 @@ object CatalogQuery {
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
             .ifBlank { personKey(raw) }
-        if (titleKeyCache.size > 80_000) titleKeyCache.clear()
         titleKeyCache[raw] = key
         return key
     }

@@ -93,8 +93,8 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                                 // queued behind flung-past requests.
                                 .dispatcher(
                                     okhttp3.Dispatcher().apply {
-                                        maxRequests = 64
-                                        maxRequestsPerHost = 16
+                                        maxRequests = 32
+                                        maxRequestsPerHost = 8
                                     }
                                 )
                                 .connectionPool(

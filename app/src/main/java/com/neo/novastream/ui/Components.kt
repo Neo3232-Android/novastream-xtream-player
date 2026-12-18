@@ -403,7 +403,9 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
             onDark -> Color.White
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = modifier.graphicsLayer {
+        // Layer only while popping (v1.2.136): a permanent
+        // graphicsLayer per heart composited every scroll frame.
+        modifier = if (scale.value == 1f) modifier else modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
             rotationZ = (scale.value - 1f) * 29f
@@ -781,8 +783,16 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         LaunchedEffect(Unit) {
             var last = 0L
             while (true) {
+                // Suspend while scrolling (v1.2.136): the frame
+                // loop kept waking Choreographer during flings
+                // even though the phase was frozen.
+                if (ScrollGate.scrolling) {
+                    kotlinx.coroutines.delay(120)
+                    last = 0L
+                    continue
+                }
                 withFrameMillis { frame ->
-                    if (last != 0L && !ScrollGate.scrolling) {
+                    if (last != 0L) {
                         phase = (phase + (frame - last) / 18_000f) % 1f
                     }
                     last = frame
@@ -1995,6 +2005,7 @@ fun PosterImage(
                         if (thumb) 168 else if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
                     )
                     .crossfade(false)
+                    .placeholderMemoryCacheKey(effectiveUrl)
                     // Hardware bitmaps: GPU-resident posters, smooth
                     // 120Hz scrolling (v1.2.9 lag hunt).
                     .allowHardware(true)

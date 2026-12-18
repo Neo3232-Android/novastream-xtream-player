@@ -953,7 +953,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * item index), computed on Dispatchers.Default. Doing this work in
      * composition over ~60k items was the main source of UI lag.
      */
-    private fun publishCatalog(rawCatalog: Catalog, profileId: String = catalogProfileId) {
+    private fun publishCatalog(
+        rawCatalog: Catalog,
+        profileId: String = catalogProfileId,
+        adultMarked: Boolean = false,
+    ) {
         // Detail/episode ids are server-specific: a primary<->backup
         // routing change invalidates cached details.
         if (lastCatalogViaBackup != null &&
@@ -977,11 +981,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (!it.isAdult && "${it.type}_${it.categoryId}" in adultCats)
                     it.copy(isAdult = true) else it
             }
-        val catalog = if (adultCats.isEmpty()) rawCatalog else rawCatalog.copy(
-            live = mark(rawCatalog.live),
-            vod = mark(rawCatalog.vod),
-            series = mark(rawCatalog.series),
-        )
+        if (adultCats.isNotEmpty() && !adultMarked) {
+            // Mark off-main (v1.2.136): mapping ~60k items ran on
+            // Main at publish, exactly when scrolling starts.
+            viewModelScope.launch {
+                val marked = withContext(Dispatchers.Default) {
+                    rawCatalog.copy(
+                        live = mark(rawCatalog.live),
+                        vod = mark(rawCatalog.vod),
+                        series = mark(rawCatalog.series),
+                    )
+                }
+                publishCatalog(marked, profileId, adultMarked = true)
+            }
+            return
+        }
+        val catalog = rawCatalog
         catalogProfileId = profileId
         val hiddenKeys = hiddenKeysNow()
         _state.update { it.copy(catalog = catalog, catalogError = null) }
@@ -1286,9 +1301,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // SQLite cast index instead of the in-memory people map:
             // chunked off-main build, only when the catalog changed.
             val profileId = _state.value.activeProfileId
-            runCatching {
-                if (!castDb.isBuiltFor(profileId, catalog.fetchedAt)) {
-                    castDb.build(profileId, catalog)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!castDb.isBuiltFor(profileId, catalog.fetchedAt)) {
+                        castDb.build(profileId, catalog)
+                    }
                 }
             }
             val title = withContext(Dispatchers.Default) {
@@ -1301,22 +1318,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "cast-db+title indexes in " +
                     "${(System.nanoTime() - startNs) / 1_000_000}ms",
             )
-            // Warm smart-search tokens last, in chunks with yields.
-            withContext(Dispatchers.Default) {
-                val all = catalog.live + catalog.vod + catalog.series
-                var i = 0
-                while (i < all.size) {
-                    val end = minOf(i + 4_000, all.size)
-                    while (i < end) {
-                        CatalogQuery.searchTokens(all[i].name)
-                        i++
-                    }
-                    yield()
-                }
-            }
+            // No eager search-token warming (v1.2.136): tokens
+            // compute lazily on first search; warming 60k names
+            // competed with first scroll after publish.
             Log.d(
                 "StreamoraPerf",
-                "search tokens warmed in " +
+                "indexes ready in " +
                     "${(System.nanoTime() - startNs) / 1_000_000}ms total",
             )
         }
@@ -2452,7 +2459,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 com.neo.novastream.data.PosterLoads.shouldYieldNow()
             ) delay(150)
             if (cachedSeriesDetail(item) != null) continue
-            runCatching { fetchSeriesDetail(item) }
+            // Dwell = single request, no hedge fan-out (v1.2.136):
+            // hedging is for the title he actually opens.
+            runCatching { fetchSeriesDetail(item, hedge = false) }
         }
     }
 
@@ -2556,6 +2565,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun fetchSeriesDetail(
         item: StreamItem,
         onRefreshed: ((SeriesDetail) -> Unit)? = null,
+        hedge: Boolean = true,
     ): Result<SeriesDetail> {
         val key = detailKey(item)
         if (onRefreshed != null) {
@@ -2593,12 +2603,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             return Result.success(cached)
         }
-        return fetchSeriesDetailNetwork(item, key)
+        return fetchSeriesDetailNetwork(item, key, hedge)
     }
 
     private suspend fun fetchSeriesDetailNetwork(
         item: StreamItem,
         key: String,
+        hedge: Boolean = true,
     ): Result<SeriesDetail> {
         val profile = _state.value.activeProfile
             ?: return Result.failure(Exception("No active profile"))
@@ -2615,9 +2626,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         // a blocking socket read cannot be cancelled
                         // and must not block the winner).
                         val primaryDeferred = viewModelScope.async {
-                            seriesInfoFast(item, profile)
+                            seriesInfoFast(item, profile, hedge)
                         }
                         val twinDeferred = viewModelScope.async {
+                            if (!hedge) return@async null
                             delay(1_800)
                             if (primaryDeferred.isCompleted) null
                             else runCatching {
@@ -2676,7 +2688,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     // a lighter twin, FHD first. The
                                     // opened title/poster stay the
                                     // copy he tapped.
-                                    val borrowed = twin ?: runCatching {
+                                    val borrowed = twin ?: if (!hedge) null else runCatching {
                                         seriesEpisodeFallback(
                                             item, profile,
                                             result.getOrNull(),
@@ -2744,6 +2756,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun seriesInfoFast(
         item: StreamItem,
         profile: Profile,
+        hedge: Boolean = true,
     ): Result<SeriesDetail> {
         val primary = viewModelScope.async {
             runCatching {
@@ -2752,6 +2765,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+        if (!hedge) return primary.await()
         val fallback = fallbackProfile(profile)
             ?: return primary.await()
         val first = withTimeoutOrNull(900) { primary.await() }

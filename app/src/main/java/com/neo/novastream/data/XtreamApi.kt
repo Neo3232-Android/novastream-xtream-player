@@ -191,7 +191,17 @@ class XtreamApi(private val userAgent: String) {
             .header("User-Agent", userAgent)
             .header("Accept", "application/json, text/plain, */*")
             .build()
-        client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        // Cancellation actually cancels the socket (v1.2.136):
+        // abandoned hedged/dwell requests used to hold panel
+        // connections + IO threads until the 180s read timeout,
+        // starving the title actually opened.
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause is CancellationException) call.cancel()
+            }
+        try {
+        call.execute().use { response ->
             val body = response.body
             if (!response.isSuccessful) {
                 // Read only a bounded snippet so an HTML block/challenge
@@ -270,6 +280,9 @@ class XtreamApi(private val userAgent: String) {
                 serverHeader = response.header("Server"),
                 cloudflareRayPresent = response.header("CF-Ray") != null,
             )
+        }
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
