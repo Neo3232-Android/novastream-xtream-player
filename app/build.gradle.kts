@@ -162,3 +162,21 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)
 }
+
+// The baselineprofile plugin clones the release variant as
+// nonMinifiedRelease; attach the generation-only seed sources to
+// that variant explicitly (build-type source sets alone were not
+// picked up, so the seed activity was missing from the APK).
+androidComponents {
+    onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
+        variant.sources.java?.addStaticSourceDirectory(
+            "src/nonMinifiedRelease/java",
+        )
+        variant.sources.kotlin?.addStaticSourceDirectory(
+            "src/nonMinifiedRelease/java",
+        )
+        variant.sources.manifests.addStaticManifestFile(
+            "src/nonMinifiedRelease/AndroidManifest.xml",
+        )
+    }
+}
