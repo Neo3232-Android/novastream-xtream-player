@@ -55,6 +55,17 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Explicit so src/nonMinifiedRelease (Baseline seed
+        // activity, generation only) is a real source set; the
+        // baselineprofile plugin would create this build type
+        // anyway, but only after source sets are evaluated.
+        create("nonMinifiedRelease") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            isMinifyEnabled = false
+            isShrinkResources = false
+            isDebuggable = false
+        }
         debug {
             isMinifyEnabled = false
             if (!System.getenv("STREAMORA_KEYSTORE_PATH").isNullOrBlank()) {
