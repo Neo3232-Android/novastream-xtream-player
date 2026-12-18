@@ -74,7 +74,7 @@ data class CompletedDownload(
  * Registry for Streamora's own downloads (negative downloadIds in
  * DownloadEntry; positive ids are legacy system DownloadManager ones).
  */
-@androidx.media3.common.util.UnstableApi
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 object MediaDownloads {
     private val _progress =
         MutableStateFlow<Map<Long, MediaDownloadProgress>>(emptyMap())

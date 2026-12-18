@@ -16,7 +16,7 @@ import com.neo.novastream.data.DeepLink.Companion.withDeepLink
  * Live, played once the catalog resolves it); "Dismiss"
  * clears the notification without opening the app.
  */
-@androidx.media3.common.util.UnstableApi
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)

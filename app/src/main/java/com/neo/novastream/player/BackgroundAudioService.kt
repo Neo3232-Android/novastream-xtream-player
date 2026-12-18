@@ -43,7 +43,7 @@ import com.neo.novastream.R
  * player screen registers; a [ForwardingPlayer] advertises those
  * commands, which a single-item ExoPlayer otherwise would not.
  */
-@androidx.media3.common.util.UnstableApi
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 object BackgroundAudio {
 
     @Volatile
