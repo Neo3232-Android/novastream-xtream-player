@@ -753,10 +753,7 @@ class Store(rawContext: Context) {
             kotlinx.serialization.serializer<String>(),
         )
         val encoded: List<
-            Pair<
-                androidx.datastore.preferences.core.Preferences.Key<String>,
-                String,
-                >,
+            androidx.datastore.preferences.core.Preferences.Pair<String>,
             > = listOf(
             Keys.PROFILES to encodeList(
                 profiles.map { it.storedForm() }, Profile.serializer(),
@@ -805,7 +802,7 @@ class Store(rawContext: Context) {
             ),
         )
         context.dataStore.edit { prefs ->
-            for ((key, value) in encoded) prefs[key] = value
+            for (pair in encoded) prefs[pair.key] = pair.value
             if (!activeProfileId.isNullOrBlank()) {
                 prefs[Keys.ACTIVE_PROFILE] = activeProfileId
             }
