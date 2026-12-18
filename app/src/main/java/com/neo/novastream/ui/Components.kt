@@ -1704,14 +1704,41 @@ fun NewBadge(label: String, modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            softWrap = false,
-        )
+        // Shrink-to-fit (v1.2.139): "NEW EPISODE" on a narrow
+        // poster used to run under the heart in the top-end
+        // corner. The caller reserves the heart's space; the
+        // label scales down inside what remains, never clipped
+        // and never overlapping.
+        val badgeStyle = MaterialTheme.typography.labelSmall
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            val measurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val availablePx = with(density) { maxWidth.toPx() }
+            val measuredPx = remember(label, badgeStyle, density.fontScale) {
+                measurer.measure(
+                    label,
+                    badgeStyle.copy(fontWeight = FontWeight.ExtraBold),
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width
+            }
+            val scale = if (measuredPx > 0 && availablePx > 0) {
+                (availablePx * 0.98f / measuredPx).coerceIn(0.6f, 1f)
+            } else {
+                1f
+            }
+            Text(
+                label,
+                color = Color.White,
+                style = badgeStyle.copy(
+                    fontSize = badgeStyle.fontSize * scale,
+                ),
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -2416,8 +2443,13 @@ fun ItemGridCard(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .fillMaxWidth()
                         .padding(
                             start = 8.dp,
+                            // Reserve the heart's 48dp corner so a
+                            // wide NEW EPISODE pill can never slide
+                            // under it (v1.2.139).
+                            end = 54.dp,
                             // Clear the dismiss X in the corner.
                             top = if (onRemove != null) 50.dp else 8.dp,
                         ),
