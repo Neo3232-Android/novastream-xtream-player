@@ -234,7 +234,6 @@ data class UiState(
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
 
-@androidx.media3.common.util.UnstableApi
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = Store(application)
@@ -5586,6 +5585,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * downloads, settings and profiles are untouched. Returns
      * the fresh breakdown so the UI shows real remaining sizes.
      */
+    @androidx.media3.common.util.UnstableApi
     suspend fun clearMediaCaches(): com.neo.novastream.data.CacheBudget.Breakdown {
         val context = getApplication<Application>()
         withContext(Dispatchers.IO) {
