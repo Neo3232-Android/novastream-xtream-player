@@ -74,6 +74,14 @@ android {
         }
     }
 
+    // Generation-only seed activity source set (never in release).
+    sourceSets {
+        maybeCreate("nonMinifiedRelease").apply {
+            java.srcDirs("src/nonMinifiedRelease/java")
+            manifest.srcFile("src/nonMinifiedRelease/AndroidManifest.xml")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
