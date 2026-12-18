@@ -110,6 +110,22 @@ class WatchTogetherSecurityTest {
         assertNull(WatchTogether.decrypt("ABCD-2345", encrypted))
     }
 
+    @Test
+    fun cloudflareRelayUrlCarriesOnlyRoomHash() {
+        val url = WatchTogether.cloudflareRoomUrl(code)
+        assertEquals(
+            "wss://streamora-watch.dealhunt-gdh.workers.dev" +
+                "/v1/room/" + WatchTogether.roomHash(code),
+            url,
+        )
+        assertTrue(WatchTogether.roomHash(code).matches(Regex("[0-9a-f]{64}")))
+        assertFalse(url.contains("ABCD"))
+        assertEquals(
+            WatchTogether.topicFor(code),
+            "streamora/wt/" + WatchTogether.roomHash(code),
+        )
+    }
+
     // ---- Signing ----
 
     @Test
