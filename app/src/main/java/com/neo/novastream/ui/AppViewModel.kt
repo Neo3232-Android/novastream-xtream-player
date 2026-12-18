@@ -172,6 +172,18 @@ data class UpdateState(
  * and actor leaves that read them.
  */
 data class MetadataState(
+    /** personKey -> Wikipedia/Wikidata photo URL (cached misses prefixed "!"). */
+    val personPhotos: Map<String, String> = emptyMap(),
+    /** itemKey -> TMDB cast with photos (one request per title). */
+    val tmdbCast: Map<String, List<CastMember>> = emptyMap(),
+    /** personKey -> cached external filmography credits. */
+    val filmographyCache: Map<String, FilmographyCacheEntry> = emptyMap(),
+    /** personKey -> catalog titles matched from external filmography. */
+    val externalActorTitles: Map<String, List<StreamItem>> = emptyMap(),
+    /** personKeys whose external filmography is currently loading. */
+    val filmographyLoading: Set<String> = emptySet(),
+    /** "titleKey|year" -> chosen trailer "videoId|title|channel". */
+    val trailerCache: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -181,6 +193,7 @@ data class MetadataState(
  * Settings downloads row.
  */
 data class DownloadsState(
+    val downloads: List<DownloadEntry> = emptyList(),
 )
 
 data class UiState(
@@ -196,7 +209,6 @@ data class UiState(
     val favorites: List<FavItem> = emptyList(),
     val history: List<HistoryItem> = emptyList(),
     val continueWatching: List<ContinueItem> = emptyList(),
-    val downloads: List<DownloadEntry> = emptyList(),
     val adultUnlocked: Boolean = false,
     val ready: Boolean = false,
     /** O(1) favorite lookups: "TYPE_id" keys for the active profile. */
@@ -246,20 +258,8 @@ data class UiState(
     val castIndex: List<CastIndexEntry> = emptyList(),
     /** Inverted actor/director index, built off-main per catalog load. */
     val peopleIndex: CatalogQuery.PeopleIndex? = null,
-    /** personKey -> Wikipedia/Wikidata photo URL (cached misses prefixed "!"). */
-    val personPhotos: Map<String, String> = emptyMap(),
-    /** itemKey -> TMDB cast with photos (one request per title). */
-    val tmdbCast: Map<String, List<CastMember>> = emptyMap(),
     /** Catalog title index for instant filmography matching, off-main. */
     val titleIndex: CatalogQuery.TitleIndex? = null,
-    /** personKey -> cached external filmography credits. */
-    val filmographyCache: Map<String, FilmographyCacheEntry> = emptyMap(),
-    /** personKey -> catalog titles matched from external filmography. */
-    val externalActorTitles: Map<String, List<StreamItem>> = emptyMap(),
-    /** personKeys whose external filmography is currently loading. */
-    val filmographyLoading: Set<String> = emptySet(),
-    /** "titleKey|year" -> chosen trailer "videoId|title|channel". */
-    val trailerCache: Map<String, String> = emptyMap(),
     // ---- Batch C discovery ----
     /** Like / Not for me / Hide signals (all profiles). */
     val tasteSignals: List<TasteEntry> = emptyList(),
