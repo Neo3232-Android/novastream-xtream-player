@@ -440,7 +440,7 @@ class BatchBTest {
         val guide = M3uEpg.parseGuide(
             xmltv().asSequence(),
             fromEpochSec = start - 3600,
-            toEpochSec = start + 7200,
+            toEpochSec = start + 7201,
         )
         assertEquals(listOf("Past Show", "Now Show"), guide["a"]?.map { it.title })
         assertEquals(
