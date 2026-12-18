@@ -21,17 +21,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -757,7 +753,9 @@ fun PlayerScreen(
     }
     var subtitleStatus by remember { mutableStateOf("") }
     var subtitleBusy by remember { mutableStateOf(false) }
-    var showWatchTogether by remember { mutableStateOf(false) }
+    var showWatchTogether by remember {
+        mutableStateOf(request.openWatchTogether)
+    }
     // Auto-recovery (Batch A): URL actually playing. A live
     // channel that only works in the other format starts in the
     // remembered format for THIS channel (per-channel memory),
@@ -4322,122 +4320,50 @@ fun PlayerScreen(
                 rotationSettling = false
             }
         }
+        // ROOT FIX for the landscape half-cut center row
+        // (still seen on v1.2.157): AnimatedVisibility +
+        // animateEnterExit slide transitions CLIP their
+        // content to the animated bounds while running, so
+        // mid-animation / mid-rotation the center row was
+        // sliced by a hard horizontal line for ~1s. Controls
+        // now animate with graphicsLayer alpha/translation
+        // ONLY -- no AnimatedVisibility, no slide transition,
+        // nothing that can clip. Same premium stagger: top
+        // drops, center fades, side glides, bottom rises,
+        // then perfectly still; exit faster. Rotation or
+        // reduce-motion: calm fade only.
+        val controlsTarget = showControls && !locked && !inPip
+        val controlsProgress by animateFloatAsState(
+            targetValue = if (controlsTarget) 1f else 0f,
+            animationSpec = tween(
+                if (controlsTarget) 340 else 170,
+                easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
+            ),
+            label = "controlsProgress",
+        )
         val controlsPremium = AnimationPrefs.bouncy &&
             !rotationSettling
-        val controlsEnterEasing =
-            CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-        val controlsExitEasing =
-            CubicBezierEasing(0.4f, 0f, 1f, 1f)
-        val topControlsEnter: EnterTransition =
-            if (controlsPremium) {
-                fadeIn(tween(260, easing = controlsEnterEasing)) +
-                    slideInVertically(
-                        tween(340, easing = controlsEnterEasing)
-                    ) { -it / 3 }
-            } else {
-                fadeIn(tween(140))
-            }
-        val topControlsExit: ExitTransition =
-            if (controlsPremium) {
-                fadeOut(tween(170, easing = controlsExitEasing)) +
-                    slideOutVertically(
-                        tween(190, easing = controlsExitEasing)
-                    ) { -it / 4 }
-            } else {
-                fadeOut(tween(120))
-            }
-        // Center row is fade-only: its scale layer was the
-        // clipping-capable transform behind the rotation
-        // half-cut row. Top/side/bottom keep their slides.
-        val centerControlsEnter: EnterTransition =
-            if (controlsPremium) {
-                fadeIn(
-                    tween(
-                        280, delayMillis = 45,
-                        easing = controlsEnterEasing,
-                    )
-                )
-            } else {
-                fadeIn(tween(140))
-            }
-        val centerControlsExit: ExitTransition =
-            if (controlsPremium) {
-                fadeOut(tween(160, easing = controlsExitEasing))
-            } else {
-                fadeOut(tween(120))
-            }
-        val sideControlsEnter: EnterTransition =
-            if (controlsPremium) {
-                fadeIn(
-                    tween(
-                        260, delayMillis = 55,
-                        easing = controlsEnterEasing,
-                    )
-                ) + slideInHorizontally(
-                    tween(
-                        330, delayMillis = 55,
-                        easing = controlsEnterEasing,
-                    )
-                ) { it }
-            } else {
-                fadeIn(tween(140))
-            }
-        val sideControlsExit: ExitTransition =
-            if (controlsPremium) {
-                fadeOut(tween(160, easing = controlsExitEasing)) +
-                    slideOutHorizontally(
-                        tween(180, easing = controlsExitEasing)
-                    ) { it / 2 }
-            } else {
-                fadeOut(tween(120))
-            }
-        val bottomControlsEnter: EnterTransition =
-            if (controlsPremium) {
-                fadeIn(
-                    tween(
-                        280, delayMillis = 70,
-                        easing = controlsEnterEasing,
-                    )
-                ) + slideInVertically(
-                    tween(
-                        350, delayMillis = 70,
-                        easing = controlsEnterEasing,
-                    )
-                ) { it / 3 }
-            } else {
-                fadeIn(tween(140))
-            }
-        val bottomControlsExit: ExitTransition =
-            if (controlsPremium) {
-                fadeOut(tween(170, easing = controlsExitEasing)) +
-                    slideOutVertically(
-                        tween(190, easing = controlsExitEasing)
-                    ) { it / 4 }
-            } else {
-                fadeOut(tween(120))
-            }
-        AnimatedVisibility(
-            visible = showControls && !locked && !inPip,
-            // Zones animate themselves via animateEnterExit;
-            // the parent must not scale/slide the whole overlay.
-            enter = EnterTransition.None,
-            exit = ExitTransition.None,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-          // Layout from the ACTUAL window constraints, not
-          // LocalConfiguration: during rotation the configuration
-          // can flip before/after the window bounds, which sized
-          // and offset the center row for the wrong orientation
-          // and clipped it until the bounds caught up.
+        fun zone(delay: Float): Float =
+            ((controlsProgress - delay) / (1f - delay))
+                .coerceIn(0f, 1f)
+        val topZone = zone(0f)
+        val centerZone = zone(0.13f)
+        val sideZone = zone(0.16f)
+        val bottomZone = zone(0.2f)
+        if (controlsTarget || controlsProgress > 0.01f) {
           BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val landscape = maxWidth > maxHeight
             // Top bar: cinematic scrim + glass controls
             Column(
                 modifier = Modifier
-                    .animateEnterExit(
-                        enter = topControlsEnter,
-                        exit = topControlsExit,
-                    )
+                    .graphicsLayer {
+                        alpha = topZone
+                        translationY = if (controlsPremium) {
+                            -(1f - topZone) * 28f
+                        } else {
+                            0f
+                        }
+                    }
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
@@ -4562,10 +4488,7 @@ fun PlayerScreen(
             // Center controls
             Row(
                 modifier = Modifier
-                    .animateEnterExit(
-                        enter = centerControlsEnter,
-                        exit = centerControlsExit,
-                    )
+                    .graphicsLayer { alpha = centerZone }
                     .align(Alignment.Center)
                     // Landscape: sit clear above the compact bottom strip.
                     .offset(y = CatalogQuery.playerCenterOffsetDp(landscape).dp),
@@ -4681,10 +4604,14 @@ fun PlayerScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .animateEnterExit(
-                            enter = sideControlsEnter,
-                            exit = sideControlsExit,
-                        )
+                        .graphicsLayer {
+                            alpha = sideZone
+                            translationX = if (controlsPremium) {
+                                (1f - sideZone) * 36f
+                            } else {
+                                0f
+                            }
+                        }
                         .align(Alignment.CenterEnd)
                         .padding(end = 8.dp),
                 ) {
@@ -4729,10 +4656,14 @@ fun PlayerScreen(
                         gestureHint = "Skipped ${settings.skipIntroSeconds}s"
                     },
                     modifier = Modifier
-                        .animateEnterExit(
-                            enter = sideControlsEnter,
-                            exit = sideControlsExit,
-                        )
+                        .graphicsLayer {
+                            alpha = sideZone
+                            translationX = if (controlsPremium) {
+                                (1f - sideZone) * 36f
+                            } else {
+                                0f
+                            }
+                        }
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 16.dp,
@@ -4756,10 +4687,14 @@ fun PlayerScreen(
             // Bottom glass control bar with hero seek bar
             Column(
                 modifier = Modifier
-                    .animateEnterExit(
-                        enter = bottomControlsEnter,
-                        exit = bottomControlsExit,
-                    )
+                    .graphicsLayer {
+                        alpha = bottomZone
+                        translationY = if (controlsPremium) {
+                            (1f - bottomZone) * 28f
+                        } else {
+                            0f
+                        }
+                    }
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(

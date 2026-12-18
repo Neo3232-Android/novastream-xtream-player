@@ -515,6 +515,8 @@ data class PlayRequest(
      * (which would also burn the account's single connection).
      */
     val localEpisodeUrls: Map<String, String> = emptyMap(),
+    /** Detail-page Watch Together: open the room sheet on entry. */
+    val openWatchTogether: Boolean = false,
 )
 
 @Serializable

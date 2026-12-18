@@ -1179,40 +1179,97 @@ fun ItemDetailScreen(
                 NovaChip(
                     label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
                     selected = vm.isWatched(detail),
-                    modifier = Modifier.weight(1.25f),
+                    modifier = Modifier.weight(1.15f),
                     neonGlow = true,
                     fillWidth = true,
                     onClick = { vm.toggleWatched(detail) },
                 )
-                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.25f), neonGlow = true, fillWidth = true, onClick = {
+                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.05f), neonGlow = true, fillWidth = true, onClick = {
                     showGroups = true
                 })
-                NovaChip(label = "Share", selected = false, modifier = Modifier.weight(0.75f), neonGlow = true, fillWidth = true, onClick = {
-                    // Text info card only — never stream URL or credentials.
-                    val text = buildString {
-                        append(detail.name)
-                        val meta = listOf(
-                            detail.releaseDate.take(4),
-                            com.neo.novastream.data.ImdbRatings
-                                .mergedGenre(detail),
-                            ImdbRatings.ratingFor(detail)?.let {
-                                "IMDb %.1f".format(java.util.Locale.US, it)
-                            } ?: TmdbRatings.ratingFor(detail)?.let {
-                                "TMDB %.1f".format(java.util.Locale.US, it)
-                            } ?: "",
-                        ).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (meta.isNotBlank()) append("\n").append(meta)
-                        if (detail.plot.isNotBlank()) append("\n\n").append(detail.plot)
-                        append("\n\nShared from Streamora")
-                    }
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, text)
-                    }
-                    runCatching {
-                        context.startActivity(Intent.createChooser(intent, "Share title"))
-                    }
-                })
+                // Watch Together replaces Share (Mohammed:
+                // Share was useless here; Versions already has
+                // its own row below). Starts playback exactly
+                // like Play/Resume -- same episode + position
+                // for series -- with the room sheet open, so
+                // he can create/join a room right away.
+                NovaChip(
+                    label = "Watch Together",
+                    selected = false,
+                    modifier = Modifier.weight(1.3f),
+                    neonGlow = true,
+                    fillWidth = true,
+                    onClick = {
+                        if (detail.type == ContentType.SERIES) {
+                            val sd = seriesDetail
+                            val target = sd?.let {
+                                SeriesPlay.target(
+                                    seriesId = detail.id,
+                                    profileId = state.activeProfileId,
+                                    episodes = it.episodes,
+                                    continueWatching =
+                                        progress.continueWatching,
+                                    history = progress.history,
+                                )
+                            }
+                            if (target != null && sd != null) {
+                                onPlay(
+                                    vm.playRequestForEpisode(
+                                        detail, target.episode,
+                                        sd.episodes,
+                                        target.resumePositionMs,
+                                    ).copy(openWatchTogether = true)
+                                )
+                            } else if (!playPending) {
+                                playPending = true
+                                detailScope.launch {
+                                    val loaded = vm
+                                        .fetchSeriesDetail(item)
+                                        .getOrNull()
+                                    playPending = false
+                                    val loadedTarget = loaded?.let {
+                                        SeriesPlay.target(
+                                            seriesId = detail.id,
+                                            profileId =
+                                                state.activeProfileId,
+                                            episodes = it.episodes,
+                                            continueWatching =
+                                                progress.continueWatching,
+                                            history = progress.history,
+                                        )
+                                    }
+                                    if (loaded != null &&
+                                        loadedTarget != null
+                                    ) {
+                                        seriesDetail = loaded
+                                        onPlay(
+                                            vm.playRequestForEpisode(
+                                                detail,
+                                                loadedTarget.episode,
+                                                loaded.episodes,
+                                                loadedTarget
+                                                    .resumePositionMs,
+                                            ).copy(
+                                                openWatchTogether = true,
+                                            )
+                                        )
+                                    } else {
+                                        NovaToast.makeText(
+                                            context,
+                                            "Episodes still loading…",
+                                            NovaToast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            }
+                        } else {
+                            onPlay(
+                                vm.playRequestFor(detail, siblings)
+                                    .copy(openWatchTogether = true)
+                            )
+                        }
+                    },
+                )
             }
         }
 
