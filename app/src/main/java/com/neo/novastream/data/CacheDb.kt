@@ -31,6 +31,11 @@ import android.database.sqlite.SQLiteOpenHelper
 class CacheDb(context: Context) :
     SQLiteOpenHelper(context, "disposable_cache.db", null, 1) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        runCatching { db.enableWriteAheadLogging() }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE cache_entries(" +
@@ -42,12 +47,41 @@ class CacheDb(context: Context) :
             "CREATE INDEX idx_cache_seq" +
                 " ON cache_entries(cache_name, seq)",
         )
+        // Distinguishes "migrated and legitimately empty" from
+        // "not migrated yet" so a cleared cache is never
+        // re-imported from the frozen legacy blob on relaunch.
+        db.execSQL(
+            "CREATE TABLE cache_meta(" +
+                "cache_name TEXT PRIMARY KEY, migrated_at INTEGER)",
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         // Disposable: drop and recreate; everything refetches.
         db.execSQL("DROP TABLE IF EXISTS cache_entries")
+        db.execSQL("DROP TABLE IF EXISTS cache_meta")
         onCreate(db)
+    }
+
+    fun isMigrated(cacheName: String): Boolean = runCatching {
+        readableDatabase.query(
+            "cache_meta", arrayOf("cache_name"),
+            "cache_name=?", arrayOf(cacheName),
+            null, null, null, "1",
+        ).use { it.moveToFirst() }
+    }.getOrDefault(false)
+
+    fun markMigrated(cacheName: String) {
+        runCatching {
+            val values = ContentValues().apply {
+                put("cache_name", cacheName)
+                put("migrated_at", System.currentTimeMillis())
+            }
+            writableDatabase.insertWithOnConflict(
+                "cache_meta", null, values,
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
     }
 
     /** All rows for [cacheName] in insertion (eviction) order. */

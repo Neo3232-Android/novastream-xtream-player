@@ -217,20 +217,24 @@ class Store(rawContext: Context) {
             sqliteMigrated.add(key.name)
         }
         val db = CacheDb.get(context)
-        if (!db.isEmpty(key.name)) return
+        if (db.isMigrated(key.name)) return
         // Import the DataStore blob (cache store wins over legacy
-        // main store, same precedence as cacheKeyFlow), then drop
-        // both copies so the blob stops being rewritten forever.
+        // main store, same precedence as cacheKeyFlow). The blobs
+        // are left FROZEN in place for this first SQLite release:
+        // never written again (killing the per-save main-store
+        // edit), but a rollback to v1.2.150 still finds its caches
+        // exactly as they were. Deleting them is a later release,
+        // after the device verdict.
         val raw = runCatching {
             context.safeCacheData.map { it[key] }.first()
                 ?: context.safeData.map { it[key] }.first()
-        }.getOrNull() ?: return
-        val entries = StoreRecovery.salvageStringMap(json, raw)
-        if (entries.isEmpty()) return
-        if (db.replaceAll(key.name, entries)) {
-            runCatching { context.cacheDataStore.edit { it.remove(key) } }
-            runCatching { context.dataStore.edit { it.remove(key) } }
-            bumpCacheVersion(key.name)
+        }.getOrNull()
+        val entries = raw?.let {
+            StoreRecovery.salvageStringMap(json, it)
+        }.orEmpty()
+        if (entries.isEmpty() || db.replaceAll(key.name, entries)) {
+            db.markMigrated(key.name)
+            if (entries.isNotEmpty()) bumpCacheVersion(key.name)
         }
     }
 
@@ -248,9 +252,8 @@ class Store(rawContext: Context) {
         ensureSqliteMigrated(key)
         if (CacheDb.get(context).replaceAll(key.name, entries)) {
             bumpCacheVersion(key.name)
-            // Legacy blob cleanup (no-op once migrated).
-            runCatching { context.cacheDataStore.edit { it.remove(key) } }
-            runCatching { context.dataStore.edit { it.remove(key) } }
+            // Legacy DataStore blob stays frozen for rollback;
+            // it is never written again from here.
         }
     }
 
@@ -1043,9 +1046,18 @@ class Store(rawContext: Context) {
             val named = setOf(
                 "image_cache", "trailer-media", "subtitles", "updates",
             )
-            val other = cacheDir.listFiles()
+            val other = (cacheDir.listFiles()
                 ?.filter { it.name !in named }
-                ?.sumOf { dirBytes(it) } ?: 0L
+                ?.sumOf { dirBytes(it) } ?: 0L) +
+                // SQLite disposable caches (ratings/cast/etc.):
+                // counted so Settings storage stays honest.
+                listOf(
+                    "disposable_cache.db", "disposable_cache.db-wal",
+                    "disposable_cache.db-shm",
+                ).sumOf { name ->
+                    context.getDatabasePath(name)
+                        .takeIf { it.exists() }?.length() ?: 0L
+                }
             CacheBudget.Breakdown(
                 catalogBytes = catalog,
                 posterBytes = dirBytes(File(cacheDir, "image_cache")),
