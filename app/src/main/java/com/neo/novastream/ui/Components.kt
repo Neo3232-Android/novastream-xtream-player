@@ -1676,6 +1676,11 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 color = Color.Black,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
+                // Never wrap/squeeze: in a tight row the badge
+                // must keep its full pill width (Search cards
+                // squeezed it into a yellow blob, v1.2.146).
+                maxLines = 1,
+                softWrap = false,
             )
             Spacer(Modifier.width(3.dp))
             Text(
@@ -1683,6 +1688,8 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 color = Color.Black,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     } else if (tmdb != null) {
@@ -1699,6 +1706,8 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 color = Color(0xFF01B4E4),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
             )
             Spacer(Modifier.width(3.dp))
             Text(
@@ -1706,6 +1715,8 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -2420,6 +2431,11 @@ fun ItemGridCard(
     badgeLabel: String? = null,
     versionsCount: Int = 0,
     onVersionsClick: (() -> Unit)? = null,
+    // Top 10 rank (1-10): rendered on the POSTER's bottom-start
+    // corner inside the card. It used to be overlaid on the whole
+    // card's bottom corner by the caller, exactly over the rating
+    // chip in the meta row (v1.2.146).
+    rank: Int? = null,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -2519,7 +2535,10 @@ fun ItemGridCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 8.dp, bottom = 8.dp)
+                            .padding(
+                                start = if (rank != null) 46.dp else 8.dp,
+                                bottom = 8.dp,
+                            )
                             .heightIn(min = 48.dp)
                             .semantics {
                                 contentDescription =
@@ -2554,6 +2573,35 @@ fun ItemGridCard(
                                 softWrap = false,
                             )
                         }
+                    }
+                }
+                if (rank != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(NovaColors.accentGradient)
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.35f),
+                                CircleShape,
+                            )
+                            .semantics {
+                                contentDescription =
+                                    "Rank $rank in Top 10 today"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "$rank",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 // 48dp labelled touch target; 42dp visual circle.

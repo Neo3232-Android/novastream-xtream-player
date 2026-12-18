@@ -2058,39 +2058,25 @@ fun HomeScreen(
                         key = { _, item -> "top10_${item.type}_${item.id}" },
                         contentType = { _, _ -> "card" },
                     ) { rank, item ->
-                        Box {
-                            ItemGridCard(
-                                item = item,
-                                isFavorite = "${item.type}_${item.id}" in
-                                    state.favoriteKeys,
-                                onClick = remember(item, top10Items) {
-                                    { onOpenItem(item, top10Items) }
-                                },
-                                onToggleFavorite = remember(item) {
-                                    { vm.toggleFavorite(item) }
-                                },
-                                modifier = Modifier.width(130.dp),
-                                watched = "${item.type}_${item.id}" in
-                                    state.watchedKeys,
-                                badgeLabel = browseBadgeLabel(state, item),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(6.dp)
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(NovaColors.accentGradient),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    "${rank + 1}",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                            }
-                        }
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in
+                                state.favoriteKeys,
+                            onClick = remember(item, top10Items) {
+                                { onOpenItem(item, top10Items) }
+                            },
+                            onToggleFavorite = remember(item) {
+                                { vm.toggleFavorite(item) }
+                            },
+                            modifier = Modifier.width(130.dp),
+                            watched = "${item.type}_${item.id}" in
+                                state.watchedKeys,
+                            badgeLabel = browseBadgeLabel(state, item),
+                            // Rank sits on the poster corner
+                            // inside the card — never over the
+                            // rating chip below it.
+                            rank = rank + 1,
+                        )
                     }
                 }
             }
@@ -5073,6 +5059,12 @@ private fun SearchResultCard(
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                // Weighted so the rating badge is measured at its
+                // full pill width first and this text ellipsizes
+                // into what remains. Unweighted, the text took
+                // its full width and squeezed the badge into a
+                // yellow blob with wrapped letters (v1.2.146).
+                modifier = Modifier.weight(1f, fill = false),
             )
             ImdbRatingBadge(item)
         }
