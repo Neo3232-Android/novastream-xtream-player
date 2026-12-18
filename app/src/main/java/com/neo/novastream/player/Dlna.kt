@@ -509,12 +509,22 @@ object Dlna {
             )
         }.distinct()
         var lastError: Exception? = null
-        for ((fetchUrl, metadata) in attempts) {
+        for ((attemptIndex, attempt) in attempts.withIndex()) {
+            val (fetchUrl, metadata) = attempt
             try {
                 // Clear any previous (errored) transport first;
                 // Samsung keeps the error dialog state otherwise.
+                // Between attempts (relay -> direct fallback
+                // especially) WAIT for the TV to actually stop:
+                // starting the direct fetch while the TV still
+                // pulls the relay opens two upstream connections
+                // and breaks the max-1 rule (structural phase).
                 runCatching { stop(device) }
-                delay(250L)
+                if (attemptIndex > 0) {
+                    awaitTerminal(device)
+                } else {
+                    delay(250L)
+                }
                 soap(
                     device.avTransportUrl, AV_TRANSPORT,
                     "SetAVTransportURI",
@@ -567,6 +577,25 @@ object Dlna {
                 "doesn't suit the TV; try an MP4/FHD copy. (" +
                 (lastError?.message ?: "unknown") + ")"
         )
+    }
+
+    /**
+     * Wait (bounded) until the TV transport is terminal, so a
+     * fallback attempt never overlaps the previous fetch.
+     * Unreachable/unknown states time out and the caller
+     * proceeds — a dead TV must not hang the cast forever.
+     */
+    private suspend fun awaitTerminal(device: Device) {
+        repeat(10) {
+            val state = runCatching { transportState(device) }
+                .getOrNull()
+            if (state == null ||
+                DlnaRelay.isTerminalTransport(state)
+            ) {
+                return
+            }
+            delay(400L)
+        }
     }
 
     /**

@@ -2690,7 +2690,10 @@ fun PlayerScreen(
             },
             update = { view ->
                 playerViewRef = view
-                view.player = player
+                // Host reuse across zap/episode: only reattach
+                // when the player instance actually changed
+                // (rebuild), never per recomposition.
+                if (view.player !== player) view.player = player
                 view.resizeMode = resizeMode
                 runCatching {
                     val fg = when (settings.subtitleColor) {
@@ -4602,9 +4605,17 @@ fun PlayerScreen(
                             player.currentPosition
                         }.getOrDefault(0L).coerceAtLeast(0L)
                         useDelayProcessor = audioDelayMs != 0L
-                    } else if (!isLive) {
-                        // Flush so processor re-applies silence/drop.
-                        player.seekTo(player.currentPosition)
+                    } else {
+                        // Flush so the processor re-applies its
+                        // silence/drop immediately — live included
+                        // (structural phase: live delay used to
+                        // wait for the next zap/seek). Live seeks
+                        // to the live edge; VOD to its own spot.
+                        if (isLive) {
+                            player.seekToDefaultPosition()
+                        } else {
+                            player.seekTo(player.currentPosition)
+                        }
                     }
                     gestureHint = "Audio delay " +
                         AudioDelayProcessor.label(audioDelayMs)
