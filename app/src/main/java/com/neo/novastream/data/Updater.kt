@@ -181,7 +181,7 @@ object Updater {
                 .header("Accept", "application/vnd.github+json")
                 .build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use emptyList()
+                if (!response.isSuccessful) return@use emptyList<ReleaseInfo>()
                 val bytes = response.body?.byteStream()?.use { input ->
                     val out = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(64 * 1024)
@@ -189,12 +189,13 @@ object Updater {
                         val read = input.read(buffer)
                         if (read < 0) break
                         if (out.size() + read > 4 * 1024 * 1024) {
-                            return@use emptyList()
+                            return@use ByteArray(0)
                         }
                         out.write(buffer, 0, read)
                     }
                     out.toByteArray()
-                } ?: return@use emptyList()
+                } ?: return@use emptyList<ReleaseInfo>()
+                if (bytes.isEmpty()) return@use emptyList<ReleaseInfo>()
                 parseReleases(bytes.toString(Charsets.UTF_8))
             }
         } catch (e: CancellationException) {

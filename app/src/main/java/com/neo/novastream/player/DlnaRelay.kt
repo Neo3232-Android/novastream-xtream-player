@@ -841,17 +841,8 @@ object DlnaRelay {
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
             .header("Range", "bytes=$start-$endInclusive")
-        // Custom headers (cookies/referer) only to the upstream
-        // host itself, never to a segment CDN/other host.
-        val sameHost = runCatching {
-            java.net.URI(url).host?.equals(
-                java.net.URI(up.url).host, ignoreCase = true,
-            ) == true
-        }.getOrDefault(false)
-        if (sameHost) {
-            up.headers.forEach { (name, value) ->
-                runCatching { requestBuilder.header(name, value) }
-            }
+        up.headers.forEach { (name, value) ->
+            runCatching { requestBuilder.header(name, value) }
         }
         val call = relayClient.newCall(requestBuilder.build())
         activeCall.getAndSet(call)?.let { previous ->
