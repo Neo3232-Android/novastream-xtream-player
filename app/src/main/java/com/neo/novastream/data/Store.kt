@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -54,7 +55,13 @@ private val Context.safeData
  * All persistence: DataStore Preferences holding JSON blobs, plus per-profile
  * catalog cache files. Passwords only ever appear here AES-GCM encrypted.
  */
-class Store(private val context: Context) {
+class Store(rawContext: Context) {
+
+    // Never retain an Activity/Service passed in by a caller:
+    // flows and the process-lifetime backup collector below
+    // would otherwise keep that component (and its window /
+    // view hierarchy) alive for the whole process.
+    private val context: Context = rawContext.applicationContext
 
     private object Keys {
         val PROFILES = stringPreferencesKey("profiles")
@@ -116,7 +123,6 @@ class Store(private val context: Context) {
     }
 
     private val json = JsonUtil.json
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     // Perf (v1.2.76): decode only when THIS key changes, off-main.
     // Before, any DataStore edit re-decoded every JSON blob on Main.
@@ -131,19 +137,31 @@ class Store(private val context: Context) {
 
     init {
         DataStoreBackup.dir = context.filesDir
-        // Rolling corruption backup of the raw stored preferences,
-        // debounced so rapid edits don't churn disk.
-        scope.launch {
-            var pending: kotlinx.coroutines.Job? = null
-            context.safeData.collect { prefs ->
-                pending?.cancel()
-                pending = scope.launch {
-                    kotlinx.coroutines.delay(30_000)
-                    DataStoreBackup.write(prefs)
+        // Backup + migration run ONCE per process, not once per
+        // Store instance: callers construct Store freely (the
+        // download service used to build one per settings
+        // refresh), and every instance previously launched its
+        // own never-ending backup collector and re-ran the
+        // credential-URL migration, multiplying collectors and
+        // disk churn for the life of the process. The first
+        // instance's applicationContext backs the collector;
+        // later instances are plain readers/writers.
+        if (processInitStarted.compareAndSet(false, true)) {
+            // Rolling corruption backup of the raw stored
+            // preferences, debounced so rapid edits don't
+            // churn disk.
+            processScope.launch {
+                var pending: kotlinx.coroutines.Job? = null
+                context.safeData.collect { prefs ->
+                    pending?.cancel()
+                    pending = processScope.launch {
+                        kotlinx.coroutines.delay(30_000)
+                        DataStoreBackup.write(prefs)
+                    }
                 }
             }
+            processScope.launch { migrateCredentialUrls() }
         }
-        scope.launch { migrateCredentialUrls() }
     }
 
     /**
@@ -787,6 +805,15 @@ class Store(private val context: Context) {
         // Single-catalog sanity cap; the 50 MB total budget above is
         // the real limit, this only rejects a corrupt/huge file.
         private const val MAX_CACHE_BYTES = 96L * 1024 * 1024
+
+        // Process-lifetime scope for the once-only backup
+        // collector + credential migration (see init). Never
+        // cancelled: the backup collector is meant to observe
+        // DataStore for as long as the process lives, exactly
+        // once regardless of how many Store instances exist.
+        private val processScope =
+            CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val processInitStarted = AtomicBoolean(false)
     }
 }
 

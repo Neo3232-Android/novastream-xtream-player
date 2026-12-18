@@ -77,11 +77,20 @@ object CatalogQuery {
                 kept.add(item); keptYears.add(year)
             } else {
                 val existing = kept[dup]
-                val better = qualityRank(item.name) < qualityRank(existing.name) ||
-                    (qualityRank(item.name) == qualityRank(existing.name) &&
-                        (knownRating(item) > knownRating(existing) ||
-                            (knownRating(item) == knownRating(existing) &&
-                                item.added > existing.added)))
+                // Rank/rating once each (qualityRank normalizes the
+                // whole name); ratings only on a rank tie.
+                val rank = qualityRank(item.name)
+                val existingRank = qualityRank(existing.name)
+                val better = when {
+                    rank != existingRank -> rank < existingRank
+                    else -> {
+                        val rating = knownRating(item)
+                        val existingRating = knownRating(existing)
+                        rating > existingRating ||
+                            (rating == existingRating &&
+                                item.added > existing.added)
+                    }
+                }
                 if (better) {
                     kept[dup] = item
                     if (keptYears[dup] == null) keptYears[dup] = year
@@ -224,17 +233,32 @@ object CatalogQuery {
 
     // ---- Smart fuzzy search (pure, unit-tested) ----
 
-    /** Normalized search tokens for a title/query (cached per name). */
+    /**
+     * Normalized search tokens for a title/query (cached per name).
+     *
+     * Cap/order: a real catalog is ~48-60k titles and search scans
+     * it sequentially per keystroke, so the old 15k access-order
+     * LRU thrashed — every rescan missed on nearly every title
+     * (each miss re-normalizing it) and every hit mutated the
+     * linked list under the lock. 65,536 entries cover a whole
+     * catalog scan; insertion order makes a hit a plain lookup.
+     * Long keys (closestSearch's joined genre/cast/director meta
+     * strings) are computed but never cached, so they cannot evict
+     * title tokens or be retained.
+     */
     private val searchTokenCache: MutableMap<String, List<String>> =
         java.util.Collections.synchronizedMap(
-            object : LinkedHashMap<String, List<String>>(256, 0.75f, true) {
+            object : LinkedHashMap<String, List<String>>(1024, 0.75f, false) {
                 override fun removeEldestEntry(
                     e: MutableMap.MutableEntry<String, List<String>>?,
-                ) = size > 15_000
+                ) = size > 65_536
             }
         )
 
     fun searchTokens(text: String): List<String> {
+        if (text.length > 160) {
+            return titleKey(text).split(' ').filter { it.isNotBlank() }
+        }
         searchTokenCache[text]?.let { return it }
         val tokens = titleKey(text).split(' ').filter { it.isNotBlank() }
         searchTokenCache[text] = tokens
@@ -463,6 +487,13 @@ object CatalogQuery {
      * "Did you mean" correction when the query only matched fuzzily:
      * the top result's cleaned title, or null for exact matches.
      */
+    // Precompiled once (bracketRegex below is the same pattern).
+    private val didYouMeanQualityRegex = Regex(
+        """\b(4K|UHD|HD|HEVC|x265|1080p|720p)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val whitespaceRegex = Regex("""\s+""")
+
     fun didYouMean(query: String, results: List<StreamItem>): String? {
         val top = results.firstOrNull() ?: return null
         val queryKey = searchTokens(query).joinToString(" ")
@@ -470,9 +501,9 @@ object CatalogQuery {
         val topKey = searchTokens(top.name).joinToString(" ")
         if (topKey.contains(queryKey)) return null
         val corrected = top.name
-            .replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
-            .replace(Regex("""\b(4K|UHD|HD|HEVC|x265|1080p|720p)\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(bracketRegex, " ")
+            .replace(didYouMeanQualityRegex, " ")
+            .replace(whitespaceRegex, " ")
             .trim()
             .trim('-', '|', ' ')
         return corrected.takeIf {
@@ -522,29 +553,59 @@ object CatalogQuery {
                 .map { it.first }
         }
         val filtered = pool
+        // Decorate-sort: lowercase/year/id keys computed once per
+        // item, not once per comparison (sortedBy/compareBy call
+        // their selectors on every comparison). Same keys and
+        // stable order as the old comparator sorts.
         return when (sort) {
-            SortMode.NAME -> filtered.sortedBy { it.name.lowercase() }
-            SortMode.RECENT -> filtered.sortedWith(
-                compareByDescending<StreamItem> { it.added }
-                    .thenByDescending { yearOf(it) ?: 0 }
-                    .thenByDescending { it.id.toLongOrNull() ?: 0L }
-                    .thenBy { it.name.lowercase() }
-            )
+            SortMode.NAME -> filtered
+                .map { it to it.name.lowercase() }
+                .sortedBy { it.second }
+                .map { it.first }
+            SortMode.RECENT -> {
+                class Decorated(
+                    val item: StreamItem,
+                    val year: Int,
+                    val idNumber: Long,
+                    val nameLower: String,
+                )
+                filtered.map {
+                    Decorated(
+                        it, yearOf(it) ?: 0,
+                        it.id.toLongOrNull() ?: 0L, it.name.lowercase(),
+                    )
+                }.sortedWith(
+                    compareByDescending<Decorated> { it.item.added }
+                        .thenByDescending { it.year }
+                        .thenByDescending { it.idNumber }
+                        .thenBy { it.nameLower }
+                ).map { it.item }
+            }
             // Known IMDb/TMDB ratings first. Titles with no cached
             // rating yet order among themselves by the server rating
             // as a hint only (never displayed, never above a known
             // rating) instead of arbitrary catalog order; the browse
             // screen resolves the top of this list in the background
             // and re-sorts as real ratings land.
-            SortMode.RATING -> filtered
-                .map { it to knownRating(it) }
-                .sortedWith(
-                    compareByDescending<Pair<StreamItem, Double>> { it.second }
-                        .thenByDescending { normalizeRating(it.first.rating) }
-                        .thenByDescending { it.first.added }
-                        .thenBy { it.first.name.lowercase() }
+            SortMode.RATING -> {
+                class Decorated(
+                    val item: StreamItem,
+                    val known: Double,
+                    val server: Double,
+                    val nameLower: String,
                 )
-                .map { it.first }
+                filtered.map {
+                    Decorated(
+                        it, knownRating(it),
+                        normalizeRating(it.rating), it.name.lowercase(),
+                    )
+                }.sortedWith(
+                    compareByDescending<Decorated> { it.known }
+                        .thenByDescending { it.server }
+                        .thenByDescending { it.item.added }
+                        .thenBy { it.nameLower }
+                ).map { it.item }
+            }
         }
     }
 
@@ -683,6 +744,9 @@ object CatalogQuery {
      * ("Sci-Fi &amp; Fantasy" showed a bogus "amp" genre chip,
      * Mohammed 2026-12-18). Numeric entities included.
      */
+    private val numericEntityRegex = Regex("""&#(\d+);""")
+    private val hexEntityRegex = Regex("&#[xX]([0-9a-fA-F]+);")
+
     fun decodeHtmlEntities(text: String): String {
         if (!text.contains('&')) return text
         var out = text
@@ -693,12 +757,12 @@ object CatalogQuery {
             .replace("&nbsp;", " ", ignoreCase = true)
             .replace("&lt;", "<", ignoreCase = true)
             .replace("&gt;", ">", ignoreCase = true)
-        out = Regex("""&#(\d+);""").replace(out) { m ->
+        out = numericEntityRegex.replace(out) { m ->
             m.groupValues[1].toIntOrNull()
                 ?.takeIf { it in 32..0x10FFFF }
                 ?.let { String(Character.toChars(it)) } ?: m.value
         }
-        out = Regex("&#[xX]([0-9a-fA-F]+);").replace(out) { m ->
+        out = hexEntityRegex.replace(out) { m ->
             m.groupValues[1].toIntOrNull(16)
                 ?.takeIf { it in 32..0x10FFFF }
                 ?.let { String(Character.toChars(it)) } ?: m.value
@@ -1090,17 +1154,31 @@ object CatalogQuery {
         'ؤ' -> "o"; 'ء' -> ""; else -> null
     }
 
+    // Precompiled once: personKey is called per cast name over the
+    // whole catalog; compiling this split Regex per call was a
+    // measurable part of that cost.
+    private val personTokenSplitRegex = Regex("[^\\p{L}\\p{N}]+")
+    private val repeatedCharRegex = Regex("(.)\\1+")
+
     fun personKey(name: String): String {
         val decomposed = java.text.Normalizer.normalize(
             name.trim().lowercase(), java.text.Normalizer.Form.NFD,
         )
         // Whole-token Arabic name dictionary first (كريم -> karim).
-        val tokens = decomposed.split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.isNotBlank() }
-        if (tokens.any { it in arabicNameLatin }) {
-            return normalizePersonTokens(
-                tokens.joinToString(" ") { arabicNameLatin[it] ?: personKey(it) }
-            )
+        // Every dictionary key is Arabic-script, so when the
+        // decomposed name has no Arabic-range character at all, no
+        // token can be a key and the split is skipped entirely
+        // (the common Latin-name path). Same result either way.
+        if (decomposed.any { it.code in 0x600..0x6FF }) {
+            val tokens = decomposed.split(personTokenSplitRegex)
+                .filter { it.isNotBlank() }
+            if (tokens.any { it in arabicNameLatin }) {
+                return normalizePersonTokens(
+                    tokens.joinToString(" ") {
+                        arabicNameLatin[it] ?: personKey(it)
+                    }
+                )
+            }
         }
         val sb = StringBuilder(decomposed.length)
         var lastWasSpace = true
@@ -1151,7 +1229,7 @@ object CatalogQuery {
                 }
             }.filter { it !in "aeiouy" }
                 .joinToString("")
-                .replace(Regex("(.)\\1+"), "$1")
+                .replace(repeatedCharRegex, "$1")
         }
 
     /** Token-sorted key so "Shin-hye Park" and "Park Shin Hye" collide. */
@@ -1958,12 +2036,17 @@ object CatalogQuery {
     // major part of the v1.2.4 Home skeleton hang.
     private val possessiveRegex = Regex("""(?i)'s\b""")
     private val bracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
+    // Same thrash fix as searchTokenCache: 65,536 insertion-order
+    // entries cover a whole ~48-60k catalog scan (title index,
+    // dedupe, knownRating keys), where the old 15k access-order
+    // LRU missed on nearly every title of every rescan and mutated
+    // its list under the lock on every hit.
     private val titleKeyCache: MutableMap<String, String> =
         java.util.Collections.synchronizedMap(
-            object : LinkedHashMap<String, String>(256, 0.75f, true) {
+            object : LinkedHashMap<String, String>(1024, 0.75f, false) {
                 override fun removeEldestEntry(
                     e: MutableMap.MutableEntry<String, String>?,
-                ) = size > 15_000
+                ) = size > 65_536
             }
         )
 
@@ -1973,7 +2056,10 @@ object CatalogQuery {
             token.all { it.isDigit() }
 
     fun titleKey(raw: String): String {
-        titleKeyCache[raw]?.let { return it }
+        // Over-long inputs are computed but never cached, so a
+        // stray long string cannot be retained or evict titles.
+        val cacheable = raw.length <= 200
+        if (cacheable) titleKeyCache[raw]?.let { return it }
         var text = raw.trim().replace(possessiveRegex, "")
         // Drop bracketed segments that are only year/quality, e.g. [4K] (2023).
         text = text.replace(bracketRegex) { m ->
@@ -2001,7 +2087,7 @@ object CatalogQuery {
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
             .ifBlank { personKey(raw) }
-        titleKeyCache[raw] = key
+        if (cacheable) titleKeyCache[raw] = key
         return key
     }
 

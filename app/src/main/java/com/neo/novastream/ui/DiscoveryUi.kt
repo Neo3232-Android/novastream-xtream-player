@@ -39,10 +39,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -207,9 +215,14 @@ fun VersionsDialog(
     versions: List<StreamItem>,
     currentItemId: String? = null,
     categoryNames: Map<String, String> = emptyMap(),
+    onWarm: () -> Unit = {},
     onPick: (StreamItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Warm every other copy while the picker is open (detail,
+    // episodes, cast, similar) so switching is not a cold open.
+    LaunchedEffect(versions) { onWarm() }
+    val pickScope = rememberCoroutineScope()
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Layers,
@@ -247,7 +260,20 @@ fun VersionsDialog(
                             Discovery.cleanTitle(version.name),
                         subtitle = subtitle,
                         selected = version.id == currentItemId,
-                    ) { onPick(version) }
+                    ) {
+                        if (version.id == currentItemId) {
+                            onDismiss()
+                        } else {
+                            // Dismiss and paint one frame before the
+                            // heavy detail navigation, so the tap
+                            // never looks frozen on the dialog.
+                            pickScope.launch {
+                                onDismiss()
+                                withFrameNanos { }
+                                onPick(version)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -587,16 +613,14 @@ fun BrowseFilterDialog(
             ) {
             val currentYear = java.util.Calendar.getInstance()
                 .get(java.util.Calendar.YEAR)
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 YearStepper(
                     label = "From",
                     year = filters.yearFrom,
                     fallback = 1990,
-                    modifier = Modifier.weight(1f),
                 ) { year ->
                     onFilters(
                         filters.copy(
@@ -611,7 +635,6 @@ fun BrowseFilterDialog(
                     label = "To",
                     year = filters.yearTo,
                     fallback = currentYear,
-                    modifier = Modifier.weight(1f),
                 ) { year ->
                     onFilters(
                         filters.copy(
@@ -824,29 +847,36 @@ private fun YearStepper(
     modifier: Modifier = Modifier,
     onYear: (Int?) -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(Color(0xFF181A38).copy(alpha = 0.72f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    // Compact full-width row (polish pass): the old side-by-side
+    // cards squeezed two 44dp buttons + "Any" into half the sheet,
+    // so the plus collapsed into an oval and the minus looked
+    // oversized. Label left, one calm pill right, equal circles.
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+            modifier = Modifier.width(44.dp),
+            maxLines = 1,
+            softWrap = false,
         )
-        Spacer(Modifier.height(6.dp))
+        val shape = RoundedCornerShape(50)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(Color(0xFF121430).copy(alpha = 0.82f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+                .padding(horizontal = 5.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            YearButton("−") {
+            YearButton("−", "Decrease $label year") {
                 onYear(((year ?: fallback) - 1).coerceIn(1900, 2100))
             }
             Text(
@@ -857,37 +887,57 @@ private fun YearStepper(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
+                modifier = Modifier.weight(1f),
             )
-            YearButton("+") {
+            YearButton("+", "Increase $label year") {
                 onYear(((year ?: fallback) + 1).coerceIn(1900, 2100))
             }
         }
     }
 }
 
-/** Proper round year button — never a squeezed oval chip. */
+/**
+ * Equal year button: 44dp touch target, 36dp visual circle, so
+ * minus and plus always match and never squeeze into ovals.
+ */
 @Composable
-private fun YearButton(symbol: String, onClick: () -> Unit) {
+private fun YearButton(
+    symbol: String,
+    description: String,
+    onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(44.dp)
-            .pressBounce(interaction, 0.9f)
-            .clip(CircleShape)
-            .background(Color(0xFF23244E).copy(alpha = 0.9f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .pressBounce(interaction, 0.92f)
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
             ) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            symbol,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF26284F).copy(alpha = 0.92f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                symbol,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }

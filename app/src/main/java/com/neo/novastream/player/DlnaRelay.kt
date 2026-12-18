@@ -16,7 +16,9 @@ import java.net.URL
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -317,7 +319,24 @@ object DlnaRelay {
         return "http://$advertisedHostPort/s/$token/subtitle.srt"
     }
 
-    private val executor = Executors.newCachedThreadPool { runnable ->
+    /**
+     * Bounded relay pool: 1 accept loop + TV connection
+     * handlers. The previous unbounded cached pool let a TV
+     * (or anything on the LAN that found the port) spawn a
+     * thread per connection without limit, each holding a
+     * 256 KB copy buffer and an upstream call. SynchronousQueue
+     * = direct handoff: handler tasks block for the whole
+     * stream, so queueing them behind busy threads would stall
+     * the TV's probe/subtitle requests — instead a thread is
+     * spawned up to the cap and excess connections are rejected
+     * (closed) in acceptLoop. 16 is far above a real TV's
+     * parallel connections (probe + stream + subtitle/clip);
+     * idle threads die after 60s so nothing lingers between
+     * casts.
+     */
+    private val executor = ThreadPoolExecutor(
+        0, 16, 60L, TimeUnit.SECONDS, SynchronousQueue(),
+    ) { runnable ->
         Thread(runnable, "dlna-relay").apply { isDaemon = true }
     }
 
@@ -558,7 +577,7 @@ object DlnaRelay {
             serverSocket = socket
             advertisedHostPort = "$lanIp:${socket.localPort}"
             log("Network changed: relay moved to $advertisedHostPort")
-            executor.execute { acceptLoop(socket) }
+            submitAcceptLoop(socket)
             return true
         }
     }
@@ -678,7 +697,7 @@ object DlnaRelay {
             advertisedHostPort = "$lanIp:$port"
             log("Relay ready on phone ($lanIp:$port), " +
                 "format .$cleanExt${if (isLive) ", live" else ""}")
-            executor.execute { acceptLoop(socket) }
+            submitAcceptLoop(socket)
             acquireLocks(context)
             return Session(
                 "http://$lanIp:$port/s/$token/video.$cleanExt", token,
@@ -875,11 +894,39 @@ object DlnaRelay {
         wakeLock = null
     }
 
+    /**
+     * Run [acceptLoop] for [socket] on the bounded pool. If
+     * stale handlers from a just-stopped cast still occupy
+     * every thread, fall back to one dedicated daemon thread
+     * rather than a relay that never accepts: start() /
+     * refreshLanAddress() close the previous server socket
+     * first, so at most one such accept thread is live per
+     * session and it exits when its socket closes.
+     */
+    private fun submitAcceptLoop(socket: ServerSocket) {
+        try {
+            executor.execute { acceptLoop(socket) }
+        } catch (e: RejectedExecutionException) {
+            Thread({ acceptLoop(socket) }, "dlna-relay-accept")
+                .apply { isDaemon = true }
+                .start()
+        }
+    }
+
     private fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {
             val client = runCatching { socket.accept() }.getOrNull()
                 ?: break
-            executor.execute { handle(client) }
+            try {
+                executor.execute { handle(client) }
+            } catch (e: RejectedExecutionException) {
+                // Pool saturated (excess/stale connections):
+                // close this one and keep accepting — an
+                // uncaught rejection here would kill the accept
+                // loop and silently end the cast.
+                log("Relay busy; rejected extra TV connection")
+                runCatching { client.close() }
+            }
         }
     }
 

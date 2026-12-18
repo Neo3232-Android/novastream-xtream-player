@@ -193,6 +193,41 @@ import coil3.request.crossfade
 
 // ---------------------------------------------------------------- Detail
 
+// Import size caps (stability pass): both file imports used to
+// readText() the picked document unbounded, so picking a huge
+// or wrong file (a video, a multi-GB playlist) OOM-killed the
+// app instead of failing. Caps are generous for real files —
+// a 64 MiB M3U is hundreds of thousands of entries, a 16 MiB
+// backup is far beyond profiles/settings/history — and an
+// over-cap file throws into each import's existing failure UI.
+private const val MAX_M3U_IMPORT_BYTES = 64 * 1024 * 1024
+private const val MAX_BACKUP_IMPORT_BYTES = 16 * 1024 * 1024
+
+/**
+ * Read [input] as UTF-8 text, aborting as soon as it exceeds
+ * [maxBytes] instead of buffering the whole document first.
+ * Null stream reads as empty, matching the old readText path.
+ */
+private fun readImportTextCapped(
+    input: java.io.InputStream?,
+    maxBytes: Int,
+): String {
+    if (input == null) return ""
+    input.use { stream ->
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) error("import file too large")
+            out.write(buffer, 0, read)
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+}
+
 /**
  * First name for the character pill when the full character name is
  * too long for one row: "Dr. Meredith Grey" falls back to
@@ -932,6 +967,15 @@ fun ItemDetailScreen(
         } else {
             emptySet()
         }
+    }
+
+    // Franchise derivation memoized (polish pass): it ran inside
+    // the LazyColumn DSL on every recomposition (every photo /
+    // rating state update while scrolling details).
+    val franchise = remember(detail, similar) {
+        MediumLater.franchiseTitles(
+            detail, similar.orEmpty().map { it.item },
+        )
     }
 
     // Report detail scrolling to the same gate browse/Home use
@@ -1860,7 +1904,6 @@ fun ItemDetailScreen(
 
         // Franchise: sequels/prequels/spin-offs from the already
         // computed similar list, in year order. No extra scan.
-        val franchise = MediumLater.franchiseTitles(detail, similar.orEmpty().map { it.item })
         if (detail.type != ContentType.LIVE && franchise.isNotEmpty()) {
             item(key = "franchiseHeader", contentType = "header") {
                 SectionHeader("Franchise")
@@ -1968,6 +2011,7 @@ fun ItemDetailScreen(
             title = detail.name,
             versions = versions,
             currentItemId = detail.id,
+            onWarm = { vm.warmVersions(detail, versions) },
             categoryNames = remember(state.catalog, detail.type) {
                 val cats = when (detail.type) {
                     ContentType.VOD -> state.catalog?.vodCategories
@@ -2915,9 +2959,11 @@ private fun ProfileEditorDialog(
             scope.launch {
                 val outcome = withContext(Dispatchers.IO) {
                     runCatching {
-                        val text = context.contentResolver
-                            .openInputStream(uri)
-                            ?.bufferedReader()?.readText().orEmpty()
+                        val text = readImportTextCapped(
+                            context.contentResolver
+                                .openInputStream(uri),
+                            MAX_M3U_IMPORT_BYTES,
+                        )
                         val catalog = com.neo.novastream.data.XtreamApi(
                             AppSettings.DEFAULT_UA
                         ).parseM3u(text)
@@ -3342,6 +3388,13 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
     }
     val prevSamples = remember { mutableMapOf<Long, Pair<Long, Long>>() }
+    // Status polling runs only while a download is active (see
+    // below); tapping Retry on a failed entry reuses its id, so
+    // visibleDownloads may not change when it restarts. This
+    // deadline wakes the poller and keeps it polling briefly
+    // until the restarted download registers as active (the
+    // retry first re-fetches the title/episode async).
+    var retryPollUntil by remember { mutableStateOf(0L) }
     var pendingDelete by remember { mutableStateOf<DownloadEntry?>(null) }
     // Bulk actions awaiting confirmation: entries + scope label.
     var pendingStopAll by remember {
@@ -3381,9 +3434,9 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         }
     }
 
-    LaunchedEffect(visibleDownloads) {
+    LaunchedEffect(visibleDownloads, retryPollUntil) {
         while (true) {
-            statuses = withContext(Dispatchers.IO) {
+            val polled = withContext(Dispatchers.IO) {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 visibleDownloads.associate { entry ->
                     if (entry.downloadId < 0) {
@@ -3488,6 +3541,30 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                     cursor.close()
                     entry.downloadId to Triple(status, progress, detail)
                 }
+            }
+            statuses = polled
+            // Poll only while something is actually downloading
+            // (perf pass): this loop used to query DownloadManager
+            // + stat files every 1.5s for as long as the screen
+            // was open, even with every download finished/failed
+            // or none at all. One poll always runs on entry (and
+            // whenever the entry list changes, e.g. a new or
+            // completed download), then it stops until the list
+            // changes or Retry wakes it. Paused counts as active
+            // so Resume — here or from the notification — is
+            // picked up without leaving the screen.
+            val anyActive = polled.values.any { (status, _, _) ->
+                status == DownloadManager.STATUS_RUNNING ||
+                    status == DownloadManager.STATUS_PENDING ||
+                    status == DownloadManager.STATUS_PAUSED
+            } || visibleDownloads.any { entry ->
+                entry.downloadId < 0 &&
+                    MediaDownloads.isActive(entry.downloadId)
+            }
+            if (!anyActive &&
+                System.currentTimeMillis() >= retryPollUntil
+            ) {
+                break
             }
             delay(1500)
         }
@@ -3677,6 +3754,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                         }
                         if (status == DownloadManager.STATUS_FAILED) {
                             GlassButton(text = "Retry", small = true, compact = true, onClick = {
+                                retryPollUntil =
+                                    System.currentTimeMillis() + 30_000
                                 vm.retryDownload(entry) { started ->
                                     NovaToast.makeText(
                                         context,
@@ -4232,8 +4311,11 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             settingsScope.launch {
                 val text = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader()?.readText().orEmpty()
+                        readImportTextCapped(
+                            context.contentResolver
+                                .openInputStream(uri),
+                            MAX_BACKUP_IMPORT_BYTES,
+                        )
                     }.getOrDefault("")
                 }
                 if (text.isBlank()) {

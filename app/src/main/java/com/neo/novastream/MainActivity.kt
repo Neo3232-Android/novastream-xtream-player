@@ -12,6 +12,7 @@ import com.neo.novastream.data.AppLog
 import com.neo.novastream.data.CacheBudget
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.DeepLink
+import com.neo.novastream.player.CastSupport
 import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
 import com.neo.novastream.ui.NovaApp
@@ -31,7 +32,6 @@ import coil3.request.SuccessResult
 import com.neo.novastream.data.PosterLoads
 import okhttp3.Interceptor
 import com.google.android.gms.cast.framework.CastContext
-import java.util.concurrent.Executors
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
@@ -137,9 +137,12 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
         runCatching { enableEdgeToEdge() }
         // Chromecast discovery/session resume (v1.2.63). Async init;
         // missing Play services module must never crash startup.
+        // Shared executor + applicationContext: a fresh executor
+        // per activity creation leaked a thread each time, and
+        // the singleton must never retain this activity.
         runCatching {
             CastContext.getSharedInstance(
-                this, Executors.newSingleThreadExecutor(),
+                applicationContext, CastSupport.executor,
             )
         }
         setContent {

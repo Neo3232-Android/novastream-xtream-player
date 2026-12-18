@@ -21,6 +21,7 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionProvider
 import com.google.android.gms.common.images.WebImage
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** Reflectively instantiated by the Cast framework — must stay public. */
@@ -53,6 +54,20 @@ var pendingCastNextEpisode: Boolean = false
 var pendingDlnaEpisodeNav: Boolean = false
 
 object CastSupport {
+
+    /**
+     * The ONE executor handed to the Cast framework (context
+     * init in MainActivity, MediaRouteButton setup below).
+     * Previously every activity creation and every CastButton
+     * composition created a fresh single-thread executor that
+     * was never shut down, leaking a live thread per instance
+     * for the life of the process. Daemon so it can never keep
+     * the process alive on its own.
+     */
+    val executor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "cast-init").apply { isDaemon = true }
+        }
 
     fun contentTypeFor(url: String, ext: String): String {
         val lower = (url + "|" + ext).lowercase()
@@ -259,7 +274,7 @@ fun CastButton(modifier: Modifier = Modifier) {
                 runCatching {
                     CastButtonFactory.setUpMediaRouteButton(
                         ctx.applicationContext,
-                        Executors.newSingleThreadExecutor(),
+                        CastSupport.executor,
                         this,
                     )
                 }

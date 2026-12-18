@@ -1069,6 +1069,14 @@ class MediaDownloadService : Service() {
     private val scopeJob = SupervisorJob()
     private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
 
+    // One Store for the service's lifetime, reused by every
+    // download/gate refresh. Previously each settings read
+    // (every 2s while a download waited) constructed a fresh
+    // Store, multiplying its flow objects and init work.
+    // Lazy: applicationContext is only valid once the service
+    // is attached, and the first read happens in runDownload.
+    private val store by lazy { Store(applicationContext) }
+
     /**
      * Guards [activeCount], [latestStartId] and [destroyed].
      * Every onStartCommand reserves a slot (activeCount++) before
@@ -1355,7 +1363,7 @@ class MediaDownloadService : Service() {
             val finishedBytes = if (ok) dest?.length() ?: 0L else 0L
             if (ok && dest != null) {
                 val settings = runCatching {
-                    Store(this).settings.first()
+                    store.settings.first()
                 }.getOrNull()
                 val folder = settings?.downloadFolderUri.orEmpty()
                 if (folder.isNotBlank() &&
@@ -1483,7 +1491,7 @@ class MediaDownloadService : Service() {
             val now = System.currentTimeMillis()
             if (!force && now - settingsReadAtMs < 2_000L) return
             settingsReadAtMs = now
-            runCatching { Store(this@MediaDownloadService).settings.first() }
+            runCatching { store.settings.first() }
                 .getOrNull()?.let { settings = it }
         }
 

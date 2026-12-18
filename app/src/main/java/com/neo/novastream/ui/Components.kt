@@ -1750,41 +1750,38 @@ fun NewBadge(label: String, modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        // Shrink-to-fit (v1.2.139): "NEW EPISODE" on a narrow
-        // poster used to run under the heart in the top-end
-        // corner. The caller reserves the heart's space; the
-        // label scales down inside what remains, never clipped
-        // and never overlapping.
+        // Fixed two sizes (perf pass): this used to run
+        // BoxWithConstraints + a text measurer on every poster
+        // card. Only two labels exist — "NEW" at full
+        // labelSmall and "NEW EPISODE" at 0.65x font AND
+        // letter-spacing, which is pixel-close to what the old
+        // shrink-to-fit settled on for a 130dp card (its 0.6
+        // floor, with letter-spacing left unscaled, rendered
+        // slightly wider). The card caller still reserves the
+        // heart's 54dp corner, and the pill is measured inside
+        // that remaining width, so it can never slide under
+        // the heart; on the narrowest grid cards the centred
+        // label clips inside the pill exactly as the old floor
+        // did. Line height stays labelSmall's, so pill height
+        // is unchanged for both labels.
         val badgeStyle = MaterialTheme.typography.labelSmall
-        BoxWithConstraints(contentAlignment = Alignment.Center) {
-            val measurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val availablePx = with(density) { maxWidth.toPx() }
-            val measuredPx = remember(label, badgeStyle, density.fontScale) {
-                measurer.measure(
-                    label,
-                    badgeStyle.copy(fontWeight = FontWeight.ExtraBold),
-                    maxLines = 1,
-                    softWrap = false,
-                ).size.width
-            }
-            val scale = if (measuredPx > 0 && availablePx > 0) {
-                (availablePx * 0.98f / measuredPx).coerceIn(0.6f, 1f)
+        val longLabel = label.length > 3
+        Text(
+            label,
+            color = Color.White,
+            style = if (longLabel) {
+                badgeStyle.copy(
+                    fontSize = badgeStyle.fontSize * 0.65f,
+                    letterSpacing = badgeStyle.letterSpacing * 0.65f,
+                )
             } else {
-                1f
-            }
-            Text(
-                label,
-                color = Color.White,
-                style = badgeStyle.copy(
-                    fontSize = badgeStyle.fontSize * scale,
-                ),
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                softWrap = false,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
+                badgeStyle
+            },
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 

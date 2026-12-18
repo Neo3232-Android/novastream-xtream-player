@@ -131,14 +131,24 @@ object Discovery {
         "${item.type}|${CatalogQuery.titleKey(item.name).ifBlank { item.id }}"
 
     private fun genreKeys(genre: String): Set<String> =
-        CatalogQuery.splitGenres(genre)
+        if (genre.isBlank()) emptySet()
+        else CatalogQuery.splitGenres(genre)
             .map { CatalogQuery.normalizeGenre(it) }
             .filter { it.isNotBlank() }.toSet()
 
     private fun peopleKeys(raw: String): Set<String> =
-        CatalogQuery.parseCastNames(raw)
+        if (raw.isBlank()) emptySet()
+        else CatalogQuery.parseCastNames(raw)
             .map { CatalogQuery.personKey(it) }
             .filter { it.isNotBlank() }.toSet()
+
+    // Precompiled once: cleanTitle ran three Regex compiles per call.
+    private val bracketTagRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
+    private val qualityTagRegex = Regex(
+        """\b(4K|UHD|FHD|HD|SD|HEVC|x265|1080p|720p|480p)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val whitespaceRegex = Regex("""\s+""")
 
     private fun displayGenre(key: String): String =
         key.split(' ').joinToString(" ") { word ->
@@ -171,16 +181,40 @@ object Discovery {
         val categoryWeight = HashMap<String, Double>()
         var vodWeight = 0.0
         var seriesWeight = 0.0
-        fun absorb(seed: TasteSeed, sign: Double) {
+        // Seed feature sets are computed once and shared by the
+        // weight absorb below and by reason picking (previously the
+        // positive seeds were parsed twice). Addition order into
+        // the weight maps is unchanged.
+        data class SeedFeatures(
+            val seed: TasteSeed,
+            val genres: Set<String>,
+            val cast: Set<String>,
+            val directors: Set<String>,
+            val cleanedName: String,
+        )
+        val seedFeatures = positiveSeeds.take(40).map { seed ->
+            SeedFeatures(
+                seed, genreKeys(seed.genre),
+                peopleKeys(seed.cast), peopleKeys(seed.director),
+                cleanTitle(seed.name),
+            )
+        }
+        fun absorb(
+            seed: TasteSeed,
+            sign: Double,
+            genres: Set<String>,
+            cast: Set<String>,
+            directors: Set<String>,
+        ) {
             val w = seed.weight * sign
-            genreKeys(seed.genre).forEachIndexed { index, genre ->
+            genres.forEachIndexed { index, genre ->
                 val gw = if (index == 0) w * 2.0 else w
                 genreWeight[genre] = (genreWeight[genre] ?: 0.0) + gw
             }
-            peopleKeys(seed.cast).forEach {
+            cast.forEach {
                 castWeight[it] = (castWeight[it] ?: 0.0) + w
             }
-            peopleKeys(seed.director).forEach {
+            directors.forEach {
                 directorWeight[it] = (directorWeight[it] ?: 0.0) + w
             }
             if (seed.categoryId.isNotBlank()) {
@@ -192,26 +226,72 @@ object Discovery {
                 else if (seed.type == ContentType.SERIES) seriesWeight += w
             }
         }
-        positiveSeeds.take(40).forEach { absorb(it, 1.0) }
+        seedFeatures.forEach {
+            absorb(it.seed, 1.0, it.genres, it.cast, it.directors)
+        }
         // Negative signals push harder than one positive seed pulls:
         // "Not for me" on a horror title should clear horror out.
-        negativeSeeds.take(40).forEach { absorb(it, -1.6) }
-
-        // Seed feature sets for reason picking (best seed wins).
-        data class SeedFeatures(
-            val seed: TasteSeed,
-            val genres: Set<String>,
-            val cast: Set<String>,
-            val directors: Set<String>,
-        )
-        val seedFeatures = positiveSeeds.take(40).map { seed ->
-            SeedFeatures(
-                seed, genreKeys(seed.genre),
+        negativeSeeds.take(40).forEach { seed ->
+            absorb(
+                seed, -1.6, genreKeys(seed.genre),
                 peopleKeys(seed.cast), peopleKeys(seed.director),
             )
         }
+        // Upper bounds on what cast/director parsing could add, for
+        // the exact gates below (a candidate's cast score can never
+        // exceed the sum of the positive cast weights, likewise
+        // directors). Cast/director-only matches still qualify —
+        // the gate only skips parsing when the outcome cannot
+        // change, never on genre alone.
+        val maxCastScore = castWeight.values.filter { it > 0.0 }.sum() * 2.0
+        val maxDirectorScore =
+            directorWeight.values.filter { it > 0.0 }.sum() * 3.0
 
-        val scored = ArrayList<Triple<StreamItem, Double, String>>()
+        // Bounded top selection: only the first limit*3 of the old
+        // full sort were ever used (dedupe, then take limit), so
+        // keep exactly those, in exactly that order (score desc,
+        // rating desc, name asc, pool order on a full tie — the
+        // old stable sort's order), instead of scoring, reasoning
+        // about and sorting every qualifying title in the pool.
+        val keep = if (limit > Int.MAX_VALUE / 3) Int.MAX_VALUE else limit * 3
+        class Scored(
+            val item: StreamItem,
+            val score: Double,
+            val rating: Double,
+            val bestGenre: String?,
+            var nameLower: String? = null,
+        ) {
+            fun lower(): String =
+                nameLower ?: item.name.lowercase().also { nameLower = it }
+        }
+        val top = ArrayList<Scored>(minOf(keep, 1024) + 1)
+        fun offer(item: StreamItem, score: Double, rating: Double, bestGenre: String?) {
+            var nameLower: String? = null
+            fun lower(): String =
+                nameLower ?: item.name.lowercase().also { nameLower = it }
+            if (top.size >= keep) {
+                val worst = top.last()
+                if (score < worst.score) return
+                if (score == worst.score) {
+                    if (rating < worst.rating) return
+                    // Full tie: the later pool entry ranks after.
+                    if (rating == worst.rating && lower() >= worst.lower()) return
+                }
+            }
+            var insertAt = top.size
+            for (index in top.indices) {
+                val existing = top[index]
+                val before = when {
+                    score != existing.score -> score > existing.score
+                    rating != existing.rating -> rating > existing.rating
+                    else -> lower() < existing.lower()
+                }
+                if (before) { insertAt = index; break }
+            }
+            top.add(insertAt, Scored(item, score, rating, bestGenre, nameLower))
+            if (top.size > keep) top.removeAt(top.lastIndex)
+        }
+
         var scanned = 0
         for (candidate in pool) {
             if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
@@ -220,51 +300,112 @@ object Discovery {
             if (key in excludeKeys) continue
             if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) continue
             val candGenres = genreKeys(candidate.genre)
-            var score = 0.0
+            var genreScore = 0.0
             var bestGenre: String? = null
             var bestGenreScore = 0.0
             for (genre in candGenres) {
                 val gw = genreWeight[genre] ?: 0.0
-                score += gw * 6.0
+                genreScore += gw * 6.0
                 if (gw > bestGenreScore) {
                     bestGenreScore = gw
                     bestGenre = genre
                 }
             }
-            val candCast = if (castWeight.isEmpty()) emptySet()
-                else peopleKeys(candidate.cast)
-            val castScore = candCast.sumOf { (castWeight[it] ?: 0.0) * 2.0 }
-            val candDirectors = if (directorWeight.isEmpty()) emptySet()
-                else peopleKeys(candidate.director)
-            val directorScore =
-                candDirectors.sumOf { (directorWeight[it] ?: 0.0) * 3.0 }
             val categoryScore =
                 (categoryWeight[candidate.categoryId] ?: 0.0) * 1.5
-            score += castScore + directorScore + categoryScore
+            // Genre/category gate before cast/director parsing: with
+            // no positive genre or category match and no positive
+            // cast/director weight anywhere, parsing cannot make
+            // this candidate qualify. Likewise when even the best
+            // possible cast/director contribution cannot lift the
+            // pre-bonus score above zero (the old score <= 0 cut).
+            if (bestGenre == null && categoryScore <= 0.0 &&
+                maxCastScore <= 0.0 && maxDirectorScore <= 0.0
+            ) continue
+            if (genreScore + maxCastScore + maxDirectorScore +
+                categoryScore < -1e-6
+            ) continue
+            val typeBonus = if (candidate.type == ContentType.VOD) {
+                vodWeight * 0.5
+            } else {
+                seriesWeight * 0.5
+            }
+            var rating: Double? = null
+            if (top.size >= keep) {
+                // Floor gate: even with every positive cast/director
+                // weight, this candidate cannot reach the current
+                // last finalist, so skip the parse entirely. The
+                // margin keeps float summation order from mattering;
+                // anything near the floor is parsed and checked
+                // exactly in offer().
+                val knownRating = CatalogQuery.knownRating(candidate)
+                rating = knownRating
+                val ratingBonus =
+                    if (knownRating > 0) knownRating * 0.4 else 0.0
+                val upper = genreScore + maxCastScore + maxDirectorScore +
+                    categoryScore + typeBonus + ratingBonus
+                val floor = top.last().score
+                if (upper < floor - 1e-6 - kotlin.math.abs(floor) * 1e-12) {
+                    continue
+                }
+            }
+            val candCast = if (castWeight.isEmpty() || candidate.cast.isBlank()) {
+                emptySet()
+            } else peopleKeys(candidate.cast)
+            val castScore = candCast.sumOf { (castWeight[it] ?: 0.0) * 2.0 }
+            val candDirectors =
+                if (directorWeight.isEmpty() || candidate.director.isBlank()) {
+                    emptySet()
+                } else peopleKeys(candidate.director)
+            val directorScore =
+                candDirectors.sumOf { (directorWeight[it] ?: 0.0) * 3.0 }
             // A real taste match is required: genre, cast, director or
             // (weakly) category. Rating/type alone never qualifies.
             if (bestGenre == null && castScore <= 0.0 &&
                 directorScore <= 0.0 && categoryScore <= 0.0
             ) continue
+            var score = genreScore
+            score += castScore + directorScore + categoryScore
             if (score <= 0.0) continue
-            score += if (candidate.type == ContentType.VOD) {
-                vodWeight * 0.5
-            } else {
-                seriesWeight * 0.5
-            }
-            val rating = CatalogQuery.knownRating(candidate)
-            if (rating > 0) score += rating * 0.4
+            score += typeBonus
+            val known = rating ?: CatalogQuery.knownRating(candidate)
+            if (known > 0) score += known * 0.4
+            offer(candidate, score, known, bestGenre)
+        }
+        if (!shouldContinue()) return emptyList()
 
-            // Reason: strongest seed sharing cast/director/genre.
+        // Reasons are built only for the finalists now (previously
+        // every qualifying title paid the seed-intersection loop).
+        // Same strongest-seed picking and wording as before.
+        fun reasonFor(scored: Scored): String {
+            val candidate = scored.item
+            val candGenres = genreKeys(candidate.genre)
+            val candCast = if (castWeight.isEmpty() || candidate.cast.isBlank()) {
+                emptySet()
+            } else peopleKeys(candidate.cast)
+            val candDirectors =
+                if (directorWeight.isEmpty() || candidate.director.isBlank()) {
+                    emptySet()
+                } else peopleKeys(candidate.director)
             var reason: String? = null
             var reasonScore = 0.0
             for (features in seedFeatures) {
-                val sharedCast = candCast.intersect(features.cast).size
-                val sharedDirector =
-                    candDirectors.intersect(features.directors).size
-                val sharedGenre = candGenres.intersect(features.genres)
+                var sharedCast = 0
+                for (person in candCast) if (person in features.cast) sharedCast++
+                var sharedDirector = 0
+                for (person in candDirectors) {
+                    if (person in features.directors) sharedDirector++
+                }
+                var sharedGenreCount = 0
+                var firstSharedGenre: String? = null
+                for (genre in candGenres) {
+                    if (genre in features.genres) {
+                        sharedGenreCount++
+                        if (firstSharedGenre == null) firstSharedGenre = genre
+                    }
+                }
                 val seedScore = sharedCast * 3.0 + sharedDirector * 3.0 +
-                    sharedGenre.size * 2.0 +
+                    sharedGenreCount * 2.0 +
                     if (candidate.categoryId.isNotBlank() &&
                         candidate.categoryId == features.seed.categoryId
                     ) 0.5 else 0.0
@@ -281,35 +422,26 @@ object Discovery {
                         ).firstOrNull {
                             CatalogQuery.personKey(it) in features.directors
                         }?.let { "directed by $it" }
-                        sharedGenre.isNotEmpty() ->
-                            displayGenre(sharedGenre.first())
+                        firstSharedGenre != null ->
+                            displayGenre(firstSharedGenre)
                         else -> null
                     }
                     reason = features.seed.reasonPrefix + " " +
-                        cleanTitle(features.seed.name) +
+                        features.cleanedName +
                         (detail?.let { " · $it" } ?: "")
                 }
             }
-            if (reason == null) {
-                reason = bestGenre?.let {
-                    "More ${displayGenre(it)} for you"
-                } ?: "From a category you watch"
-            }
-            scored.add(Triple(candidate, score, reason))
+            return reason ?: scored.bestGenre?.let {
+                "More ${displayGenre(it)} for you"
+            } ?: "From a category you watch"
         }
-        if (!shouldContinue()) return emptyList()
-        val ranked = scored.sortedWith(
-            compareByDescending<Triple<StreamItem, Double, String>> { it.second }
-                .thenByDescending { CatalogQuery.knownRating(it.first) }
-                .thenBy { it.first.name.lowercase() },
-        )
         // Dedupe quality copies among finalists, keeping the reason
         // of the surviving copy.
-        val reasonByKey = ranked.associate {
-            Taste.itemKey(it.first) to it.third
+        val reasonByKey = top.associate {
+            Taste.itemKey(it.item) to reasonFor(it)
         }
         return CatalogQuery.dedupeByTitle(
-            ranked.take(limit * 3).map { it.first },
+            top.map { it.item },
         ).take(limit).map { item ->
             ExplainedItem(
                 item,
@@ -321,15 +453,9 @@ object Discovery {
     /** Strip quality/year tags for a readable reason title. */
     fun cleanTitle(name: String): String {
         val cleaned = name
-            .replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
-            .replace(
-                Regex(
-                    """\b(4K|UHD|FHD|HD|SD|HEVC|x265|1080p|720p|480p)\b""",
-                    RegexOption.IGNORE_CASE,
-                ),
-                " ",
-            )
-            .replace(Regex("""\s+"""), " ")
+            .replace(bracketTagRegex, " ")
+            .replace(qualityTagRegex, " ")
+            .replace(whitespaceRegex, " ")
             .trim().trim('-', '|', ' ')
         return cleaned.ifBlank { name }
     }
@@ -396,10 +522,19 @@ object Discovery {
         // titles whose catalog copy has no genre/cast (bare series
         // rows), where similarFast used to return nothing.
         if (picked.size < limit) {
+            // Category genre keys once per distinct category, not
+            // once per candidate: genreKeysInText scans every genre
+            // alias against the category name, and a pool shares a
+            // handful of categories across tens of thousands of rows.
+            val categoryGenreKeys = HashMap<String, Set<String>>()
+            fun categoryGenres(categoryId: String): Set<String> =
+                categoryGenreKeys.getOrPut(categoryId) {
+                    CatalogQuery.genreKeysInText(
+                        categoryNames[categoryId].orEmpty(),
+                    )
+                }
             val itemGenres = genreKeys(item.genre) +
-                CatalogQuery.genreKeysInText(
-                    categoryNames[item.categoryId].orEmpty(),
-                )
+                categoryGenres(item.categoryId)
             val itemCast = peopleKeys(item.cast) +
                 item.castMembers.map { CatalogQuery.personKey(it.name) }
                     .filter { it.isNotBlank() }
@@ -413,20 +548,29 @@ object Discovery {
                 if (item.categoryId.isNotBlank() &&
                     candidate.categoryId == item.categoryId
                 ) score += 40.0
-                val candGenres = genreKeys(candidate.genre) +
-                    CatalogQuery.genreKeysInText(
-                        categoryNames[candidate.categoryId].orEmpty(),
-                    )
-                score += candGenres.intersect(itemGenres).size * 25.0
+                // Shared-genre count over the union of the title's
+                // own genres and its category's, without building
+                // the union/intersection sets per candidate.
+                val ownGenres = genreKeys(candidate.genre)
+                var sharedGenres = 0
+                for (genre in ownGenres) {
+                    if (genre in itemGenres) sharedGenres++
+                }
+                for (genre in categoryGenres(candidate.categoryId)) {
+                    if (genre !in ownGenres && genre in itemGenres) {
+                        sharedGenres++
+                    }
+                }
+                score += sharedGenres * 25.0
                 if (itemCast.isNotEmpty() && candidate.cast.isNotBlank()) {
                     score += peopleKeys(candidate.cast)
-                        .intersect(itemCast).size * 12.0
+                        .count { it in itemCast } * 12.0
                 }
                 if (itemDirectors.isNotEmpty() &&
                     candidate.director.isNotBlank()
                 ) {
                     score += peopleKeys(candidate.director)
-                        .intersect(itemDirectors).size * 12.0
+                        .count { it in itemDirectors } * 12.0
                 }
                 if (tasteByKey[Taste.itemKey(candidate)] ==
                     TasteSignal.LIKE
@@ -564,12 +708,34 @@ object Discovery {
             bucket.members.add(item)
         }
         return buckets.map { bucket ->
-            val sorted = bucket.members.sortedWith(
-                compareBy<StreamItem> { CatalogQuery.qualityRank(it.name) }
-                    .thenByDescending { CatalogQuery.knownRating(it) }
-                    .thenByDescending { it.added }
-                    .thenBy { it.name.lowercase() },
-            )
+            // Decorate-sort: qualityRank (a personKey normalization),
+            // knownRating and lowercase are computed once per copy,
+            // not once per comparison. Single-copy buckets (the
+            // browse common case) skip the keys entirely. Same keys,
+            // same stable order as the old comparator sort.
+            val sorted = if (bucket.members.size == 1) {
+                bucket.members
+            } else {
+                class Decorated(
+                    val item: StreamItem,
+                    val rank: Int,
+                    val rating: Double,
+                    val nameLower: String,
+                )
+                bucket.members.map {
+                    Decorated(
+                        it,
+                        CatalogQuery.qualityRank(it.name),
+                        CatalogQuery.knownRating(it),
+                        it.name.lowercase(),
+                    )
+                }.sortedWith(
+                    compareBy<Decorated> { it.rank }
+                        .thenByDescending { it.rating }
+                        .thenByDescending { it.item.added }
+                        .thenBy { it.nameLower },
+                ).map { it.item }
+            }
             VersionGroup(sorted.first(), sorted)
         }
     }

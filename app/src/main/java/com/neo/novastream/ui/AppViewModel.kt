@@ -271,6 +271,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         HashMap<String, Discovery.CatalogBaseline>()
     private val baselineJobs = HashMap<String, Job>()
     private var featuredCache: Pair<Int, List<Featured.PopularTitle>>? = null
+    private var networkListener: ((NetSnapshot) -> Unit)? = null
     private var indexJob: Job? = null
     private var lastHomeSnapshot: HomeSnapshot? = null
     private var cachedApi: Pair<String, XtreamApi>? = null
@@ -347,6 +348,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val toSave = allViewers
             viewModelScope.launch { store.saveViewerProfiles(toSave) }
         }
+    }
+
+    override fun onCleared() {
+        networkListener?.let { NetworkMonitor.removeListener(it) }
+        networkListener = null
+        RatingPrefetch.gateOpen = { true }
+        super.onCleared()
     }
 
     /**
@@ -625,7 +633,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // waits with its queue intact (see RatingPrefetch.gateOpen).
         NetworkMonitor.ensureStarted(application)
         RatingPrefetch.gateOpen = { gateAllowed(GateAction.PREFETCH) }
-        NetworkMonitor.addListener { snapshot ->
+        val listener: (NetSnapshot) -> Unit = { snapshot ->
             if (snapshot.connected && !snapshot.metered &&
                 _state.value.pendingAutoRefresh
             ) {
@@ -649,6 +657,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        networkListener = listener
+        NetworkMonitor.addListener(listener)
         // Batch D: merge finished-download locations (SAF folder
         // moves + sizes) into persisted entries.
         viewModelScope.launch {
@@ -1577,12 +1587,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }?.smartCollections?.map { row ->
                     SmartCollections.Collection(row.title, row.items)
                 }
-            // Batch C: baseline capture runs off-main in parallel;
-            // joining here only suspends this launch, never blocks UI.
-            baselineJob?.join()
-            val visitBaseline = synchronized(visitBaselines) {
-                visitBaselines[profileId]
-            }
+            // Baseline/diff/versions are deferred below: joining
+            // the baseline here delayed Home rows behind two extra
+            // full-catalog passes (polish audit thundering herd).
             val tasteHiddenKeys = Taste.hiddenKeys(
                 _state.value.tasteSignals, profileId,
             )
@@ -1628,30 +1635,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             ),
                         )
-                    } ?: SmartCollections.build(
-                        catalog, hideAdult, hiddenKeys,
-                        alreadyShown = SmartCollections.shownCounts(
-                            listOf(
-                                derived.recentlyAdded, derived.topRated,
-                                derived.spotlightItems,
-                            )
-                        ),
-                    ),
-                    // Batch C precompute, same off-main pass:
-                    // new-since-last-visit diff + versions index.
-                    visitBaseline?.let { baseline ->
-                        Discovery.diff(
-                            baseline, catalog, hideAdult,
-                            hiddenKeys, tasteHiddenKeys,
-                        )
-                    } ?: Discovery.CatalogDiff(),
-                    Discovery.versionsByItemKey(catalog),
+                    } ?: emptyList(),
+                    // Smart rows build in the deferred idle pass:
+                    // Home titles must paint instantly like before,
+                    // not wait behind another full-catalog pass.
+                    // Diff + versions deferred to idle (below);
+                    // placeholders keep the Quint shape.
+                    Discovery.CatalogDiff(),
+                    emptyMap(),
                 )
             }
             val home = derivedAll.a
             val itemIndex = derivedAll.b
-            val catalogDiff = derivedAll.d
-            val versionsByItemKey = derivedAll.e
             val smartCollections = if (tasteHiddenKeys.isEmpty()) {
                 derivedAll.c
             } else {
@@ -1742,8 +1737,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     smartCollections = smartCollections,
                     smartCollectionsKey = key,
-                    catalogDiff = catalogDiff,
-                    versionsByItemKey = versionsByItemKey,
+                    // Keep previous diff/versions until the deferred
+                    // idle pass replaces them: no row/pill flicker.
+                    catalogDiff = it.catalogDiff,
+                    versionsByItemKey = it.versionsByItemKey,
                     derivedReady = true,
                 )
             }
@@ -1771,7 +1768,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 spotlight = home.spotlightItems.ifEmpty {
                     lastHomeSnapshot?.spotlight ?: emptyList()
                 },
-                smartCollections = smartCollections.map { row ->
+                smartCollections = smartCollections.ifEmpty {
+                    lastHomeSnapshot?.smartCollections?.map { row ->
+                        SmartCollections.Collection(row.title, row.items)
+                    } ?: emptyList()
+                }.map { row ->
                     SmartCollectionSnapshot(row.title, row.items)
                 },
                 counts = listOf(
@@ -1881,48 +1882,115 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // Else keep displayed Featured; retry next launch.
                 }
             }
-            // Rating prefetch (v1.2.122): Home rows first, then
-            // most-recent catalog titles, so poster chips are
-            // already cached when Mohammed scrolls to them
-            // instead of loading on the poster. Background,
-            // deduped, capped per session; visible posters win.
+            buildIndexesAsync(catalog)
+            // Deferred catalog work (polish audit): diff, versions
+            // index, rating-prefetch plan and similar-warm used to
+            // fire in parallel with Home derivation at publish —
+            // six full-catalog passes saturating Default exactly
+            // when scrolling starts. Now serialized after Home
+            // paints, gated on scroll-idle + poster-quiet.
             launch {
-                // Batch D: no rating-prefetch plan/enqueue on
-                // metered data while Data saver is on. Browse-
-                // ahead enqueue resumes it when unmetered, and
-                // RatingPrefetch.gateOpen holds any queued work.
-                if (!gateAllowed(GateAction.PREFETCH)) return@launch
-                val priority = displayedFeatured + catalogDiff.items +
-                    home.recentlyAdded +
-                    home.topRated + home.spotlightItems +
-                    smartCollections.flatMap { it.items }
-                val plan = withContext(Dispatchers.Default) {
-                    RatingPrefetch.plan(
-                        priority = priority,
-                        vod = catalog.vod,
-                        series = catalog.series,
-                        visible = {
-                            Visibility.isVisible(it, hideAdult, hiddenKeys)
-                        },
+                var waitedMs = 0
+                while ((ScrollGate.scrolling ||
+                        com.neo.novastream.data.PosterLoads
+                            .shouldYieldNow()) && waitedMs < 20_000
+                ) {
+                    delay(250); waitedMs += 250
+                }
+                var effectiveSmart = smartCollections
+                if (effectiveSmart.isEmpty()) {
+                    effectiveSmart = withContext(Dispatchers.Default) {
+                        SmartCollections.build(
+                            catalog, hideAdult, hiddenKeys,
+                            alreadyShown = SmartCollections.shownCounts(
+                                listOf(
+                                    home.recentlyAdded, home.topRated,
+                                    home.spotlightItems,
+                                )
+                            ),
+                        ).mapNotNull { row ->
+                            val items = if (tasteHiddenKeys.isEmpty()) {
+                                row.items
+                            } else {
+                                row.items.filter {
+                                    Taste.itemKey(it) !in tasteHiddenKeys
+                                }
+                            }
+                            if (items.isEmpty()) null
+                            else SmartCollections.Collection(
+                                row.title, items,
+                            )
+                        }
+                    }
+                    if (_state.value.catalog === catalog &&
+                        effectiveSmart.isNotEmpty()
+                    ) {
+                        _state.update {
+                            it.copy(
+                                smartCollections = effectiveSmart,
+                                smartCollectionsKey = key,
+                            )
+                        }
+                    }
+                }
+                baselineJob?.join()
+                val visitBaseline = synchronized(visitBaselines) {
+                    visitBaselines[profileId]
+                }
+                val deferred = withContext(Dispatchers.Default) {
+                    (visitBaseline?.let { baseline ->
+                        Discovery.diff(
+                            baseline, catalog, hideAdult,
+                            hiddenKeys, tasteHiddenKeys,
+                        )
+                    } ?: Discovery.CatalogDiff()) to
+                        Discovery.versionsByItemKey(catalog)
+                }
+                if (_state.value.catalog !== catalog) return@launch
+                _state.update {
+                    it.copy(
+                        catalogDiff = deferred.first,
+                        versionsByItemKey = deferred.second,
                     )
                 }
-                if (_state.value.catalog === catalog) {
-                    RatingPrefetch.enqueue(plan)
+                // Rating prefetch plan (posters win via gate).
+                if (gateAllowed(GateAction.PREFETCH)) {
+                    val priority = displayedFeatured +
+                        deferred.first.items + home.recentlyAdded +
+                        home.topRated + home.spotlightItems +
+                        effectiveSmart.flatMap { it.items }
+                    val plan = withContext(Dispatchers.Default) {
+                        RatingPrefetch.plan(
+                            priority = priority,
+                            vod = catalog.vod,
+                            series = catalog.series,
+                            visible = {
+                                Visibility.isVisible(
+                                    it, hideAdult, hiddenKeys,
+                                )
+                            },
+                        )
+                    }
+                    if (_state.value.catalog === catalog) {
+                        RatingPrefetch.enqueue(plan)
+                    }
                 }
-            }
-            buildIndexesAsync(catalog)
-            // Idle warm (v1.2.83): precompute More Like This for
-            // Home-visible titles so first entry is instant, not
-            // deferred. Bounded, sequential, off-main, yields
-            // between titles; cancelled with derivedJob.
-            launch {
-                delay(1_500)
+                // Similar-warm: 8 titles (was 30), each gated on
+                // idle so it never competes with a fling.
                 val warm = (home.heroItems + home.recentlyAdded +
-                    smartCollections.flatMap { it.items.take(4) })
+                    effectiveSmart.flatMap { it.items.take(4) })
                     .distinctBy { "${it.type}_${it.id}" }
-                    .take(30)
+                    .take(8)
                 for (warmItem in warm) {
                     if (_state.value.catalog !== catalog) break
+                    var gateWaitMs = 0
+                    while ((ScrollGate.scrolling ||
+                            com.neo.novastream.data.PosterLoads
+                                .shouldYieldNow()) &&
+                        gateWaitMs < 10_000
+                    ) {
+                        delay(250); gateWaitMs += 250
+                    }
                     if (cachedSimilar(warmItem) == null) {
                         runCatching { similarFor(warmItem) }
                         delay(30)
@@ -2363,14 +2431,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadVodPercent = 0,
                     loadSeriesPercent = 0,
                     serverNotice = null,
-                    // Free heavy derived indexes (60k-entry maps) while
-                    // the fresh catalog streams in; rebuilt on publish.
-                    // Home rows are tiny — keep them painted during the
-                    // refresh instead of dropping back to skeletons.
-                    itemIndex = emptyMap(),
-                    peopleIndex = null,
-                    titleIndex = null,
-                    externalActorTitles = emptyMap(),
+                    // Keep old indexes alive until replacements swap
+                    // in at publish (polish audit): clearing them made
+                    // Home/search/actor rows recompute degraded, then
+                    // again when indexes returned.
                     derivedReady = it.derivedReady &&
                         (it.heroItems.isNotEmpty() || it.recentlyAdded.isNotEmpty()),
                 )
@@ -2427,7 +2491,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 var changed = false
                 for (s2 in steps) {
                     val prev = shownPercent[s2] ?: 0
-                    if (percent > prev) {
+                    // Background refresh: 5% steps only — every 1%
+                    // copied whole UiState and recomposed the screen
+                    // Mohammed was scrolling (polish audit).
+                    val stepOk = !background || percent >= 100 ||
+                        percent - prev >= 5
+                    if (percent > prev && stepOk) {
                         shownPercent[s2] = percent
                         changed = true
                     }
@@ -2493,14 +2562,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     store.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
                 }
-                // Commit-time guard: cancel/delete/clear during the
-                // encode must not resurrect this cache afterwards.
-                store.saveCatalogCache(profile.id, fresh) { isCurrent() }
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
                     _state.update {
                         it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false, loadStep = "")
                     }
+                    // Publish first; encoding/writing a 60k-title
+                    // cache delayed the visible result (audit).
                     publishCatalog(fresh, profile.id)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        delay(2_000)
+                        // Commit-time guard: cancel/delete/clear
+                        // must not resurrect this cache afterwards.
+                        runCatching {
+                            store.saveCatalogCache(profile.id, fresh) {
+                                isCurrent()
+                            }
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 // Only the current generation may touch UI state: a
@@ -2930,6 +3008,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @androidx.media3.common.util.UnstableApi
     fun preloadTrailer(item: StreamItem) {
         if (item.type == ContentType.LIVE) return
+        // Data saver/metered: never download ~4MiB of trailer
+        // segments for a title he may not trailer (polish audit).
+        if (!gateAllowed(GateAction.PREFETCH)) return
         val key = trailerCacheKey(item)
         synchronized(trailerPreloadInFlight) {
             if (!trailerPreloadInFlight.add(key)) return
@@ -3064,6 +3145,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (key !in seriesCacheAccessAt) {
                 seriesCacheAccessAt[key] = fetchedAt
             }
+            // Prune companion maps to the LRU's live keys so a
+            // long session cannot grow them without bound.
+            if (seriesCacheAt.size > seriesCache.size + 8) {
+                val live = seriesCache.keys.toSet()
+                seriesCacheAt.keys.retainAll(live)
+                seriesCacheAccessAt.keys.retainAll(live)
+                synchronized(seriesEncodedCache) {
+                    seriesEncodedCache.keys.retainAll(live)
+                }
+            }
         }
         synchronized(detailCache) { detailCache[key] = detail.item }
         if (persist) {
@@ -3157,6 +3248,85 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         synchronized(detailCache) { detailCache[detailKey(item)] }
     fun cachedSeriesDetail(item: StreamItem): SeriesDetail? =
         synchronized(seriesCache) { seriesCache[detailKey(item)] }
+
+    /**
+     * Warm the other quality copies while the Versions picker is
+     * open (polish pass): switching copies used to be a cold full
+     * detail open — every cache is keyed by item id, so the same
+     * title re-fetched detail/cast/similar from zero and froze,
+     * then stuttered through the enrichment cascade. Seed the
+     * title-level metadata from the copy already enriched on
+     * screen (identity/ext/category/direct URL stay the target's,
+     * so Play uses the picked copy; series episodes are NOT
+     * seeded — episode ids differ per copy) and prefetch the
+     * rest through the existing bounded, Data-saver-gated path.
+     */
+    fun warmVersions(current: StreamItem, versions: List<StreamItem>) {
+        if (current.type == ContentType.LIVE) return
+        val source = cachedDetail(current) ?: current
+        val sourceCast = _state.value.tmdbCast[
+            "${source.type}_${source.id}"
+        ]
+        val sourceSimilar = cachedSimilar(source)
+        var castAliases: MutableMap<String, List<CastMember>>? = null
+        for (target in versions) {
+            if (target.id == current.id || target.type != current.type) {
+                continue
+            }
+            val seeded = target.copy(
+                icon = source.icon.ifBlank { target.icon },
+                plot = source.plot.ifBlank { target.plot },
+                cast = source.cast.ifBlank { target.cast },
+                castMembers = source.castMembers.ifEmpty {
+                    target.castMembers
+                },
+                director = source.director.ifBlank { target.director },
+                genre = source.genre.ifBlank { target.genre },
+                releaseDate = source.releaseDate.ifBlank {
+                    target.releaseDate
+                },
+                durationSecs = if (source.durationSecs > 0) {
+                    source.durationSecs
+                } else {
+                    target.durationSecs
+                },
+                trailer = source.trailer.ifBlank { target.trailer },
+                backdrop = source.backdrop.ifBlank { target.backdrop },
+                isAdult = source.isAdult || target.isAdult,
+            )
+            val existing = cachedDetail(target)
+            if (existing == null || existing.plot.isBlank()) {
+                synchronized(detailCache) {
+                    detailCache[detailKey(target)] = seeded
+                }
+            }
+            if (sourceCast != null &&
+                "${target.type}_${target.id}" !in _state.value.tmdbCast
+            ) {
+                val aliases = castAliases ?: _state.value.tmdbCast
+                    .toMutableMap().also { castAliases = it }
+                aliases["${target.type}_${target.id}"] = sourceCast
+            }
+            if (sourceSimilar != null) {
+                val hideAdult = adultHiddenNow()
+                synchronized(similarCache) {
+                    similarCache.putIfAbsent(
+                        similarKey(seeded, hideAdult), sourceSimilar,
+                    )
+                }
+            } else {
+                viewModelScope.launch {
+                    runCatching { similarFor(seeded) }
+                }
+            }
+            // Episodes (series) / any remaining detail warmth via
+            // the existing deduped, capped, gated prefetch.
+            prefetchDetail(target)
+        }
+        castAliases?.let { aliases ->
+            _state.update { it.copy(tmdbCast = aliases) }
+        }
+    }
 
     // Dwell episode prefetch queue (v1.2.134): series cards that
     // stay on screen 500ms enqueue here; 3 workers fetch in

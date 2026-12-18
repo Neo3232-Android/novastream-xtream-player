@@ -246,6 +246,28 @@ object BrowseResultCache {
 
     private val entries = mutableMapOf<String, Entry>()
 
+    // Catalog generation the cache currently serves. Entries
+    // hold whole browse results (tens of thousands of items),
+    // so a refreshed catalog must evict the previous
+    // generation's lists instead of pinning them until the
+    // size cap happened to clear everything.
+    private var generation: Any? = null
+
+    /** New catalog published: drop every older generation. */
+    @Synchronized
+    fun evictStale(catalog: Any) {
+        generation = catalog
+        entries.values.removeAll { it.catalog !== catalog }
+    }
+
+    /** No catalog (logout / cleared): drop everything, so the
+     * generation reference cannot pin the old catalog. */
+    @Synchronized
+    fun clear() {
+        generation = null
+        entries.clear()
+    }
+
     fun key(
         type: ContentType,
         profileId: String,
@@ -282,6 +304,15 @@ object BrowseResultCache {
 
     @Synchronized
     fun put(key: String, catalog: Any, result: Discovery.BrowseResult) {
+        val current = generation
+        if (current != null && current !== catalog) {
+            // A browse compute for the previous catalog finished
+            // after the refresh: caching it would pin the old
+            // generation (and must not evict the new one).
+            return
+        }
+        if (current == null) generation = catalog
+        entries.values.removeAll { it.catalog !== catalog }
         if (entries.size > 24) entries.clear()
         entries[key] = Entry(catalog, result)
     }
@@ -374,8 +405,16 @@ fun NovaApp(vm: AppViewModel) {
     // BrowseResultCache instantly instead of "0 items refreshing".
     LaunchedEffect(
         state.catalog, state.activeProfileId, state.activeViewerId,
+        state.tasteByKey, state.hiddenCategories,
     ) {
-        val catalog = state.catalog ?: return@LaunchedEffect
+        val catalog = state.catalog
+        if (catalog == null) {
+            BrowseResultCache.clear()
+            return@LaunchedEffect
+        }
+        // Free the previous catalog generation's cached browse
+        // lists now, not whenever the size cap next trips.
+        BrowseResultCache.evictStale(catalog)
         val profileId = state.activeProfileId
         val viewerId = state.activeViewerId
         val hideAdult = adultHidden(state)
@@ -383,8 +422,19 @@ fun NovaApp(vm: AppViewModel) {
         val tasteHidden = state.tasteByKey.entries
             .filter { it.value == TasteSignal.HIDDEN }
             .map { it.key }.toSet()
-        withContext(Dispatchers.Default) {
-            for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
+        // Movies first (instant titles), Series after a quiet
+        // beat so both 32k dedupes never compete with Home.
+        for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
+            if (type == ContentType.SERIES) {
+                var waitedMs = 0
+                while ((ScrollGate.scrolling ||
+                        com.neo.novastream.data.PosterLoads
+                            .shouldYieldNow()) && waitedMs < 15_000
+                ) {
+                    delay(250); waitedMs += 250
+                }
+            }
+            withContext(Dispatchers.Default) {
                 val hiddenIds = state.hiddenCategories
                     .filter { it.profileId == profileId && it.type == type }
                     .map { it.categoryId }.toSet()
@@ -1841,7 +1891,9 @@ fun HomeScreen(
                             },
                             versionsCount = state.versionsByItemKey[cardKey]
                                 ?.size ?: 0,
-                            onVersionsClick = { homeVersionsFor = item },
+                            onVersionsClick = remember(item) {
+                                { homeVersionsFor = item }
+                            },
                         )
                     }
                 }
@@ -1907,8 +1959,8 @@ fun HomeScreen(
                                         .versionsByItemKey[
                                             Taste.itemKey(item)
                                         ]?.size ?: 0,
-                                    onVersionsClick = {
-                                        homeVersionsFor = item
+                                    onVersionsClick = remember(item) {
+                                        { homeVersionsFor = item }
                                     },
                                 )
                                 ReasonText(explained.reason)
@@ -2014,8 +2066,12 @@ fun HomeScreen(
                                 item = item,
                                 isFavorite = "${item.type}_${item.id}" in
                                     state.favoriteKeys,
-                                onClick = { onOpenItem(item, top10Items) },
-                                onToggleFavorite = { vm.toggleFavorite(item) },
+                                onClick = remember(item, top10Items) {
+                                    { onOpenItem(item, top10Items) }
+                                },
+                                onToggleFavorite = remember(item) {
+                                    { vm.toggleFavorite(item) }
+                                },
                                 modifier = Modifier.width(130.dp),
                                 watched = "${item.type}_${item.id}" in
                                     state.watchedKeys,
@@ -2378,6 +2434,7 @@ fun HomeScreen(
             title = versionsItem.name,
             versions = versions,
             currentItemId = versionsItem.id,
+            onWarm = { vm.warmVersions(versionsItem, versions) },
             onPick = { version ->
                 homeVersionsFor = null
                 onOpenItem(version, versions)
@@ -3127,14 +3184,44 @@ fun BrowseScreen(
         }
         val downloadedKeys = remember(
             state.downloads, state.activeProfileId,
+            filters.downloadedOnly, type,
         ) {
-            state.downloads
-                .filter {
-                    it.profileId.isBlank() ||
-                        it.profileId == state.activeProfileId
-                }
-                .map { "${it.type}_${it.itemId}" }.toSet()
+            // Only built while the Downloaded filter is on:
+            // download progress updates state.downloads often,
+            // and rebuilding this set (then re-running the whole
+            // browse filter below) for a filter that is off was
+            // pure churn.
+            if (type == ContentType.LIVE || !filters.downloadedOnly) {
+                emptySet()
+            } else {
+                state.downloads
+                    .filter {
+                        it.profileId.isBlank() ||
+                            it.profileId == state.activeProfileId
+                    }
+                    .map { "${it.type}_${it.itemId}" }.toSet()
+            }
         }
+        // Watched/downloaded sets only feed the browse filter
+        // when their filter is active (Discovery.browseList
+        // ignores them otherwise, and the cache key already
+        // hashed them conditionally). Passing empty sets while
+        // inactive keeps watched/download changes from
+        // restarting the ~32k-item browse compute.
+        val watchedFilterKeys =
+            if (type != ContentType.LIVE &&
+                filters.watched != Discovery.WatchedFilter.ANY
+            ) {
+                state.watchedKeys
+            } else {
+                emptySet()
+            }
+        val downloadedFilterKeys =
+            if (type != ContentType.LIVE && filters.downloadedOnly) {
+                downloadedKeys
+            } else {
+                emptySet()
+            }
         val tasteHiddenKeys = remember(state.tasteByKey) {
             state.tasteByKey.entries
                 .filter { it.value == TasteSignal.HIDDEN }
@@ -3158,7 +3245,7 @@ fun BrowseScreen(
                 filters
             },
             if (type == ContentType.LIVE) emptySet() else tasteHiddenKeys,
-            state.watchedKeys, downloadedKeys,
+            watchedFilterKeys, downloadedFilterKeys,
         )
         val cachedBrowse = remember(browseCacheKey, catalog) {
             BrowseResultCache.get(browseCacheKey, catalog)?.also { hit ->
@@ -3172,8 +3259,8 @@ fun BrowseScreen(
         }
         LaunchedEffect(
             allItems, selectedCategory, query, sort, hideAdult,
-            browseHiddenKeys, filters, state.watchedKeys,
-            downloadedKeys, tasteHiddenKeys,
+            browseHiddenKeys, filters, watchedFilterKeys,
+            downloadedFilterKeys, tasteHiddenKeys,
         ) {
             if (cachedBrowse != null) {
                 querying = false
@@ -3192,8 +3279,8 @@ fun BrowseScreen(
                         filters
                     },
                     categoryNames = categoryNames,
-                    watchedKeys = state.watchedKeys,
-                    downloadedKeys = downloadedKeys,
+                    watchedKeys = watchedFilterKeys,
+                    downloadedKeys = downloadedFilterKeys,
                     tasteHiddenKeys = if (type == ContentType.LIVE) {
                         emptySet()
                     } else {
@@ -3238,8 +3325,8 @@ fun BrowseScreen(
             Triple(allItems, selectedCategory, query) to hideAdult,
         )
         val ratingFilterInputs = rememberUpdatedState(
-            Triple(filters, categoryNames, downloadedKeys) to
-                (state.watchedKeys to tasteHiddenKeys),
+            Triple(filters, categoryNames, downloadedFilterKeys) to
+                (watchedFilterKeys to tasteHiddenKeys),
         )
         LaunchedEffect(sort, filters.minRating) {
             if (sort != SortMode.RATING && filters.minRating <= 0.0) {
@@ -3313,11 +3400,19 @@ fun BrowseScreen(
             // Batch D: browse-ahead prefetch waits on metered
             // data while Data saver is on (queue gate also holds
             // anything already enqueued).
-            if (type != ContentType.LIVE &&
+            if (type != ContentType.LIVE && visibleCount < sorted.size &&
                 vm.gateAllowed(com.neo.novastream.data.GateAction.PREFETCH)
             ) {
+                // Bounded copy only (polish pass): drop() built a
+                // ~30k-item list on the main thread at every window
+                // expansion, exactly mid-fling.
                 com.neo.novastream.data.RatingPrefetch.enqueue(
-                    sorted.drop(visibleCount).take(450),
+                    ArrayList(
+                        sorted.subList(
+                            visibleCount,
+                            minOf(sorted.size, visibleCount + 450),
+                        ),
+                    ),
                     front = true,
                 )
             }
@@ -3661,6 +3756,7 @@ fun BrowseScreen(
             title = representative.name,
             versions = versions,
             currentItemId = representative.id,
+            onWarm = { vm.warmVersions(representative, versions) },
             categoryNames = remember(catalog, type) {
                 val cats = when (type) {
                     ContentType.VOD -> catalog?.vodCategories

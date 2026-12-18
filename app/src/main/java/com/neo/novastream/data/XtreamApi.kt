@@ -78,6 +78,29 @@ class XtreamApi(private val userAgent: String) {
         private const val MAX_CATALOG_BYTES = 256L * 1024 * 1024
         private const val MAX_LEGACY_BYTES = 128L * 1024 * 1024
 
+        /**
+         * Precompiled M3U attribute regexes for every attribute
+         * name the parser looks up, shared process-wide. The map
+         * is immutable and Regex is thread-safe, so parallel
+         * playlist parses on one XtreamApi (or several) can read
+         * it concurrently — the previous per-instance
+         * mutableMap + getOrPut raced under concurrent parses
+         * and recompiled the same patterns per instance.
+         */
+        private val ATTR_REGEXES: Map<String, Regex> = listOf(
+            "x-tvg-url", "url-tvg", "tvg-url",
+            "tvg-logo", "group-title", "tvg-id", "tvg-name",
+            "catchup-type", "catchup", "archive-type",
+            "catchup-source", "archive-source",
+            "catchup-days", "catchup_days", "tvg-rec",
+            "catchup-correction",
+        ).associateWith { name -> attrRegex(name) }
+
+        private fun attrRegex(name: String): Regex = Regex(
+            """$name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""",
+            RegexOption.IGNORE_CASE,
+        )
+
         /** Normalize a user-entered server into scheme://host[:port] with no trailing slash. */
         fun normalizeServer(raw: String): String {
             var s = raw.trim().trimEnd('/')
@@ -1575,8 +1598,6 @@ class XtreamApi(private val userAgent: String) {
         }
     }
 
-    private val attrRegexes = mutableMapOf<String, Regex>()
-
     /** catchup / catchup-type / archive-type, lowercased. */
     private fun catchupTypeAttr(line: String): String =
         listOf("catchup-type", "catchup", "archive-type")
@@ -1599,12 +1620,10 @@ class XtreamApi(private val userAgent: String) {
             } ?: 0
 
     private fun attr(line: String, name: String): String {
-        val regex = attrRegexes.getOrPut(name) {
-            Regex(
-                """$name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""",
-                RegexOption.IGNORE_CASE,
-            )
-        }
+        // Known names hit the precompiled shared map; an
+        // unknown name (future caller) compiles uncached
+        // rather than mutating shared state.
+        val regex = ATTR_REGEXES[name] ?: attrRegex(name)
         val match = regex.find(line) ?: return ""
         return match.groupValues.drop(1)
             .firstOrNull { it.isNotEmpty() }?.trim().orEmpty()
