@@ -703,4 +703,96 @@ class WatchTogetherSecurityTest {
         queue.drain()
         assertEquals(0, queue.byteSize())
     }
+
+    @Test
+    fun scheduledPauseValidationBounds() {
+        val now = 1_700_000_000_000L
+        val base = hostState("host1", 10).copy(sentAtHostMs = now)
+        // 10 min out: fine. Beyond the 60 min cap: rejected.
+        assertTrue(
+            WatchTogether.validateMessage(
+                base.copy(scheduledPauseAtHostMs = now + 600_000L),
+            ),
+        )
+        assertFalse(
+            WatchTogether.validateMessage(
+                base.copy(
+                    scheduledPauseAtHostMs = now +
+                        WatchTogether.MAX_SCHEDULED_PAUSE_MS + 1,
+                ),
+            ),
+        )
+        assertFalse(
+            WatchTogether.validateMessage(
+                base.copy(scheduledPauseAtHostMs = -1L),
+            ),
+        )
+        // Round-trips through encode/decode (old clients ignore
+        // the unknown field; new ones read it).
+        val decoded = WatchTogether.decodeMessage(
+            WatchTogether.encodeMessage(
+                base.copy(scheduledPauseAtHostMs = now + 600_000L),
+            ),
+        )
+        assertEquals(now + 600_000L, decoded?.scheduledPauseAtHostMs)
+    }
+
+    @Test
+    fun scheduledPauseOnlyFromPinnedHostState() {
+        val hostKeys = WatchTogether.newSigningKeyPair()
+        val guestKeys = WatchTogether.newSigningKeyPair()
+        val guard = guestGuard()
+        val now = System.currentTimeMillis()
+        // Host state carrying a schedule: accepted as-is.
+        val accepted = guard.accept(
+            signed(
+                hostKeys,
+                hostState("host1", now).copy(
+                    sentAtHostMs = now,
+                    scheduledPauseAtHostMs = now + 600_000L,
+                ),
+            ),
+        )
+        assertEquals(
+            now + 600_000L,
+            accepted?.message?.scheduledPauseAtHostMs,
+        )
+        // Guest chat carrying one: zeroed by normalization.
+        val guestChat = guard.accept(
+            signed(
+                guestKeys,
+                WatchTogether.Message(
+                    kind = "chat",
+                    memberId = "guest1",
+                    memberName = "Guest",
+                    text = "hi",
+                    sentAtHostMs = now,
+                    seq = now + 1,
+                    scheduledPauseAtHostMs = now + 600_000L,
+                ),
+            ),
+        )
+        assertEquals(0L, guestChat?.message?.scheduledPauseAtHostMs)
+        // Outbound sanitize: only host state keeps a schedule,
+        // clamped to the cap.
+        val clamped = WatchTogether.sanitizeOutbound(
+            hostState("host1", now).copy(
+                sentAtHostMs = now,
+                scheduledPauseAtHostMs = now + 86_400_000L,
+            ),
+        )
+        assertEquals(
+            now + WatchTogether.MAX_SCHEDULED_PAUSE_MS,
+            clamped.scheduledPauseAtHostMs,
+        )
+        val guestOut = WatchTogether.sanitizeOutbound(
+            WatchTogether.Message(
+                kind = "chat",
+                memberId = "guest1",
+                text = "hi",
+                scheduledPauseAtHostMs = now + 600_000L,
+            ),
+        )
+        assertEquals(0L, guestOut.scheduledPauseAtHostMs)
+    }
 }

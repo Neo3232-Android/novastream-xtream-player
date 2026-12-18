@@ -94,6 +94,12 @@ object WatchTogether {
         val positionMs: Long = 0L,
         val playing: Boolean = false,
         val executeAtHostMs: Long = 0L,
+        // Scheduled room pause (v1.2.161): host clock time at
+        // which everyone pauses together. 0 = none/cancelled.
+        // Only meaningful on host "state"; old clients ignore
+        // the unknown field and simply follow the host's
+        // paused state when it fires.
+        val scheduledPauseAtHostMs: Long = 0L,
         val sentAtHostMs: Long = 0L,
         val seq: Long = 0L,
         val text: String = "",
@@ -242,6 +248,9 @@ object WatchTogether {
     private const val MAX_RUNTIME_SECS = 7L * 24 * 60 * 60
     private const val MAX_TIMESTAMP_MS = 9_999_999_999_999L
 
+    /** Longest scheduled-pause horizon (UI offers up to 30 min). */
+    const val MAX_SCHEDULED_PAUSE_MS = 60L * 60 * 1000
+
     /**
      * Structural caps for an inbound message: known kind, bounded
      * strings/aliases, sane numbers. Rejects rather than truncates,
@@ -293,6 +302,19 @@ object WatchTogether {
             // delta only (absolute clock skew stays tolerated).
             val delta = message.executeAtHostMs - message.sentAtHostMs
             if (delta !in -5_000L..10_000L) return false
+        }
+        if (message.scheduledPauseAtHostMs !in 0..MAX_TIMESTAMP_MS) {
+            return false
+        }
+        if (message.scheduledPauseAtHostMs > 0 &&
+            message.sentAtHostMs > 0
+        ) {
+            // Longest schedule the UI offers is 60 min; bound the
+            // delta so a hostile host cannot park a pause days
+            // out (absolute clock skew stays tolerated).
+            val delta =
+                message.scheduledPauseAtHostMs - message.sentAtHostMs
+            if (delta !in -5_000L..MAX_SCHEDULED_PAUSE_MS) return false
         }
         val identity = message.identity
         if (message.kind == "state" &&
@@ -380,6 +402,21 @@ object WatchTogether {
             )
         },
         positionMs = message.positionMs.coerceIn(0L, MAX_POSITION_MS),
+        scheduledPauseAtHostMs = if (
+            message.kind == "state" && message.isHost &&
+            message.scheduledPauseAtHostMs > 0
+        ) {
+            val sentAt = if (message.sentAtHostMs > 0) {
+                message.sentAtHostMs
+            } else {
+                System.currentTimeMillis()
+            }
+            message.scheduledPauseAtHostMs.coerceIn(
+                sentAt, sentAt + MAX_SCHEDULED_PAUSE_MS,
+            )
+        } else {
+            0L
+        },
         senderKey = "",
         signature = "",
     )
@@ -872,6 +909,15 @@ class WatchTogetherRoomGuard(
             playing = raw.kind == "state" && raw.playing,
             executeAtHostMs = if (raw.kind == "state") {
                 raw.executeAtHostMs
+            } else {
+                0L
+            },
+            // Scheduled pause is host-authoritative state only;
+            // a guest (or chat/hello) carrying one is zeroed.
+            scheduledPauseAtHostMs = if (
+                hostSender && raw.kind == "state"
+            ) {
+                raw.scheduledPauseAtHostMs
             } else {
                 0L
             },
@@ -1753,6 +1799,11 @@ object WatchTogetherSession {
         val chat: List<String> = emptyList(),
         val bufferingMembers: Set<String> = emptySet(),
         val roomPausedForBuffering: Boolean = false,
+        // Scheduled room pause, in THIS device's clock (host:
+        // set locally; guest: host time converted with the
+        // shared-clock offset from the state message).
+        // 0 = none. The player pauses when it passes.
+        val scheduledPauseAtLocalMs: Long = 0L,
     )
 
     private val _state = MutableStateFlow(State())
@@ -1888,6 +1939,16 @@ object WatchTogetherSession {
                         ?: current.hostIdentity,
                     lastHostState = message,
                     members = withMember(current.members),
+                    scheduledPauseAtLocalMs =
+                        if (message.scheduledPauseAtHostMs > 0) {
+                            // Convert host clock to ours with
+                            // the offset this message carries.
+                            message.scheduledPauseAtHostMs -
+                                (message.sentAtHostMs -
+                                    System.currentTimeMillis())
+                        } else {
+                            0L
+                        },
                 )
                 "buffering" -> {
                     val buffering =
@@ -1978,6 +2039,31 @@ object WatchTogetherSession {
             )
         }
         client?.publish(stamped)
+    }
+
+    /**
+     * Host sets/cancels the scheduled room pause (0 = cancel).
+     * The player broadcasts it on the next host state (and
+     * immediately via its scheduled-pause effect), guests
+     * convert it to their clock and pause at the same moment.
+     * Guest calls are ignored: the host owns the schedule.
+     */
+    fun setScheduledPause(atLocalMs: Long) {
+        synchronized(lock) {
+            if (client == null || !ownIsHost) return
+            val now = System.currentTimeMillis()
+            val bounded = if (atLocalMs > now) {
+                minOf(
+                    atLocalMs,
+                    now + WatchTogether.MAX_SCHEDULED_PAUSE_MS,
+                )
+            } else {
+                0L
+            }
+            _state.value = _state.value.copy(
+                scheduledPauseAtLocalMs = bounded,
+            )
+        }
     }
 
     fun noteLocalChat(text: String) {

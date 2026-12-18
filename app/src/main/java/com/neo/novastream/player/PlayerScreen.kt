@@ -3213,6 +3213,8 @@ fun PlayerScreen(
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 playing = player.isPlaying || scheduledResume,
                 executeAtHostMs = if (scheduledResume) now + 1_500L else now,
+                scheduledPauseAtHostMs =
+                    wtSession.scheduledPauseAtLocalMs,
                 sentAtHostMs = now,
                 seq = wtSeq,
             )
@@ -3352,6 +3354,34 @@ fun PlayerScreen(
                     sentAtHostMs = System.currentTimeMillis(),
                 )
             )
+        }
+    }
+    // Scheduled room pause (Room options): host sets it, the
+    // schedule rides every host state, and BOTH sides pause
+    // locally at the agreed moment -- no waiting for a state
+    // round-trip, so the pause lands together. Host then
+    // clears it and broadcasts the paused state; guests also
+    // follow that state, so an old client still pauses.
+    LaunchedEffect(wtSession.scheduledPauseAtLocalMs) {
+        val atMs = wtSession.scheduledPauseAtLocalMs
+        if (!WatchTogetherSession.active) return@LaunchedEffect
+        // Set AND cancel both go out immediately, not on the
+        // next 2s periodic state.
+        if (wtSession.isHost) wtBroadcastState()
+        if (atMs <= 0L) return@LaunchedEffect
+        val waitMs = atMs - System.currentTimeMillis()
+        if (waitMs > 0) delay(waitMs)
+        // Still the same schedule (not cancelled/replaced)?
+        if (WatchTogetherSession.state.value
+                .scheduledPauseAtLocalMs != atMs
+        ) {
+            return@LaunchedEffect
+        }
+        if (player.isPlaying) player.pause()
+        gestureHint = "Watch Together: scheduled pause"
+        if (wtSession.isHost) {
+            WatchTogetherSession.setScheduledPause(0L)
+            wtBroadcastState()
         }
     }
     var wtHostPausedForBuffer by remember { mutableStateOf(false) }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -119,6 +120,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -129,6 +131,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -4101,6 +4104,37 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Bold,
                         )
+                        // Storage bar: downloads vs free space.
+                        if (summary.freeBytes > 0) {
+                            val usedFraction = (
+                                summary.totalBytes.toFloat() /
+                                    (summary.totalBytes +
+                                        summary.freeBytes)
+                                        .coerceAtLeast(1L)
+                                ).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        NovaColors.InkCardSoft,
+                                    ),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(
+                                            usedFraction
+                                                .coerceAtLeast(0.02f),
+                                        )
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            NovaColors.accentGradient,
+                                        ),
+                                )
+                            }
+                        }
                         Text(
                             buildString {
                                 append(
@@ -5174,59 +5208,140 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
+        // Downloads & storage, cleaned up (v1.2.161): storage
+        // bar + compact folder row, conditional schedule
+        // hours, fade-edge speed row, orphan cleanup only
+        // when orphans exist. Short descriptions throughout.
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val summary = downloadSummary
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Storage",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.InkCardSoft)
+                        .border(
+                            1.dp, NovaColors.accentGradient,
+                            RoundedCornerShape(50),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (summary == null) {
+                            "Measuring…"
+                        } else {
+                            DownloadStorage
+                                .formatBytes(summary.totalBytes) +
+                                " used"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = NovaColors.Cyan,
+                    )
+                }
+            }
+            if (summary != null && summary.freeBytes > 0) {
+                val usedFraction = (
+                    summary.totalBytes.toFloat() /
+                        (summary.totalBytes + summary.freeBytes)
+                            .coerceAtLeast(1L)
+                    ).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.InkCardSoft),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(
+                                usedFraction.coerceAtLeast(0.02f),
+                            )
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient),
+                    )
+                }
+            }
             Text(
                 if (summary == null) {
                     "Measuring download storage…"
                 } else {
-                    DownloadStorage.formatBytes(summary.totalBytes) +
-                        " used by " + summary.downloadCount +
+                    summary.downloadCount.toString() +
                         if (summary.downloadCount == 1) {
                             " download"
                         } else {
                             " downloads"
                         } + if (summary.freeBytes >= 0) {
                             " · " + DownloadStorage
-                                .formatBytes(summary.freeBytes) + " free"
+                                .formatBytes(summary.freeBytes) +
+                                " free"
                         } else {
                             ""
                         }
                 },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextSecondary,
             )
-            SettingsRow(
-                title = "Download folder",
-                subtitle = if (settings.downloadFolderUri.isBlank()) {
-                    "App folder (private). Choose a folder to keep " +
-                        "finished downloads where other apps can see them."
-                } else {
-                    settings.downloadFolderName.ifBlank { "Chosen folder" } +
-                        " — finished downloads move here; partial " +
-                        "files stay in the app folder until done."
-                },
-                onClick = { downloadFolderLauncher.launch(null) },
-            )
-            if (settings.downloadFolderUri.isNotBlank()) {
-                SettingsRow(
-                    title = "Use app folder again",
-                    subtitle = "New downloads stay private in the app " +
-                        "folder. Files already in the chosen folder " +
-                        "are not moved back.",
-                    onClick = {
-                        vm.clearDownloadFolder()
-                        NovaToast.makeText(
-                            context, "Downloads will use the app folder",
-                            NovaToast.LENGTH_SHORT,
-                        ).show()
-                    },
+            // Folder: one compact row, reset only when a
+            // custom folder is actually chosen.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Folder",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (settings.downloadFolderUri.isBlank()) {
+                            "App folder (private)"
+                        } else {
+                            settings.downloadFolderName
+                                .ifBlank { "Chosen folder" }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+                GlassButton(
+                    text = "Change",
+                    small = true,
+                    compact = true,
+                    onClick = { downloadFolderLauncher.launch(null) },
                 )
+                if (settings.downloadFolderUri.isNotBlank()) {
+                    GlassButton(
+                        text = "App folder",
+                        small = true,
+                        compact = true,
+                        onClick = {
+                            vm.clearDownloadFolder()
+                            NovaToast.makeText(
+                                context,
+                                "Downloads will use the app folder",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
+                }
             }
             SettingsSwitch(
                 title = "Wi-Fi-only downloads",
-                subtitle = "Downloads wait for Wi-Fi instead of " +
-                    "using mobile data, and pause if Wi-Fi drops.",
+                subtitle = "Wait for Wi-Fi, pause if it drops",
                 checked = settings.downloadWifiOnly,
                 onChecked = { v ->
                     vm.updateSettings { it.copy(downloadWifiOnly = v) }
@@ -5234,9 +5349,22 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsSwitch(
                 title = "Download schedule",
-                subtitle = "Downloads only run inside the hours " +
-                    "below; outside them they wait and resume " +
-                    "by themselves.",
+                subtitle = if (settings.downloadScheduleEnabled) {
+                    "Window " + NetworkGate.hourLabel(
+                        settings.downloadScheduleStartHour,
+                    ) + "–" + NetworkGate.hourLabel(
+                        settings.downloadScheduleEndHour,
+                    ) + if (
+                        settings.downloadScheduleStartHour ==
+                        settings.downloadScheduleEndHour
+                    ) {
+                        " (all day)"
+                    } else {
+                        ""
+                    }
+                } else {
+                    "Only run inside chosen hours"
+                },
                 checked = settings.downloadScheduleEnabled,
                 onChecked = { v ->
                     vm.updateSettings {
@@ -5244,71 +5372,50 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }
                 },
             )
+            // Conditional: hour pickers only when schedule on.
             if (settings.downloadScheduleEnabled) {
-                Text("Start hour", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
-                ) {
+                Text(
+                    "Start hour",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                FadeEdgeChipRow {
                     (0..23).forEach { hour ->
                         NovaChip(
                             NetworkGate.hourLabel(hour),
                             settings.downloadScheduleStartHour == hour,
                         ) {
                             vm.updateSettings {
-                                it.copy(downloadScheduleStartHour = hour)
+                                it.copy(
+                                    downloadScheduleStartHour = hour,
+                                )
                             }
                         }
                     }
                 }
-                Text("End hour", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
-                ) {
+                Text(
+                    "End hour",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                FadeEdgeChipRow {
                     (0..23).forEach { hour ->
                         NovaChip(
                             NetworkGate.hourLabel(hour),
                             settings.downloadScheduleEndHour == hour,
                         ) {
                             vm.updateSettings {
-                                it.copy(downloadScheduleEndHour = hour)
+                                it.copy(
+                                    downloadScheduleEndHour = hour,
+                                )
                             }
                         }
                     }
                 }
-                Text(
-                    "Window " +
-                        NetworkGate.hourLabel(
-                            settings.downloadScheduleStartHour,
-                        ) + "–" + NetworkGate.hourLabel(
-                            settings.downloadScheduleEndHour,
-                        ) + if (
-                            settings.downloadScheduleStartHour ==
-                            settings.downloadScheduleEndHour
-                        ) {
-                            " (all day)"
-                        } else {
-                            ""
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             Text(
                 "Speed limit",
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-            ) {
+            FadeEdgeChipRow {
                 AppSettings.DOWNLOAD_SPEED_OPTIONS_KBPS.forEach { kbps ->
                     NovaChip(
                         if (kbps == 0) {
@@ -5331,34 +5438,46 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }
                 }
             }
-            Text(
-                "Data saver (Appearance) also pauses downloads, " +
-                    "auto-refresh, prefetch and update downloads " +
-                    "while the network is metered.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // Conditional: orphan cleanup only when orphans
+            // actually exist, as one compact row.
             if (summary != null && summary.orphanCount > 0) {
-                SettingsRow(
-                    title = "Clean up orphaned files",
-                    subtitle = summary.orphanCount.toString() +
-                        " file(s) no download owns · " +
-                        DownloadStorage.formatBytes(summary.orphanBytes),
-                    onClick = {
-                        settingsScope.launch {
-                            val freed = vm.cleanUpOrphans()
-                            downloadSummary = runCatching {
-                                vm.downloadStorageSummary()
-                            }.getOrNull()
-                            NovaToast.makeText(
-                                context,
-                                "Freed " +
-                                    DownloadStorage.formatBytes(freed),
-                                NovaToast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        summary.orphanCount.toString() +
+                            " orphaned file" +
+                            if (summary.orphanCount == 1) {
+                                ""
+                            } else {
+                                "s"
+                            } + " · " + DownloadStorage
+                                .formatBytes(summary.orphanBytes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassButton(
+                        text = "Clean up",
+                        small = true,
+                        compact = true,
+                        onClick = {
+                            settingsScope.launch {
+                                val freed = vm.cleanUpOrphans()
+                                downloadSummary = runCatching {
+                                    vm.downloadStorageSummary()
+                                }.getOrNull()
+                                NovaToast.makeText(
+                                    context,
+                                    "Freed " + DownloadStorage
+                                        .formatBytes(freed),
+                                    NovaToast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    )
+                }
             }
         }
                 }
@@ -5382,148 +5501,210 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
+        // Player extras, cleaned up (v1.2.161): grouped
+        // (Playback / Skip / Subtitles / Language / TV),
+        // short one-line descriptions, skip fallback slider
+        // only when it can actually apply, subtitle look in
+        // one card, language chip rows with a fading edge.
         Column(
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ExtrasSectionHeader("Playback")
             SettingsSwitch(
                 title = "Auto-play next episode",
-                subtitle = "Countdown at the end of an episode, tap to cancel",
+                subtitle = "Countdown at episode end, tap to cancel",
                 checked = settings.autoNextEpisode,
                 onChecked = { v -> vm.updateSettings { it.copy(autoNextEpisode = v) } },
             )
             SettingsSwitch(
-                title = "Skip Intro & Next Episode",
-                subtitle = "Timed from intro/credits databases per episode; " +
-                    "no data for an episode means no button",
-                checked = settings.skipSegmentsEnabled,
-                onChecked = { v -> vm.updateSettings { it.copy(skipSegmentsEnabled = v) } },
-            )
-            var skipLocal by remember(settings.skipIntroSeconds) {
-                mutableFloatStateOf(settings.skipIntroSeconds.toFloat())
-            }
-            Text(
-                "Skip intro fallback: ${skipLocal.toInt()}s (used when no timestamp data)",
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            NovaSlider(
-                value = skipLocal,
-                onValueChange = { v -> skipLocal = v },
-                onValueChangeFinished = {
-                    vm.updateSettings { it.copy(skipIntroSeconds = skipLocal.toInt()) }
-                },
-                valueRange = 10f..180f,
-            )
-            SettingsSwitch(
-                title = "Playback stats overlay",
-                subtitle = "Resolution, bitrate, codec and buffer health on video",
-                checked = settings.statsOverlay,
-                onChecked = { v -> vm.updateSettings { it.copy(statsOverlay = v) } },
-            )
-            SettingsSwitch(
                 title = "Resume last live channel",
-                subtitle = "Reopen your last channel when the app starts",
+                subtitle = "Reopen it when the app starts",
                 checked = settings.resumeLastLive,
                 onChecked = { v -> vm.updateSettings { it.copy(resumeLastLive = v) } },
             )
             SettingsSwitch(
-                title = "Arabic subtitles on Samsung TV",
-                subtitle = "When casting a movie or episode by DLNA, " +
-                    "send an Arabic subtitle file with it (uses your " +
-                    "downloaded Arabic subtitle, or finds one). " +
-                    "Turn subtitles on from the TV remote if needed.",
-                checked = settings.dlnaArabicSubtitles,
-                onChecked = { v ->
-                    vm.updateSettings { it.copy(dlnaArabicSubtitles = v) }
-                },
+                title = "Playback stats overlay",
+                subtitle = "Resolution, bitrate, codec, buffer",
+                checked = settings.statsOverlay,
+                onChecked = { v -> vm.updateSettings { it.copy(statsOverlay = v) } },
             )
-            Text("Subtitle look", style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold)
-            var subSizeLocal by remember(settings.subtitleSizeSp) {
-                mutableFloatStateOf(settings.subtitleSizeSp.toFloat())
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            ExtrasSectionHeader("Skip")
+            SettingsSwitch(
+                title = "Skip Intro & Next Episode",
+                subtitle = "Exact timestamps only — no data, no button",
+                checked = settings.skipSegmentsEnabled,
+                onChecked = { v -> vm.updateSettings { it.copy(skipSegmentsEnabled = v) } },
+            )
+            // Conditional: the fixed-seconds fallback only
+            // exists when exact segments are off (the player
+            // shows it only then), so its slider does too.
+            if (!settings.skipSegmentsEnabled) {
+                var skipLocal by remember(settings.skipIntroSeconds) {
+                    mutableFloatStateOf(
+                        settings.skipIntroSeconds.toFloat(),
+                    )
+                }
+                Text(
+                    "Fallback skip: ${skipLocal.toInt()}s",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                NovaSlider(
+                    value = skipLocal,
+                    onValueChange = { v -> skipLocal = v },
+                    onValueChangeFinished = {
+                        vm.updateSettings {
+                            it.copy(
+                                skipIntroSeconds = skipLocal.toInt(),
+                            )
+                        }
+                    },
+                    valueRange = 10f..180f,
+                )
             }
-            Text("Subtitle size: ${subSizeLocal.toInt()}sp",
-                style = MaterialTheme.typography.bodyLarge)
-            NovaSlider(
-                value = subSizeLocal,
-                onValueChange = { v -> subSizeLocal = v },
-                onValueChangeFinished = {
-                    vm.updateSettings { it.copy(subtitleSizeSp = subSizeLocal.toInt()) }
-                },
-                valueRange = 12f..32f,
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
             )
-            SubtitleStylePreview(
-                sizeSp = subSizeLocal.toInt(),
-                colorName = settings.subtitleColor,
-                background = settings.subtitleBackground,
-                bold = settings.subtitleBold,
-                outline = settings.subtitleOutline,
-            )
-            Text("Subtitle color", style = MaterialTheme.typography.bodyLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ExtrasSectionHeader("Subtitles")
+            // Subtitle look in one card: live preview on top,
+            // then size, color and the three style toggles.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(NovaColors.InkCard)
+                    .border(
+                        1.dp,
+                        NovaColors.Violet.copy(alpha = 0.30f),
+                        RoundedCornerShape(20.dp),
+                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AppSettings.SUBTITLE_COLORS.forEach { color ->
-                    NovaChip(color, settings.subtitleColor == color) {
-                        vm.updateSettings { it.copy(subtitleColor = color) }
+                var subSizeLocal by remember(settings.subtitleSizeSp) {
+                    mutableFloatStateOf(
+                        settings.subtitleSizeSp.toFloat(),
+                    )
+                }
+                SubtitleStylePreview(
+                    sizeSp = subSizeLocal.toInt(),
+                    colorName = settings.subtitleColor,
+                    background = settings.subtitleBackground,
+                    bold = settings.subtitleBold,
+                    outline = settings.subtitleOutline,
+                )
+                Text(
+                    "Size: ${subSizeLocal.toInt()}sp",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                NovaSlider(
+                    value = subSizeLocal,
+                    onValueChange = { v -> subSizeLocal = v },
+                    onValueChangeFinished = {
+                        vm.updateSettings {
+                            it.copy(
+                                subtitleSizeSp = subSizeLocal.toInt(),
+                            )
+                        }
+                    },
+                    valueRange = 12f..32f,
+                )
+                FadeEdgeChipRow {
+                    AppSettings.SUBTITLE_COLORS.forEach { color ->
+                        NovaChip(
+                            color,
+                            settings.subtitleColor == color,
+                        ) {
+                            vm.updateSettings {
+                                it.copy(subtitleColor = color)
+                            }
+                        }
                     }
                 }
+                SettingsSwitch(
+                    title = "Background",
+                    subtitle = "Dark box behind text",
+                    checked = settings.subtitleBackground,
+                    onChecked = { v ->
+                        vm.updateSettings {
+                            it.copy(subtitleBackground = v)
+                        }
+                    },
+                )
+                SettingsSwitch(
+                    title = "Bold",
+                    subtitle = "Thicker text",
+                    checked = settings.subtitleBold,
+                    onChecked = { v ->
+                        vm.updateSettings { it.copy(subtitleBold = v) }
+                    },
+                )
+                SettingsSwitch(
+                    title = "Outline",
+                    subtitle = "Dark edge over bright scenes",
+                    checked = settings.subtitleOutline,
+                    onChecked = { v ->
+                        vm.updateSettings {
+                            it.copy(subtitleOutline = v)
+                        }
+                    },
+                )
             }
-            SettingsSwitch(
-                title = "Subtitle background",
-                subtitle = "Dark box behind subtitle text",
-                checked = settings.subtitleBackground,
-                onChecked = { v ->
-                    vm.updateSettings { it.copy(subtitleBackground = v) }
-                },
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
             )
-            SettingsSwitch(
-                title = "Bold subtitles",
-                subtitle = "Thicker subtitle text",
-                checked = settings.subtitleBold,
-                onChecked = { v ->
-                    vm.updateSettings { it.copy(subtitleBold = v) }
-                },
+            ExtrasSectionHeader("Language")
+            Text(
+                "Preferred audio",
+                style = MaterialTheme.typography.bodyLarge,
             )
-            SettingsSwitch(
-                title = "Subtitle outline",
-                subtitle = "Dark edge/shadow so text reads over bright scenes",
-                checked = settings.subtitleOutline,
-                onChecked = { v ->
-                    vm.updateSettings { it.copy(subtitleOutline = v) }
-                },
-            )
-            Text("Preferred audio language",
-                style = MaterialTheme.typography.bodyLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
+            FadeEdgeChipRow {
                 AppSettings.LANGUAGES.forEach { lang ->
                     NovaChip(
-                        if (lang.isBlank()) "Auto" else lang.uppercase(),
+                        if (lang.isBlank()) "Auto"
+                        else lang.uppercase(),
                         settings.preferredAudioLanguage == lang,
                     ) {
-                        vm.updateSettings { it.copy(preferredAudioLanguage = lang) }
+                        vm.updateSettings {
+                            it.copy(preferredAudioLanguage = lang)
+                        }
                     }
                 }
             }
-            Text("Preferred subtitle language",
-                style = MaterialTheme.typography.bodyLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
+            Text(
+                "Preferred subtitles",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            FadeEdgeChipRow {
                 AppSettings.LANGUAGES.forEach { lang ->
                     NovaChip(
-                        if (lang.isBlank()) "Auto" else lang.uppercase(),
+                        if (lang.isBlank()) "Auto"
+                        else lang.uppercase(),
                         settings.preferredSubtitleLanguage == lang,
                     ) {
-                        vm.updateSettings { it.copy(preferredSubtitleLanguage = lang) }
+                        vm.updateSettings {
+                            it.copy(preferredSubtitleLanguage = lang)
+                        }
                     }
                 }
             }
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            ExtrasSectionHeader("TV")
+            SettingsSwitch(
+                title = "Arabic subtitles on Samsung TV",
+                subtitle = "Send Arabic subtitles when casting (DLNA)",
+                checked = settings.dlnaArabicSubtitles,
+                onChecked = { v ->
+                    vm.updateSettings {
+                        it.copy(dlnaArabicSubtitles = v)
+                    }
+                },
+            )
         }
                 }
             }
@@ -5626,121 +5807,244 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Data & backup, cleaned up (v1.2.161): cache total +
+        // compact breakdown with two clear chips, library
+        // clears as one compact row, backup as ONE row of
+        // three actions, diagnostics as a quiet footer.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val breakdown = cacheBreakdown
             val fmt = com.neo.novastream.data.CacheBudget::formatBytes
-            SettingsRow(
-                title = "Clear catalog cache",
-                subtitle = if (breakdown == null) {
-                    "Measuring…"
-                } else {
-                    "Catalogs: ${fmt(breakdown.catalogBytes)} · " +
-                        "clearing reloads the catalog"
-                },
-                onClick = {
-                    vm.clearCache()
-                    cacheBreakdown = breakdown?.copy(catalogBytes = 0L)
-                    NovaToast.makeText(
-                        context,
-                        "Catalog cache cleared — reloading catalog",
-                        NovaToast.LENGTH_SHORT,
-                    ).show()
-                },
-            )
-            SettingsRow(
-                title = "Clear poster, trailer, playback & subtitle cache",
-                subtitle = when {
-                    cacheClearing -> "Clearing…"
-                    breakdown == null -> "Measuring…"
-                    else -> "Posters ${fmt(breakdown.posterBytes)} · " +
-                        "trailers ${fmt(breakdown.trailerBytes)} · " +
-                        "playback ${fmt(breakdown.playbackBytes)} · " +
-                        "subtitles ${fmt(breakdown.subtitleBytes)}"
-                },
-                onClick = {
-                    if (!cacheClearing) {
-                        cacheClearing = true
-                        settingsScope.launch {
-                            cacheBreakdown = runCatching {
-                                vm.clearMediaCaches()
-                            }.getOrNull() ?: cacheBreakdown
-                            cacheClearing = false
-                            NovaToast.makeText(
-                                context,
-                                "Poster, trailer, playback & subtitle cache cleared",
-                                NovaToast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                },
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Cache",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.InkCardSoft)
+                        .border(
+                            1.dp, NovaColors.accentGradient,
+                            RoundedCornerShape(50),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (breakdown == null) {
+                            "Measuring…"
+                        } else {
+                            fmt(breakdown.totalBytes) + " total"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = NovaColors.Cyan,
+                    )
+                }
+            }
             Text(
-                "Downloads, settings and profiles are not cache " +
-                    "and are never touched by these." +
-                    if (breakdown != null && breakdown.otherBytes > 0) {
-                        " Other app cache: ${fmt(breakdown.otherBytes)}."
-                    } else {
-                        ""
-                    },
+                if (breakdown == null) {
+                    "Measuring cache…"
+                } else {
+                    "Catalog ${fmt(breakdown.catalogBytes)} · " +
+                        "Posters ${fmt(breakdown.posterBytes)} · " +
+                        "Trailers ${fmt(breakdown.trailerBytes)} · " +
+                        "Playback ${fmt(breakdown.playbackBytes)} · " +
+                        "Subtitles ${fmt(breakdown.subtitleBytes)}" +
+                        if (breakdown.otherBytes > 0) {
+                            " · Other ${fmt(breakdown.otherBytes)}"
+                        } else {
+                            ""
+                        }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = NovaColors.TextSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             )
-            SettingsRow(
-                title = "Clear watch history",
-                subtitle = "${progress.history.size} entries" +
-                        (state.activeViewer?.let { " • ${it.name}" } ?: ""),
-                onClick = {
-                    vm.clearHistory()
-                    NovaToast.makeText(context, "History cleared", NovaToast.LENGTH_SHORT).show()
-                },
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassButton(
+                    text = "Clear catalog",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        vm.clearCache()
+                        cacheBreakdown =
+                            breakdown?.copy(catalogBytes = 0L)
+                        NovaToast.makeText(
+                            context,
+                            "Catalog cache cleared — reloading catalog",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+                GlassButton(
+                    text = if (cacheClearing) {
+                        "Clearing…"
+                    } else {
+                        "Clear media"
+                    },
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (!cacheClearing) {
+                            cacheClearing = true
+                            settingsScope.launch {
+                                cacheBreakdown = runCatching {
+                                    vm.clearMediaCaches()
+                                }.getOrNull() ?: cacheBreakdown
+                                cacheClearing = false
+                                NovaToast.makeText(
+                                    context,
+                                    "Poster, trailer, playback & " +
+                                        "subtitle cache cleared",
+                                    NovaToast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                )
+            }
+            Text(
+                "Downloads, settings and profiles are never " +
+                    "touched by cache clears.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextTertiary,
             )
-            SettingsRow(
-                title = "Clear favorites",
-                subtitle = "${state.favorites.size} favorites" +
-                        (state.activeViewer?.let { " • ${it.name}" } ?: ""),
-                onClick = {
-                    vm.clearFavorites()
-                    NovaToast.makeText(context, "Favorites cleared", NovaToast.LENGTH_SHORT).show()
-                },
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
             )
-            SettingsRow(
-                title = "Clear continue watching",
-                subtitle = "${progress.continueWatching.size} items" +
-                        (state.activeViewer?.let { " • ${it.name}" } ?: ""),
-                onClick = {
-                    vm.clearContinue()
-                    NovaToast.makeText(context, "Cleared", NovaToast.LENGTH_SHORT).show()
-                },
+            Text(
+                "Library" + (state.activeViewer?.let {
+                    " • ${it.name}"
+                } ?: ""),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
-            SettingsRow(
-                title = "Export backup",
-                    "Complete: profiles, viewer profiles, " +
-                    "settings, My List, history, continue " +
-                    "watching, groups, taste, reminders & " +
-                    "download list. Passwords are NOT included.",
-                onClick = { exportLauncher.launch("novastream-backup.json") },
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassButton(
+                    text = "History (${progress.history.size})",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        vm.clearHistory()
+                        NovaToast.makeText(
+                            context, "History cleared",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+                GlassButton(
+                    text = "Favorites (${state.favorites.size})",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        vm.clearFavorites()
+                        NovaToast.makeText(
+                            context, "Favorites cleared",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+                GlassButton(
+                    text = "Continue (${progress.continueWatching.size})",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        vm.clearContinue()
+                        NovaToast.makeText(
+                            context, "Cleared",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+            Text(
+                "Tap to clear that list.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextTertiary,
             )
-            SettingsRow(
-                title = "Export encrypted backup",
-                subtitle = "Complete backup locked with a passphrase, " +
-                    "passwords included. Restoring needs the passphrase.",
-                onClick = { showExportPassphrase = true },
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
             )
-            SettingsRow(
-                title = "Import backup",
-                subtitle = "Preview a Streamora backup first, then " +
-                    "choose to import it",
-                onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+            Text(
+                "Backup",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
-            SettingsRow(
-                title = "Export diagnostics",
-                subtitle = "Version, catalog counts and settings for " +
-                    "support. No credentials, URLs or titles.",
-                onClick = {
-                    diagnosticsLauncher.launch("streamora-diagnostics.txt")
-                },
+            // Backup in ONE row: plain export (no passwords),
+            // encrypted export (passwords, passphrase), import.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassButton(
+                    text = "Export",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        exportLauncher.launch("novastream-backup.json")
+                    },
+                )
+                GlassButton(
+                    text = "Encrypted",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showExportPassphrase = true },
+                )
+                GlassButton(
+                    text = "Import",
+                    small = true,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        importLauncher.launch(
+                            arrayOf("application/json", "*/*"),
+                        )
+                    },
+                )
+            }
+            Text(
+                "Export excludes passwords • Encrypted includes " +
+                    "them, locked with a passphrase • Import " +
+                    "previews first.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextTertiary,
             )
+            // Diagnostics: quiet footer, not a full row.
+            val diagnosticsInteraction =
+                remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .pressBounce(diagnosticsInteraction, 0.985f)
+                    .clickable(
+                        interactionSource = diagnosticsInteraction,
+                        indication = null,
+                    ) {
+                        diagnosticsLauncher.launch(
+                            "streamora-diagnostics.txt",
+                        )
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Export diagnostics for support",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NovaColors.TextTertiary,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
                 }
             }
@@ -5763,32 +6067,93 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
+        // About, cleaned up (v1.2.161): name + version pill on
+        // one line, one short description, update as the
+        // primary action, licenses as a flat row -- no card
+        // nested inside the group card.
         Column(
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            UpdateSettingsRow(vm = vm)
-            Text(
-                "Streamora " + remember {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Streamora",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                val versionName = remember {
                     runCatching {
-                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                        context.packageManager
+                            .getPackageInfo(context.packageName, 0)
+                            .versionName
                     }.getOrNull() ?: ""
-                },
-                style = MaterialTheme.typography.bodyLarge,
-            )
+                }
+                if (versionName.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.InkCardSoft)
+                            .border(
+                                1.dp, NovaColors.accentGradient,
+                                RoundedCornerShape(50),
+                            )
+                            .padding(
+                                horizontal = 12.dp, vertical = 5.dp,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "v$versionName",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = NovaColors.Cyan,
+                        )
+                    }
+                }
+            }
             Text(
-                "An IPTV player for your own Xtream Codes account or M3U playlist. " +
-                    "Streamora includes no content, playlists, servers or credentials — " +
-                    "bring your own subscription.",
+                "IPTV player for your own Xtream / M3U " +
+                    "subscription. No content included.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SettingsRow(
-                title = "Open-source licenses",
-                subtitle = "FFmpeg audio decoder (LGPL) • notices & source",
-                onClick = { showLicenses = true },
-            )
-            Spacer(Modifier.height(4.dp))
+            UpdateSettingsRow(vm = vm)
+            val licensesInteraction =
+                remember { MutableInteractionSource() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .pressBounce(licensesInteraction, 0.985f)
+                    .clickable(
+                        interactionSource = licensesInteraction,
+                        indication = null,
+                    ) { showLicenses = true }
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Open-source licenses",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "FFmpeg audio decoder (LGPL)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    Icons.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
                 }
             }
@@ -6671,18 +7036,87 @@ private fun SettingsSwitch(
  */
 @Composable
 fun UpdateSettingsRow(vm: AppViewModel) {
+    // Update is About's primary action (v1.2.161): full-width
+    // gradient button, status as one quiet line under it.
     val update by vm.updateState.collectAsState()
-    SettingsRow(
-        title = if (update.updateAvailable) {
-            "Update available: v" +
-                update.availableUpdates.first().versionName
-        } else "Check for updates",
-        subtitle = when {
-            update.updateChecking -> "Checking…"
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        GradientButton(
+            text = when {
+                update.updateChecking -> "Checking for updates…"
+                update.updateAvailable ->
+                    "Update available: v" +
+                        update.availableUpdates.first().versionName
+                else -> "Check for updates"
+            },
+            onClick = { vm.openUpdateDialog() },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val status = when {
+            update.updateChecking -> ""
             update.updateStatus.isNotBlank() -> update.updateStatus
-            else -> "Streamora checks automatically and " +
-                "shows all missed patch notes"
-        },
-        onClick = { vm.openUpdateDialog() },
+            else -> "Checks automatically • patch notes included"
+        }
+        if (status.isNotBlank()) {
+            Text(
+                status,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** Small aurora-tick section header inside Player extras. */
+@Composable
+private fun ExtrasSectionHeader(title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(width = 4.dp, height = 18.dp)
+                .clip(RoundedCornerShape(50))
+                .background(NovaColors.accentGradient),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/**
+ * Horizontally scrolling chip row whose trailing edge fades
+ * out (v1.2.161), so it reads as "more this way" instead of
+ * chips being sliced by the card edge. The fade is a DstIn
+ * mask in the draw phase -- no background-colour guessing,
+ * works over any surface.
+ */
+@Composable
+private fun FadeEdgeChipRow(
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = 0.99f }
+            .drawWithContent {
+                drawContent()
+                val fadeWidth = 36.dp.toPx()
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startX = size.width - fadeWidth,
+                        endX = size.width,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            .horizontalScroll(rememberScrollState())
+            .padding(end = 36.dp),
+        content = content,
     )
 }

@@ -1,5 +1,13 @@
 package com.neo.novastream.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +31,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +43,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -411,6 +425,17 @@ fun WatchTogetherSheet(
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+
+                // Room options: clean expandable card; the
+                // scheduled pause inside is wired end-to-end
+                // (host sets, schedule rides host state, both
+                // sides pause at the agreed moment).
+                WtRoomOptions(
+                    isHost = session.isHost,
+                    scheduledPauseAtLocalMs =
+                        session.scheduledPauseAtLocalMs,
+                )
+                Spacer(Modifier.height(16.dp))
 
                 // Chat card
                 Column(
@@ -807,6 +832,334 @@ private fun WtMemberCard(name: String, modifier: Modifier = Modifier) {
                 .size(10.dp)
                 .clip(CircleShape)
                 .background(Color(0xFF34D399)),
+        )
+    }
+}
+
+/**
+ * Room options (v1.2.161): one clean expandable card instead of
+ * loose controls. Collapsed it is a single row (icon, title,
+ * live summary, chevron); expanding springs open with a fade,
+ * the chevron rotates, and the scheduled-pause chips stagger
+ * in. One-shot animations only -- nothing moves at rest, and
+ * the countdown text updates once a second without animating.
+ *
+ * Scheduled pause is fully wired: host taps a horizon, the
+ * schedule rides every host state message, guests convert it
+ * to their clock, and both sides pause locally at the agreed
+ * moment. Guests see the same countdown read-only.
+ */
+@Composable
+private fun WtRoomOptions(
+    isHost: Boolean,
+    scheduledPauseAtLocalMs: Long,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(scheduledPauseAtLocalMs) {
+        while (scheduledPauseAtLocalMs > System.currentTimeMillis()) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000L)
+        }
+        nowMs = System.currentTimeMillis()
+    }
+    val remainingMs = scheduledPauseAtLocalMs - nowMs
+    val scheduled = remainingMs > 0L
+    val summary = if (scheduled) {
+        "Pause in " + wtCountdownLabel(remainingMs)
+    } else {
+        "Scheduled pause off"
+    }
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+        label = "roomOptionsChevron",
+    )
+    val headerInteraction = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(NovaColors.InkCard)
+            .border(
+                1.dp,
+                if (scheduled) {
+                    NovaColors.Magenta.copy(alpha = 0.65f)
+                } else {
+                    NovaColors.Violet.copy(alpha = 0.30f)
+                },
+                RoundedCornerShape(22.dp),
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressBounce(headerInteraction, 0.985f)
+                .clickable(
+                    interactionSource = headerInteraction,
+                    indication = null,
+                ) { expanded = !expanded }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradientDiagonal),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Tune,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Room options",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NovaColors.TextPrimary,
+                )
+                Text(
+                    summary,
+                    fontSize = 13.sp,
+                    fontWeight = if (scheduled) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Normal
+                    },
+                    color = if (scheduled) {
+                        NovaColors.Magenta
+                    } else {
+                        NovaColors.TextTertiary
+                    },
+                )
+            }
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) {
+                    "Collapse room options"
+                } else {
+                    "Expand room options"
+                },
+                tint = NovaColors.TextSecondary,
+                modifier = Modifier
+                    .size(26.dp)
+                    .graphicsLayer { rotationZ = chevron },
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.86f, stiffness = 320f,
+                ),
+            ) + fadeIn(tween(220)),
+            exit = shrinkVertically(
+                animationSpec = tween(200),
+            ) + fadeOut(tween(140)),
+        ) {
+            Column(
+                modifier = Modifier.padding(
+                    start = 18.dp, end = 18.dp, bottom = 18.dp,
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                HorizontalDivider(
+                    color = NovaColors.Violet.copy(alpha = 0.25f),
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = NovaColors.Cyan,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Scheduled pause",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = NovaColors.TextPrimary,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    when {
+                        scheduled && isHost ->
+                            "Everyone pauses together in " +
+                                wtCountdownLabel(remainingMs) +
+                                ". Tap a new time to move it."
+                        scheduled ->
+                            "The host scheduled a pause — " +
+                                "everyone pauses together in " +
+                                wtCountdownLabel(remainingMs) + "."
+                        isHost ->
+                            "Pick a time and the whole room " +
+                                "pauses together at that moment."
+                        else ->
+                            "The host can schedule a pause " +
+                                "for the whole room."
+                    },
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = NovaColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+                if (isHost) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(5, 10, 15, 30).forEachIndexed { index, mins ->
+                            WtPauseChip(
+                                label = "$mins min",
+                                selected = scheduled &&
+                                    remainingMs in
+                                    (mins * 60_000L - 30_000L)..
+                                    (mins * 60_000L + 30_000L),
+                                index = index,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                WatchTogetherSession.setScheduledPause(
+                                    System.currentTimeMillis() +
+                                        mins * 60_000L,
+                                )
+                            }
+                        }
+                    }
+                    if (scheduled) {
+                        Spacer(Modifier.height(12.dp))
+                        val cancelInteraction =
+                            remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .pressBounce(cancelInteraction, 0.96f)
+                                .clip(RoundedCornerShape(50))
+                                .background(NovaColors.InkCardSoft)
+                                .border(
+                                    1.dp,
+                                    NovaColors.LiveRed.copy(alpha = 0.6f),
+                                    RoundedCornerShape(50),
+                                )
+                                .clickable(
+                                    interactionSource = cancelInteraction,
+                                    indication = null,
+                                ) {
+                                    WatchTogetherSession
+                                        .setScheduledPause(0L)
+                                }
+                                .padding(
+                                    horizontal = 20.dp, vertical = 9.dp,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "Cancel scheduled pause",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFB7185),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    WtChip("Pause on buffer", Modifier.weight(1f))
+                    WtChip("Hard seek > 0.5s", Modifier.weight(1f))
+                    WtChip("No speed correction", Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** "9:41" under an hour, "1:05:00" over it. */
+private fun wtCountdownLabel(remainingMs: Long): String {
+    val totalSec = (remainingMs.coerceAtLeast(0L) + 999L) / 1_000L
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val sec = totalSec % 60
+    return if (h > 0) {
+        "%d:%02d:%02d".format(h, m, sec)
+    } else {
+        "%d:%02d".format(m, sec)
+    }
+}
+
+@Composable
+private fun WtPauseChip(
+    label: String,
+    selected: Boolean,
+    index: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    // One-shot stagger in when the options expand; still at rest.
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(index * 45L)
+        shown = true
+    }
+    val pop by animateFloatAsState(
+        targetValue = if (shown) 1f else 0.8f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        label = "pauseChipPop",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pop
+                scaleY = pop
+                alpha = if (shown) 1f else 0f
+            }
+            .pressBounce(interaction, 0.92f)
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (selected) {
+                    Modifier.background(NovaColors.accentGradient)
+                } else {
+                    Modifier.background(NovaColors.InkCardSoft)
+                },
+            )
+            .border(
+                1.dp,
+                if (selected) {
+                    Color.White.copy(alpha = 0.45f)
+                } else {
+                    NovaColors.Violet.copy(alpha = 0.45f)
+                },
+                RoundedCornerShape(50),
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onClick() }
+            .padding(vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) Color.White else
+                NovaColors.TextPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
         )
     }
 }
