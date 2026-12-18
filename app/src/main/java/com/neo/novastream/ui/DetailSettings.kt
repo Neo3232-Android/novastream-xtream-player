@@ -1723,9 +1723,7 @@ fun ItemDetailScreen(
 
         // Franchise: sequels/prequels/spin-offs from the already
         // computed similar list, in year order. No extra scan.
-        val franchise = remember(detail, similar) {
-            MediumLater.franchiseTitles(detail, similar.orEmpty())
-        }
+        val franchise = MediumLater.franchiseTitles(detail, similar.orEmpty().map { it.item })
         if (detail.type != ContentType.LIVE && franchise.isNotEmpty()) {
             item(key = "franchiseHeader", contentType = "header") {
                 SectionHeader("Franchise")

@@ -130,8 +130,7 @@ object DownloadStorage {
             mimeFor(fileName), File(fileName).name,
         ) ?: return null
         val ok = context.contentResolver.openOutputStream(docUri)
-            ?.use { out -> source.inputStream().use { it.copyTo(out) } }
-            != null
+            ?.use { out -> source.inputStream().use { it.copyTo(out) } } != null
         if (!ok) {
             runCatching {
                 DocumentsContract.deleteDocument(

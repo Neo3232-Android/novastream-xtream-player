@@ -732,6 +732,86 @@ fun PlayerScreen(
             onFetchFullEpg(channel.id)
         }.getOrDefault(emptyList())
     }
+    /**
+     * Arabic SRT bytes for the DLNA sidecar (Batch B, opt-in).
+     * Prefers the subtitle already applied on the phone; else
+     * searches Arabic online subtitles for this title/episode.
+     * Null = cast without captions (never blocks the cast).
+     * Runs BEFORE the phone player stops: subtitle APIs are not
+     * the stream connection, so max-1 is untouched.
+     */
+    suspend fun dlnaArabicSrtBytes(): ByteArray? {
+        if (!settings.dlnaArabicSubtitles ||
+            request.type == ContentType.LIVE
+        ) {
+            return null
+        }
+        // 1) Already-applied external subtitle (downloaded or
+        // picked file), when it is Arabic.
+        if (appliedSubtitleUri.isNotBlank()) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(
+                    Uri.parse(appliedSubtitleUri)
+                )?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                val format = when (appliedSubtitleMime) {
+                    MimeTypes.TEXT_VTT -> "vtt"
+                    MimeTypes.TEXT_SSA -> "ass"
+                    else -> "srt"
+                }
+                val srt = SubtitleSearch.toSrt(
+                    bytes, format, subtitleDelayMs,
+                )
+                if (srt.isNotBlank() && SubtitleSearch.isArabic(
+                        appliedSubtitleLanguage, srt,
+                    )
+                ) {
+                    return srt.toByteArray(Charsets.UTF_8)
+                }
+            }
+        }
+        // 2) Search Arabic subtitles for this title/episode.
+        return runCatching {
+            val episode = request.episodes
+                .getOrNull(request.episodeIndex)
+            val item = StreamItem(
+                id = request.seriesId.ifBlank { request.itemId },
+                name = request.seriesName.ifBlank {
+                    request.title.substringBefore(" —")
+                },
+                icon = request.icon,
+                type = request.type,
+                releaseDate = request.seriesReleaseDate,
+            )
+            val imdbId = runCatching {
+                ImdbRatings.ensureImdbId(item)
+            }.getOrNull()
+            val results = SubtitleSearch.search(
+                title = item.name,
+                language = "ar",
+                imdbId = imdbId,
+                season = episode?.season,
+                episode = episode?.episodeNum,
+            )
+            val best = results.firstOrNull()
+                ?: return@runCatching null
+            val file = SubtitleSearch.download(
+                best, context.cacheDir, 0L,
+            ) ?: return@runCatching null
+            val srt = SubtitleSearch.toSrt(
+                file.readBytes(), best.format, subtitleDelayMs,
+            )
+            if (srt.isNotBlank() &&
+                SubtitleSearch.isArabic(best.language, srt)
+            ) {
+                srt.toByteArray(Charsets.UTF_8)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     // Intro/credits timestamps for this episode (null = no data, no button).
     var skipSegments by remember(request.url) {
         mutableStateOf<EpisodeSegments?>(null)
@@ -1182,86 +1262,6 @@ fun PlayerScreen(
                 .getOrDefault(0L).coerceAtLeast(0L)
             useSubtitleDelayRenderer = needsRenderer
         }
-    }
-
-    /**
-     * Arabic SRT bytes for the DLNA sidecar (Batch B, opt-in).
-     * Prefers the subtitle already applied on the phone; else
-     * searches Arabic online subtitles for this title/episode.
-     * Null = cast without captions (never blocks the cast).
-     * Runs BEFORE the phone player stops: subtitle APIs are not
-     * the stream connection, so max-1 is untouched.
-     */
-    suspend fun dlnaArabicSrtBytes(): ByteArray? {
-        if (!settings.dlnaArabicSubtitles ||
-            request.type == ContentType.LIVE
-        ) {
-            return null
-        }
-        // 1) Already-applied external subtitle (downloaded or
-        // picked file), when it is Arabic.
-        if (appliedSubtitleUri.isNotBlank()) {
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(
-                    Uri.parse(appliedSubtitleUri)
-                )?.use { it.readBytes() }
-            }.getOrNull()
-            if (bytes != null) {
-                val format = when (appliedSubtitleMime) {
-                    MimeTypes.TEXT_VTT -> "vtt"
-                    MimeTypes.TEXT_SSA -> "ass"
-                    else -> "srt"
-                }
-                val srt = SubtitleSearch.toSrt(
-                    bytes, format, subtitleDelayMs,
-                )
-                if (srt.isNotBlank() && SubtitleSearch.isArabic(
-                        appliedSubtitleLanguage, srt,
-                    )
-                ) {
-                    return srt.toByteArray(Charsets.UTF_8)
-                }
-            }
-        }
-        // 2) Search Arabic subtitles for this title/episode.
-        return runCatching {
-            val episode = request.episodes
-                .getOrNull(request.episodeIndex)
-            val item = StreamItem(
-                id = request.seriesId.ifBlank { request.itemId },
-                name = request.seriesName.ifBlank {
-                    request.title.substringBefore(" —")
-                },
-                icon = request.icon,
-                type = request.type,
-                releaseDate = request.seriesReleaseDate,
-            )
-            val imdbId = runCatching {
-                ImdbRatings.ensureImdbId(item)
-            }.getOrNull()
-            val results = SubtitleSearch.search(
-                title = item.name,
-                language = "ar",
-                imdbId = imdbId,
-                season = episode?.season,
-                episode = episode?.episodeNum,
-            )
-            val best = results.firstOrNull()
-                ?: return@runCatching null
-            val file = SubtitleSearch.download(
-                best, context.cacheDir, 0L,
-            ) ?: return@runCatching null
-            val srt = SubtitleSearch.toSrt(
-                file.readBytes(), best.format, subtitleDelayMs,
-            )
-            if (srt.isNotBlank() &&
-                SubtitleSearch.isArabic(best.language, srt)
-            ) {
-                srt.toByteArray(Charsets.UTF_8)
-            } else {
-                null
-            }
-        }.getOrNull()
     }
 
     // Re-entering this title while its cast may still be live

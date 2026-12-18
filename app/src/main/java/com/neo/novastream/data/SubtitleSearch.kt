@@ -214,7 +214,7 @@ object SubtitleSearch {
     private fun vttToSrt(text: String): String {
         val out = StringBuilder()
         var cue = 0
-        val blocks = text.split(Regex("\n\s*\n"))
+        val blocks = text.split(Regex("""\n\s*\n"""))
         for (block in blocks) {
             val lines = block.lines().map { it.trim() }
                 .filter { it.isNotBlank() }

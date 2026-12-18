@@ -43,6 +43,7 @@ import com.neo.novastream.data.TmdbRatings
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.Episode
+import com.neo.novastream.data.ExplainedItem
 import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.FavItem
@@ -3871,7 +3872,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val catalog = st.catalog ?: return emptyList()
         val key = "${st.activeProfileId}|${catalog.fetchedAt}|" +
             "${adultHiddenNow()}|${Visibility.hiddenKey(hiddenKeysNow())}|" +
-            viewerKey()"
+            viewerKey()
         visibleLiveCache?.takeIf { it.first == key }?.let {
             return it.second
         }
