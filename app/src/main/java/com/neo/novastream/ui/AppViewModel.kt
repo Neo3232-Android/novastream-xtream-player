@@ -234,6 +234,7 @@ data class UiState(
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
 
+@androidx.media3.common.util.UnstableApi
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = Store(application)
