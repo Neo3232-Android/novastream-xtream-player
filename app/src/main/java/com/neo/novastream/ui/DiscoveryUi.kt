@@ -1,7 +1,13 @@
 package com.neo.novastream.ui
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,10 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
@@ -20,8 +29,11 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -160,30 +172,92 @@ fun VersionsDialog(
 @Composable
 private fun FilterSectionTitle(text: String) {
     Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
+        text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.ExtraBold,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
     )
 }
 
+/**
+ * Calm filter chip (v1.2.139, Mohammed's screenshot: the old
+ * full-size NovaChips in horizontal-scroll rows looked busy and
+ * clipped at the dialog edge). Smaller pill, gradient only when
+ * selected, quiet glass otherwise, label always fully visible.
+ * Existing pressBounce only — animation v2 definitions untouched.
+ */
 @Composable
-private fun ChipRow(content: @Composable () -> Unit) {
-    Row(
+private fun FilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .heightIn(min = 44.dp)
+            .pressBounce(interaction, 0.94f)
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier.background(NovaColors.accentGradient)
+                } else {
+                    Modifier
+                        .background(Color(0xFF1C1E3E).copy(alpha = 0.72f))
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.14f),
+                            shape,
+                        )
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) {
+                FontWeight.Bold
+            } else {
+                FontWeight.SemiBold
+            },
+            color = if (selected) {
+                Color.White
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+            },
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** Wrapping chip flow — nothing ever clips at the dialog edge. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipFlow(content: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { content() }
 }
 
 /**
  * Browse filters for Movies/Series: sort (incl. A-Z), genre, year
- * range, decade, minimum rating, quality, watched, downloaded and
+ * range, decade, minimum rating, quality, watched/downloaded and
  * the one-card-per-title dedupe toggle. Every change applies live
  * behind the dialog (off-main, previous list stays painted).
+ * Layout v1.2.139: calm wrapping chips, short labels, proper round
+ * year buttons — no horizontal scrolling, no clipped chips.
  */
 @Composable
 fun BrowseFilterDialog(
@@ -224,39 +298,53 @@ fun BrowseFilterDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 520.dp)
+                .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             FilterSectionTitle("Sort")
-            ChipRow {
-                NovaChip("A–Z", sort == SortMode.NAME) {
+            ChipFlow {
+                FilterChip("A–Z", sort == SortMode.NAME) {
                     onSort(SortMode.NAME)
                 }
-                NovaChip("Recently added", sort == SortMode.RECENT) {
+                FilterChip("Recently added", sort == SortMode.RECENT) {
                     onSort(SortMode.RECENT)
                 }
-                NovaChip("Rating", sort == SortMode.RATING) {
+                FilterChip("Rating", sort == SortMode.RATING) {
                     onSort(SortMode.RATING)
                 }
             }
 
-            FilterSectionTitle("One card per title")
-            ChipRow {
-                NovaChip("On · versions grouped", filters.dedupe) {
+            FilterSectionTitle("Copies")
+            ChipFlow {
+                FilterChip("Grouped", filters.dedupe) {
                     onFilters(filters.copy(dedupe = true))
                 }
-                NovaChip("Off · every copy", !filters.dedupe) {
+                FilterChip("Every copy", !filters.dedupe) {
                     onFilters(filters.copy(dedupe = false))
                 }
             }
+            Text(
+                "Grouped shows one card per title; versions stay " +
+                    "pickable on the title page.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
 
             FilterSectionTitle("Genre")
-            ChipRow {
-                NovaChip("Any genre", filters.genre.isBlank()) {
+            ChipFlow {
+                FilterChip("Any", filters.genre.isBlank()) {
                     onFilters(filters.copy(genre = ""))
                 }
                 Discovery.COMMON_GENRES.forEach { genre ->
-                    NovaChip(genre, filters.genre == genre) {
+                    FilterChip(
+                        if (genre == "Science Fiction") {
+                            "Sci-Fi"
+                        } else {
+                            genre
+                        },
+                        filters.genre == genre,
+                    ) {
                         onFilters(
                             filters.copy(
                                 genre = if (filters.genre == genre) {
@@ -270,12 +358,12 @@ fun BrowseFilterDialog(
                 }
             }
 
-            FilterSectionTitle("Year range")
+            FilterSectionTitle("Year")
             val currentYear = java.util.Calendar.getInstance()
                 .get(java.util.Calendar.YEAR)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 YearStepper(
@@ -311,8 +399,8 @@ fun BrowseFilterDialog(
             }
             if (filters.yearFrom != null || filters.yearTo != null) {
                 Spacer(Modifier.height(8.dp))
-                ChipRow {
-                    NovaChip("Any year", false) {
+                ChipFlow {
+                    FilterChip("Any year", false) {
                         onFilters(
                             filters.copy(yearFrom = null, yearTo = null),
                         )
@@ -321,15 +409,15 @@ fun BrowseFilterDialog(
             }
 
             FilterSectionTitle("Decade")
-            ChipRow {
-                NovaChip("Any decade", filters.decade == null) {
+            ChipFlow {
+                FilterChip("Any", filters.decade == null) {
                     onFilters(filters.copy(decade = null))
                 }
                 listOf(2020, 2010, 2000, 1990, 1980, 1970, 1960)
                     .forEach { decade ->
-                        NovaChip(
+                        FilterChip(
                             if (decade == 1960) {
-                                "1960s & older"
+                                "Older"
                             } else {
                                 "${decade}s"
                             },
@@ -348,13 +436,13 @@ fun BrowseFilterDialog(
                     }
             }
 
-            FilterSectionTitle("Minimum rating")
-            ChipRow {
-                NovaChip("Any rating", filters.minRating <= 0.0) {
+            FilterSectionTitle("Rating")
+            ChipFlow {
+                FilterChip("Any", filters.minRating <= 0.0) {
                     onFilters(filters.copy(minRating = 0.0))
                 }
                 listOf(6.0, 7.0, 8.0, 9.0).forEach { rating ->
-                    NovaChip(
+                    FilterChip(
                         "${rating.toInt()}+",
                         filters.minRating == rating,
                     ) {
@@ -363,73 +451,86 @@ fun BrowseFilterDialog(
                 }
             }
             Text(
-                "Uses real IMDb/TMDB ratings — titles with no known " +
-                    "rating yet are hidden while a minimum is set.",
+                "Real IMDb/TMDB ratings — titles with no known " +
+                    "rating yet hide while a minimum is set.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
             )
 
             FilterSectionTitle("Quality")
-            ChipRow {
+            ChipFlow {
                 listOf(
-                    Discovery.QualityFilter.ANY to "Any quality",
+                    Discovery.QualityFilter.ANY to "Any",
                     Discovery.QualityFilter.FHD to "FHD",
                     Discovery.QualityFilter.HD to "HD",
                     Discovery.QualityFilter.SD to "SD",
                     Discovery.QualityFilter.UHD_4K to "4K",
                     Discovery.QualityFilter.STANDARD to "No tag",
                 ).forEach { (quality, label) ->
-                    NovaChip(label, filters.quality == quality) {
+                    FilterChip(label, filters.quality == quality) {
                         onFilters(filters.copy(quality = quality))
                     }
                 }
             }
 
-            FilterSectionTitle("Watched")
-            ChipRow {
-                NovaChip(
+            FilterSectionTitle("Library")
+            ChipFlow {
+                FilterChip(
                     "All",
-                    filters.watched == Discovery.WatchedFilter.ANY,
+                    filters.watched == Discovery.WatchedFilter.ANY &&
+                        !filters.downloadedOnly,
                 ) {
                     onFilters(
                         filters.copy(
                             watched = Discovery.WatchedFilter.ANY,
+                            downloadedOnly = false,
                         ),
                     )
                 }
-                NovaChip(
+                FilterChip(
                     "Watched",
                     filters.watched == Discovery.WatchedFilter.WATCHED,
                 ) {
                     onFilters(
                         filters.copy(
-                            watched = Discovery.WatchedFilter.WATCHED,
+                            watched = if (
+                                filters.watched ==
+                                Discovery.WatchedFilter.WATCHED
+                            ) {
+                                Discovery.WatchedFilter.ANY
+                            } else {
+                                Discovery.WatchedFilter.WATCHED
+                            },
                         ),
                     )
                 }
-                NovaChip(
+                FilterChip(
                     "Unwatched",
                     filters.watched == Discovery.WatchedFilter.UNWATCHED,
                 ) {
                     onFilters(
                         filters.copy(
-                            watched = Discovery.WatchedFilter.UNWATCHED,
+                            watched = if (
+                                filters.watched ==
+                                Discovery.WatchedFilter.UNWATCHED
+                            ) {
+                                Discovery.WatchedFilter.ANY
+                            } else {
+                                Discovery.WatchedFilter.UNWATCHED
+                            },
+                        ),
+                    )
+                }
+                FilterChip("Downloaded", filters.downloadedOnly) {
+                    onFilters(
+                        filters.copy(
+                            downloadedOnly = !filters.downloadedOnly,
                         ),
                     )
                 }
             }
-
-            FilterSectionTitle("Downloaded")
-            ChipRow {
-                NovaChip("All titles", !filters.downloadedOnly) {
-                    onFilters(filters.copy(downloadedOnly = false))
-                }
-                NovaChip("Downloaded only", filters.downloadedOnly) {
-                    onFilters(filters.copy(downloadedOnly = true))
-                }
-            }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -442,8 +543,13 @@ private fun YearStepper(
     modifier: Modifier = Modifier,
     onYear: (Int?) -> Unit,
 ) {
+    val shape = RoundedCornerShape(20.dp)
     Column(
-        modifier = modifier,
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xFF181A38).copy(alpha = 0.72f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -455,10 +561,11 @@ private fun YearStepper(
         )
         Spacer(Modifier.height(6.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NovaChip("−", false) {
+            YearButton("−") {
                 onYear(((year ?: fallback) - 1).coerceIn(1900, 2100))
             }
             Text(
@@ -467,11 +574,39 @@ private fun YearStepper(
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.width(52.dp),
+                maxLines = 1,
+                softWrap = false,
             )
-            NovaChip("+", false) {
+            YearButton("+") {
                 onYear(((year ?: fallback) + 1).coerceIn(1900, 2100))
             }
         }
+    }
+}
+
+/** Proper round year button — never a squeezed oval chip. */
+@Composable
+private fun YearButton(symbol: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .pressBounce(interaction, 0.9f)
+            .clip(CircleShape)
+            .background(Color(0xFF23244E).copy(alpha = 0.9f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            symbol,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
     }
 }
