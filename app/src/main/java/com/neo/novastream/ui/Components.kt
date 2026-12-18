@@ -144,15 +144,11 @@ import java.util.Locale
  * (index 0..8); cards scrolled into view bounce immediately.
  */
 @Composable
-fun Modifier.bouncyEntrance(
-    index: Int,
-    stagger: Boolean = true,
-    animateEntrance: Boolean = true,
-): Modifier {
-    val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
-    var finished by remember { mutableStateOf(!animateEntrance) }
+fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
+    val progress = remember { Animatable(0f) }
+    var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (animateEntrance && AnimationPrefs.bouncy) {
+        if (AnimationPrefs.bouncy) {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
             // mid-fling: waiting out the delay at progress 0 left it
@@ -323,10 +319,6 @@ fun Modifier.cardMotion(
     val press = remember { Animatable(1f) }
     var pressSettled by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
-        // Skip the spurious at-rest spring (v1.2.135): first
-        // composition ran animateTo(1f) unpressed, giving every
-        // card a second hardware layer for ~half a second.
-        if (!pressed && press.value == 1f) return@LaunchedEffect
         pressSettled = false
         press.animateTo(
             if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
@@ -359,7 +351,6 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
     val scale = remember { Animatable(1f) }
     var settled by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
-        if (!pressed && scale.value == 1f) return@LaunchedEffect
         settled = false
         scale.animateTo(
             if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
@@ -403,9 +394,7 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
             onDark -> Color.White
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        // Layer only while popping (v1.2.136): a permanent
-        // graphicsLayer per heart composited every scroll frame.
-        modifier = if (scale.value == 1f) modifier else modifier.graphicsLayer {
+        modifier = modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
             rotationZ = (scale.value - 1f) * 29f
@@ -783,16 +772,8 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         LaunchedEffect(Unit) {
             var last = 0L
             while (true) {
-                // Suspend while scrolling (v1.2.136): the frame
-                // loop kept waking Choreographer during flings
-                // even though the phase was frozen.
-                if (ScrollGate.scrolling) {
-                    kotlinx.coroutines.delay(120)
-                    last = 0L
-                    continue
-                }
                 withFrameMillis { frame ->
-                    if (last != 0L) {
+                    if (last != 0L && !ScrollGate.scrolling) {
                         phase = (phase + (frame - last) / 18_000f) % 1f
                     }
                     last = frame
@@ -2245,32 +2226,20 @@ fun PersonAvatar(
                 .joinToString("") { it.first().uppercase() }
                 .ifBlank { "?" }
         }
-        var photoLoaded by remember(photoUrl) { mutableStateOf(false) }
-        // Fallback only until the photo lands (v1.2.135): gradient
-        // + initials drawn under every loaded avatar was pure
-        // overdraw in cast/director rows; a failed/slow photo
-        // still shows them exactly as before.
-        if (!photoLoaded) {
-            Text(
-                initials,
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
-                else MaterialTheme.typography.titleMedium,
-            )
-        }
+        Text(
+            initials,
+            color = Color.White,
+            fontWeight = FontWeight.ExtraBold,
+            style = if (size >= 96.dp) MaterialTheme.typography.headlineMedium
+            else MaterialTheme.typography.titleMedium,
+        )
         if (photoUrl.isNotBlank()) {
             val context = LocalContext.current
             val request = remember(photoUrl) {
                 ImageRequest.Builder(context)
                     .data(photoUrl)
-                    // 76dp avatar ≈ 228px on GT 6; 320 was decode
-                    // + GPU upload headroom nobody could see.
-                    .size(240, 240)
-                    // No crossfade: 250ms alpha layers on every
-                    // cast photo landing during detail scroll.
-                    .crossfade(false)
-                    .allowHardware(true)
+                    .size(320, 320)
+                    .crossfade(250)
                     .build()
             }
             AsyncImage(
@@ -2279,8 +2248,6 @@ fun PersonAvatar(
                 contentScale = ContentScale.Crop,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
-                onSuccess = { photoLoaded = true },
-                onError = { photoLoaded = false },
                 modifier = Modifier.fillMaxSize(),
             )
         }

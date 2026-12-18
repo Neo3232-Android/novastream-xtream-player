@@ -1506,7 +1506,6 @@ fun ItemDetailScreen(
                         androidx.compose.runtime.rememberUpdatedState(sd.episodes)
                     EpisodeRow(
                         episode = episode,
-                        entranceKey = "${detail.id}_${episode.id}",
                         index = index,
                         onPlay = remember(episode.id) {
                             {
@@ -1988,31 +1987,8 @@ private fun EpisodeTitleText(title: String, episodeNum: Int) {
         }
     }
 }
-// Episodes that already played their entrance this process
-// (v1.2.135): lazy re-entry replayed the full 3D bounce every
-// time a card scrolled back into composition. First entry is
-// pixel-identical animation v2; re-entry is still. Bounded.
-private val episodeEntranceSeen: MutableSet<String> =
-    java.util.Collections.synchronizedSet(
-        object : LinkedHashSet<String>() {
-            override fun add(element: String): Boolean {
-                if (size >= 600) iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
-                return super.add(element)
-            }
-        }
-    )
-
 @Composable
-private fun EpisodeRow(
-    episode: Episode,
-    entranceKey: String,
-    index: Int,
-    onPlay: () -> Unit,
-    onDownload: () -> Unit,
-) {
-    val animateEntrance = remember(entranceKey) {
-        episodeEntranceSeen.add(entranceKey)
-    }
+private fun EpisodeRow(episode: Episode, index: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
     // Approved episode preview (Mohammed, 2026-12-17): thumbnail
     // left; E badge beside the full flowing gradient title; the
     // time/date in a centred gradient pill below the title (no
@@ -2027,7 +2003,7 @@ private fun EpisodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .bouncyEntrance(index, animateEntrance = animateEntrance),
+            .bouncyEntrance(index),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
