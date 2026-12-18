@@ -43,12 +43,14 @@ import okio.ByteString.Companion.toByteString
  *
  * Each member streams from their OWN account/server — the room never
  * carries credentials or stream URLs, only title identity + playback
- * state. Transport is MQTT over secure WebSocket on a public broker
- * (no account, no cost); every payload is AES-GCM encrypted with a key
- * derived from the room code and the topic is a hash of the code, so
- * other broker users cannot read title/chat/state. Public brokers
- * have no uptime guarantee — the UI says so honestly and a deployable
- * relay is included in the repo (watch-together-relay/).
+ * state. Transport is dual: Mohammed's own Cloudflare relay
+ * (watch-together-relay/cloudflare) plus MQTT over secure WebSocket
+ * on a public broker as fallback and as a bridge to older app
+ * versions. Every payload is AES-GCM encrypted with a key derived
+ * from the room code; both transports only see a hash of the code
+ * and ciphertext, never title/chat/state. Duplicate delivery across
+ * the two transports is dropped by the room guard's per-member
+ * sequence replay check.
  *
  * Sync design (Mohammed: NO micro speed correction):
  * host-authoritative state, shared-clock offset estimate, scheduled
@@ -159,12 +161,23 @@ object WatchTogether {
             normalized.all { it in codeAlphabet }
     }
 
-    fun topicFor(code: String): String {
+    /** SHA-256 room identifier shared by both transports. The room
+     * code itself never leaves the device. */
+    fun roomHash(code: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(("streamora-wt-topic:" + normalizeCode(code))
                 .toByteArray(Charsets.UTF_8))
-        return "streamora/wt/" + digest.joinToString("") { "%02x".format(it) }
+        return digest.joinToString("") { "%02x".format(it) }
     }
+
+    fun topicFor(code: String): String = "streamora/wt/" + roomHash(code)
+
+    /** Mohammed's Cloudflare relay (Worker + Durable Object room). */
+    const val CLOUDFLARE_RELAY_HOST =
+        "streamora-watch.dealhunt-gdh.workers.dev"
+
+    fun cloudflareRoomUrl(code: String): String =
+        "wss://$CLOUDFLARE_RELAY_HOST/v1/room/" + roomHash(code)
 
     private fun keyFor(code: String): SecretKeySpec {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -1011,13 +1024,17 @@ class MqttPublishQueue(
 }
 
 /**
- * Minimal MQTT 3.1.1 QoS0 client over secure WebSocket (OkHttp).
- * v1.2.65 robustness: publishes gated on CONNACK (queued), MQTT
- * PINGREQ every 30s (OkHttp WS pings don't satisfy MQTT keepalive),
- * auto-reconnect with backoff + resubscribe + re-hello (session sends
- * hello on every Connected status), coalesce/fragment-safe framing,
- * unique clientId per connection, checked send() results, friendly
- * status text — never a raw exception like "Broken pipe".
+ * Dual-transport Watch Together client.
+ *
+ * Primary: Mohammed's Cloudflare relay — one secure WebSocket text
+ * frame per encrypted payload, room addressed by code hash only.
+ * Fallback/bridge: minimal MQTT 3.1.1 QoS0 over secure WebSocket
+ * (OkHttp), kept so a Cloudflare outage cannot strand a room and
+ * older app versions (MQTT-only) still meet newer ones. Both
+ * transports reconnect independently with backoff and queue
+ * publishes until their handshake completes; the session re-hellos
+ * on every aggregate Connected status. Friendly status text only —
+ * never a raw exception like "Broken pipe".
  */
 class WatchTogetherClient(
     private val code: String,
@@ -1030,41 +1047,172 @@ class WatchTogetherClient(
     private val expectedTopic = WatchTogether.topicFor(code)
     // Bounds decrypt/verify CPU under a publish flood on the topic;
     // excess packets are dropped (host state re-sends every 2s).
-    private val inboundLimiter =
+    private val mqttInboundLimiter =
+        WatchTogetherRateLimiter(burst = 90, refillPerSecond = 40.0)
+    private val cloudflareInboundLimiter =
         WatchTogetherRateLimiter(burst = 90, refillPerSecond = 40.0)
     // Outbound chat/reaction spam cap; hello/state/buffering/ready/
     // leave are never rate-dropped (sync correctness first).
     private val outboundChatLimiter =
         WatchTogetherRateLimiter(burst = 10, refillPerSecond = 5.0)
     private val lock = Any()
-    private var webSocket: WebSocket? = null
-    @Volatile private var connected = false
-    @Volatile private var flushing = false
+    private var mqttSocket: WebSocket? = null
+    @Volatile private var mqttConnected = false
+    @Volatile private var mqttFlushing = false
     @Volatile private var stopped = false
     private var packetId = 1
-    private var generation = 0
-    private var reconnectAttempt = 0
+    private var mqttGeneration = 0
+    private var mqttReconnectAttempt = 0
     private val framer = MqttPacketFramer()
-    private val publishQueue = MqttPublishQueue()
+    private val mqttPublishQueue = MqttPublishQueue()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var pingJob: Job? = null
-    private var reconnectJob: Job? = null
+    private var mqttPingJob: Job? = null
+    private var mqttReconnectJob: Job? = null
+    private var cloudflareSocket: WebSocket? = null
+    @Volatile private var cloudflareConnected = false
+    @Volatile private var cloudflareFlushing = false
+    private var cloudflareGeneration = 0
+    private var cloudflareReconnectAttempt = 0
+    private val cloudflarePublishQueue = MqttPublishQueue()
+    private var cloudflareReconnectJob: Job? = null
+    private var everConnected = false
+    private var lastEmittedStatus = ""
     private val httpClient = OkHttpClient.Builder()
         .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
     fun connect() {
         stopped = false
-        onStatus("Connecting…")
-        openSocket()
+        synchronized(lock) { lastEmittedStatus = "" }
+        emitStatus()
+        openCloudflareSocket()
+        openMqttSocket()
     }
 
-    private fun openSocket() {
+    /** Aggregate status across both transports. Emits only on
+     * change; the session re-hellos on every Connected label, which
+     * also covers fallback -> primary upgrades. */
+    private fun emitStatus() {
+        val status = synchronized(lock) {
+            if (cloudflareConnected || mqttConnected) {
+                everConnected = true
+            }
+            val next = when {
+                cloudflareConnected -> "Connected to room"
+                mqttConnected -> "Connected to room (fallback)"
+                everConnected -> "Reconnecting…"
+                else -> "Connecting…"
+            }
+            if (next == lastEmittedStatus) return
+            lastEmittedStatus = next
+            next
+        }
+        onStatus(status)
+    }
+
+    private fun openCloudflareSocket() {
         val gen: Int
         synchronized(lock) {
             if (stopped) return
-            gen = ++generation
-            connected = false
+            gen = ++cloudflareGeneration
+            cloudflareConnected = false
+        }
+        val request = Request.Builder()
+            .url(WatchTogether.cloudflareRoomUrl(code))
+            .build()
+        val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                if (!isCurrentCloudflare(gen)) return
+                synchronized(lock) {
+                    cloudflareConnected = true
+                    cloudflareFlushing = true
+                    cloudflareReconnectAttempt = 0
+                }
+                // Flush queued payloads in order; publishes arriving
+                // mid-flush keep queueing so sequence order holds.
+                while (true) {
+                    val frames = synchronized(lock) {
+                        val drained = cloudflarePublishQueue.drain()
+                        if (drained.isEmpty()) cloudflareFlushing = false
+                        drained
+                    }
+                    if (frames.isEmpty()) break
+                    for (frame in frames) {
+                        if (!ws.send(String(frame, Charsets.UTF_8))) {
+                            cloudflarePublishQueue.enqueue("state", frame)
+                            runCatching { ws.cancel() }
+                            scheduleCloudflareReconnect(gen)
+                            return
+                        }
+                    }
+                }
+                emitStatus()
+            }
+
+            override fun onMessage(ws: WebSocket, text: String) {
+                if (!isCurrentCloudflare(gen)) return
+                if (text.length > WatchTogether.MAX_ENCRYPTED_PAYLOAD_CHARS) {
+                    return
+                }
+                if (!cloudflareInboundLimiter.tryAcquire(
+                        System.currentTimeMillis(),
+                    )
+                ) {
+                    return
+                }
+                handleEncryptedPayload(text)
+            }
+
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                scheduleCloudflareReconnect(gen)
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                scheduleCloudflareReconnect(gen)
+            }
+        })
+        synchronized(lock) {
+            if (stopped || gen != cloudflareGeneration) {
+                ws.cancel()
+            } else {
+                cloudflareSocket = ws
+            }
+        }
+    }
+
+    private fun isCurrentCloudflare(gen: Int): Boolean =
+        !stopped && gen == cloudflareGeneration
+
+    private fun scheduleCloudflareReconnect(gen: Int) {
+        synchronized(lock) {
+            if (stopped || gen != cloudflareGeneration) return
+            cloudflareConnected = false
+            cloudflareFlushing = false
+            cloudflareGeneration++
+            cloudflareSocket = null
+        }
+        emitStatus()
+        val attempt = cloudflareReconnectAttempt++
+        val backoffMs = minOf(30_000L, 1_000L shl minOf(attempt, 5))
+        cloudflareReconnectJob?.cancel()
+        cloudflareReconnectJob = scope.launch {
+            delay(backoffMs)
+            if (isActive && !stopped) openCloudflareSocket()
+        }
+    }
+
+    private fun handleEncryptedPayload(payload: String) {
+        val plain = WatchTogether.decrypt(code, payload) ?: return
+        val message = WatchTogether.decodeMessage(plain) ?: return
+        if (message.memberId != memberId) onMessage(message)
+    }
+
+    private fun openMqttSocket() {
+        val gen: Int
+        synchronized(lock) {
+            if (stopped) return
+            gen = ++mqttGeneration
+            mqttConnected = false
             framer.reset()
         }
         val clientId = memberId + "-" +
@@ -1075,74 +1223,74 @@ class WatchTogetherClient(
             .build()
         val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                if (!isCurrent(gen)) return
+                if (!isCurrentMqtt(gen)) return
                 if (!ws.send(mqttConnect(clientId).toByteString())) {
-                    scheduleReconnect(gen)
+                    scheduleMqttReconnect(gen)
                 }
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                if (!isCurrent(gen)) return
+                if (!isCurrentMqtt(gen)) return
                 framer.feed(bytes.toByteArray()).forEach { packet ->
                     handlePacket(gen, ws, packet)
                 }
-                if (framer.isBroken && isCurrent(gen)) {
+                if (framer.isBroken && isCurrentMqtt(gen)) {
                     // Oversized/malformed packet declared: the stream
                     // cannot be resynchronized, reconnect clean.
                     runCatching { ws.cancel() }
-                    scheduleReconnect(gen)
+                    scheduleMqttReconnect(gen)
                 }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                scheduleReconnect(gen)
+                scheduleMqttReconnect(gen)
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                scheduleReconnect(gen)
+                scheduleMqttReconnect(gen)
             }
         })
         synchronized(lock) {
-            if (stopped || gen != generation) {
+            if (stopped || gen != mqttGeneration) {
                 ws.cancel()
             } else {
-                webSocket = ws
+                mqttSocket = ws
             }
         }
     }
 
-    private fun isCurrent(gen: Int): Boolean =
-        !stopped && gen == generation
+    private fun isCurrentMqtt(gen: Int): Boolean =
+        !stopped && gen == mqttGeneration
 
-    private fun scheduleReconnect(gen: Int) {
+    private fun scheduleMqttReconnect(gen: Int) {
         synchronized(lock) {
-            if (stopped || gen != generation) return
-            connected = false
-            flushing = false
-            generation++ // invalidate callbacks from the dead socket
-            pingJob?.cancel()
-            pingJob = null
-            webSocket = null
+            if (stopped || gen != mqttGeneration) return
+            mqttConnected = false
+            mqttFlushing = false
+            mqttGeneration++ // invalidate callbacks from the dead socket
+            mqttPingJob?.cancel()
+            mqttPingJob = null
+            mqttSocket = null
         }
-        onStatus("Reconnecting…")
-        val attempt = reconnectAttempt++
+        emitStatus()
+        val attempt = mqttReconnectAttempt++
         val backoffMs = minOf(30_000L, 1_000L shl minOf(attempt, 5))
-        reconnectJob?.cancel()
-        reconnectJob = scope.launch {
+        mqttReconnectJob?.cancel()
+        mqttReconnectJob = scope.launch {
             delay(backoffMs)
-            if (isActive && !stopped) openSocket()
+            if (isActive && !stopped) openMqttSocket()
         }
     }
 
-    private fun startPing(gen: Int, ws: WebSocket) {
-        pingJob?.cancel()
-        pingJob = scope.launch {
-            while (isActive && isCurrent(gen) && connected) {
+    private fun startMqttPing(gen: Int, ws: WebSocket) {
+        mqttPingJob?.cancel()
+        mqttPingJob = scope.launch {
+            while (isActive && isCurrentMqtt(gen) && mqttConnected) {
                 delay(30_000L)
-                if (!isCurrent(gen) || !connected) break
+                if (!isCurrentMqtt(gen) || !mqttConnected) break
                 if (!ws.send(mqttPingReq().toByteString())) {
                     runCatching { ws.cancel() }
-                    scheduleReconnect(gen)
+                    scheduleMqttReconnect(gen)
                     break
                 }
             }
@@ -1150,19 +1298,19 @@ class WatchTogetherClient(
     }
 
     private fun handlePacket(gen: Int, ws: WebSocket, data: ByteArray) {
-        if (data.isEmpty() || !isCurrent(gen)) return
+        if (data.isEmpty() || !isCurrentMqtt(gen)) return
         when (data[0].toInt() and 0xF0) {
             0x20 -> { // CONNACK
                 val returnCode = if (data.size == 4) data[3].toInt() else -1
                 if (returnCode != 0) {
                     runCatching { ws.cancel() }
-                    scheduleReconnect(gen)
+                    scheduleMqttReconnect(gen)
                     return
                 }
                 synchronized(lock) {
-                    connected = true
-                    flushing = true
-                    reconnectAttempt = 0
+                    mqttConnected = true
+                    mqttFlushing = true
+                    mqttReconnectAttempt = 0
                     packetId = packetId % 65_535 + 1
                 }
                 val subscribed = ws.send(
@@ -1170,7 +1318,7 @@ class WatchTogetherClient(
                 )
                 if (!subscribed) {
                     runCatching { ws.cancel() }
-                    scheduleReconnect(gen)
+                    scheduleMqttReconnect(gen)
                     return
                 }
                 // Flush anything queued before CONNACK, in order.
@@ -1178,26 +1326,26 @@ class WatchTogetherClient(
                 // flushing flag) so sequence order is preserved.
                 while (true) {
                     val packets = synchronized(lock) {
-                        val drained = publishQueue.drain()
-                        if (drained.isEmpty()) flushing = false
+                        val drained = mqttPublishQueue.drain()
+                        if (drained.isEmpty()) mqttFlushing = false
                         drained
                     }
                     if (packets.isEmpty()) break
                     for (packet in packets) {
                         if (!ws.send(packet.toByteString())) {
-                            publishQueue.enqueue("state", packet)
+                            mqttPublishQueue.enqueue("state", packet)
                             runCatching { ws.cancel() }
-                            scheduleReconnect(gen)
+                            scheduleMqttReconnect(gen)
                             return
                         }
                     }
                 }
-                startPing(gen, ws)
-                onStatus("Connected to room")
+                startMqttPing(gen, ws)
+                emitStatus()
             }
             0x30 -> { // PUBLISH QoS0
                 if (data[0].toInt() and 0x06 != 0) return // QoS must be 0
-                if (!inboundLimiter.tryAcquire(
+                if (!mqttInboundLimiter.tryAcquire(
                         System.currentTimeMillis(),
                     )
                 ) {
@@ -1233,9 +1381,7 @@ class WatchTogetherClient(
                 val payload = String(
                     data.copyOfRange(index, data.size), Charsets.UTF_8,
                 )
-                val plain = WatchTogether.decrypt(code, payload) ?: return
-                val message = WatchTogether.decodeMessage(plain) ?: return
-                if (message.memberId != memberId) onMessage(message)
+                handleEncryptedPayload(payload)
             }
             else -> Unit // SUBACK / PINGRESP / anything else: no-op
         }
@@ -1252,58 +1398,96 @@ class WatchTogetherClient(
         ) {
             return
         }
-        // Sign, then encrypt. Fail closed: if signing/encryption
-        // fails, drop the message rather than sending it unsigned.
-        val packet = runCatching {
+        // Sign once, encrypt once, send the same ciphertext on both
+        // transports. Fail closed: if signing/encryption fails, drop
+        // the message rather than sending it unsigned.
+        val payload = runCatching {
             val signed = WatchTogether.signMessage(
                 code, clean, signingKeyPair,
             )
-            val payload = WatchTogether.encrypt(
+            WatchTogether.encrypt(
                 code, WatchTogether.encodeMessage(signed),
             )
+        }.getOrNull() ?: return
+        sendCloudflare(clean.kind, payload)
+        val packet = runCatching {
             mqttPublish(expectedTopic, payload)
         }.getOrNull() ?: return
+        sendMqtt(clean.kind, packet)
+    }
+
+    private fun sendCloudflare(kind: String, payload: String) {
+        val frame = payload.toByteArray(Charsets.UTF_8)
         val ws: WebSocket?
         synchronized(lock) {
-            ws = webSocket
-            if (!connected || flushing || ws == null) {
+            ws = cloudflareSocket
+            if (!cloudflareConnected || cloudflareFlushing || ws == null) {
+                cloudflarePublishQueue.enqueue(kind, frame)
+                return
+            }
+        }
+        val socket = ws ?: return
+        if (!socket.send(payload)) {
+            cloudflarePublishQueue.enqueue(kind, frame)
+            val gen = cloudflareGeneration
+            runCatching { socket.cancel() }
+            scheduleCloudflareReconnect(gen)
+        }
+    }
+
+    private fun sendMqtt(kind: String, packet: ByteArray) {
+        val ws: WebSocket?
+        synchronized(lock) {
+            ws = mqttSocket
+            if (!mqttConnected || mqttFlushing || ws == null) {
                 // Gate on CONNACK (and on the post-CONNACK flush):
                 // queue hello/state/chat until the wire is ordered.
-                publishQueue.enqueue(clean.kind, packet)
+                mqttPublishQueue.enqueue(kind, packet)
                 return
             }
         }
         val socket = ws ?: return
         if (!socket.send(packet.toByteString())) {
-            publishQueue.enqueue(clean.kind, packet)
-            val gen = generation
+            mqttPublishQueue.enqueue(kind, packet)
+            val gen = mqttGeneration
             runCatching { socket.cancel() }
-            scheduleReconnect(gen)
+            scheduleMqttReconnect(gen)
         }
     }
 
     fun disconnect() {
         stopped = true
-        val ws: WebSocket?
+        val mqttWs: WebSocket?
+        val cloudflareWs: WebSocket?
         synchronized(lock) {
-            generation++
-            connected = false
-            flushing = false
-            ws = webSocket
-            webSocket = null
+            mqttGeneration++
+            cloudflareGeneration++
+            mqttConnected = false
+            mqttFlushing = false
+            cloudflareConnected = false
+            cloudflareFlushing = false
+            mqttWs = mqttSocket
+            mqttSocket = null
+            cloudflareWs = cloudflareSocket
+            cloudflareSocket = null
         }
-        pingJob?.cancel()
-        reconnectJob?.cancel()
-        publishQueue.clear()
+        mqttPingJob?.cancel()
+        mqttReconnectJob?.cancel()
+        cloudflareReconnectJob?.cancel()
+        mqttPublishQueue.clear()
+        cloudflarePublishQueue.clear()
         framer.reset()
-        if (ws != null) {
-            runCatching { ws.send(mqttDisconnect().toByteString()) }
-            runCatching { ws.close(1000, "bye") }
+        if (mqttWs != null) {
+            runCatching { mqttWs.send(mqttDisconnect().toByteString()) }
+            runCatching { mqttWs.close(1000, "bye") }
+        }
+        if (cloudflareWs != null) {
+            runCatching { cloudflareWs.close(1000, "bye") }
         }
         scope.cancel()
     }
 
-    val isConnected: Boolean get() = connected
+    val isConnected: Boolean get() = mqttConnected || cloudflareConnected
 
     companion object {
         private fun encodeLength(length: Int): ByteArray {

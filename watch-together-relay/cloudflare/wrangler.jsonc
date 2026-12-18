@@ -1,0 +1,1 @@
+{"$schema":"node_modules/wrangler/config-schema.json","compatibility_date":"2026-12-18","durable_objects":{"bindings":[{"class_name":"WatchRoom","name":"WATCH_ROOMS"}]},"main":"src/index.js","migrations":[{"new_sqlite_classes":["WatchRoom"],"tag":"v1"}],"name":"streamora-watch","observability":{"enabled":true,"head_sampling_rate":0.1},"workers_dev":true}
