@@ -1472,6 +1472,52 @@ fun GlassButton(
     }
 }
 
+/**
+ * See-all pill (v1.2.139): small stylish shape hugging the word —
+ * the old GlassButton was a tall 48dp pill dwarfing the section
+ * title. Visual pill wraps the label tightly (12dp sides, 6dp
+ * top/bottom) with a subtle aurora rim; the touch target stays
+ * 48dp tall around it. Existing pressBounce only.
+ */
+@Composable
+fun SeeAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pressBounce(interaction, 0.94f)
+            .semantics {
+                role = Role.Button
+                contentDescription = "See all"
+            }
+            .clickable(interactionSource = interaction, indication = null) {
+                onClick()
+            }
+            .padding(end = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(Color(0xFF1C1E3E).copy(alpha = 0.72f))
+                .border(1.dp, NovaColors.auroraRim, shape)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "See all ›",
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
 /** Circular glass icon button (top bars, card overlays). */
 @Composable
 fun GlassIconButton(

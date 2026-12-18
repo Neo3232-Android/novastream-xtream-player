@@ -1862,13 +1862,10 @@ fun HomeScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader("Recommended for you")
                         }
-                        GlassButton(
-                            text = "See all", small = true, compact = true,
-                            onClick = {
+                        SeeAllButton(onClick = {
                                 seeAll = "Recommended for you" to
                                     recommendations.map { it.item }
-                            },
-                        )
+                            })
                     }
                 }
                 item {
@@ -1930,10 +1927,7 @@ fun HomeScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader("Recently Added")
                         }
-                        GlassButton(
-                            text = "See all", small = true, compact = true,
-                            onClick = { seeAll = "Recently Added" to state.recentlyAdded },
-                        )
+                        SeeAllButton(onClick = { seeAll = "Recently Added" to state.recentlyAdded })
                     }
                 }
             item {
@@ -1966,10 +1960,7 @@ fun HomeScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader("Top Rated")
                         }
-                        GlassButton(
-                            text = "See all", small = true, compact = true,
-                            onClick = { seeAll = "Top Rated" to state.topRated },
-                        )
+                        SeeAllButton(onClick = { seeAll = "Top Rated" to state.topRated })
                     }
                 }
             item {
@@ -2005,10 +1996,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Top 10 today")
                     }
-                    GlassButton(
-                        text = "See all", small = true, compact = true,
-                        onClick = { seeAll = "Top 10 today" to top10Items },
-                    )
+                    SeeAllButton(onClick = { seeAll = "Top 10 today" to top10Items })
                 }
             }
             item(key = "top10_row") {
@@ -2062,10 +2050,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(collection.title)
                     }
-                    GlassButton(
-                        text = "See all", small = true, compact = true,
-                        onClick = { seeAll = collection.title to collection.items },
-                    )
+                    SeeAllButton(onClick = { seeAll = collection.title to collection.items })
                 }
             }
             item(key = "smart_row_${collection.title}") {
@@ -2104,13 +2089,10 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Spotlight: ${state.spotlightTitle}")
                     }
-                    GlassButton(
-                        text = "See all", small = true, compact = true,
-                        onClick = {
+                    SeeAllButton(onClick = {
                             seeAll = "Spotlight: ${state.spotlightTitle}" to
                                 state.spotlightItems
-                        },
-                    )
+                        })
                 }
             }
             item(key = "spotlight_row") {
