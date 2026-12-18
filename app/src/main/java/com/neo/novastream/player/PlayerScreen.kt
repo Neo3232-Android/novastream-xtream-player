@@ -1010,6 +1010,61 @@ fun PlayerScreen(
     }
 
 
+    /**
+     * Chromecast transport (structural phase): main-player
+     * controls route to the cast owner. Before this, center
+     * play/±10s/seek-bar/double-tap seeked the stopped local
+     * player while Chromecast kept playing — only the cast
+     * sheet controlled the TV.
+     */
+    fun requestCastSeek(targetMs: Long) {
+        val session = CastSupport.currentSession(context) ?: return
+        val target = targetMs.coerceAtLeast(0L)
+        CastSupport.seek(session, target)
+        positionMs = target
+    }
+
+    fun requestCastSeekBy(deltaMs: Long) {
+        val session = CastSupport.currentSession(context) ?: return
+        val base = CastSupport.positionMs(session)
+            .takeIf { it > 0L } ?: positionMs
+        requestCastSeek(base + deltaMs)
+    }
+
+    fun toggleCastPlayPause() {
+        val session = CastSupport.currentSession(context) ?: return
+        castPlaying = !castPlaying
+        if (castPlaying) CastSupport.play(session)
+        else CastSupport.pause(session)
+    }
+
+    /** Route a relative seek to whoever owns playback. */
+    fun transportSeekBy(deltaMs: Long) {
+        when (CastOwnership.owner(dlnaDevice != null, castActive)) {
+            CastOwnership.Owner.DLNA -> requestDlnaSeekBy(deltaMs)
+            CastOwnership.Owner.CHROMECAST ->
+                requestCastSeekBy(deltaMs)
+            CastOwnership.Owner.PHONE -> {
+                player.seekTo(
+                    (player.currentPosition + deltaMs)
+                        .coerceAtLeast(0L),
+                )
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+            }
+        }
+    }
+
+    /** Route an absolute seek to whoever owns playback. */
+    fun transportSeekTo(targetMs: Long) {
+        when (CastOwnership.owner(dlnaDevice != null, castActive)) {
+            CastOwnership.Owner.DLNA -> requestDlnaSeek(targetMs)
+            CastOwnership.Owner.CHROMECAST ->
+                requestCastSeek(targetMs)
+            CastOwnership.Owner.PHONE -> player.seekTo(targetMs)
+        }
+        positionMs = targetMs.coerceAtLeast(0L)
+    }
+
     // ---- Batch A: auto-recovery / handoff / subtitle helpers ----
     // All side effects live here; the decisions are pure and
     // unit-tested in PlaybackRecovery. Nothing here runs while
@@ -1708,6 +1763,44 @@ fun PlayerScreen(
         }
     }
 
+    // Pause-on-background (structural phase): without background
+    // audio or a cast owning playback, ON_STOP pauses the local
+    // player instead of letting audio run behind other apps;
+    // ON_START resumes only if WE paused it. PiP never fires
+    // ON_STOP, split-screen is ON_PAUSE — both keep playing.
+    var pausedForBackground by remember { mutableStateOf(false) }
+    val bgAudioState = rememberUpdatedState(settings.backgroundAudio)
+    val castOwnerState = rememberUpdatedState(
+        CastOwnership.owner(dlnaDevice != null, castActive),
+    )
+    DisposableEffect(player) {
+        val owner = activity as? androidx.lifecycle.LifecycleOwner
+        val observer = androidx.lifecycle.LifecycleEventObserver {
+                _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    if (!bgAudioState.value &&
+                        castOwnerState.value ==
+                        CastOwnership.Owner.PHONE &&
+                        player.isPlaying
+                    ) {
+                        pausedForBackground = true
+                        player.pause()
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    if (pausedForBackground) {
+                        pausedForBackground = false
+                        player.play()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
+
     // Live EPG now/next for the overlay + live-edge bar.
     LaunchedEffect(request.itemId, request.type) {
         epgPrograms = if (request.type == ContentType.LIVE && !request.isCatchup) {
@@ -2090,7 +2183,7 @@ fun PlayerScreen(
 
     // Persisted EQ preset + dialogue boost: applied when the audio
     // session exists (tracks known), restored every title/episode.
-    LaunchedEffect(tracks, eqPreset, dialogueBoost) {
+    LaunchedEffect(player, tracks, eqPreset, dialogueBoost) {
         if (tracks == null) return@LaunchedEffect
         runCatching {
             if (eqPreset == "Off") {
@@ -2663,20 +2756,15 @@ fun PlayerScreen(
                                         android.os.SystemClock.uptimeMillis()
                                     return@detectTapGestures
                                 }
-                                if (dlnaDevice != null) {
-                                    if (offset.x < size.width / 2) {
-                                        requestDlnaSeekBy(-10_000L)
-                                        gestureHint = "-10s on TV"
-                                    } else {
-                                        requestDlnaSeekBy(10_000L)
-                                        gestureHint = "+10s on TV"
-                                    }
-                                } else if (offset.x < size.width / 2) {
-                                    player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
-                                    gestureHint = "-10s"
+                                val onTv = dlnaDevice != null || castActive
+                                if (offset.x < size.width / 2) {
+                                    transportSeekBy(-10_000L)
+                                    gestureHint =
+                                        if (onTv) "-10s on TV" else "-10s"
                                 } else {
-                                    player.seekTo(player.currentPosition + 10_000)
-                                    gestureHint = "+10s"
+                                    transportSeekBy(10_000L)
+                                    gestureHint =
+                                        if (onTv) "+10s on TV" else "+10s"
                                 }
                             },
                         )
@@ -2824,16 +2912,7 @@ fun PlayerScreen(
                                                     size.width.toFloat(),
                                                 )
                                             if (delta != 0L) {
-                                                if (dlnaDevice != null) {
-                                                    requestDlnaSeekBy(delta)
-                                                } else {
-                                                    player.seekTo(
-                                                        (player
-                                                            .currentPosition +
-                                                            delta)
-                                                            .coerceAtLeast(0)
-                                                    )
-                                                }
+                                                transportSeekBy(delta)
                                                 gestureHint =
                                                     (if (delta > 0) "+"
                                                     else "") +
@@ -3408,12 +3487,8 @@ fun PlayerScreen(
                         icon = Icons.Filled.Replay10,
                         contentDescription = "Back 10 seconds",
                         onClick = {
-                            if (!transportClickAllowed()) {
-                            } else if (dlnaDevice != null) {
-                                requestDlnaSeekBy(-10_000L)
-                            } else {
-                                player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
-                                positionMs = player.currentPosition.coerceAtLeast(0)
+                            if (transportClickAllowed()) {
+                                transportSeekBy(-10_000L)
                             }
                         },
                         size = if (landscape) 46.dp else 54.dp,
@@ -3440,6 +3515,8 @@ fun PlayerScreen(
                                 // on the fading center button: ignore.
                             } else if (dlnaDevice != null) {
                                 toggleDlnaPlayPause()
+                            } else if (castActive) {
+                                toggleCastPlayPause()
                             } else if (localStoppedForHandoff) {
                                 loadPlaybackUrl(
                                     activePlaybackUrl, handoffResumeMs,
@@ -3476,12 +3553,8 @@ fun PlayerScreen(
                         icon = Icons.Filled.Forward10,
                         contentDescription = "Forward 10 seconds",
                         onClick = {
-                            if (!transportClickAllowed()) {
-                            } else if (dlnaDevice != null) {
-                                requestDlnaSeekBy(10_000L)
-                            } else {
-                                player.seekTo(player.currentPosition + 10_000)
-                                positionMs = player.currentPosition.coerceAtLeast(0)
+                            if (transportClickAllowed()) {
+                                transportSeekBy(10_000L)
                             }
                         },
                         size = if (landscape) 46.dp else 54.dp,
@@ -3543,15 +3616,9 @@ fun PlayerScreen(
             ) {
                 TextButton(
                     onClick = {
-                        if (dlnaDevice != null) {
-                            requestDlnaSeekBy(
-                                settings.skipIntroSeconds * 1000L,
-                            )
-                        } else {
-                            player.seekTo(
-                                player.currentPosition + settings.skipIntroSeconds * 1000L
-                            )
-                        }
+                        transportSeekBy(
+                            settings.skipIntroSeconds * 1000L,
+                        )
                         gestureHint = "Skipped ${settings.skipIntroSeconds}s"
                     },
                     modifier = Modifier
@@ -3628,23 +3695,13 @@ fun PlayerScreen(
                             onScrubEnd = {
                                 val target =
                                     (scrubValue * durationMs).toLong()
-                                if (dlnaDevice != null) {
-                                    requestDlnaSeek(target)
-                                } else {
-                                    player.seekTo(target)
-                                }
-                                positionMs = target
+                                transportSeekTo(target)
                                 scrubbing = false
                             },
                             onTapSeek = { fraction ->
                                 val target =
                                     (fraction * durationMs).toLong()
-                                if (dlnaDevice != null) {
-                                    requestDlnaSeek(target)
-                                } else {
-                                    player.seekTo(target)
-                                }
-                                positionMs = target
+                                transportSeekTo(target)
                             },
                         )
                     }
@@ -5150,6 +5207,25 @@ fun PlayerScreen(
                                                 ).takeIf { it > 0L }
                                                     ?: request
                                                         .resumePositionMs
+                                                // One cast owner:
+                                                // Chromecast stops
+                                                // before DLNA starts.
+                                                if (CastOwnership
+                                                        .mustStopOther(
+                                                            CastOwnership
+                                                                .Owner
+                                                                .DLNA,
+                                                            dlnaDevice !=
+                                                                null,
+                                                            castActive,
+                                                        )
+                                                ) {
+                                                    CastSupport
+                                                        .disconnect(
+                                                            context,
+                                                        )
+                                                    castActive = false
+                                                }
                                                 // Free the server
                                                 // connection BEFORE the
                                                 // TV fetches (max-1).
@@ -5412,6 +5488,25 @@ fun PlayerScreen(
                                                 "Tap the Cast icon and " +
                                                     "choose a device first."
                                         } else {
+                                            // One cast owner: DLNA
+                                            // stops before Chromecast
+                                            // starts (max-1 too).
+                                            if (CastOwnership
+                                                    .mustStopOther(
+                                                        CastOwnership
+                                                            .Owner
+                                                            .CHROMECAST,
+                                                        dlnaDevice != null,
+                                                        castActive,
+                                                    )
+                                            ) {
+                                                DlnaRelay.stop(
+                                                    preserveEnded = true,
+                                                )
+                                                DlnaCastService
+                                                    .stop(context)
+                                                dlnaDevice = null
+                                            }
                                             val castStartMs =
                                                 player.currentPosition
                                             player.pause(); player.stop()

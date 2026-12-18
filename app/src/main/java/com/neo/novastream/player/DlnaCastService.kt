@@ -216,6 +216,21 @@ class DlnaCastService : Service() {
             while (isActive) {
                 delay(5_000L)
                 val device = DlnaRelay.castDevice ?: continue
+                if (DlnaRelay.isStuckStarting()) {
+                    // STARTING never confirmed within the timeout:
+                    // clear it so replay/phone playback is not
+                    // blocked by a dead cast forever.
+                    DlnaRelay.noteEvent("Cast stuck STARTING; clearing")
+                    val pos = DlnaRelay.lastPositionMs
+                    val dur = DlnaRelay.lastDurationMs
+                    if (pos > 0L) {
+                        DlnaRelay.progressSaver?.invoke(pos, dur)
+                    }
+                    DlnaRelay.stop(preserveEnded = true)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    break
+                }
                 if (DlnaRelay.castState ==
                     DlnaRelay.CastState.STOPPING ||
                     DlnaRelay.castState == DlnaRelay.CastState.IDLE

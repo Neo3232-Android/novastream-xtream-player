@@ -53,6 +53,35 @@ var pendingCastNextEpisode: Boolean = false
  *  the phone autoplay while the TV keeps the old episode. */
 var pendingDlnaEpisodeNav: Boolean = false
 
+/**
+ * Single cast owner (structural phase): exactly one of phone,
+ * DLNA TV or Chromecast owns playback/transport at a time.
+ * Starting one cast stops the other (wired at the send sites);
+ * main-player transport routes to the owner instead of the
+ * stopped local player. Pure decision, unit-tested.
+ */
+object CastOwnership {
+    enum class Owner { PHONE, DLNA, CHROMECAST }
+
+    fun owner(dlnaActive: Boolean, chromecastActive: Boolean): Owner =
+        when {
+            dlnaActive -> Owner.DLNA
+            chromecastActive -> Owner.CHROMECAST
+            else -> Owner.PHONE
+        }
+
+    /** True when starting [starting] must stop the other cast. */
+    fun mustStopOther(
+        starting: Owner,
+        dlnaActive: Boolean,
+        chromecastActive: Boolean,
+    ): Boolean = when (starting) {
+        Owner.DLNA -> chromecastActive
+        Owner.CHROMECAST -> dlnaActive
+        Owner.PHONE -> false
+    }
+}
+
 object CastSupport {
 
     /**

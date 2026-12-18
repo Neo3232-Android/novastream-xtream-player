@@ -402,6 +402,8 @@ object DlnaRelay {
      */
     enum class CastState { IDLE, STARTING, LIVE, STOPPING }
 
+    const val STARTING_TIMEOUT_MS = 90_000L
+
     @Volatile
     var castState: CastState = CastState.IDLE
         private set
@@ -434,6 +436,19 @@ object DlnaRelay {
             castState = CastState.LIVE
         }
     }
+
+    /**
+     * A cast stuck in STARTING (TV never confirmed, process
+     * died mid-send, service poll unreachable) must not own
+     * playback forever: after [STARTING_TIMEOUT_MS] it is
+     * cleaned up and the phone owns playback again.
+     */
+    fun isStuckStarting(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean =
+        castState == CastState.STARTING &&
+            castStartedAtMs > 0L &&
+            nowMs - castStartedAtMs > STARTING_TIMEOUT_MS
 
     fun markCastStopping() {
         if (castState != CastState.IDLE) {
