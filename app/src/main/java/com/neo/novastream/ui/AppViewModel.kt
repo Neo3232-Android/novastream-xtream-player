@@ -3233,7 +3233,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (fetched.entries.isNotEmpty()) {
                         filmographyCache =
                             filmographyCache + (key to fetched)
-                        store.saveFilmography(updated)
+                        store.saveFilmography(filmographyCache)
                         fetched
                     } else {
                         cached ?: fetched
@@ -3367,7 +3367,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val value = listOf(candidate.videoId, candidate.title, candidate.channel)
             .joinToString("|") { it.replace('|', ' ') }
         trailerCache = trailerCache + (key to value)
-        viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(updated) }
+        viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(trailerCache) }
     }
 
     // ---- Instant detail (v1.2.34): description must not say
