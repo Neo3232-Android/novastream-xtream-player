@@ -1,5 +1,13 @@
 package com.neo.novastream.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,15 +32,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,42 +66,113 @@ import com.neo.novastream.data.TasteSignal
  * centred text and reserved heights, and no new animation at all.
  */
 
-/** Like / Not for me / Hide row for title details. Tap again to clear. */
+/**
+ * Calm taste row (v1.2.140, Mohammed: the three glowing chips
+ * looked busy under Play). One quiet segmented pill with a small
+ * label above; only the chosen segment lights up with the
+ * gradient, the rest stay muted glass. Tap again to clear.
+ * Existing pressBounce only — animation v2 untouched.
+ */
 @Composable
 fun TasteSignalRow(
     current: TasteSignal?,
     onSignal: (TasteSignal) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            "Tune recommendations",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
+        )
+        val shape = RoundedCornerShape(50)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Color(0xFF141632).copy(alpha = 0.78f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TasteSegment(
+                label = "Like",
+                selected = current == TasteSignal.LIKE,
+                modifier = Modifier.weight(1f),
+            ) { onSignal(TasteSignal.LIKE) }
+            TasteDivider()
+            TasteSegment(
+                label = "Not for me",
+                selected = current == TasteSignal.NOT_FOR_ME,
+                modifier = Modifier.weight(1.35f),
+            ) { onSignal(TasteSignal.NOT_FOR_ME) }
+            TasteDivider()
+            TasteSegment(
+                label = "Hide",
+                selected = current == TasteSignal.HIDDEN,
+                modifier = Modifier.weight(1f),
+            ) { onSignal(TasteSignal.HIDDEN) }
+        }
+    }
+}
+
+@Composable
+private fun TasteDivider() {
+    Box(
+        Modifier
+            .width(1.dp)
+            .height(24.dp)
+            .background(Color.White.copy(alpha = 0.12f)),
+    )
+}
+
+@Composable
+private fun TasteSegment(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .pressBounce(interaction, 0.96f)
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier.background(NovaColors.accentGradient)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        NovaChip(
-            label = if (current == TasteSignal.LIKE) "Liked ✓" else "Like",
-            selected = current == TasteSignal.LIKE,
-            modifier = Modifier.weight(1f),
-            neonGlow = true,
-            fillWidth = true,
-        ) { onSignal(TasteSignal.LIKE) }
-        NovaChip(
-            label = if (current == TasteSignal.NOT_FOR_ME) {
-                "Not for me ✓"
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) {
+                FontWeight.Bold
             } else {
-                "Not for me"
+                FontWeight.SemiBold
             },
-            selected = current == TasteSignal.NOT_FOR_ME,
-            modifier = Modifier.weight(1.35f),
-            neonGlow = true,
-            fillWidth = true,
-        ) { onSignal(TasteSignal.NOT_FOR_ME) }
-        NovaChip(
-            label = if (current == TasteSignal.HIDDEN) "Hidden ✓" else "Hide",
-            selected = current == TasteSignal.HIDDEN,
-            modifier = Modifier.weight(1f),
-            neonGlow = true,
-            fillWidth = true,
-        ) { onSignal(TasteSignal.HIDDEN) }
+            color = if (selected) {
+                Color.White
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
+            },
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -169,15 +254,109 @@ fun VersionsDialog(
     }
 }
 
+/**
+ * One expand/collapse Filters section (v1.2.140, Mohammed: even
+ * the calm chips were still busy all open at once). Collapsed it
+ * is one quiet row — name, current value, chevron — and only one
+ * section opens at a time, so the sheet reads as eight calm rows.
+ * Expand/collapse uses the same spring as the season picker;
+ * animation v2 definitions untouched.
+ */
 @Composable
-private fun FilterSectionTitle(text: String) {
-    Text(
-        text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.ExtraBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+private fun FilterSection(
+    title: String,
+    summary: String,
+    active: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 400f),
+        label = "filterChevron",
     )
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color(0xFF181A38).copy(alpha = 0.72f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable { onToggle() }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (active) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.Normal
+                },
+                color = if (active) {
+                    Color(0xFFF472B6)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.End,
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) {
+                    "Collapse $title"
+                } else {
+                    "Expand $title"
+                },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer { rotationZ = chevron },
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                spring(dampingRatio = 0.85f, stiffness = 380f),
+            ) + fadeIn(tween(160)),
+            exit = shrinkVertically(
+                spring(dampingRatio = 0.9f, stiffness = 420f),
+            ) + fadeOut(tween(120)),
+        ) {
+            Column(
+                modifier = Modifier.padding(
+                    start = 14.dp, end = 14.dp, bottom = 14.dp,
+                ),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.10f)),
+                )
+                Spacer(Modifier.height(12.dp))
+                content()
+            }
+        }
+    }
 }
 
 /**
@@ -256,8 +435,8 @@ private fun ChipFlow(content: @Composable () -> Unit) {
  * range, decade, minimum rating, quality, watched/downloaded and
  * the one-card-per-title dedupe toggle. Every change applies live
  * behind the dialog (off-main, previous list stays painted).
- * Layout v1.2.139: calm wrapping chips, short labels, proper round
- * year buttons — no horizontal scrolling, no clipped chips.
+ * Layout v1.2.140: expand/collapse accordion — eight calm rows
+ * with current-value summaries, one section open at a time.
  */
 @Composable
 fun BrowseFilterDialog(
@@ -295,13 +474,28 @@ fun BrowseFilterDialog(
             )
         },
     ) {
+        var openSection by remember { mutableStateOf<String?>(null) }
+        fun toggle(name: String) {
+            openSection = if (openSection == name) null else name
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FilterSectionTitle("Sort")
+            FilterSection(
+                title = "Sort",
+                summary = when (sort) {
+                    SortMode.NAME -> "A–Z"
+                    SortMode.RECENT -> "Recently added"
+                    SortMode.RATING -> "Rating"
+                },
+                active = sort != SortMode.RECENT,
+                expanded = openSection == "Sort",
+                onToggle = { toggle("Sort") },
+            ) {
             ChipFlow {
                 FilterChip("A–Z", sort == SortMode.NAME) {
                     onSort(SortMode.NAME)
@@ -313,8 +507,15 @@ fun BrowseFilterDialog(
                     onSort(SortMode.RATING)
                 }
             }
+            }
 
-            FilterSectionTitle("Copies")
+            FilterSection(
+                title = "Copies",
+                summary = if (filters.dedupe) "Grouped" else "Every copy",
+                active = !filters.dedupe,
+                expanded = openSection == "Copies",
+                onToggle = { toggle("Copies") },
+            ) {
             ChipFlow {
                 FilterChip("Grouped", filters.dedupe) {
                     onFilters(filters.copy(dedupe = true))
@@ -330,8 +531,19 @@ fun BrowseFilterDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            }
 
-            FilterSectionTitle("Genre")
+            FilterSection(
+                title = "Genre",
+                summary = when {
+                    filters.genre.isBlank() -> "Any"
+                    filters.genre == "Science Fiction" -> "Sci-Fi"
+                    else -> filters.genre
+                },
+                active = filters.genre.isNotBlank(),
+                expanded = openSection == "Genre",
+                onToggle = { toggle("Genre") },
+            ) {
             ChipFlow {
                 FilterChip("Any", filters.genre.isBlank()) {
                     onFilters(filters.copy(genre = ""))
@@ -357,8 +569,22 @@ fun BrowseFilterDialog(
                     }
                 }
             }
+            }
 
-            FilterSectionTitle("Year")
+            FilterSection(
+                title = "Year",
+                summary = when {
+                    filters.yearFrom != null && filters.yearTo != null ->
+                        "${filters.yearFrom}–${filters.yearTo}"
+                    filters.yearFrom != null -> "From ${filters.yearFrom}"
+                    filters.yearTo != null -> "To ${filters.yearTo}"
+                    else -> "Any"
+                },
+                active = filters.yearFrom != null ||
+                    filters.yearTo != null,
+                expanded = openSection == "Year",
+                onToggle = { toggle("Year") },
+            ) {
             val currentYear = java.util.Calendar.getInstance()
                 .get(java.util.Calendar.YEAR)
             Row(
@@ -408,7 +634,19 @@ fun BrowseFilterDialog(
                 }
             }
 
-            FilterSectionTitle("Decade")
+            }
+
+            FilterSection(
+                title = "Decade",
+                summary = when (filters.decade) {
+                    null -> "Any"
+                    1960 -> "Older"
+                    else -> "${filters.decade}s"
+                },
+                active = filters.decade != null,
+                expanded = openSection == "Decade",
+                onToggle = { toggle("Decade") },
+            ) {
             ChipFlow {
                 FilterChip("Any", filters.decade == null) {
                     onFilters(filters.copy(decade = null))
@@ -436,7 +674,19 @@ fun BrowseFilterDialog(
                     }
             }
 
-            FilterSectionTitle("Rating")
+            }
+
+            FilterSection(
+                title = "Rating",
+                summary = if (filters.minRating > 0.0) {
+                    "${filters.minRating.toInt()}+"
+                } else {
+                    "Any"
+                },
+                active = filters.minRating > 0.0,
+                expanded = openSection == "Rating",
+                onToggle = { toggle("Rating") },
+            ) {
             ChipFlow {
                 FilterChip("Any", filters.minRating <= 0.0) {
                     onFilters(filters.copy(minRating = 0.0))
@@ -457,8 +707,23 @@ fun BrowseFilterDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            }
 
-            FilterSectionTitle("Quality")
+            FilterSection(
+                title = "Quality",
+                summary = when (filters.quality) {
+                    Discovery.QualityFilter.ANY -> "Any"
+                    Discovery.QualityFilter.FHD -> "FHD"
+                    Discovery.QualityFilter.HD -> "HD"
+                    Discovery.QualityFilter.SD -> "SD"
+                    Discovery.QualityFilter.UHD_4K -> "4K"
+                    Discovery.QualityFilter.STANDARD -> "No tag"
+                },
+                active = filters.quality !=
+                    Discovery.QualityFilter.ANY,
+                expanded = openSection == "Quality",
+                onToggle = { toggle("Quality") },
+            ) {
             ChipFlow {
                 listOf(
                     Discovery.QualityFilter.ANY to "Any",
@@ -474,7 +739,23 @@ fun BrowseFilterDialog(
                 }
             }
 
-            FilterSectionTitle("Library")
+            }
+
+            FilterSection(
+                title = "Library",
+                summary = listOfNotNull(
+                    when (filters.watched) {
+                        Discovery.WatchedFilter.ANY -> null
+                        Discovery.WatchedFilter.WATCHED -> "Watched"
+                        Discovery.WatchedFilter.UNWATCHED -> "Unwatched"
+                    },
+                    if (filters.downloadedOnly) "Downloaded" else null,
+                ).joinToString(" · ").ifBlank { "All" },
+                active = filters.watched !=
+                    Discovery.WatchedFilter.ANY || filters.downloadedOnly,
+                expanded = openSection == "Library",
+                onToggle = { toggle("Library") },
+            ) {
             ChipFlow {
                 FilterChip(
                     "All",
@@ -530,7 +811,7 @@ fun BrowseFilterDialog(
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            }
         }
     }
 }
