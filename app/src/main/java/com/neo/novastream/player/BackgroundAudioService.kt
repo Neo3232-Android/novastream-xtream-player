@@ -160,7 +160,6 @@ private class BackgroundAudioPlayer(
 }
 
 @androidx.media3.common.util.UnstableApi
-@androidx.media3.common.util.UnstableApi
 class BackgroundAudioService : MediaSessionService() {
 
     private var session: MediaSession? = null
