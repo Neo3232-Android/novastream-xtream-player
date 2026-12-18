@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.security.MessageDigest
@@ -38,12 +40,35 @@ private val Context.dataStore by preferencesDataStore(
     corruptionHandler = ReplaceFileCorruptionHandler { DataStoreBackup.read() },
 )
 
+/**
+ * Disposable-cache DataStore (structural phase 2). Ratings, cast,
+ * photos and other refetchable blobs used to share the user-data
+ * preferences file, so every Continue/settings edit rewrote
+ * megabytes of cache JSON and every cache persist rewrote user
+ * data. They now live in their own file; corruption correctly
+ * degrades to empty because every value refetches. User data
+ * never moves here. Rollback to v1.2.149 simply refetches these
+ * caches; profiles/lists/settings are untouched.
+ */
+private val Context.cacheDataStore by preferencesDataStore(
+    name = "novastream_cache",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
 /** DataStore reads that degrade to empty instead of crashing on IO corruption. */
 private val Context.safeData
     // retryWhen, not catch+emit: catch completes the flow, so one
     // transient IO error killed every collector for the process
     // lifetime while saves kept succeeding (audit v1.2.83).
     get() = dataStore.data.retryWhen { e, attempt ->
+        if (e is IOException) {
+            delay(minOf(30_000L, 1_000L shl minOf(attempt, 5L).toInt()))
+            true
+        } else false
+    }
+
+private val Context.safeCacheData
+    get() = cacheDataStore.data.retryWhen { e, attempt ->
         if (e is IOException) {
             delay(minOf(30_000L, 1_000L shl minOf(attempt, 5L).toInt()))
             true
@@ -126,6 +151,21 @@ class Store(rawContext: Context) {
 
     private val json = JsonUtil.json
 
+    companion object {
+        /**
+         * Exact disposable keys moved to the cache DataStore.
+         * Pinned by unit test: no user-data key may ever join
+         * this set.
+         */
+        val CACHE_KEY_NAMES: Set<String> = setOf(
+            "cast_index", "person_photos_v4", "filmography_v1",
+            "trailer_cache_v1", "channel_logos_v1",
+            "imdb_ratings_v2", "tmdb_ratings_v3",
+            "skip_segments_v1", "tmdb_cast_v3", "backdrop_art_v1",
+            "series_detail_cache_v1", "franchise_members_v1",
+        )
+    }
+
     // Perf (v1.2.76): decode only when THIS key changes, off-main.
     // Before, any DataStore edit re-decoded every JSON blob on Main.
     private fun <T> keyFlow(
@@ -135,6 +175,36 @@ class Store(rawContext: Context) {
         .distinctUntilChanged()
         .map(decode)
         .flowOn(Dispatchers.Default)
+
+    /**
+     * Cache-key read with read-through migration: prefer the
+     * cache store, fall back to the legacy main-store value
+     * until the first post-upgrade write moves it. No startup
+     * migration job races the ViewModel's immediate loads.
+     */
+    private fun <T> cacheKeyFlow(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        decode: (String?) -> T,
+    ): Flow<T> = combine(
+        context.safeData.map { it[key] },
+        context.safeCacheData.map { it[key] },
+    ) { legacy, cached -> cached ?: legacy }
+        .distinctUntilChanged()
+        .map(decode)
+        .flowOn(Dispatchers.Default)
+
+    /**
+     * Write a cache value to the cache store first; only after
+     * that succeeds remove the legacy main-store copy. A failed
+     * cache write leaves the legacy value untouched.
+     */
+    private suspend fun saveCacheString(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        value: String,
+    ) {
+        context.cacheDataStore.edit { it[key] = value }
+        context.dataStore.edit { it.remove(key) }
+    }
 
 
     init {
@@ -380,15 +450,15 @@ class Store(rawContext: Context) {
         keyFlow(Keys.UPDATE_LAST_CHECK) { it?.toLongOrNull() ?: 0L }
     /** "version|epochMs" of the update the user tapped Later on. */
     val updateDismissed: Flow<String> = keyFlow(Keys.UPDATE_DISMISSED) { it ?: "" }
-    val castIndex: Flow<List<CastIndexEntry>> = keyFlow(Keys.CAST_INDEX) { decodeList(it, CastIndexEntry.serializer()) }
+    val castIndex: Flow<List<CastIndexEntry>> = cacheKeyFlow(Keys.CAST_INDEX) { decodeList(it, CastIndexEntry.serializer()) }
     /** personKey -> photo URL; "!epochDay" = genuine miss, "~epochMs" = network error (retry soon). */
-    val personPhotos: Flow<Map<String, String>> = keyFlow(Keys.PERSON_PHOTOS) { raw ->
+    val personPhotos: Flow<Map<String, String>> = cacheKeyFlow(Keys.PERSON_PHOTOS) { raw ->
         StoreRecovery.salvageStringMap(json, raw)
     }
 
     /** personKey -> cached external filmography (Wikidata credits). */
     val filmography: Flow<Map<String, FilmographyCacheEntry>> =
-        keyFlow(Keys.FILMOGRAPHY) { raw0 ->
+        cacheKeyFlow(Keys.FILMOGRAPHY) { raw0 ->
             raw0?.let { raw ->
                 runCatching {
                     json.decodeFromString(
@@ -414,94 +484,122 @@ class Store(rawContext: Context) {
         }
 
     suspend fun saveFilmography(map: Map<String, FilmographyCacheEntry>) {
-        val capped = if (map.size > 500) map.entries.drop(map.size - 500)
-            .associate { it.key to it.value } else map
-        context.dataStore.edit {
-            it[Keys.FILMOGRAPHY] = json.encodeToString(
+        // Entry cap AND byte budget: one prolific actor can carry
+        // hundreds of credits, so 500 entries alone is not a bound.
+        val capped = LinkedHashMap(
+            if (map.size > 500) map.entries.drop(map.size - 500)
+                .associate { it.key to it.value } else map,
+        )
+        fun estimate(entry: Map.Entry<String, FilmographyCacheEntry>): Long =
+            entry.key.length.toLong() + entry.value.qid.length + 32L +
+                entry.value.entries.sumOf { it.title.length.toLong() + 48L }
+        var bytes = capped.entries.sumOf { estimate(it) }
+        val iterator = capped.entries.iterator()
+        while (bytes > 4L * 1024 * 1024 && iterator.hasNext()) {
+            bytes -= estimate(iterator.next())
+            iterator.remove()
+        }
+        saveCacheString(
+            Keys.FILMOGRAPHY,
+            json.encodeToString(
                 kotlinx.serialization.builtins.MapSerializer(
                     kotlinx.serialization.serializer<String>(),
                     FilmographyCacheEntry.serializer(),
                 ), capped,
-            )
-        }
+            ),
+        )
     }
 
     /** "titleKey|year" -> "videoId|title|channel" chosen trailer. */
-    val trailerCache: Flow<Map<String, String>> = keyFlow(Keys.TRAILER_CACHE) { raw ->
+    val trailerCache: Flow<Map<String, String>> = cacheKeyFlow(Keys.TRAILER_CACHE) { raw ->
         StoreRecovery.salvageStringMap(json, raw)
     }
 
     suspend fun saveTrailerCache(map: Map<String, String>) {
-        val capped = if (map.size > 1000) map.entries.drop(map.size - 1000)
-            .associate { it.key to it.value } else map
-        context.dataStore.edit {
-            it[Keys.TRAILER_CACHE] = json.encodeToString(
+        val capped = trimStringCacheBytes(map, 1000, 2L * 1024 * 1024)
+        saveCacheString(
+            Keys.TRAILER_CACHE,
+            json.encodeToString(
                 kotlinx.serialization.builtins.MapSerializer(
                     kotlinx.serialization.serializer<String>(),
                     kotlinx.serialization.serializer<String>(),
                 ), capped,
-            )
-        }
+            ),
+        )
     }
 
     private fun stringMapFlow(
         key: androidx.datastore.preferences.core.Preferences.Key<String>,
-    ): Flow<Map<String, String>> = keyFlow(key) { raw ->
-        StoreRecovery.salvageStringMap(json, raw)
-    }
+        cache: Boolean = false,
+    ): Flow<Map<String, String>> =
+        if (cache) {
+            cacheKeyFlow(key) { raw ->
+                StoreRecovery.salvageStringMap(json, raw)
+            }
+        } else {
+            keyFlow(key) { raw ->
+                StoreRecovery.salvageStringMap(json, raw)
+            }
+        }
 
     private suspend fun saveStringMap(
         key: androidx.datastore.preferences.core.Preferences.Key<String>,
         map: Map<String, String>,
         cap: Int,
+        cache: Boolean = false,
+        maxBytes: Long = 4L * 1024 * 1024,
     ) {
-        val capped = if (map.size > cap) map.entries.drop(map.size - cap)
-            .associate { it.key to it.value } else map
-        context.dataStore.edit {
-            it[key] = json.encodeToString(
-                kotlinx.serialization.builtins.MapSerializer(
-                    kotlinx.serialization.serializer<String>(),
-                    kotlinx.serialization.serializer<String>(),
-                ), capped,
-            )
+        // Count cap AND byte budget (see trimStringCacheBytes):
+        // JSON-list values make count-only caps meaningless.
+        val capped = trimStringCacheBytes(map, cap, maxBytes)
+        val encoded = json.encodeToString(
+            kotlinx.serialization.builtins.MapSerializer(
+                kotlinx.serialization.serializer<String>(),
+                kotlinx.serialization.serializer<String>(),
+            ), capped,
+        )
+        if (cache) {
+            saveCacheString(key, encoded)
+        } else {
+            context.dataStore.edit { it[key] = encoded }
         }
     }
 
-    val channelLogos: Flow<Map<String, String>> get() = stringMapFlow(Keys.CHANNEL_LOGOS)
-    val imdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.IMDB_RATINGS)
+    val channelLogos: Flow<Map<String, String>> get() = stringMapFlow(Keys.CHANNEL_LOGOS, cache = true)
+    val imdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.IMDB_RATINGS, cache = true)
 
     suspend fun saveChannelLogos(map: Map<String, String>) =
-        saveStringMap(Keys.CHANNEL_LOGOS, map, 5000)
+        saveStringMap(Keys.CHANNEL_LOGOS, map, 5000, cache = true, maxBytes = 2L * 1024 * 1024)
 
     // 20k cap (v1.2.122): rating prefetch caches Home + recent
     // catalog titles so chips are instant while scrolling; the
     // old 5k cap evicted prefetched ratings before they were seen.
     suspend fun saveImdbRatings(map: Map<String, String>) =
-        saveStringMap(Keys.IMDB_RATINGS, map, 20_000)
+        saveStringMap(Keys.IMDB_RATINGS, map, 20_000, cache = true)
 
-    val tmdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_RATINGS)
+    val tmdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_RATINGS, cache = true)
 
     suspend fun saveTmdbRatings(map: Map<String, String>) =
-        saveStringMap(Keys.TMDB_RATINGS, map, 20_000)
+        saveStringMap(Keys.TMDB_RATINGS, map, 20_000, cache = true)
 
     /** "imdbId|s|e" -> intro/credits timestamps (see SkipSegments). */
-    val skipSegments: Flow<Map<String, String>> get() = stringMapFlow(Keys.SKIP_SEGMENTS)
+    val skipSegments: Flow<Map<String, String>> get() = stringMapFlow(Keys.SKIP_SEGMENTS, cache = true)
 
     suspend fun saveSkipSegments(map: Map<String, String>) =
-        saveStringMap(Keys.SKIP_SEGMENTS, map, 5000)
+        saveStringMap(Keys.SKIP_SEGMENTS, map, 5000, cache = true, maxBytes = 2L * 1024 * 1024)
 
     /** imdbId/titleKey -> JSON list of TMDB cast (photos+characters). */
-    val tmdbCast: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_CAST)
+    val tmdbCast: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_CAST, cache = true)
 
     suspend fun saveTmdbCast(map: Map<String, String>) =
-        saveStringMap(Keys.TMDB_CAST, map, 2000)
+        saveStringMap(Keys.TMDB_CAST, map, 2000, cache = true, maxBytes = 8L * 1024 * 1024)
 
     /** detailKey -> "fetchedAt\nSeriesDetail JSON" (instant series open). */
     val seriesDetailCache: Flow<Map<String, String>> get() =
-        stringMapFlow(Keys.SERIES_DETAIL_CACHE)
+        stringMapFlow(Keys.SERIES_DETAIL_CACHE, cache = true)
 
     suspend fun saveSeriesDetailCache(map: Map<String, String>) =
-        saveStringMap(Keys.SERIES_DETAIL_CACHE, map, 40)
+        saveStringMap(Keys.SERIES_DETAIL_CACHE, map, 40, cache = true, maxBytes = 8L * 1024 * 1024)
 
     /** Like / Not for me / Hide signals (Batch C, per profile). */
     val tasteSignals: Flow<List<TasteEntry>> =
@@ -541,17 +639,17 @@ class Store(rawContext: Context) {
         saveStringMap(Keys.NEW_EPISODES, map, 200)
 
     /** cacheKey -> "backdrop\nposter" wide-art fallback (BackdropArt). */
-    val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART)
+    val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART, cache = true)
 
     suspend fun saveBackdropArt(map: Map<String, String>) =
-        saveStringMap(Keys.BACKDROP_ART, map, 5000)
+        saveStringMap(Keys.BACKDROP_ART, map, 5000, cache = true, maxBytes = 2L * 1024 * 1024)
 
     /** imdbId -> "epochDay\n<members JSON>" (WikidataFranchise). */
     val franchiseMembers: Flow<Map<String, String>> get() =
-        stringMapFlow(Keys.FRANCHISE_MEMBERS)
+        stringMapFlow(Keys.FRANCHISE_MEMBERS, cache = true)
 
     suspend fun saveFranchiseMembers(map: Map<String, String>) =
-        saveStringMap(Keys.FRANCHISE_MEMBERS, map, 2000)
+        saveStringMap(Keys.FRANCHISE_MEMBERS, map, 2000, cache = true)
 
     /** Last Home rows, for instant first paint on relaunch. */
     val homeSnapshot: Flow<HomeSnapshot?> = keyFlow(Keys.HOME_SNAPSHOT) { raw0 ->
@@ -587,6 +685,25 @@ class Store(rawContext: Context) {
         serializer: kotlinx.serialization.KSerializer<T>,
     ) {
         context.dataStore.edit { it[key] = json.encodeToString(ListSerializer(serializer), list) }
+    }
+
+    private suspend fun <T> saveCacheList(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        list: List<T>,
+        serializer: kotlinx.serialization.KSerializer<T>,
+        maxBytes: Long,
+    ) {
+        var capped = list
+        var encoded = json.encodeToString(ListSerializer(serializer), capped)
+        // Byte budget: drop eldest entries until the encoded
+        // blob fits. Halving keeps this O(log n) encodes.
+        while (encoded.toByteArray(Charsets.UTF_8).size > maxBytes &&
+            capped.isNotEmpty()
+        ) {
+            capped = capped.drop(maxOf(1, capped.size / 4))
+            encoded = json.encodeToString(ListSerializer(serializer), capped)
+        }
+        saveCacheString(key, encoded)
     }
 
     suspend fun saveProfiles(list: List<Profile>) = saveList(Keys.PROFILES, list.map { it.storedForm() }, Profile.serializer())
@@ -628,19 +745,22 @@ class Store(rawContext: Context) {
     suspend fun saveWatched(list: List<FavItem>) = saveList(Keys.WATCHED, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveReminders(list: List<EpgReminder>) = saveList(Keys.REMINDERS, list, EpgReminder.serializer())
     suspend fun saveCastIndex(list: List<CastIndexEntry>) =
-        saveList(Keys.CAST_INDEX, list, CastIndexEntry.serializer())
+        saveCacheList(
+            Keys.CAST_INDEX, list.takeLast(100_000),
+            CastIndexEntry.serializer(), 16L * 1024 * 1024,
+        )
     suspend fun savePersonPhotos(map: Map<String, String>) {
-        // Cap growth: keep the most recent 2000 entries.
-        val capped = if (map.size > 2000) map.entries.drop(map.size - 2000)
-            .associate { it.key to it.value } else map
-        context.dataStore.edit {
-            it[Keys.PERSON_PHOTOS] = json.encodeToString(
+        // Cap growth: most recent 2000 entries, byte-bounded.
+        val capped = trimStringCacheBytes(map, 2000, 2L * 1024 * 1024)
+        saveCacheString(
+            Keys.PERSON_PHOTOS,
+            json.encodeToString(
                 kotlinx.serialization.builtins.MapSerializer(
                     kotlinx.serialization.serializer<String>(),
                     kotlinx.serialization.serializer<String>(),
                 ), capped,
-            )
-        }
+            ),
+        )
     }
     suspend fun setUpdateLastCheck(epochMs: Long) {
         context.dataStore.edit { it[Keys.UPDATE_LAST_CHECK] = epochMs.toString() }

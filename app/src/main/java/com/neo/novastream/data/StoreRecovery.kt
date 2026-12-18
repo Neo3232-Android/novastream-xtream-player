@@ -53,6 +53,7 @@ object DataStoreBackup {
         "tmdb_ratings_v3", "skip_segments_v1", "tmdb_cast_v3",
         "backdrop_art_v1", "home_snapshot_v1",
         "catalog_section_bytes_v1", "series_detail_cache_v1",
+        "franchise_members_v1",
     )
 
     fun userKeyCount(prefs: Preferences): Int =

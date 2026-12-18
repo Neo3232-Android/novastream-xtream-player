@@ -97,3 +97,39 @@ fun trimStringCache(
     }
     return result
 }
+
+/**
+ * Entry-count AND byte-bounded trim for persisted string caches.
+ * A count cap alone is not a bound when one value is a whole
+ * JSON cast list or series detail: 2,000 such values can be
+ * tens of megabytes. Misses ("!...") drop first, then eldest,
+ * until both budgets fit. A single value larger than the whole
+ * budget is dropped rather than retained.
+ */
+fun trimStringCacheBytes(
+    entries: Map<String, String>,
+    maxEntries: Int,
+    maxBytes: Long,
+): Map<String, String> {
+    require(maxEntries >= 0) { "maxEntries must not be negative" }
+    require(maxBytes >= 0) { "maxBytes must not be negative" }
+    fun entryBytes(e: Map.Entry<String, String>): Long =
+        e.key.toByteArray(Charsets.UTF_8).size.toLong() +
+            e.value.toByteArray(Charsets.UTF_8).size.toLong() + 16L
+    val result = LinkedHashMap(entries)
+    var bytes = result.entries.sumOf { entryBytes(it) }
+    fun dropWhile(predicate: (Map.Entry<String, String>) -> Boolean) {
+        val iterator = result.entries.iterator()
+        while ((result.size > maxEntries || bytes > maxBytes) &&
+            iterator.hasNext()
+        ) {
+            val entry = iterator.next()
+            if (!predicate(entry)) continue
+            bytes -= entryBytes(entry)
+            iterator.remove()
+        }
+    }
+    dropWhile { it.value.startsWith("!") }
+    dropWhile { true }
+    return result
+}
