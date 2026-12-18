@@ -746,7 +746,7 @@ fun ItemDetailScreen(
             ContentType.SERIES -> {
                 // Instant cached detail first; refreshed/enriched
                 // detail swaps in behind it when it lands.
-                vm.fetchSeriesDetail(item) { refreshed ->
+                vm.fetchSeriesDetail(item, onRefreshed = { refreshed ->
                     seriesDetail = refreshed
                     detail = refreshed.item
                     if (selectedSeason == null ||
@@ -754,7 +754,7 @@ fun ItemDetailScreen(
                     ) {
                         selectedSeason = refreshed.seasons.firstOrNull()
                     }
-                }
+                })
                     .onSuccess {
                         seriesDetail = it
                         detail = it.item

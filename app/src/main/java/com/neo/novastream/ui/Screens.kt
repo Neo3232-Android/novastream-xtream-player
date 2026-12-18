@@ -817,9 +817,12 @@ fun HomeScreen(
     val groups = remember(state.favGroups, state.activeProfileId) {
         state.favGroups.filter { it.profileId == state.activeProfileId }
     }
+    val selectedGroup = remember(groups, selectedGroupId) {
+        groups.firstOrNull { it.id == selectedGroupId }
+    }
     val visibleFavorites = remember(
         state.favorites, state.watchlist, state.activeProfileId,
-        state.itemIndex, groups, selectedGroupId,
+        state.itemIndex, groups, selectedGroup,
         hideAdultRecs, homeHiddenKeys,
     ) {
         // Group items resolve from the catalog — visible even when
@@ -833,7 +836,6 @@ fun HomeScreen(
         // group showed its items.
         // A deleted group must fall back to All, not an empty row
         // with no chip selected.
-        val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
         val shownKeys = if (selectedGroup == null) {
             CatalogQuery.myListAllKeys(savedByKey.keys.toList(), groups)
         } else {
