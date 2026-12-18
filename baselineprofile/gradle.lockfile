@@ -244,6 +244,7 @@ io.coil-kt.coil3:coil-network-core:3.7.0=benchmarkReleaseTestedApks,nonMinifiedR
 io.coil-kt.coil3:coil-network-okhttp-jvm:3.7.0=benchmarkReleaseTestedApks,nonMinifiedReleaseTestedApks
 io.coil-kt.coil3:coil-network-okhttp:3.7.0=benchmarkReleaseTestedApks,nonMinifiedReleaseTestedApks
 io.coil-kt.coil3:coil:3.7.0=benchmarkReleaseTestedApks,nonMinifiedReleaseTestedApks
+io.put:media3-ffmpeg-decoder:1.11.1+2=benchmarkReleaseTestedApks,nonMinifiedReleaseTestedApks
 jakarta.activation:jakarta.activation-api:1.2.1=androidLintTool
 jakarta.xml.bind:jakarta.xml.bind-api:2.3.2=androidLintTool
 javax.inject:javax.inject:1=androidLintTool,benchmarkReleaseTestedApks,nonMinifiedReleaseTestedApks
