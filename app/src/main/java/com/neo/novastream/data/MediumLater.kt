@@ -553,11 +553,19 @@ object MediumLater {
             val abbreviated = core.size == 1 &&
                 core.first().length in 2..4 &&
                 core.first().any { it.isDigit() } &&
-                phraseFirstTokens2.any {
+                ((phraseFirstTokens2.any {
                     it.first() == core.first().first()
                 } && subtitleTokens.any {
                     it in phraseFirstTokens2 || it in expansionTokens2
-                }
+                }) ||
+                    // No phrase established yet (small pool):
+                    // "F9: The Fast Saga" from Fast X — initial
+                    // matches the seed word, subtitle carries it,
+                    // and a full cast name returns.
+                    (seed.isNotEmpty() &&
+                        core.first().first() == seed.first().first() &&
+                        seed.first() in subtitleTokens &&
+                        (sharedFull >= 1 || leadReturns)))
             val subtitleRescue = subtitleTokens.any {
                 it in expansionTokens2 ||
                     (seed.isNotEmpty() && it == seed.first() &&
