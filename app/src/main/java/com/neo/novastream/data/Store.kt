@@ -1045,7 +1045,7 @@ class Store(rawContext: Context) {
             val cacheDir = context.cacheDir
             val named = setOf(
                 "image_cache", "trailer-media", "subtitles", "updates",
-                PlaybackMediaCache.DIR_NAME,
+                "playback-media", // PlaybackMediaCache.DIR_NAME (literal: avoids UnstableApi opt-in here)
             )
             val other = (cacheDir.listFiles()
                 ?.filter { it.name !in named }
@@ -1066,7 +1066,7 @@ class Store(rawContext: Context) {
                 subtitleBytes = dirBytes(File(cacheDir, "subtitles")) +
                     dirBytes(File(cacheDir, "updates")),
                 playbackBytes = dirBytes(
-                    File(cacheDir, PlaybackMediaCache.DIR_NAME)
+                    File(cacheDir, "playback-media")
                 ),
                 otherBytes = other,
             )
