@@ -104,6 +104,7 @@ private fun OverlayHeader(title: String, onBack: () -> Unit) {
  * the persisted cast index plus catalog items whose known metadata names
  * them. No mass per-title server requests.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ActorScreen(
     vm: AppViewModel,
@@ -113,6 +114,8 @@ fun ActorScreen(
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
 ) {
     var query by remember(person.name) { mutableStateOf("") }
+    var sortMode by remember(person.name) { mutableStateOf("match") }
+    var typeFilter by remember(person.name) { mutableStateOf("all") }
     var visibleCount by remember(person.name) { mutableIntStateOf(90) }
     val catalog = state.catalog
     val hideAdult = adultHidden(state)
@@ -159,169 +162,319 @@ fun ActorScreen(
                 Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
             }
     }
-    val filtered = remember(query, allTitles) {
-        if (query.isBlank()) allTitles
-        else allTitles.filter {
-            CatalogQuery.smartMatchScore(query, it.name) != null
+    val filtered = remember(query, allTitles, sortMode, typeFilter) {
+        val searched = if (query.isBlank()) {
+            allTitles
+        } else {
+            allTitles.filter {
+                CatalogQuery.smartMatchScore(query, it.name) != null
+            }
+        }
+        val typed = when (typeFilter) {
+            "movie" -> searched.filter { it.type == ContentType.VOD }
+            "series" -> searched.filter {
+                it.type == ContentType.SERIES
+            }
+            else -> searched
+        }
+        when (sortMode) {
+            "az" -> typed.sortedBy { it.name.lowercase() }
+            "year" -> typed.sortedByDescending {
+                CatalogQuery.yearOf(it) ?: 0
+            }
+            "rating" -> typed.sortedByDescending { it.rating }
+            else -> typed
         }
     }
 
+    // Whole page scrolls as ONE grid (v1.2.161): compact
+    // header (photo stays 116dp, name/count/follow beside
+    // it), FULL bio (never truncated), then a sticky
+    // search + sort + filter bar, then full posters.
     Column(modifier = Modifier.fillMaxSize()) {
-        OverlayHeader(CatalogQuery.canonicalPersonName(person.name), onBack)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        OverlayHeader(
+            CatalogQuery.canonicalPersonName(person.name), onBack,
+        )
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(
+                state.settings.gridColumns.coerceIn(2, 5),
+            ),
+            contentPadding = PaddingValues(
+                horizontal = 20.dp, vertical = 8.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalItemSpacing = 16.dp,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            PersonAvatar(name = CatalogQuery.canonicalPersonName(person.name), photoUrl = knownPhoto, size = 116.dp)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                CatalogQuery.canonicalPersonName(person.name),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            if (person.character.isNotBlank()) {
-                Text(
-                    "as ${person.character}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                when {
-                    titles == null && allTitles.isEmpty() ->
-                        "Finding titles on your server…"
-                    allTitles.size == 1 -> "1 title on your server"
-                    else -> "${allTitles.size} titles on your server"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(10.dp))
-            val followed = MediumLater.isFollowed(
-                state.settings.followedActors, person.name,
-            )
-            NovaChip(
-                label = if (followed) "Following ✓" else "Follow",
-                selected = followed,
-                neonGlow = true,
+            item(
+                span = androidx.compose.foundation.lazy.staggeredgrid
+                    .StaggeredGridItemSpan.FullLine,
+                contentType = { "actorHeader" },
             ) {
-                vm.updateSettings {
-                    it.copy(
-                        followedActors = MediumLater.toggleFollowed(
-                            it.followedActors, person.name, knownPhoto,
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(16.dp),
+                    ) {
+                        // Photo same size as before (116dp) --
+                        // header is smaller by layout, not by
+                        // shrinking the photo.
+                        PersonAvatar(
+                            name = CatalogQuery
+                                .canonicalPersonName(person.name),
+                            photoUrl = knownPhoto,
+                            size = 116.dp,
                         )
-                    )
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                CatalogQuery
+                                    .canonicalPersonName(person.name),
+                                style = MaterialTheme.typography
+                                    .headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme
+                                    .onSurface,
+                            )
+                            if (person.character.isNotBlank()) {
+                                Text(
+                                    "as ${person.character}",
+                                    style = MaterialTheme.typography
+                                        .bodyMedium,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                when {
+                                    titles == null &&
+                                        allTitles.isEmpty() ->
+                                        "Finding titles…"
+                                    allTitles.size == 1 ->
+                                        "1 title on your server"
+                                    else ->
+                                        "${allTitles.size} titles " +
+                                            "on your server"
+                                },
+                                style = MaterialTheme.typography
+                                    .bodyMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                            val followed = MediumLater.isFollowed(
+                                state.settings.followedActors,
+                                person.name,
+                            )
+                            NovaChip(
+                                label = if (followed) {
+                                    "Following ✓"
+                                } else {
+                                    "Follow"
+                                },
+                                selected = followed,
+                                neonGlow = true,
+                            ) {
+                                vm.updateSettings {
+                                    it.copy(
+                                        followedActors = MediumLater
+                                            .toggleFollowed(
+                                                it.followedActors,
+                                                person.name,
+                                                knownPhoto,
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Full biography, never shortened: the
+                    // whole page scrolls, so it can be whole.
+                    val bio by produceState(
+                        initialValue = "", person.name,
+                    ) {
+                        value = PersonBio.fetch(
+                            CatalogQuery
+                                .canonicalPersonName(person.name),
+                        )
+                    }
+                    if (bio.isNotBlank()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            bio,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                    if (filmographyLoading) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                color = NovaColors.Magenta,
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Checking full filmography…",
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (titles != null && !filmographyLoading &&
+                        allTitles.size <= 1
+                    ) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "No other titles with ${person.name} " +
+                                "were found in your server's " +
+                                "catalog cast data.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            // Biography (Wikipedia summary, one request, cached;
-            // empty until/unless it lands — never blocks the page).
-            val bio by produceState(initialValue = "", person.name) {
-                value = PersonBio.fetch(
-                    CatalogQuery.canonicalPersonName(person.name)
-                )
-            }
-            if (bio.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    bio,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (filmographyLoading) {
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        color = NovaColors.Magenta,
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Checking full filmography…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (titles != null && !filmographyLoading && allTitles.size <= 1) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "No other titles with ${person.name} were found in your " +
-                        "server's catalog cast data.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        if (allTitles.size > 1) {
-            NovaSearchField(
-                value = query,
-                onValueChange = { query = it; visibleCount = 90 },
-                placeholder = "Search ${person.name}'s titles",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-        }
-        when {
-            titles == null && allTitles.isEmpty() -> Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    color = NovaColors.Magenta,
-                    modifier = Modifier.size(40.dp),
-                )
-            }
-            filtered.isEmpty() -> EmptyState(
-                if (query.isBlank()) "No titles found for ${person.name} yet."
-                else "No titles match \"$query\".",
-                Icons.Filled.Movie,
-            )
-            else -> LazyVerticalStaggeredGrid(
-                columns = StaggeredGridCells.Fixed(
-                    state.settings.gridColumns.coerceIn(2, 5)
-                ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalItemSpacing = 16.dp,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                staggeredItems(
-                    filtered.take(visibleCount),
-                    key = { "actor_${it.type}_${it.id}" },
-                    contentType = { "card" },
-                ) { item ->
-                    ItemGridCard(
-                        item = item,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(item, filtered) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
-                        naturalAspect = item.type != ContentType.LIVE,
-                    )
-                }
-                if (filtered.size > visibleCount) {
-                    item(span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
-                        GlassButton(
-                            text = "Show more (${filtered.size - visibleCount} left)",
-                            onClick = { visibleCount += 90 },
+            if (allTitles.size > 1) {
+                stickyHeader(contentType = { "actorSearch" }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                MaterialTheme.colorScheme.background
+                                    .copy(alpha = 0.92f),
+                            )
+                            .padding(vertical = 8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        NovaSearchField(
+                            value = query,
+                            onValueChange = {
+                                query = it
+                                visibleCount = 90
+                            },
+                            placeholder =
+                                "Search ${person.name}'s titles",
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(
+                                rememberScrollState(),
+                            ),
+                        ) {
+                            listOf(
+                                "all" to "All",
+                                "movie" to "Movies",
+                                "series" to "Series",
+                            ).forEach { (id, label) ->
+                                NovaChip(label, typeFilter == id) {
+                                    typeFilter = id
+                                    visibleCount = 90
+                                }
+                            }
+                            listOf(
+                                "match" to "Best match",
+                                "az" to "A–Z",
+                                "year" to "Newest",
+                                "rating" to "Top rated",
+                            ).forEach { (id, label) ->
+                                NovaChip(
+                                    "Sort: $label",
+                                    sortMode == id,
+                                ) {
+                                    sortMode = id
+                                    visibleCount = 90
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            when {
+                titles == null && allTitles.isEmpty() -> item(
+                    span = androidx.compose.foundation.lazy
+                        .staggeredgrid.StaggeredGridItemSpan.FullLine,
+                    contentType = { "actorLoading" },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = NovaColors.Magenta,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                }
+                filtered.isEmpty() -> item(
+                    span = androidx.compose.foundation.lazy
+                        .staggeredgrid.StaggeredGridItemSpan.FullLine,
+                    contentType = { "actorEmpty" },
+                ) {
+                    EmptyState(
+                        if (query.isBlank() &&
+                            typeFilter == "all"
+                        ) {
+                            "No titles found for ${person.name} yet."
+                        } else {
+                            "No titles match your search/filter."
+                        },
+                        Icons.Filled.Movie,
+                    )
+                }
+                else -> {
+                    staggeredItems(
+                        filtered.take(visibleCount),
+                        key = { "actor_${it.type}_${it.id}" },
+                        contentType = { "card" },
+                    ) { item ->
+                        ItemGridCard(
+                            item = item,
+                            isFavorite = "${item.type}_${item.id}" in
+                                state.favoriteKeys,
+                            onClick = { onOpenItem(item, filtered) },
+                            onToggleFavorite = {
+                                vm.toggleFavorite(item)
+                            },
+                            watched = "${item.type}_${item.id}" in
+                                state.watchedKeys,
+                            // Full posters, natural aspect.
+                            naturalAspect = item.type !=
+                                ContentType.LIVE,
+                        )
+                    }
+                    if (filtered.size > visibleCount) {
+                        item(
+                            span = androidx.compose.foundation.lazy
+                                .staggeredgrid
+                                .StaggeredGridItemSpan.FullLine,
+                            contentType = { "actorMore" },
+                        ) {
+                            GlassButton(
+                                text = "Show more (" +
+                                    "${filtered.size - visibleCount}" +
+                                    " left)",
+                                onClick = { visibleCount += 90 },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
