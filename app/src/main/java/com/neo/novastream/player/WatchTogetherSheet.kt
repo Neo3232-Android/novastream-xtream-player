@@ -85,6 +85,9 @@ fun WatchTogetherSheet(
     var joinCode by remember { mutableStateOf("") }
     var chatText by remember { mutableStateOf("") }
     var copied by remember(session.code) { mutableStateOf(false) }
+    // Scheduled pause chosen before the room exists; applied
+    // to the session the moment the host creates the room.
+    var pendingPauseAtMs by remember { mutableLongStateOf(0L) }
     val clipboard = LocalClipboardManager.current
     val active = WatchTogetherSession.active
 
@@ -158,24 +161,26 @@ fun WatchTogetherSheet(
             Spacer(Modifier.height(18.dp))
 
             if (!active) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        "Scheduled start",
-                        "Pause on buffer",
-                        "Hard seek > 0.5s",
-                    ).forEach { label ->
-                        WtChip(label, Modifier.weight(1f))
-                    }
-                }
+                // Same Room options card as inside the room --
+                // no loose feature chips at either entry point.
+                WtRoomOptions(
+                    isHost = true,
+                    scheduledPauseAtLocalMs = pendingPauseAtMs,
+                    onSetScheduledPause = { pendingPauseAtMs = it },
+                )
                 Spacer(Modifier.height(20.dp))
                 WtGradientButton("Create room as host") {
                     val code = WatchTogether.newRoomCode()
                     WatchTogetherSession.start(
                         code = code, isHost = true, memberName = "Host",
                     )
+                    if (pendingPauseAtMs >
+                        System.currentTimeMillis()
+                    ) {
+                        WatchTogetherSession.setScheduledPause(
+                            pendingPauseAtMs,
+                        )
+                    }
                     onRoomCreated(code)
                 }
                 Spacer(Modifier.height(18.dp))
@@ -853,6 +858,8 @@ private fun WtMemberCard(name: String, modifier: Modifier = Modifier) {
 private fun WtRoomOptions(
     isHost: Boolean,
     scheduledPauseAtLocalMs: Long,
+    onSetScheduledPause: (Long) -> Unit =
+        { WatchTogetherSession.setScheduledPause(it) },
 ) {
     var expanded by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1030,7 +1037,7 @@ private fun WtRoomOptions(
                                 index = index,
                                 modifier = Modifier.weight(1f),
                             ) {
-                                WatchTogetherSession.setScheduledPause(
+                                onSetScheduledPause(
                                     System.currentTimeMillis() +
                                         mins * 60_000L,
                                 )
@@ -1055,8 +1062,7 @@ private fun WtRoomOptions(
                                     interactionSource = cancelInteraction,
                                     indication = null,
                                 ) {
-                                    WatchTogetherSession
-                                        .setScheduledPause(0L)
+                                    onSetScheduledPause(0L)
                                 }
                                 .padding(
                                     horizontal = 20.dp, vertical = 9.dp,
