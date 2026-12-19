@@ -1105,6 +1105,16 @@ fun ItemDetailScreen(
                         modifier = Modifier.weight(1.35f),
                     )
                 }
+                if (detail.type != ContentType.LIVE) {
+                    // In-app official trailer (Media3) — never the YouTube app.
+                    GlassButton(
+                        text = "Trailer",
+                        onClick = { showTrailer = true },
+                        neonGlow = true,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(0.95f),
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(44.dp)
@@ -1157,40 +1167,6 @@ fun ItemDetailScreen(
                         neonGlow = true,
                     )
                 }
-                if (detail.type != ContentType.LIVE) {
-                    // In-app official trailer (Media3) — never the YouTube app.
-                    GlassButton(
-                        text = "Trailer",
-                        onClick = { showTrailer = true },
-                        neonGlow = true,
-                        horizontalPadding = 10.dp,
-                        modifier = Modifier.weight(0.95f),
-                    )
-                }
-            }
-        }
-
-        item(key = "chips", contentType = "actions") {
-            // Full-width row, evenly weighted (v1.2.38): buttons
-            // align edge-to-edge like the Play row above instead
-            // of clustering at random widths on the left.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NovaChip(
-                    label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
-                    selected = vm.isWatched(detail),
-                    modifier = Modifier.weight(1.15f),
-                    neonGlow = true,
-                    fillWidth = true,
-                    onClick = { vm.toggleWatched(detail) },
-                )
-                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1.05f), neonGlow = true, fillWidth = true, onClick = {
-                    showGroups = true
-                })
                 // Watch Together replaces Share (Mohammed:
                 // Share was useless here; Versions already has
                 // its own row below). Icon only (v1.2.160): the
@@ -1278,6 +1254,30 @@ fun ItemDetailScreen(
                         }
                     },
                 )
+            }
+        }
+
+        item(key = "chips", contentType = "actions") {
+            // Full-width row, evenly weighted (v1.2.38): buttons
+            // align edge-to-edge like the Play row above instead
+            // of clustering at random widths on the left.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NovaChip(
+                    label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
+                    selected = vm.isWatched(detail),
+                    modifier = Modifier.weight(1f),
+                    neonGlow = true,
+                    fillWidth = true,
+                    onClick = { vm.toggleWatched(detail) },
+                )
+                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1f), neonGlow = true, fillWidth = true, onClick = {
+                    showGroups = true
+                })
             }
         }
 
