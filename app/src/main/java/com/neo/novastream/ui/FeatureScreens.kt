@@ -188,10 +188,12 @@ fun ActorScreen(
         }
     }
 
-    // Whole page scrolls as ONE grid (v1.2.161): compact
-    // header (photo stays 116dp, name/count/follow beside
-    // it), FULL bio (never truncated), then a sticky
-    // search + sort + filter bar, then full posters.
+    // Whole page scrolls as ONE grid: compact header
+    // (photo stays 116dp, name/count/follow beside it),
+    // FULL bio (never truncated), then search + sort +
+    // filter as a normal row that scrolls away with the
+    // page (v1.2.162: sticky bar overlapped posters with
+    // a black rectangle), then full posters.
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(
             CatalogQuery.canonicalPersonName(person.name), onBack,
@@ -351,15 +353,15 @@ fun ActorScreen(
                 }
             }
             if (allTitles.size > 1) {
-                stickyHeader(contentType = { "actorSearch" }) {
+                item(
+                    span = {
+                        androidx.compose.foundation.lazy.grid
+                            .GridItemSpan(maxLineSpan)
+                    },
+                    contentType = { "actorSearch" },
+                ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                MaterialTheme.colorScheme.background
-                                    .copy(alpha = 0.92f),
-                            )
-                            .padding(vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement =
                             Arrangement.spacedBy(8.dp),
                     ) {
