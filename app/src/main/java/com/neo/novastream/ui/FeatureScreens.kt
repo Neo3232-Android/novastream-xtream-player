@@ -5,6 +5,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -195,20 +196,22 @@ fun ActorScreen(
         OverlayHeader(
             CatalogQuery.canonicalPersonName(person.name), onBack,
         )
-        LazyVerticalStaggeredGrid(
-            columns = StaggeredGridCells.Fixed(
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(
                 state.settings.gridColumns.coerceIn(2, 5),
             ),
             contentPadding = PaddingValues(
                 horizontal = 20.dp, vertical = 8.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalItemSpacing = 16.dp,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             item(
-                span = androidx.compose.foundation.lazy.staggeredgrid
-                    .StaggeredGridItemSpan.FullLine,
+                span = {
+                    androidx.compose.foundation.lazy.grid
+                        .GridItemSpan(maxLineSpan)
+                },
                 contentType = { "actorHeader" },
             ) {
                 Column {
@@ -407,8 +410,10 @@ fun ActorScreen(
             }
             when {
                 titles == null && allTitles.isEmpty() -> item(
-                    span = androidx.compose.foundation.lazy
-                        .staggeredgrid.StaggeredGridItemSpan.FullLine,
+                    span = {
+                        androidx.compose.foundation.lazy.grid
+                            .GridItemSpan(maxLineSpan)
+                    },
                     contentType = { "actorLoading" },
                 ) {
                     Box(
@@ -424,8 +429,10 @@ fun ActorScreen(
                     }
                 }
                 filtered.isEmpty() -> item(
-                    span = androidx.compose.foundation.lazy
-                        .staggeredgrid.StaggeredGridItemSpan.FullLine,
+                    span = {
+                        androidx.compose.foundation.lazy.grid
+                            .GridItemSpan(maxLineSpan)
+                    },
                     contentType = { "actorEmpty" },
                 ) {
                     EmptyState(
@@ -440,7 +447,7 @@ fun ActorScreen(
                     )
                 }
                 else -> {
-                    staggeredItems(
+                    items(
                         filtered.take(visibleCount),
                         key = { "actor_${it.type}_${it.id}" },
                         contentType = { "card" },
@@ -462,9 +469,10 @@ fun ActorScreen(
                     }
                     if (filtered.size > visibleCount) {
                         item(
-                            span = androidx.compose.foundation.lazy
-                                .staggeredgrid
-                                .StaggeredGridItemSpan.FullLine,
+                            span = {
+                                androidx.compose.foundation.lazy.grid
+                                    .GridItemSpan(maxLineSpan)
+                            },
                             contentType = { "actorMore" },
                         ) {
                             GlassButton(
