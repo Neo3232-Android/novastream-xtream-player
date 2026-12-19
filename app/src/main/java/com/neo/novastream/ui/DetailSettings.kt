@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
@@ -684,6 +685,50 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
     }
 }
 
+
+/**
+ * One labelled cell of the detail glass action bar (v1.2.164,
+ * Mohammed-approved preview): his exact icon over its word,
+ * centred, equal share of the bar, existing press bounce only.
+ */
+@Composable
+private fun DetailGlassAction(
+    label: String,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .heightIn(min = 64.dp)
+            .pressBounce(interaction, 0.92f)
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+            }
+            .clickable(interactionSource = interaction, indication = null) {
+                onClick()
+            }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        icon()
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
 @androidx.media3.common.util.UnstableApi
 @Composable
 fun ItemDetailScreen(
@@ -736,6 +781,7 @@ fun ItemDetailScreen(
     var loadingGuide by remember(detailStateKey) { mutableStateOf(false) }
     val isFavorite = vm.isFavorite(detail)
     var showGroups by remember { mutableStateOf(false) }
+    var showMoreActions by remember(detailStateKey) { mutableStateOf(false) }
     var showVersions by remember(detailStateKey) { mutableStateOf(false) }
     var showTrailer by remember(detailStateKey) { mutableStateOf(false) }
     val notifPermission = rememberLauncherForActivityResult(
@@ -1000,284 +1046,272 @@ fun ItemDetailScreen(
         }
 
         item(key = "actions", contentType = "actions") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bouncyEntrance(2)
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-                // Tighter gaps + smaller circles give Play/Resume
-                // real breathing room (v1.2.38: "Resume E1 · 9:08"
-                // was cramped and shrunk against the pill edges).
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (detail.type == ContentType.SERIES) {
-                    // Series Play/Resume (v1.2.20): no scrolling to the
-                    // episode list. Resume the in-progress episode at its
-                    // saved position, else play the first unwatched one
-                    // (S1E1 when fresh). Heart/Trailer stay beside it;
-                    // weight(fill=false) caps the longer Resume label so
-                    // it can never push them off-screen, and fitText
-                    // shrinks it to fit fully (no ellipsis).
+            // Glass action layout (v1.2.164, Mohammed-approved
+            // preview on his Home Alone screenshot): Play keeps
+            // its CURRENT shape/icon/colours exactly (only the
+            // label becomes Resume when resuming) beside the
+            // original Trailer pill; Favorite / Download /
+            // Together / More sit in ONE labelled glass bar
+            // below instead of seven separate buttons crowding
+            // two rows. Mark watched + Add to group live inside
+            // More. Live adjusts: Watch live takes the row and
+            // the bar drops Download (no Trailer either).
+            val seriesTarget = if (detail.type == ContentType.SERIES) {
+                remember(
+                    seriesDetail, detail.id, state.activeProfileId,
+                    progress.continueWatching, progress.history,
+                ) {
+                    seriesDetail?.let { sd ->
+                        SeriesPlay.target(
+                            seriesId = detail.id,
+                            profileId = state.activeProfileId,
+                            episodes = sd.episodes,
+                            continueWatching = progress.continueWatching,
+                            history = progress.history,
+                        )
+                    }
+                }
+            } else {
+                null
+            }
+            // Movie Resume label: same continue-watching row
+            // playRequestFor resumes from, so the word always
+            // matches what tapping actually does.
+            val movieResuming = detail.type == ContentType.VOD &&
+                progress.continueWatching.any {
+                    it.profileId == state.activeProfileId &&
+                        it.type == detail.type &&
+                        it.itemId == detail.id &&
+                        it.positionMs > 0L
+                }
+            val playSeries: (Boolean) -> Unit = { watchTogether ->
+                val sd = seriesDetail
+                val target = seriesTarget
+                if (target != null && sd != null) {
+                    val request = vm.playRequestForEpisode(
+                        detail, target.episode, sd.episodes,
+                        target.resumePositionMs,
+                    )
+                    onPlay(
+                        if (watchTogether) {
+                            request.copy(openWatchTogether = true)
+                        } else {
+                            request
+                        }
+                    )
+                } else if (!playPending) {
                     // Play is ALWAYS full-colour and tappable
-                    // (v1.2.133): grey-until-loaded read as broken.
-                    // Tapping before episodes land queues playback
-                    // the moment they arrive.
-                    val target = remember(
-                        seriesDetail, detail.id, state.activeProfileId,
-                        progress.continueWatching, progress.history,
-                    ) {
-                        seriesDetail?.let { sd ->
+                    // (v1.2.133): tapping before episodes land
+                    // queues playback the moment they arrive.
+                    playPending = true
+                    detailScope.launch {
+                        val loaded = vm.fetchSeriesDetail(item).getOrNull()
+                        playPending = false
+                        val loadedTarget = loaded?.let {
                             SeriesPlay.target(
                                 seriesId = detail.id,
                                 profileId = state.activeProfileId,
-                                episodes = sd.episodes,
+                                episodes = it.episodes,
                                 continueWatching = progress.continueWatching,
                                 history = progress.history,
                             )
                         }
-                    }
-                    GradientButton(
-                        text = target?.label() ?: "Play",
-                        onClick = {
-                            val sd = seriesDetail
-                            if (target != null && sd != null) {
-                                onPlay(
-                                    vm.playRequestForEpisode(
-                                        detail, target.episode, sd.episodes,
-                                        target.resumePositionMs,
-                                    )
-                                )
-                            } else if (!playPending) {
-                                playPending = true
-                                detailScope.launch {
-                                    val loaded = vm.fetchSeriesDetail(item)
-                                        .getOrNull()
-                                    playPending = false
-                                    val loadedTarget = loaded?.let {
-                                        SeriesPlay.target(
-                                            seriesId = detail.id,
-                                            profileId = state.activeProfileId,
-                                            episodes = it.episodes,
-                                            continueWatching =
-                                                progress.continueWatching,
-                                            history = progress.history,
-                                        )
-                                    }
-                                    if (loaded != null &&
-                                        loadedTarget != null
-                                    ) {
-                                        seriesDetail = loaded
-                                        onPlay(
-                                            vm.playRequestForEpisode(
-                                                detail,
-                                                loadedTarget.episode,
-                                                loaded.episodes,
-                                                loadedTarget.resumePositionMs,
-                                            )
-                                        )
-                                    } else {
-                                        NovaToast.makeText(
-                                            context,
-                                            "Episodes still loading…",
-                                            NovaToast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                            }
-                        },
-                        icon = Icons.Filled.PlayArrow,
-                        enabled = true,
-                        fitText = true,
-                        glowingIcon = true,
-                        modifier = Modifier.weight(1.55f),
-                    )
-                } else {
-                    GradientButton(
-                        text = if (detail.type == ContentType.LIVE) "Watch live" else "Play",
-                        onClick = { onPlay(vm.playRequestFor(detail, siblings)) },
-                        icon = Icons.Filled.PlayArrow,
-                        // fitText like series Play (v1.2.83): without
-                        // it the 20dp padding + 40dp icon squeezed
-                        // "Play" to "Pl…" in the weighted pill.
-                        fitText = true,
-                        glowingIcon = true,
-                        modifier = Modifier.weight(1.35f),
-                    )
-                }
-                if (detail.type != ContentType.LIVE) {
-                    // In-app official trailer (Media3) — never the YouTube app.
-                    GlassButton(
-                        text = "Trailer",
-                        onClick = { showTrailer = true },
-                        neonGlow = true,
-                        horizontalPadding = 10.dp,
-                        modifier = Modifier.weight(0.95f),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .classicCircle(neonGlow = true)
-                        .clickable { vm.toggleFavorite(detail) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FavoriteHeart(isFavorite, modifier = Modifier.size(24.dp))
-                }
-                if (detail.type != ContentType.LIVE) {
-                    // All buttons present for series too (v1.2.37):
-                    // series download = selected season's episodes.
-                    GlassIconButton(
-                        icon = Icons.Filled.Download,
-                        contentDescription = "Download",
-                        onClick = {
-                            val sd = seriesDetail
-                            val message = when {
-                                detail.type == ContentType.VOD ->
-                                    if (vm.download(vm.playRequestFor(detail)))
-                                        "Download started"
-                                    else "This stream can't be downloaded"
-                                sd == null -> "Episodes still loading…"
-                                else -> {
-                                    val season = selectedSeason
-                                        ?: sd.seasons.firstOrNull()
-                                    val episodes = sd.episodes.filter {
-                                        it.season == season
-                                    }
-                                    val started = vm.downloadSeason(
-                                        episodes.map { episode ->
-                                            vm.playRequestForEpisode(
-                                                detail, episode, sd.episodes,
-                                            )
-                                        },
-                                    )
-                                    if (started > 0)
-                                        "Downloading $started episodes one at a time"
-                                    else
-                                        "Season already downloaded or can't be downloaded"
-                                }
-                            }
-                            NovaToast.makeText(
-                                context, message, NovaToast.LENGTH_SHORT,
-                            ).show()
-                        },
-                        tint = Color.White,
-                        size = 44.dp,
-                        iconSize = 24.dp,
-                        neonGlow = true,
-                    )
-                }
-                // Watch Together replaces Share (Mohammed:
-                // Share was useless here; Versions already has
-                // its own row below). Icon only (v1.2.160): the
-                // word cramped this row; the Groups icon is the
-                // same one the player top bar uses, and the
-                // content description keeps it labelled for
-                // TalkBack. Starts playback exactly like
-                // Play/Resume -- same episode + position for
-                // series -- with the room sheet open, so he
-                // can create/join a room right away.
-                GlassIconButton(
-                    icon = Icons.Filled.Groups,
-                    contentDescription = "Watch Together",
-                    size = 44.dp,
-                    iconSize = 24.dp,
-                    neonGlow = true,
-                    onClick = {
-                        if (detail.type == ContentType.SERIES) {
-                            val sd = seriesDetail
-                            val target = sd?.let {
-                                SeriesPlay.target(
-                                    seriesId = detail.id,
-                                    profileId = state.activeProfileId,
-                                    episodes = it.episodes,
-                                    continueWatching =
-                                        progress.continueWatching,
-                                    history = progress.history,
-                                )
-                            }
-                            if (target != null && sd != null) {
-                                onPlay(
-                                    vm.playRequestForEpisode(
-                                        detail, target.episode,
-                                        sd.episodes,
-                                        target.resumePositionMs,
-                                    ).copy(openWatchTogether = true)
-                                )
-                            } else if (!playPending) {
-                                playPending = true
-                                detailScope.launch {
-                                    val loaded = vm
-                                        .fetchSeriesDetail(item)
-                                        .getOrNull()
-                                    playPending = false
-                                    val loadedTarget = loaded?.let {
-                                        SeriesPlay.target(
-                                            seriesId = detail.id,
-                                            profileId =
-                                                state.activeProfileId,
-                                            episodes = it.episodes,
-                                            continueWatching =
-                                                progress.continueWatching,
-                                            history = progress.history,
-                                        )
-                                    }
-                                    if (loaded != null &&
-                                        loadedTarget != null
-                                    ) {
-                                        seriesDetail = loaded
-                                        onPlay(
-                                            vm.playRequestForEpisode(
-                                                detail,
-                                                loadedTarget.episode,
-                                                loaded.episodes,
-                                                loadedTarget
-                                                    .resumePositionMs,
-                                            ).copy(
-                                                openWatchTogether = true,
-                                            )
-                                        )
-                                    } else {
-                                        NovaToast.makeText(
-                                            context,
-                                            "Episodes still loading…",
-                                            NovaToast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                            }
-                        } else {
-                            onPlay(
-                                vm.playRequestFor(detail, siblings)
-                                    .copy(openWatchTogether = true)
+                        if (loaded != null && loadedTarget != null) {
+                            seriesDetail = loaded
+                            val request = vm.playRequestForEpisode(
+                                detail, loadedTarget.episode,
+                                loaded.episodes,
+                                loadedTarget.resumePositionMs,
                             )
+                            onPlay(
+                                if (watchTogether) {
+                                    request.copy(openWatchTogether = true)
+                                } else {
+                                    request
+                                }
+                            )
+                        } else {
+                            NovaToast.makeText(
+                                context,
+                                "Episodes still loading\u2026",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
                         }
-                    },
-                )
+                    }
+                }
             }
-        }
-
-        item(key = "chips", contentType = "actions") {
-            // Full-width row, evenly weighted (v1.2.38): buttons
-            // align edge-to-edge like the Play row above instead
-            // of clustering at random widths on the left.
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .bouncyEntrance(2)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                NovaChip(
-                    label = if (vm.isWatched(detail)) "Watched ✓" else "Mark watched",
-                    selected = vm.isWatched(detail),
-                    modifier = Modifier.weight(1f),
-                    neonGlow = true,
-                    fillWidth = true,
-                    onClick = { vm.toggleWatched(detail) },
-                )
-                NovaChip(label = "Add to group", selected = false, modifier = Modifier.weight(1f), neonGlow = true, fillWidth = true, onClick = {
-                    showGroups = true
-                })
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (detail.type == ContentType.SERIES) {
+                        GradientButton(
+                            text = seriesTarget?.label() ?: "Play",
+                            onClick = { playSeries(false) },
+                            icon = Icons.Filled.PlayArrow,
+                            enabled = true,
+                            fitText = true,
+                            glowingIcon = true,
+                            modifier = Modifier.weight(1.3f),
+                        )
+                    } else {
+                        GradientButton(
+                            text = when {
+                                detail.type == ContentType.LIVE -> "Watch live"
+                                movieResuming -> "Resume"
+                                else -> "Play"
+                            },
+                            onClick = {
+                                onPlay(vm.playRequestFor(detail, siblings))
+                            },
+                            icon = Icons.Filled.PlayArrow,
+                            fitText = true,
+                            glowingIcon = true,
+                            modifier = Modifier.weight(1.3f),
+                        )
+                    }
+                    if (detail.type != ContentType.LIVE) {
+                        // Trailer as it was: original translucent
+                        // glass pill, neon glow, white word.
+                        GlassButton(
+                            text = "Trailer",
+                            onClick = { showTrailer = true },
+                            neonGlow = true,
+                            horizontalPadding = 10.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color(0xFF14132E).copy(alpha = 0.72f))
+                        .border(1.dp, NovaColors.auroraRim, RoundedCornerShape(26.dp))
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DetailGlassAction(
+                        label = "Favorite",
+                        description = if (isFavorite) {
+                            "Remove from favorites"
+                        } else {
+                            "Add to favorites"
+                        },
+                        onClick = { vm.toggleFavorite(detail) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        FavoriteHeart(isFavorite, modifier = Modifier.size(26.dp))
+                    }
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .height(38.dp)
+                            .background(Color.White.copy(alpha = 0.16f))
+                    )
+                    if (detail.type != ContentType.LIVE) {
+                        DetailGlassAction(
+                            label = "Download",
+                            description = "Download",
+                            onClick = {
+                                val sd = seriesDetail
+                                val message = when {
+                                    detail.type == ContentType.VOD ->
+                                        if (vm.download(vm.playRequestFor(detail))) {
+                                            "Download started"
+                                        } else {
+                                            "This stream can't be downloaded"
+                                        }
+                                    sd == null -> "Episodes still loading\u2026"
+                                    else -> {
+                                        val season = selectedSeason
+                                            ?: sd.seasons.firstOrNull()
+                                        val episodes = sd.episodes.filter {
+                                            it.season == season
+                                        }
+                                        val started = vm.downloadSeason(
+                                            episodes.map { episode ->
+                                                vm.playRequestForEpisode(
+                                                    detail, episode, sd.episodes,
+                                                )
+                                            },
+                                        )
+                                        if (started > 0) {
+                                            "Downloading $started episodes one at a time"
+                                        } else {
+                                            "Season already downloaded or can't be downloaded"
+                                        }
+                                    }
+                                }
+                                NovaToast.makeText(
+                                    context, message, NovaToast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                Icons.Filled.Download,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(38.dp)
+                                .background(Color.White.copy(alpha = 0.16f))
+                        )
+                    }
+                    DetailGlassAction(
+                        label = "Together",
+                        description = "Watch Together",
+                        onClick = {
+                            if (detail.type == ContentType.SERIES) {
+                                playSeries(true)
+                            } else {
+                                onPlay(
+                                    vm.playRequestFor(detail, siblings)
+                                        .copy(openWatchTogether = true)
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.Groups,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .height(38.dp)
+                            .background(Color.White.copy(alpha = 0.16f))
+                    )
+                    DetailGlassAction(
+                        label = "More",
+                        description = "More actions",
+                        onClick = { showMoreActions = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreHoriz,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -2189,6 +2223,50 @@ fun ItemDetailScreen(
         }
 
         item(key = "bottomSpacer", contentType = "spacer") { Spacer(Modifier.height(32.dp)) }
+    }
+    if (showMoreActions) {
+        // Mark watched + Add to group moved here from the old
+        // second chip row (v1.2.164 glass action layout).
+        NovaDialog(
+            onDismissRequest = { showMoreActions = false },
+            icon = Icons.Filled.MoreHoriz,
+            title = "More actions",
+            subtitle = detail.name,
+            buttons = {
+                GlassButton(
+                    text = "Close",
+                    onClick = { showMoreActions = false },
+                    modifier = Modifier.weight(1f),
+                )
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassButton(
+                    text = if (vm.isWatched(detail)) {
+                        "Watched \u2713"
+                    } else {
+                        "Mark watched"
+                    },
+                    icon = Icons.Filled.Check,
+                    neonGlow = true,
+                    onClick = {
+                        vm.toggleWatched(detail)
+                        showMoreActions = false
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                GlassButton(
+                    text = "Add to group",
+                    icon = Icons.Filled.Add,
+                    neonGlow = true,
+                    onClick = {
+                        showMoreActions = false
+                        showGroups = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
     if (showGroups) {
         FavGroupsDialog(vm, state, item = detail, onDismiss = { showGroups = false })
