@@ -7,6 +7,8 @@ import com.neo.novastream.ui.accentColor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -106,6 +108,25 @@ class AccentColorTest {
         assertEquals("Nebula Silk", defaults.designTheme)
         assertEquals("Nova", defaults.themePack)
         assertEquals("indigo", defaults.accent)
+    }
+
+    @Test
+    fun verticalTickGradientFollowsThemeAccent() {
+        // v1.2.166: every vertical section tick (Facts, Tune
+        // recommendations, Cast, Director, SectionHeader) reads
+        // this one token, so they are the same colour by
+        // construction and change with the theme accent.
+        NovaColors.applyTheme("indigo", "Nova")
+        val indigoTick = NovaColors.accentGradientVertical
+        // Unchanged theme: same brush instance (perf guard, no
+        // app-wide invalidation on every UiState tick).
+        NovaColors.applyTheme("indigo", "Nova")
+        assertSame(indigoTick, NovaColors.accentGradientVertical)
+        NovaColors.applyAccent("amber")
+        assertNotSame(indigoTick, NovaColors.accentGradientVertical)
+        assertEquals(NovaColors.accentTrio("amber"), NovaColors.accentColors)
+        NovaColors.applyAccent("teal")
+        assertEquals(NovaColors.accentTrio("teal"), NovaColors.accentColors)
     }
 
     @Test

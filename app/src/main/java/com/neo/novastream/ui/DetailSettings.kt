@@ -1561,14 +1561,11 @@ fun ItemDetailScreen(
                                         .width(4.dp)
                                         .height(24.dp)
                                         .clip(RoundedCornerShape(50))
+                                        // Shared token: every
+                                        // section tick matches
+                                        // this Facts line.
                                         .background(
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    NovaColors.Violet,
-                                                    NovaColors.Magenta,
-                                                    NovaColors.Cyan,
-                                                ),
-                                            ),
+                                            NovaColors.accentGradientVertical,
                                         ),
                                 )
                                 Spacer(Modifier.width(10.dp))
@@ -7343,7 +7340,8 @@ private fun ExtrasSectionHeader(title: String) {
             modifier = Modifier
                 .size(width = 4.dp, height = 18.dp)
                 .clip(RoundedCornerShape(50))
-                .background(NovaColors.accentGradient),
+                // Same vertical gradient as the Facts tick.
+                .background(NovaColors.accentGradientVertical),
         )
         Spacer(Modifier.width(10.dp))
         Text(

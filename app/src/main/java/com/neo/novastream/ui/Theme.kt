@@ -163,6 +163,17 @@ object NovaColors {
     var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors))
     var accentGradientDiagonal: Brush by mutableStateOf(Brush.linearGradient(accentColors))
 
+    /** Vertical form of the signature gradient for the slim
+     *  section tick beside Facts / Tune recommendations / Cast /
+     *  Director / every SectionHeader (v1.2.166, Mohammed: every
+     *  vertical line the same colour as Facts, changing with the
+     *  theme). The horizontal brush on a 4dp-wide tick only ever
+     *  showed its middle slice (solid pink), so the ticks looked
+     *  different from Facts' vertical violet->pink->cyan. One
+     *  shared token: all ticks are identical by construction and
+     *  follow the accent/theme trio via setAccents. */
+    var accentGradientVertical: Brush by mutableStateOf(Brush.verticalGradient(accentColors))
+
     private fun Color.darken(factor: Float): Color =
         Color(red * factor, green * factor, blue * factor, alpha)
 
@@ -177,6 +188,7 @@ object NovaColors {
         Cyan = colors[2]
         accentGradient = Brush.horizontalGradient(colors)
         accentGradientDiagonal = Brush.linearGradient(colors)
+        accentGradientVertical = Brush.verticalGradient(colors)
         // Aurora BUTTONS are highlights, so they follow the accent.
         // Card rims/fills/glass are pack mood (applyPack below).
         auroraButtonFill = Brush.horizontalGradient(

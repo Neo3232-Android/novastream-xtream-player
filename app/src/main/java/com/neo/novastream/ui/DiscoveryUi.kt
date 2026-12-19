@@ -104,7 +104,8 @@ fun TasteSignalRow(
                     .width(4.dp)
                     .height(20.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.accentGradient),
+                    // Same vertical gradient as the Facts tick.
+                    .background(NovaColors.accentGradientVertical),
             )
             Spacer(Modifier.width(10.dp))
             Text(
