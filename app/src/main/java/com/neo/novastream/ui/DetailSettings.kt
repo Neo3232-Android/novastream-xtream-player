@@ -5122,70 +5122,257 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
+        // Catalog, cleaned up (v1.2.161): frequency is a
+        // stylish picker shape (not chips), status is one
+        // pill line, refresh is primary, health is a flat
+        // row with its result inline.
         Column(
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                "Automatic refresh",
-                style = MaterialTheme.typography.bodyLarge,
+            var frequencyExpanded by remember { mutableStateOf(false) }
+            val frequencyInteraction =
+                remember { MutableInteractionSource() }
+            val frequencyChevron by animateFloatAsState(
+                targetValue = if (frequencyExpanded) 180f else 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.72f, stiffness = 380f,
+                ),
+                label = "frequencyChevron",
             )
-            Text(
-                "Manual Refresh is always available. Auto-refresh never " +
-                    "interrupts playback — it waits until you exit the player, " +
-                    "and updates quietly in the background while you browse.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
                 modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(NovaColors.InkCard)
+                    .border(
+                        1.dp,
+                        NovaColors.Violet.copy(alpha = 0.30f),
+                        RoundedCornerShape(22.dp),
+                    ),
             ) {
-                AppSettings.AUTO_REFRESH_OPTIONS.forEach { option ->
-                    NovaChip(option, settings.autoRefresh == option) {
-                        vm.updateSettings { it.copy(autoRefresh = option) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressBounce(frequencyInteraction, 0.985f)
+                        .clickable(
+                            interactionSource = frequencyInteraction,
+                            indication = null,
+                        ) { frequencyExpanded = !frequencyExpanded }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Automatic refresh",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Never interrupts playback",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NovaColors.TextSecondary,
+                        )
+                    }
+                    Text(
+                        settings.autoRefresh,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = NovaColors.Cyan,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Change refresh frequency",
+                        tint = NovaColors.TextSecondary,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                rotationZ = frequencyChevron
+                            },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = frequencyExpanded,
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = 0.86f, stiffness = 320f,
+                        ),
+                    ) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(180)) +
+                        fadeOut(tween(120)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 10.dp, end = 10.dp, bottom = 10.dp,
+                        ),
+                    ) {
+                        AppSettings.AUTO_REFRESH_OPTIONS
+                            .forEach { option ->
+                                val selected =
+                                    settings.autoRefresh == option
+                                val optionInteraction = remember(option) {
+                                    MutableInteractionSource()
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .then(
+                                            if (selected) {
+                                                Modifier.background(
+                                                    NovaColors
+                                                        .accentGradient,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .pressBounce(
+                                            optionInteraction, 0.98f,
+                                        )
+                                        .clickable(
+                                            interactionSource =
+                                                optionInteraction,
+                                            indication = null,
+                                        ) {
+                                            vm.updateSettings {
+                                                it.copy(
+                                                    autoRefresh = option,
+                                                )
+                                            }
+                                            frequencyExpanded = false
+                                        }
+                                        .padding(
+                                            horizontal = 14.dp,
+                                            vertical = 11.dp,
+                                        ),
+                                    verticalAlignment =
+                                        Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        option,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme
+                                            .typography.bodyLarge,
+                                        fontWeight = if (selected) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = if (selected) {
+                                            Color.White
+                                        } else {
+                                            NovaColors.TextPrimary
+                                        },
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
                     }
                 }
             }
             val fetchedAt = state.catalog?.fetchedAt ?: 0L
             if (fetchedAt > 0) {
                 val nextAuto = CatalogQuery.nextAutoRefreshAt(
-                    settings.autoRefresh, fetchedAt
+                    settings.autoRefresh, fetchedAt,
                 )
-                Text(
-                    "Catalog updated " + formatCatalogTimestamp(fetchedAt) +
-                        if (nextAuto != null) {
-                            " · Next auto-refresh " + formatCatalogTimestamp(nextAuto)
-                        } else " · Manual refresh only",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.InkCardSoft)
+                        .border(
+                            1.dp,
+                            NovaColors.Violet.copy(alpha = 0.35f),
+                            RoundedCornerShape(50),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF34D399)),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Updated " +
+                            formatCatalogTimestamp(fetchedAt) +
+                            if (nextAuto != null) {
+                                " · Next " +
+                                    formatCatalogTimestamp(nextAuto)
+                            } else {
+                                " · Manual only"
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NovaColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            GradientButton(
+                text = "Refresh catalog now",
+                onClick = { vm.refreshCatalog() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "Live TV, then Movies, then Series",
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextTertiary,
+                textAlign = TextAlign.Center,
+            )
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Server health",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        healthResult
+                            ?: "Ping server, check account",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                    )
+                }
+                GlassButton(
+                    text = if (healthChecking) "Checking…" else "Check",
+                    small = true,
+                    compact = true,
+                    onClick = {
+                        if (!healthChecking) {
+                            healthChecking = true
+                            healthResult = "Checking…"
+                            settingsScope.launch {
+                                vm.serverHealth()
+                                    .onSuccess { healthResult = it }
+                                    .onFailure {
+                                        healthResult = it.message
+                                            ?: "Server unreachable"
+                                    }
+                                healthChecking = false
+                            }
+                        }
+                    },
                 )
             }
-            SettingsRow(
-                title = "Refresh catalog now",
-                subtitle = "Live TV, then Movies, then Series",
-                onClick = { vm.refreshCatalog() },
-            )
-            SettingsRow(
-                title = "Server health check",
-                subtitle = healthResult ?: "Ping your server and check account status",
-                onClick = {
-                    if (!healthChecking) {
-                        healthChecking = true
-                        healthResult = "Checking…"
-                        settingsScope.launch {
-                            vm.serverHealth()
-                                .onSuccess { healthResult = it }
-                                .onFailure {
-                                    healthResult = it.message ?: "Server unreachable"
-                                }
-                            healthChecking = false
-                        }
-                    }
-                },
-            )
         }
                 }
             }
