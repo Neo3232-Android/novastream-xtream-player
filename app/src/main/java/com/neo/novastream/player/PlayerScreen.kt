@@ -4067,19 +4067,48 @@ fun PlayerScreen(
         }
 
         gestureHint?.let { hint ->
+            // Seek badge lives on its own side (approved):
+            // -10 left, +10 right, premium gradient rim, no
+            // ripple and never over the center buffering ring.
+            val seekBack = hint.startsWith("-10s")
+            val seekForward = hint.startsWith("+10s")
             Surface(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(
+                        when {
+                            seekBack -> Alignment.CenterStart
+                            seekForward -> Alignment.CenterEnd
+                            else -> Alignment.Center
+                        }
+                    )
+                    .padding(
+                        start = if (seekBack) 28.dp else 0.dp,
+                        end = if (seekForward) 28.dp else 0.dp,
+                    ),
                 shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.72f),
                 border = androidx.compose.foundation.BorderStroke(
-                    1.dp, Color.White.copy(alpha = 0.2f),
+                    1.dp,
+                    if (seekBack || seekForward)
+                        NovaColors.accentGradient
+                    else androidx.compose.ui.graphics.SolidColor(
+                        Color.White.copy(alpha = 0.2f)
+                    ),
                 ),
+                shadowElevation = if (seekBack || seekForward) 12.dp else 0.dp,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (hint.startsWith("Brightness")) {
+                    if (seekBack || seekForward) {
+                        Icon(
+                            if (seekBack) Icons.Filled.Replay10
+                            else Icons.Filled.Forward10,
+                            null, tint = Color.White,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    } else if (hint.startsWith("Brightness")) {
                         Icon(Icons.Filled.BrightnessHigh, null, tint = Color.White)
                         Spacer(Modifier.width(8.dp))
                     } else if (hint.startsWith("Volume")) {
