@@ -130,7 +130,11 @@ class PlayerCenterControlsClipTest {
                 "button drawn height $drawnHeight too small " +
                     "(top half clipped?) first=$firstDrawn " +
                     "last=$lastDrawn",
-                drawnHeight > bmp.height / 8,
+                // Emulator density makes the 72dp button ~93px
+                // tall here; the old clip halved it (~46px).
+                // /12 (66px) separates whole from half-cut
+                // with margin on both sides.
+                drawnHeight > bmp.height / 12,
             )
             assertTrue(
                 "button centre $centreY should sit above box " +
