@@ -221,7 +221,7 @@ fun ViewerSwitcherDialog(
             (state.activeProfile?.name ?: "this server"),
         buttons = {
             GlassButton(
-                text = "Server profiles",
+                text = "Switch server",
                 onClick = onServerProfiles,
                 modifier = Modifier.weight(1f),
                 compact = true,
