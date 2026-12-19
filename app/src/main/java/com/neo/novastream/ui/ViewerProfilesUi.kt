@@ -417,13 +417,6 @@ fun ViewerSwitcherDialog(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                             )
-                            Text(
-                                "New lists & taste",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant,
-                                maxLines = 1,
-                            )
                         }
                     }
                 }
