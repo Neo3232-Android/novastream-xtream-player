@@ -4717,19 +4717,22 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Live preview: mini mock in the current design /
+            // accent, updates as choices change below.
+            AppearanceLivePreview(settings)
+            ExtrasSectionHeader("Design")
             Text(stringResource(R.string.settings_design_theme), style = MaterialTheme.typography.bodyLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-            ) {
+            FadeEdgeChipRow {
                 AppSettings.DESIGN_THEMES.forEach { design ->
                     NovaChip(design, settings.designTheme == design) {
                         vm.updateSettings { it.copy(designTheme = design) }
                     }
                 }
             }
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            ExtrasSectionHeader("Motion & access")
             SettingsSwitch(
                 title = stringResource(R.string.settings_bouncy_animations),
                 subtitle = if (settings.dataSaver) stringResource(R.string.settings_bouncy_paused_data_saver) else "",
@@ -4738,30 +4741,27 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
             SettingsSwitch(
                 title = "Reduce motion",
-                subtitle = "Calmer animation everywhere (accessibility). " +
-                    "Off keeps the full bouncy animation.",
+                subtitle = "Calmer animation everywhere",
                 checked = settings.reduceMotion,
                 onChecked = { v -> vm.updateSettings { it.copy(reduceMotion = v) } },
             )
             SettingsSwitch(
                 title = "High contrast",
-                subtitle = "Stronger text and border contrast " +
-                    "(accessibility).",
+                subtitle = "Stronger text and borders",
                 checked = settings.highContrast,
                 onChecked = { v -> vm.updateSettings { it.copy(highContrast = v) } },
             )
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            ExtrasSectionHeader("Language")
             Text("App language", style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Core screens follow this choice; some long-tail " +
-                    "labels are still English. Android 13+ applies " +
-                    "it immediately.",
+                "Core screens follow this; some labels stay English.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
+            FadeEdgeChipRow {
                 MediumLater.APP_LANGUAGES.forEach { (code, label) ->
                     NovaChip(label, settings.appLanguage == code) {
                         vm.updateSettings { it.copy(appLanguage = code) }
@@ -4783,9 +4783,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     }
                 }
             }
-            Text(stringResource(R.string.settings_more_appearance), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            ExtrasSectionHeader("Colors")
             Text(
-                "Nebula Silk: still glowy premium aurora borealis artwork. Aurora: stylish glass, moving lights. Classic: previous look.",
+                "Nebula Silk: glowy aurora artwork. Aurora: " +
+                    "glass, moving lights. Classic: previous look.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -4805,7 +4809,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     )
                 }
             }
-            Text(stringResource(R.string.settings_accent_color), style = MaterialTheme.typography.bodyLarge)
+            Text("Accent highlights", style = MaterialTheme.typography.bodyLarge)
             Text(
                 stringResource(R.string.settings_accent_subtitle),
                 style = MaterialTheme.typography.bodySmall,
@@ -4870,7 +4874,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
             }
             SettingsSwitch(
-                title = stringResource(R.string.settings_dynamic_color),
+                title = "Wallpaper colors",
                 subtitle = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
                     stringResource(R.string.settings_dynamic_color_subtitle)
                 else stringResource(R.string.settings_dynamic_color_needs_android12),
@@ -4901,12 +4905,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-            ) {
+            FadeEdgeChipRow {
                 listOf("Auto", "120", "90", "60").forEach { option ->
                     NovaChip(
                         if (option == "Auto") "Auto (max)" else "${option}Hz",
@@ -4914,18 +4913,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     ) { vm.updateSettings { it.copy(refreshRate = option) } }
                 }
             }
-            Text(stringResource(R.string.settings_theme_pack), style = MaterialTheme.typography.bodyLarge)
+            Text("Surface style", style = MaterialTheme.typography.bodyLarge)
             Text(
                 stringResource(R.string.settings_theme_pack_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-            ) {
+            FadeEdgeChipRow {
                 AppSettings.THEME_PACKS.forEach { pack ->
                     NovaChip(pack, settings.themePack == pack) {
                         vm.updateSettings { it.copy(themePack = pack) }
@@ -4980,11 +4974,15 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 valueRange = 2f..6f,
                 steps = 3,
             )
-            Text(stringResource(R.string.settings_start_section), style = MaterialTheme.typography.bodyLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            ExtrasSectionHeader("Layout")
+            Text(
+                stringResource(R.string.settings_start_section),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            FadeEdgeChipRow {
                 StartSection.entries.forEach { section ->
                     NovaChip(label = section.name.lowercase()
                                     .replaceFirstChar { c -> c.uppercase() }, selected = settings.startSection == section, onClick = { vm.updateSettings { it.copy(startSection = section) } })
@@ -5012,27 +5010,31 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
+        // Playback, cleaned up (v1.2.161): picker rows with
+        // the label inline, compact toggles, plain short
+        // descriptions (frame rate / gestures / background
+        // details trimmed to what they do).
         Column(
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Live stream format", style = MaterialTheme.typography.bodyLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NovaChip(label = "HLS (.m3u8)", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
-                NovaChip(label = "MPEG-TS (.ts)", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
+            PlaybackPickerRow("Live format") {
+                NovaChip(label = "HLS", selected = settings.streamFormat == StreamFormat.HLS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.HLS) } })
+                NovaChip(label = "MPEG-TS", selected = settings.streamFormat == StreamFormat.TS, onClick = { vm.updateSettings { it.copy(streamFormat = StreamFormat.TS) } })
             }
-            Text("Buffer profile", style = MaterialTheme.typography.bodyLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlaybackPickerRow("Buffer") {
                 BufferProfile.entries.forEach { profile ->
                     NovaChip(label = profile.name.lowercase()
                                     .replaceFirstChar { c -> c.uppercase() }, selected = settings.bufferProfile == profile, onClick = { vm.updateSettings { it.copy(bufferProfile = profile) } })
                 }
             }
+            Text(
+                "Higher buffer = fewer stalls, slower start.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextTertiary,
+            )
             Text("User agent", style = MaterialTheme.typography.bodyLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
+            FadeEdgeChipRow {
                 AppSettings.UA_PRESETS.forEach { preset ->
                     NovaChip(label = preset, selected = settings.userAgentPreset == preset, onClick = { vm.updateSettings { it.copy(userAgentPreset = preset) } })
                 }
@@ -5055,41 +5057,38 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     },
                 )
             }
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
             SettingsSwitch(
                 title = "Auto picture-in-picture",
-                subtitle = "Shrink to PiP when you leave the app while playing",
+                subtitle = "Shrink to PiP when you leave the app",
                 checked = settings.autoPip,
                 onChecked = { v -> vm.updateSettings { it.copy(autoPip = v) } },
             )
             SettingsSwitch(
                 title = "Keep screen on",
-                subtitle = "Prevent the screen sleeping during playback",
+                subtitle = "No screen sleep while playing",
                 checked = settings.keepScreenOn,
                 onChecked = { v -> vm.updateSettings { it.copy(keepScreenOn = v) } },
             )
             SettingsSwitch(
                 title = "Match frame rate",
-                subtitle = "Player switches the display to a multiple " +
-                    "of the video fps (24fps film → 120/72/48Hz) for " +
-                    "judder-free motion. Check it in the stats overlay " +
-                    "+ Appearance Hz read-back.",
+                subtitle = "Display follows video fps (24fps film " +
+                    "→ 120/72/48Hz), less judder",
                 checked = settings.matchFrameRate,
                 onChecked = { v -> vm.updateSettings { it.copy(matchFrameRate = v) } },
             )
             SettingsSwitch(
                 title = "Extra player gestures",
-                subtitle = "Long-press for 2x, horizontal swipe to " +
-                    "seek, pinch to zoom. Off keeps today's gestures " +
-                    "exactly (double-tap ±10s, side swipes).",
+                subtitle = "Long-press 2x • swipe to seek • pinch zoom",
                 checked = settings.extraPlayerGestures,
                 onChecked = { v -> vm.updateSettings { it.copy(extraPlayerGestures = v) } },
             )
             SettingsSwitch(
                 title = "Background audio",
-                subtitle = "Keep listening when you minimize the app or " +
-                    "lock the screen, with notification, lock-screen " +
-                    "and Bluetooth controls. Leaving the player " +
-                    "still stops playback.",
+                subtitle = "Keep listening minimized / locked, " +
+                    "with notification controls",
                 checked = settings.backgroundAudio,
                 onChecked = { v ->
                     if (v && android.os.Build.VERSION.SDK_INT >= 33) {
@@ -7306,4 +7305,102 @@ private fun FadeEdgeChipRow(
             .padding(end = 36.dp),
         content = content,
     )
+}
+
+/** Label-left picker row for Playback (format / buffer). */
+@Composable
+private fun PlaybackPickerRow(
+    label: String,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        content()
+    }
+}
+
+/**
+ * Appearance live preview (v1.2.161): a mini mock card in the
+ * current accent/design so choices below preview instantly --
+ * poster tile, title lines, gradient button, version pill.
+ */
+@Composable
+private fun AppearanceLivePreview(
+    settings: com.neo.novastream.data.AppSettings,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(NovaColors.InkCard)
+            .border(
+                1.dp,
+                NovaColors.Violet.copy(alpha = 0.30f),
+                RoundedCornerShape(20.dp),
+            )
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 54.dp, height = 76.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(NovaColors.accentGradientDiagonal),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                settings.designTheme,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.InkCardSoft),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.48f)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.InkCardSoft),
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Play",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+        }
+    }
 }
