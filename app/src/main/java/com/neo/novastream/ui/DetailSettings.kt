@@ -1160,6 +1160,7 @@ fun ItemDetailScreen(
                             enabled = true,
                             fitText = true,
                             glowingIcon = true,
+                            deepGradient = true,
                             modifier = Modifier.weight(1.3f),
                         )
                     } else {
@@ -1175,6 +1176,7 @@ fun ItemDetailScreen(
                             icon = Icons.Filled.PlayArrow,
                             fitText = true,
                             glowingIcon = true,
+                            deepGradient = true,
                             modifier = Modifier.weight(1.3f),
                         )
                     }

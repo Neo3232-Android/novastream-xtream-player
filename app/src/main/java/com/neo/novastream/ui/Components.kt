@@ -1125,18 +1125,51 @@ fun Modifier.classicButton(
     dark: Boolean = true,
     primary: Boolean = false,
     neonGlow: Boolean = false,
+    // Play upgrade option 2 (Mohammed picked 2026-12-19):
+    // deeper, richer accent gradient + soft lifted shadow.
+    // Static only — no constant/pulsing animation.
+    deepPrimary: Boolean = false,
 ): Modifier {
+    val deepBrush = if (deepPrimary) {
+        // Deepen + saturate each accent colour: push the
+        // strongest channel up, pull the weakest down, then
+        // darken overall so violet/pink/cyan read richer.
+        fun Color.deepen(): Color {
+            val mx = maxOf(red, green, blue)
+            val mn = minOf(red, green, blue)
+            fun ch(v: Float): Float {
+                val sat = when {
+                    v == mx -> (v * 1.08f).coerceAtMost(1f)
+                    v == mn -> v * 0.55f
+                    else -> v * 0.85f
+                }
+                return (sat * 0.88f).coerceIn(0f, 1f)
+            }
+            return Color(ch(red), ch(green), ch(blue), alpha)
+        }
+        Brush.horizontalGradient(NovaColors.accentColors.map { it.deepen() })
+    } else {
+        null
+    }
     return this
         .then(
             // Approved subtle neon glow (restored v1.2.59):
             // soft coloured shadow blur. The v1.2.58 hard-edged
             // translucent halo rect read as a bad glow ring
             // around every button on device.
-            if (neonGlow) Modifier.shadow(
-                8.dp, shape, clip = false,
-                ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
-                spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
-            ) else Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
+            when {
+                deepPrimary -> Modifier.shadow(
+                    16.dp, shape, clip = false,
+                    ambientColor = NovaColors.Magenta.copy(alpha = 0.45f),
+                    spotColor = NovaColors.Magenta.copy(alpha = 0.45f),
+                )
+                neonGlow -> Modifier.shadow(
+                    8.dp, shape, clip = false,
+                    ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+                    spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
+                )
+                else -> Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
+            }
         )
         .clip(shape)
         .background(
@@ -1144,6 +1177,7 @@ fun Modifier.classicButton(
                 // Primary = theme-pack accent gradient in BOTH
                 // designs (v1.2.40: Aurora previously hardcoded
                 // violet/blue/teal, so theme packs did nothing).
+                deepPrimary && deepBrush != null -> deepBrush
                 primary -> NovaColors.accentGradient
                 // Aurora glass: pack-tinted translucent fill.
                 dark && DesignPrefs.aurora -> NovaColors.auroraButtonFill
@@ -1210,6 +1244,9 @@ fun GradientButton(
     // Featured hero uses a smaller balanced glowing icon (v1.2.45);
     // detail Play keeps the full approved size (scale 1).
     glowingIconScale: Float = 1f,
+    // Detail Play/Resume only: deeper gradient + soft shadow
+    // (option 2). Other gradient buttons keep current colours.
+    deepGradient: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -1217,7 +1254,7 @@ fun GradientButton(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
             .then(
-                if (enabled) Modifier.classicButton(shape, primary = true)
+                if (enabled) Modifier.classicButton(shape, primary = true, deepPrimary = deepGradient)
                 else Modifier.clip(shape).background(Color.DarkGray)
             )
             .clickable(
