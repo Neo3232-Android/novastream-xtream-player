@@ -649,6 +649,7 @@ class SearchUiState {
 fun NovaApp(vm: AppViewModel) {
     val state by vm.state.collectAsState()
     var section by remember { mutableStateOf<Section?>(null) }
+    var downloadsType by remember { mutableStateOf<ContentType?>(null) }
     var detailItem by remember { mutableStateOf<StreamItem?>(null) }
     var detailSiblings by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var playRequest by remember { mutableStateOf<PlayRequest?>(null) }
@@ -1307,7 +1308,17 @@ fun NovaApp(vm: AppViewModel) {
                         // Swipe/back from any section goes Home first;
                         // back from Home exits (no handler there).
                         if (CatalogQuery.backDestination(currentSection.name) != null) {
-                            BackHandler { section = Section.HOME }
+                            BackHandler {
+                                section = if (currentSection == Section.DOWNLOADS) {
+                                    when (downloadsType) {
+                                        ContentType.VOD -> Section.VOD
+                                        ContentType.SERIES -> Section.SERIES
+                                        else -> Section.HOME
+                                    }
+                                } else {
+                                    Section.HOME
+                                }
+                            }
                         }
                         when (currentSection) {
                             Section.HOME -> HomeScreen(
@@ -1318,7 +1329,7 @@ fun NovaApp(vm: AppViewModel) {
                                     detailItem = item; detailSiblings = siblings
                                 },
                                 onPlay = { playRequest = it },
-                                onSection = { section = it },
+                                onSection = { downloadsType = null; section = it },
                                 onProfiles = { showViewers = true },
                                 onMyList = { overlay = "mylist" },
                                 onGuide = { overlay = "guide" },
@@ -1336,12 +1347,20 @@ fun NovaApp(vm: AppViewModel) {
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
+                                onDownloads = {
+                                    downloadsType = ContentType.VOD
+                                    section = Section.DOWNLOADS
+                                },
                             )
                             Section.SERIES -> BrowseScreen(
                                 vm, state, ContentType.SERIES,
                                 uiState = browseStates.getValue(ContentType.SERIES),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
+                                },
+                                onDownloads = {
+                                    downloadsType = ContentType.SERIES
+                                    section = Section.DOWNLOADS
                                 },
                             )
                             Section.SEARCH -> SearchScreen(
@@ -1352,7 +1371,7 @@ fun NovaApp(vm: AppViewModel) {
                                 },
                                 onOpenActor = { actorPerson = it },
                             )
-                            Section.DOWNLOADS -> DownloadsScreen(vm, state, onPlay = { playRequest = it })
+                            Section.DOWNLOADS -> DownloadsScreen(vm, state, filterType = downloadsType, onPlay = { playRequest = it })
                             Section.SETTINGS -> SettingsScreen(
                                 vm, state,
                                 onProfiles = { showProfiles = true },
@@ -3490,6 +3509,7 @@ fun BrowseScreen(
     type: ContentType,
     uiState: BrowseUiState,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onDownloads: (() -> Unit)? = null,
 ) {
     val catalog = state.catalog
     // v1.2.32: hoisted state — survives opening a title, so back
@@ -3595,14 +3615,34 @@ fun BrowseScreen(
         }
     }
     val browseSearch: @Composable (Int) -> Unit = { insetDp ->
-        NovaSearchField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = "Search…",
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = (20 - insetDp).coerceAtLeast(0).dp, vertical = 10.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NovaSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search…",
+                modifier = Modifier.weight(1f),
+            )
+            if (onDownloads != null) {
+                // Mohammed's exact bottom-panel download icon,
+                // no circle, beside Search (v1.2.179).
+                IconButton(onClick = onDownloads) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = if (type == ContentType.VOD) {
+                            "Movie downloads"
+                        } else {
+                            "Series downloads"
+                        },
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -5983,7 +6023,7 @@ fun FloatingGlassNav(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Section.entries.forEach { s ->
+            Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
                 val selected = current == s
                 val interaction = remember { MutableInteractionSource() }
                 Row(
@@ -6086,7 +6126,7 @@ fun GlassRail(
     ) {
         NovaLogo(size = 46.dp)
         Spacer(Modifier.height(14.dp))
-        Section.entries.forEach { s ->
+        Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
             val selected = current == s
             val interaction = remember { MutableInteractionSource() }
             Column(

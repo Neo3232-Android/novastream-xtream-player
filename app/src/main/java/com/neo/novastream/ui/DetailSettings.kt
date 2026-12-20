@@ -4156,7 +4156,7 @@ private fun DownloadedEpisodeCard(
 }
 
 @Composable
-fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> Unit = {}) {
+fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? = null, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
     // Hot downloads slice collected at this leaf only.
     val downloadsState by vm.downloadsState.collectAsState()
@@ -4185,12 +4185,12 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
         downloadsState.downloads, state.activeProfileId, state.itemIndex,
         state.settings.parentalEnabled, state.adultUnlocked,
         state.hiddenCategories, state.activeViewerId,
-        state.viewerProfiles,
+        state.viewerProfiles, filterType,
     ) {
         Visibility.visibleDownloads(
             downloadsState.downloads, state.activeProfileId, state.itemIndex,
             adultHidden(state), hiddenKeys(state),
-        )
+        ).filter { filterType == null || it.type == filterType }
     }
     // Batch D storage summary (total / free / orphans), scanned
     // off-main whenever the download list changes.
@@ -4700,7 +4700,11 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
             Text(
-                "Downloads",
+                when (filterType) {
+                    ContentType.VOD -> "Movie downloads"
+                    ContentType.SERIES -> "Series downloads"
+                    else -> "Downloads"
+                },
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),

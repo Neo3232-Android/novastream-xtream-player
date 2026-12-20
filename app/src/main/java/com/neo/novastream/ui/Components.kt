@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -2777,6 +2778,7 @@ fun ItemGridCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
+                            .wrapContentWidth(Alignment.Start)
                             .padding(
                                 start = 8.dp,
                                 bottom = 8.dp,
