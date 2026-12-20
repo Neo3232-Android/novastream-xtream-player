@@ -17,7 +17,7 @@ class NavSmoothnessTest {
     @Test
     fun navPillMorphIsLayoutPhaseNotContentSize() {
         val s = screens()
-        val nav = s.substringAfter("fun FloatingGlassNav")
+        val nav = s.substringAfter("\nfun FloatingGlassNav(")
             .substringBefore("fun GlassRail")
         assertFalse(nav.contains("animateContentSize"))
         assertTrue(nav.contains(".layout { measurable"))
