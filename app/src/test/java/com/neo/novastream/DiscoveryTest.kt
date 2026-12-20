@@ -193,6 +193,189 @@ class DiscoveryTest {
         )
     }
 
+    @Test
+    fun seriesStampBaselineSeedUpdatedFirstTimeAndClearing() {
+        val now = 1_800_000_000L
+        val day = 24L * 3600
+        val currentYear = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now * 1000 }
+            .get(java.util.Calendar.YEAR)
+            .toString()
+        fun catalog(vararg series: StreamItem, fetchedAt: Long) =
+            Catalog(series = series.toList(), fetchedAt = fetchedAt)
+
+        // Seed: everything recent, nothing badges (no flood).
+        val seedCatalog = catalog(
+            item(
+                "10", "Current Show FHD", ContentType.SERIES,
+                release = currentYear, added = now - day,
+            ),
+            item(
+                "11", "Current Show 4K", ContentType.SERIES,
+                release = currentYear, added = now - day,
+            ),
+            item(
+                "12", "Old Show", ContentType.SERIES,
+                release = "2020", added = now - day,
+            ),
+            fetchedAt = 1_000L,
+        )
+        val seeded = Discovery.updateSeriesStampBaseline(
+            null, seedCatalog, nowSecs = now,
+        )
+        assertTrue(seeded.seeded)
+        assertTrue(seeded.newEpisodeKeys.isEmpty())
+        assertTrue(seeded.newTitleKeys.isEmpty())
+
+        // Known current-year + old series stamps move; a first-seen
+        // series arrives. Every quality copy badges.
+        val updatedCatalog = catalog(
+            item(
+                "10", "Current Show FHD", ContentType.SERIES,
+                release = currentYear, added = now - 3600,
+            ),
+            item(
+                "11", "Current Show 4K", ContentType.SERIES,
+                release = currentYear, added = now - 3600,
+            ),
+            item(
+                "12", "Old Show", ContentType.SERIES,
+                release = "2020", added = now - 3600,
+            ),
+            item(
+                "13", "Brand New Show", ContentType.SERIES,
+                release = currentYear, added = now - 3600,
+            ),
+            fetchedAt = 2_000L,
+        )
+        val updated = Discovery.updateSeriesStampBaseline(
+            seeded.baseline, updatedCatalog, nowSecs = now,
+        )
+        assertEquals(
+            setOf("SERIES_10", "SERIES_11", "SERIES_12"),
+            updated.newEpisodeKeys,
+        )
+        assertEquals(setOf("SERIES_13"), updated.newTitleKeys)
+        val diff = Discovery.CatalogDiff(
+            newEpisodeSeriesKeys = updated.newEpisodeKeys,
+            newTitleKeys = updated.newTitleKeys,
+        )
+        assertEquals(
+            "NEW EP",
+            Discovery.badgeLabel(
+                updatedCatalog.series[0], diff, nowSecs = now,
+            ),
+        )
+        assertEquals(
+            "NEW",
+            Discovery.badgeLabel(
+                updatedCatalog.series[3], diff, nowSecs = now,
+            ),
+        )
+
+        // Unchanged relaunch inside the window: badges retained.
+        val retained = Discovery.updateSeriesStampBaseline(
+            updated.baseline, updatedCatalog, nowSecs = now + day,
+        )
+        assertEquals(updated.newEpisodeKeys, retained.newEpisodeKeys)
+        assertEquals(updated.newTitleKeys, retained.newTitleKeys)
+
+        // After the recent window: badges clear.
+        val cleared = Discovery.updateSeriesStampBaseline(
+            retained.baseline, updatedCatalog,
+            nowSecs = now + 10 * day,
+        )
+        assertTrue(cleared.newEpisodeKeys.isEmpty())
+        assertTrue(cleared.newTitleKeys.isEmpty())
+    }
+
+    @Test
+    fun seriesStampBaselineBackwardMissingAndRoundTrip() {
+        val now = 1_800_000_000L
+        val day = 24L * 3600
+        val before = Catalog(
+            series = listOf(
+                item(
+                    "10", "Show", ContentType.SERIES,
+                    release = "2026", added = now - 2 * day,
+                ),
+            ),
+            fetchedAt = 1_000L,
+        )
+        val seeded = Discovery.updateSeriesStampBaseline(
+            null, before, nowSecs = now,
+        ).baseline
+
+        // Forward stamp from the seeded baseline earns the badge.
+        val forward = Discovery.updateSeriesStampBaseline(
+            seeded,
+            Catalog(
+                series = listOf(
+                    item(
+                        "10", "Show", ContentType.SERIES,
+                        release = "2026", added = now - day,
+                    ),
+                ),
+                fetchedAt = 2_000L,
+            ),
+            nowSecs = now,
+        )
+        // Backward stamp: no badge, baseline keeps higher stamp.
+        val trulyBackward = Discovery.updateSeriesStampBaseline(
+            seeded,
+            Catalog(
+                series = listOf(
+                    item(
+                        "10", "Show", ContentType.SERIES,
+                        release = "2026", added = now - 3 * day,
+                    ),
+                ),
+                fetchedAt = 2_000L,
+            ),
+            nowSecs = now,
+        )
+        assertTrue(trulyBackward.newEpisodeKeys.isEmpty())
+        assertEquals(
+            now - 2 * day,
+            trulyBackward.baseline.entries.single().added,
+        )
+        assertTrue(forward.newEpisodeKeys.isNotEmpty())
+
+        // Missing stamp: no badge, baseline stamp preserved.
+        val missing = Discovery.updateSeriesStampBaseline(
+            seeded,
+            Catalog(
+                series = listOf(
+                    item(
+                        "10", "Show", ContentType.SERIES,
+                        release = "2026", added = 0,
+                    ),
+                ),
+                fetchedAt = 3_000L,
+            ),
+            nowSecs = now,
+        )
+        assertTrue(missing.newEpisodeKeys.isEmpty())
+        assertEquals(
+            now - 2 * day,
+            missing.baseline.entries.single().added,
+        )
+
+        // Encode/decode round-trips entries and badge keys.
+        val encoded = Discovery.encodeSeriesStampBaseline(
+            trulyBackward.baseline.copy(
+                newEpisodeKeys = setOf("SERIES_10"),
+                newTitleKeys = setOf("SERIES_99"),
+            )
+        )
+        val decoded = Discovery.decodeSeriesStampBaseline(encoded)
+        assertEquals(trulyBackward.baseline.entries, decoded?.entries)
+        assertEquals(setOf("SERIES_10"), decoded?.newEpisodeKeys)
+        assertEquals(setOf("SERIES_99"), decoded?.newTitleKeys)
+        assertEquals(null, Discovery.decodeSeriesStampBaseline("junk"))
+        assertEquals(null, Discovery.decodeSeriesStampBaseline(null))
+    }
+
     // ------------------------------------------------------------ taste
 
     @Test

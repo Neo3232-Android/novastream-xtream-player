@@ -1704,6 +1704,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 visitBaselines.remove(id)
                 baselineJobs.remove(id)?.cancel()
             }
+            runCatching {
+                val baselines = store.seriesStampBaselines.first()
+                val kept = baselines.filterKeys {
+                    !it.startsWith("$id|")
+                }
+                if (kept.size != baselines.size) {
+                    store.saveSeriesStampBaselines(kept)
+                }
+            }
             _state.update {
                 it.copy(
                     newEpisodeIds = keptNewEpisodes,
@@ -1799,6 +1808,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * item index), computed on Dispatchers.Default. Doing this work in
      * composition over ~60k items was the main source of UI lag.
      */
+    /**
+     * Persisted series-stamp baseline scope: profile + a hash of
+     * the server identity (never the raw server/username/URL), so
+     * editing a profile onto another server reseeds instead of
+     * comparing another panel's ids/stamps. Backup-routed catalogs
+     * scope separately for the same reason.
+     */
+    private fun seriesStampScope(
+        profileId: String,
+        viaBackupServer: Boolean,
+    ): String {
+        val profile = _state.value.profiles
+            .firstOrNull { it.id == profileId }
+        val identity = listOf(
+            profile?.type?.name.orEmpty(),
+            profile?.server.orEmpty().trim().lowercase(),
+            profile?.username.orEmpty().trim(),
+            profile?.m3uUrl.orEmpty().trim(),
+            if (viaBackupServer) "backup" else "primary",
+        ).joinToString("|")
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(identity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(24)
+        return "$profileId|$digest"
+    }
+
     /** Capture the visit-start baseline once per profile (off-main). */
     private fun ensureVisitBaseline(profileId: String, catalog: Catalog): Job? {
         synchronized(visitBaselines) {
@@ -2248,14 +2285,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val visitBaseline = synchronized(visitBaselines) {
                     visitBaselines[profileId]
                 }
+                // Persisted series stamps (v1.2.170): compare this
+                // catalog with the baseline saved on earlier
+                // launches, so a known current-year series whose
+                // stamp moved badges NEW EP on a fresh launch too.
+                // First run seeds silently (no flood); the next
+                // catalog refresh after an update is what earns
+                // NEW EP for titles updated before seeding.
+                val stampScope = seriesStampScope(
+                    profileId, catalog.viaBackupServer,
+                )
+                val persistedBaselines = runCatching {
+                    store.seriesStampBaselines.first()
+                }.getOrDefault(emptyMap())
+                val persistedRaw = persistedBaselines[stampScope]
                 val deferred = withContext(Dispatchers.Default) {
-                    (visitBaseline?.let { baseline ->
+                    val sessionDiff = visitBaseline?.let { baseline ->
                         Discovery.diff(
                             baseline, catalog, hideAdult,
                             hiddenKeys, tasteHiddenKeys,
                         )
-                    } ?: Discovery.CatalogDiff()) to
-                        Discovery.versionsByItemKey(catalog)
+                    } ?: Discovery.CatalogDiff()
+                    val stampUpdate =
+                        Discovery.updateSeriesStampBaseline(
+                            Discovery.decodeSeriesStampBaseline(
+                                persistedRaw,
+                            ),
+                            catalog,
+                        )
+                    val mergedDiff = sessionDiff.copy(
+                        newEpisodeSeriesKeys =
+                            sessionDiff.newEpisodeSeriesKeys +
+                                stampUpdate.newEpisodeKeys,
+                        newTitleKeys =
+                            (sessionDiff.newTitleKeys +
+                                stampUpdate.newTitleKeys) -
+                                stampUpdate.newEpisodeKeys,
+                    )
+                    Triple(
+                        mergedDiff,
+                        Discovery.versionsByItemKey(catalog),
+                        Discovery.encodeSeriesStampBaseline(
+                            stampUpdate.baseline,
+                        ),
+                    )
+                }
+                if (deferred.third != persistedRaw &&
+                    _state.value.profiles.any { it.id == profileId }
+                ) {
+                    runCatching {
+                        store.saveSeriesStampBaselines(
+                            persistedBaselines +
+                                (stampScope to deferred.third),
+                        )
+                    }
                 }
                 if (_state.value.catalog !== catalog) return@launch
                 _state.update {

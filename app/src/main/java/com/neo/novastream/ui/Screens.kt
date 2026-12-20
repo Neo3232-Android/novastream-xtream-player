@@ -1787,7 +1787,7 @@ fun HomeScreen(
                                         fitLogo = item.type ==
                                             ContentType.LIVE,
                                         fallbackArt = true,
-                                        fallbackItem = catalogItem ?: item,
+                                        fallbackItem = catalogItem,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(2f / 3f),

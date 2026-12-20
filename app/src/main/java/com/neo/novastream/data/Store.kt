@@ -140,6 +140,11 @@ class Store(rawContext: Context) {
         // Batch C: "profileId_SERIES_id" -> comma-joined new episode
         // ids (exact badges after a series detail refresh).
         val NEW_EPISODES = stringPreferencesKey("new_episodes_v1")
+        // profile/server scope -> encoded series stamp baseline
+        // (Discovery.SeriesStampBaseline). Disposable cache: losing
+        // it reseeds silently with no badge flood.
+        val SERIES_STAMP_BASELINES =
+            stringPreferencesKey("series_stamp_baselines_v1")
         // Viewer profiles under each server profile, plus the
         // remembered active viewer per server ("serverId" ->
         // "viewerId"). Rows keep their own viewerId stamps.
@@ -678,6 +683,16 @@ class Store(rawContext: Context) {
 
     suspend fun saveNewEpisodes(map: Map<String, String>) =
         saveStringMap(Keys.NEW_EPISODES, map, 200)
+
+    /** profile/server scope -> encoded series stamp baseline. */
+    val seriesStampBaselines: Flow<Map<String, String>> get() =
+        stringMapFlow(Keys.SERIES_STAMP_BASELINES, cache = true)
+
+    suspend fun saveSeriesStampBaselines(map: Map<String, String>) =
+        saveStringMap(
+            Keys.SERIES_STAMP_BASELINES, map, 20,
+            cache = true, maxBytes = 16L * 1024 * 1024,
+        )
 
     /** cacheKey -> "backdrop\nposter" wide-art fallback (BackdropArt). */
     val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART, cache = true)

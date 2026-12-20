@@ -923,6 +923,215 @@ object Discovery {
         return current.episodes.map { it.id }.filter { it !in known }.toSet()
     }
 
+    // -------------------------------------- persisted series stamps
+
+    /**
+     * Per-profile/server series stamp baseline persisted across
+     * launches. The in-session [CatalogBaseline] cannot tell, on a
+     * fresh launch with no refresh, whether a current-year series'
+     * recent stamp means "brand new title" or "new episode landed"
+     * — both used to badge NEW. This baseline remembers every
+     * series copy's last server `added` stamp plus the badge keys
+     * already earned, so a known series whose stamp moves forward
+     * badges NEW EP even in its release year, while a first-seen
+     * title badges NEW. Seeding (first install / first launch
+     * after this update) earns no badges, so nothing floods.
+     */
+    data class SeriesStampEntry(
+        val itemKey: String,
+        val added: Long,
+        val identity: String,
+        val year: Int?,
+    )
+
+    data class SeriesStampBaseline(
+        val catalogFetchedAt: Long = 0L,
+        val entries: List<SeriesStampEntry> = emptyList(),
+        val newEpisodeKeys: Set<String> = emptySet(),
+        val newTitleKeys: Set<String> = emptySet(),
+    )
+
+    data class SeriesStampUpdate(
+        val baseline: SeriesStampBaseline,
+        val seeded: Boolean,
+    ) {
+        val newEpisodeKeys: Set<String> get() = baseline.newEpisodeKeys
+        val newTitleKeys: Set<String> get() = baseline.newTitleKeys
+    }
+
+    fun encodeSeriesStampBaseline(
+        baseline: SeriesStampBaseline,
+    ): String = buildString {
+        append("v1\t").append(baseline.catalogFetchedAt)
+        for (entry in baseline.entries) {
+            append("\nS\t").append(entry.itemKey)
+                .append('\t').append(entry.added)
+                .append('\t').append(entry.year?.toString().orEmpty())
+                .append('\t').append(entry.identity)
+        }
+        for (key in baseline.newEpisodeKeys.sorted()) {
+            append("\nE\t").append(key)
+        }
+        for (key in baseline.newTitleKeys.sorted()) {
+            append("\nN\t").append(key)
+        }
+    }
+
+    fun decodeSeriesStampBaseline(
+        raw: String?,
+    ): SeriesStampBaseline? {
+        if (raw.isNullOrBlank()) return null
+        val lines = raw.lineSequence().iterator()
+        if (!lines.hasNext()) return null
+        val header = lines.next().split('\t')
+        if (header.size != 2 || header[0] != "v1") return null
+        val fetchedAt = header[1].toLongOrNull() ?: return null
+        val entries = ArrayList<SeriesStampEntry>()
+        val episodeKeys = HashSet<String>()
+        val titleKeys = HashSet<String>()
+        while (lines.hasNext()) {
+            val parts = lines.next().split('\t', limit = 5)
+            when (parts.firstOrNull()) {
+                "S" -> {
+                    if (parts.size != 5) continue
+                    val added = parts[2].toLongOrNull() ?: continue
+                    entries.add(
+                        SeriesStampEntry(
+                            itemKey = parts[1],
+                            added = added,
+                            identity = parts[4],
+                            year = parts[3].toIntOrNull(),
+                        )
+                    )
+                }
+                "E" -> parts.getOrNull(1)?.let { episodeKeys.add(it) }
+                "N" -> parts.getOrNull(1)?.let { titleKeys.add(it) }
+            }
+        }
+        return SeriesStampBaseline(
+            catalogFetchedAt = fetchedAt,
+            entries = entries,
+            newEpisodeKeys = episodeKeys,
+            newTitleKeys = titleKeys,
+        )
+    }
+
+    /**
+     * Compare [current] with the persisted [previous] baseline.
+     * Pure and off-main: one grouping pass over series only.
+     * Badge keys are retained only while the title's stamp stays
+     * inside [NEW_BADGE_WINDOW_SECS]; after that they clear and
+     * the advanced baseline prevents re-earning them.
+     */
+    fun updateSeriesStampBaseline(
+        previous: SeriesStampBaseline?,
+        current: Catalog,
+        nowSecs: Long = System.currentTimeMillis() / 1000,
+    ): SeriesStampUpdate {
+        val groups = groupVersions(current.series)
+        val recentFrom = nowSecs - NEW_BADGE_WINDOW_SECS
+        fun isRecent(stamp: Long): Boolean =
+            stamp in recentFrom..nowSecs
+
+        val previousByKey = previous?.entries
+            ?.associateBy { it.itemKey }.orEmpty()
+        val previousByIdentity = previous?.entries
+            ?.groupBy { it.identity }.orEmpty()
+        val currentStampByKey = HashMap<String, Long>()
+        for (group in groups) {
+            for (version in group.versions) {
+                val key = Taste.itemKey(version)
+                val old = currentStampByKey[key] ?: Long.MIN_VALUE
+                if (version.added > old) {
+                    currentStampByKey[key] = version.added
+                }
+            }
+        }
+
+        val episodeKeys = HashSet<String>()
+        val titleKeys = HashSet<String>()
+        if (previous != null) {
+            // Retain earned badges inside the recent window.
+            for (key in previous.newEpisodeKeys) {
+                val stamp = currentStampByKey[key]
+                if (stamp != null && isRecent(stamp)) {
+                    episodeKeys.add(key)
+                }
+            }
+            for (key in previous.newTitleKeys) {
+                val stamp = currentStampByKey[key]
+                if (stamp != null && isRecent(stamp)) {
+                    titleKeys.add(key)
+                }
+            }
+            for (group in groups) {
+                val identity = identityKey(group.representative)
+                val groupYears = group.versions
+                    .map { CatalogQuery.yearOf(it) }.toSet()
+                val knownEntries = previousByIdentity[identity]
+                    .orEmpty()
+                    .filter { entry ->
+                        groupYears.any { yearsCompatible(entry.year, it) }
+                    }
+                val currentStamp = group.versions.maxOf { it.added }
+                if (!isRecent(currentStamp)) continue
+                val keys = group.versions.map { Taste.itemKey(it) }
+                if (knownEntries.isEmpty()) {
+                    // First-seen title: NEW, never NEW EP.
+                    titleKeys.addAll(keys)
+                } else {
+                    val previousStamp = knownEntries.maxOf { it.added }
+                    if (previousStamp > 0 && currentStamp > previousStamp) {
+                        // Known series, stamp moved forward: new
+                        // episodes, even in the release year. Every
+                        // quality copy badges.
+                        episodeKeys.addAll(keys)
+                        titleKeys.removeAll(keys.toSet())
+                    }
+                }
+            }
+        }
+
+        val nextEntries = ArrayList<SeriesStampEntry>()
+        for (group in groups) {
+            val identity = identityKey(group.representative)
+            for (version in group.versions) {
+                val key = Taste.itemKey(version)
+                val previousStamp = previousByKey[key]?.added
+                val nextStamp = when {
+                    // Future stamp: do not advance past it yet, or
+                    // the move would be consumed before its badge
+                    // window starts. First-seen future titles stay
+                    // unknown until the stamp becomes recent.
+                    version.added > nowSecs ->
+                        previousStamp ?: continue
+                    // Missing/backward stamp never erases the last
+                    // trustworthy stamp.
+                    previousStamp != null ->
+                        maxOf(previousStamp, version.added)
+                    else -> version.added
+                }
+                nextEntries.add(
+                    SeriesStampEntry(
+                        itemKey = key,
+                        added = nextStamp,
+                        identity = identity,
+                        year = CatalogQuery.yearOf(version),
+                    )
+                )
+            }
+        }
+        return SeriesStampUpdate(
+            baseline = SeriesStampBaseline(
+                catalogFetchedAt = current.fetchedAt,
+                entries = nextEntries,
+                newEpisodeKeys = episodeKeys,
+                newTitleKeys = titleKeys,
+            ),
+            seeded = previous == null,
+        )
+    }
+
     // ------------------------------------------------------ browse filters
 
     enum class QualityFilter(val rank: Int?) {
