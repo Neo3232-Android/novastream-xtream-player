@@ -646,6 +646,100 @@ class DiscoveryTest {
     }
 
     @Test
+    fun refreshTapAckClearsBeforeDerivedAndSurvivesScopeChange() {
+        val now = 1_800_000_000L
+        val year = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now * 1000 }
+            .get(java.util.Calendar.YEAR)
+        val alphaFhd = item(
+            "10", "Alpha FHD", ContentType.SERIES,
+            release = year.toString(), added = now - 3600,
+        )
+        val alpha4k = item(
+            "11", "Alpha 4K", ContentType.SERIES,
+            release = year.toString(), added = now - 3600,
+        )
+        val oldShow = item(
+            "12", "Old Show", ContentType.SERIES,
+            release = (year - 2).toString(), added = now - 3600,
+        )
+        val catalog = Catalog(
+            vod = listOf(item(
+                "1", "Fresh Film", release = year.toString(),
+                added = now - 7200,
+            )),
+            series = listOf(alphaFhd, alpha4k, oldShow),
+            fetchedAt = now * 1000,
+        )
+        // Fallback NEW paints with an empty diff (snapshot grid).
+        assertEquals(
+            "NEW",
+            Discovery.badgeLabel(
+                alphaFhd, Discovery.CatalogDiff(), nowSecs = now,
+            ),
+        )
+        val ack = Discovery.acknowledgeKnownNewAtRefreshStart(
+            catalog,
+            Discovery.CatalogDiff(newTitleKeys = setOf("VOD_1")),
+            nowSecs = now,
+        )
+        assertEquals(
+            setOf("VOD_1", "SERIES_10", "SERIES_11"),
+            ack.acknowledged.keys,
+        )
+        // Derived job cancelled after tap: state diff alone clears,
+        // NEW EP fallback untouched.
+        assertEquals(
+            null,
+            Discovery.badgeLabel(alphaFhd, ack.diff, nowSecs = now),
+        )
+        assertEquals(
+            "NEW EP",
+            Discovery.badgeLabel(oldShow, ack.diff, nowSecs = now),
+        )
+        // Backup-scope catalog, same keys/stamps: suppression wins
+        // over a session diff that re-earns them.
+        val backup = catalog.copy(viaBackupServer = true)
+        val suppressed = Discovery.refreshTapSuppressedKeys(
+            ack.acknowledged, backup,
+        )
+        assertEquals(ack.acknowledged.keys, suppressed)
+        // Stamp moves forward in refresh = genuinely fresh, earns.
+        val moved = backup.copy(series = listOf(
+            alphaFhd.copy(added = now - 60), alpha4k, oldShow,
+        ))
+        assertTrue(
+            "SERIES_10" !in Discovery.refreshTapSuppressedKeys(
+                ack.acknowledged, moved,
+            ),
+        )
+        // Persisted ack: title badges gone, proof consumed.
+        val seeded = Discovery.updateSeriesStampBaseline(
+            null, catalog, nowSecs = now,
+        ).baseline
+        val applied = Discovery.applyRefreshTapAck(
+            Discovery.markCatalogBrowsed(seeded, now),
+            ack.acknowledged,
+        )
+        assertTrue(!applied.browsedSinceLastCatalogRefresh)
+        assertEquals(
+            ack.acknowledged.keys,
+            applied.suppressedBadgeKeys,
+        )
+        // Discovered in the refresh starts NEW (not in ack).
+        val discovered = item(
+            "13", "Discovered", ContentType.SERIES,
+            release = year.toString(), added = now - 30,
+        )
+        assertEquals(
+            "NEW",
+            Discovery.badgeLabel(
+                discovered, ack.diff, nowSecs = now,
+            ),
+        )
+    }
+
+    @Test
     fun seriesStampBaselineBackwardMissingAndRoundTrip() {
         val now = 1_800_000_000L
         val day = 24L * 3600

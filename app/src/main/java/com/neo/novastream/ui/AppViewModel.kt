@@ -2371,18 +2371,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             catalog,
                             isCatalogRefresh = catalogRefresh,
                         )
+                    val tapSuppressed =
+                        if (refreshTapAckProfileId == profileId) {
+                            Discovery.refreshTapSuppressedKeys(
+                                refreshTapAck, catalog,
+                            )
+                        } else {
+                            emptySet()
+                        }
+                    val suppressed =
+                        stampUpdate.suppressedBadgeKeys + tapSuppressed
                     val mergedDiff = sessionDiff.copy(
                         newEpisodeSeriesKeys =
                             (sessionDiff.newEpisodeSeriesKeys +
                                 stampUpdate.newEpisodeKeys) -
-                                stampUpdate.suppressedBadgeKeys,
+                                suppressed,
                         newTitleKeys =
                             (sessionDiff.newTitleKeys +
                                 stampUpdate.newTitleKeys) -
                                 stampUpdate.newEpisodeKeys -
-                                stampUpdate.suppressedBadgeKeys,
-                        suppressedBadgeKeys =
-                            stampUpdate.suppressedBadgeKeys,
+                                suppressed,
+                        suppressedBadgeKeys = suppressed,
                     )
                     mergedDiff to stampUpdate.baseline
                 }
@@ -2399,6 +2408,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val mergedAcknowledged = HashMap(
                     deferred.second.acknowledgedBadges,
                 )
+                if (refreshTapAckProfileId == profileId) {
+                    Discovery.refreshTapSuppressedKeys(
+                        refreshTapAck, catalog,
+                    ).forEach { key ->
+                        mergedAcknowledged[key] = maxOf(
+                            mergedAcknowledged[key]
+                                ?: Long.MIN_VALUE,
+                            refreshTapAck[key] ?: 0L,
+                        )
+                    }
+                }
                 latestBaseline?.acknowledgedBadges?.forEach {
                     (key, stamp) ->
                     mergedAcknowledged[key] = maxOf(
@@ -2591,7 +2611,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 recentlyAdded = emptyList(), topRated = emptyList(),
                 spotlightItems = emptyList(), spotlightTitle = "",
                 smartCollections = emptyList(), smartCollectionsKey = "",
-                catalogDiff = Discovery.CatalogDiff(),
+                catalogDiff = Discovery.CatalogDiff(
+                    suppressedBadgeKeys =
+                        if (refreshTapAckProfileId ==
+                            _state.value.activeProfileId
+                        ) {
+                            Discovery.refreshTapSuppressedKeys(
+                                refreshTapAck, catalog,
+                            )
+                        } else {
+                            emptySet()
+                        },
+                ),
             )
         }
         _metadataState.update { it.copy(externalActorTitles = emptyMap()) }
@@ -2888,6 +2919,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Refresh START acknowledgement (v1.2.178): if Mohammed
+     * browsed since the last refresh (proof for the active
+     * catalog scope), clear every known NEW synchronously —
+     * state diff first, persisted baseline immediately after —
+     * instead of inside derivedJob, which publishCatalog
+     * cancels on every republish after the proof was consumed
+     * but before save/paint. No browse proof = no clear.
+     * Every manual/auto entry point funnels through loadCatalog.
+     */
+    private fun acknowledgeNewAtRefreshStart(profile: Profile) {
+        val st = _state.value
+        val catalog = st.catalog ?: return
+        if (catalogProfileId != profile.id ||
+            st.activeProfileId != profile.id
+        ) return
+        val scope = seriesStampScope(
+            profile.id, catalog.viaBackupServer,
+        )
+        val proof = scope in browsedSinceRefreshScopes ||
+            lastCatalogBrowsedScope == scope
+        if (!proof) return
+        browsedSinceRefreshScopes.remove(scope)
+        val ack = Discovery.acknowledgeKnownNewAtRefreshStart(
+            catalog, st.catalogDiff,
+        )
+        if (ack.acknowledged.isEmpty()) return
+        refreshTapAckProfileId = profile.id
+        refreshTapAck = refreshTapAck + ack.acknowledged
+        _state.update { it.copy(catalogDiff = ack.diff) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val all = store.seriesStampBaselines.first()
+                val baseline = Discovery
+                    .decodeSeriesStampBaseline(all[scope])
+                    ?: withContext(Dispatchers.Default) {
+                        Discovery.updateSeriesStampBaseline(
+                            null, catalog,
+                        ).baseline
+                    }
+                val updated = Discovery.applyRefreshTapAck(
+                    baseline, ack.acknowledged,
+                ).copy(
+                    browsedSinceLastCatalogRefresh =
+                        scope in browsedSinceRefreshScopes,
+                )
+                store.saveSeriesStampBaselines(
+                    all + (scope to Discovery
+                        .encodeSeriesStampBaseline(updated)),
+                )
+            }
+        }
+    }
+
     private fun loadCatalog(
         profile: Profile,
         manualRefresh: Boolean = false,
@@ -2898,6 +2983,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
          *  cache), manual refresh and profile edits never defer. */
         autoRefresh: Boolean = false,
     ) {
+        if (manualRefresh || autoRefresh) {
+            val gatedAuto = autoRefresh &&
+                _state.value.catalog != null &&
+                !gateAllowed(GateAction.AUTO_REFRESH)
+            if (!gatedAuto) acknowledgeNewAtRefreshStart(profile)
+        }
         val generation = catalogLoadGuard.begin()
         catalogLoadProfileId = profile.id
         catalogJob?.cancel()
@@ -3764,6 +3855,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var lastCatalogBrowsedCatalogFetchedAt: Long = 0L
     private val browsedSinceRefreshScopes =
         java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Refresh-tap NEW acknowledgement (v1.2.178): key -> stamp
+     *  at tap. Session suppression survives derivedJob
+     *  cancellation/republish and primary<->backup scope change;
+     *  a stamp moving forward in the refresh earns fresh. */
+    @Volatile private var refreshTapAckProfileId: String = ""
+    @Volatile private var refreshTapAck: Map<String, Long> =
+        emptyMap()
 
     /**
      * Mohammed browsed poster surfaces (Home/Movies/Series/

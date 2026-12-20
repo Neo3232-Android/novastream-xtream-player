@@ -1169,6 +1169,108 @@ object Discovery {
         ) to keys
     }
 
+    /** Refresh-tap acknowledgement (v1.2.178). */
+    data class RefreshTapAck(
+        val acknowledged: Map<String, Long>,
+        val diff: CatalogDiff,
+    )
+
+    /**
+     * Acknowledge every currently-known NEW at refresh START,
+     * before fetch/derived work can be cancelled or republish
+     * over it. Earned keys come from [diff] + persisted title
+     * badges; fallback NEW is every vod/series copy added within
+     * 1 day that is not a NEW EP fallback/earned NEW EP.
+     * Caller must already hold browse proof for the active scope.
+     */
+    fun acknowledgeKnownNewAtRefreshStart(
+        catalog: Catalog,
+        diff: CatalogDiff,
+        baseline: SeriesStampBaseline? = null,
+        nowSecs: Long = System.currentTimeMillis() / 1000,
+    ): RefreshTapAck {
+        val currentYear = java.util.Calendar.getInstance()
+            .apply { timeInMillis = nowSecs * 1000 }
+            .get(java.util.Calendar.YEAR)
+        val stampByKey = HashMap<String, Long>()
+        for (item in catalog.vod + catalog.series) {
+            val key = Taste.itemKey(item)
+            if (item.added > (stampByKey[key] ?: Long.MIN_VALUE)) {
+                stampByKey[key] = item.added
+            }
+        }
+        val acknowledged = HashMap<String, Long>()
+        fun ack(key: String, stamp: Long) {
+            if (key in diff.newEpisodeSeriesKeys) return
+            acknowledged[key] = maxOf(
+                acknowledged[key] ?: Long.MIN_VALUE, stamp,
+            )
+        }
+        for (key in diff.newTitleKeys) {
+            ack(
+                key,
+                stampByKey[key]
+                    ?: baseline?.newTitleBadges?.get(key)?.stamp
+                    ?: nowSecs,
+            )
+        }
+        baseline?.newTitleBadges?.forEach { (key, badge) ->
+            ack(key, maxOf(stampByKey[key] ?: badge.stamp, badge.stamp))
+        }
+        for (item in catalog.vod + catalog.series) {
+            if (item.added !in
+                (nowSecs - NEW_TITLE_MAX_SECS)..nowSecs
+            ) continue
+            val year = CatalogQuery.yearOf(item)
+            val fallbackNewEp = item.type == ContentType.SERIES &&
+                year != null && year < currentYear
+            if (!fallbackNewEp) ack(Taste.itemKey(item), item.added)
+        }
+        return RefreshTapAck(
+            acknowledged = acknowledged,
+            diff = diff.copy(
+                newTitleKeys = diff.newTitleKeys - acknowledged.keys,
+                suppressedBadgeKeys =
+                    diff.suppressedBadgeKeys + acknowledged.keys,
+            ),
+        )
+    }
+
+    /** Session suppression wins unless the stamp moved forward
+     *  in the refresh (genuinely fresh NEW / NEW EP earns). */
+    fun refreshTapSuppressedKeys(
+        acknowledged: Map<String, Long>,
+        catalog: Catalog,
+    ): Set<String> {
+        if (acknowledged.isEmpty()) return emptySet()
+        val stampByKey = HashMap<String, Long>()
+        for (item in catalog.vod + catalog.series) {
+            val key = Taste.itemKey(item)
+            if (key in acknowledged &&
+                item.added > (stampByKey[key] ?: Long.MIN_VALUE)
+            ) stampByKey[key] = item.added
+        }
+        return acknowledged.filter { (key, stamp) ->
+            (stampByKey[key] ?: Long.MIN_VALUE) <= stamp
+        }.keys
+    }
+
+    fun applyRefreshTapAck(
+        baseline: SeriesStampBaseline,
+        acknowledged: Map<String, Long>,
+    ): SeriesStampBaseline {
+        val merged = HashMap(baseline.acknowledgedBadges)
+        acknowledged.forEach { (key, stamp) ->
+            merged[key] = maxOf(merged[key] ?: Long.MIN_VALUE, stamp)
+        }
+        return baseline.copy(
+            newTitleBadges = baseline.newTitleBadges -
+                acknowledged.keys,
+            acknowledgedBadges = merged,
+            browsedSinceLastCatalogRefresh = false,
+        )
+    }
+
     /**
      * Compare [current] with the persisted [previous] baseline.
      * Pure and off-main: one grouping pass over movies + series
