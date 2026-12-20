@@ -1871,33 +1871,36 @@ fun LiveBadge(modifier: Modifier = Modifier) {
  */
 @Composable
 fun NewBadge(label: String, modifier: Modifier = Modifier) {
+    val longLabel = label.length > 3
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(NovaColors.accentGradient)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(
+                horizontal = if (longLabel) 6.dp else 8.dp,
+                vertical = 3.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         // Fixed two sizes (perf pass): no BoxWithConstraints or
         // text measurer on every poster card. Only two labels
         // exist — "NEW" at full labelSmall and "NEW EP"
-        // (Mohammed's approved Option A, v1.2.167) at 0.8x
-        // font AND letter-spacing, so the short pill fits
-        // top-left on 3-column cards with a clear gap before
-        // the heart. The card caller reserves the heart's
-        // 54dp corner and the pill is measured inside that
-        // remaining width, so it can never slide under the
-        // heart. Line height stays labelSmall's, so pill
+        // (Mohammed's approved Option A, v1.2.167) smaller.
+        // v1.2.181: 0.8x still clipped to "NEW E" on his
+        // 3-column GT 6 cards — the heart reserve left less
+        // width than the text + 16dp padding needed. 0.72x
+        // font, no letter-spacing and 6dp side padding fit
+        // the full label inside that reserve with a clear
+        // heart gap. Line height stays labelSmall's, so pill
         // height is identical for both labels.
         val badgeStyle = MaterialTheme.typography.labelSmall
-        val longLabel = label.length > 3
         Text(
             label,
             color = Color.White,
             style = if (longLabel) {
                 badgeStyle.copy(
-                    fontSize = badgeStyle.fontSize * 0.8f,
-                    letterSpacing = badgeStyle.letterSpacing * 0.8f,
+                    fontSize = badgeStyle.fontSize * 0.72f,
+                    letterSpacing = 0.sp,
                 )
             } else {
                 badgeStyle
@@ -2747,10 +2750,11 @@ fun ItemGridCard(
                 )
                 // Approved Option A (v1.2.167): "NEW" and the
                 // short "NEW EP" both sit top-start at the same
-                // 8dp offset and pill height. The heart's 54dp
-                // corner is always reserved on the end side, so
-                // the pill is measured clear of the heart circle
-                // and can never overlap it on 3-column cards.
+                // 8dp offset and pill height. The heart's corner
+                // is reserved on the end side (50dp: the 42dp
+                // visual circle starts 45dp from the edge, so
+                // the pill keeps a 5dp gap), and the pill is
+                // measured clear of it on 3-column cards.
                 // Live/Watched badges stack below in this same
                 // column; the remove-X case still drops the
                 // column to 50dp exactly as before. Static
@@ -2761,7 +2765,7 @@ fun ItemGridCard(
                         .fillMaxWidth()
                         .padding(
                             start = 8.dp,
-                            end = 54.dp,
+                            end = 50.dp,
                             // Clear the dismiss X / heart corner.
                             top = if (onRemove != null) 50.dp else 8.dp,
                         ),
@@ -2772,9 +2776,12 @@ fun ItemGridCard(
                     if (watched) WatchedBadge()
                 }
                 if (versionsCount > 1) {
-                    // Versions pill: one card per title, tap to pick
-                    // the exact quality copy. Bottom-start so it
-                    // never fights the heart (top-end) or badges.
+                    // Versions pill (approved A): anchored to the
+                    // poster's bottom-start corner, 8dp inset.
+                    // v1.2.181: the visual pill must sit at the
+                    // BOTTOM of its 48dp touch box — centring it
+                    // lifted it ~20dp into mid-poster, which is
+                    // not the approved preview.
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -2794,7 +2801,7 @@ fun ItemGridCard(
                                     Modifier.clickable { onVersionsClick() }
                                 } else Modifier
                             ),
-                        contentAlignment = Alignment.CenterStart,
+                        contentAlignment = Alignment.BottomStart,
                     ) {
                         Box(
                             modifier = Modifier
