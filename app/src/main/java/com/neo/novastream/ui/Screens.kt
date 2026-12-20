@@ -6073,7 +6073,7 @@ fun FloatingGlassNav(
                 // Layout/draw-phase pill morph (v1.2.180): label is
                 // always composed; progress is read only in layout
                 // + draw, so switching never recomposes the row or
-                // remeasures siblings via animateContentSize.
+                // remeasures siblings.
                 val progress = animateFloatAsState(
                     targetValue = if (selected) 1f else 0f,
                     animationSpec = AnimationPrefs.springSpec(),
