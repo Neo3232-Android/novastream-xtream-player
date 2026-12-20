@@ -87,37 +87,118 @@ object BackdropArt {
         trimToCap()
     }
 
-    fun artFor(item: StreamItem): Art {
-        val raw = resolved[cacheKey(item)] ?: return Art()
-        if (raw.startsWith("!")) return Art()
-        val parts = raw.split("\n", limit = 2)
-        return Art(parts.getOrElse(0) { "" }, parts.getOrElse(1) { "" })
+    fun artFor(item: StreamItem): Art =
+        selectCachedArt(resolved, item)
+
+    /**
+     * Cache-first lookup. A grid item often has no release year in
+     * its catalog row while the detail item does, so the exact keys
+     * differ even though detail already fetched the art. When the
+     * requested year is unknown, reuse the one cached year variant
+     * for that exact type+title; if several year variants exist,
+     * do not guess between remakes.
+     */
+    fun selectCachedArt(
+        entries: Map<String, String>,
+        item: StreamItem,
+    ): Art {
+        parseArt(entries[cacheKey(item)])?.let { return it }
+        if (CatalogQuery.yearOf(item) != null) return Art()
+        val prefix = "${item.type}|${CatalogQuery.titleKey(item.name)}|"
+        val variants = entries.entries.asSequence()
+            .filter { it.key.startsWith(prefix) }
+            .mapNotNull { parseArt(it.value) }
+            .distinct()
+            .toList()
+        return variants.singleOrNull() ?: Art()
     }
 
-    /** Kick off resolution for a displayed title (no-op if known). */
-    fun resolve(item: StreamItem) {
-        if (item.type == ContentType.LIVE) return
-        val key = cacheKey(item)
-        val cached = resolved[key]
-        if (cached != null) {
-            if (!cached.startsWith("!")) return
-            val missDay = cached.drop(1).toLongOrNull() ?: 0L
-            val today = System.currentTimeMillis() / 86_400_000L
-            if (today - missDay < 30) return
+    fun parseArt(raw: String?): Art? {
+        if (raw.isNullOrBlank() || raw.startsWith("!")) return null
+        val parts = raw.split("\n", limit = 2)
+        val art = Art(
+            parts.getOrElse(0) { "" },
+            parts.getOrElse(1) { "" },
+        )
+        return art.takeIf {
+            it.backdrop.isNotBlank() || it.poster.isNotBlank()
         }
+    }
+
+    /** True only when a network resolve can add something: no
+     *  usable cached art and no fresh definitive miss. */
+    fun needsResolve(
+        item: StreamItem,
+        today: Long = System.currentTimeMillis() / 86_400_000L,
+    ): Boolean {
+        if (item.type == ContentType.LIVE) return false
+        val art = artFor(item)
+        if (art.poster.isNotBlank() || art.backdrop.isNotBlank()) {
+            return false
+        }
+        val cached = resolved[cacheKey(item)] ?: return true
+        if (!cached.startsWith("!")) return true
+        val missDay = cached.drop(1).toLongOrNull() ?: return true
+        return today - missDay >= 30
+    }
+
+    /**
+     * Grid/list fallback order: fetched portrait poster first,
+     * then any wide art (server backdrop, then fetched backdrop).
+     * Failed URLs are skipped so a dead poster advances to wide
+     * art instead of leaving initials.
+     */
+    fun fallbackUrl(
+        art: Art,
+        serverBackdrop: String = "",
+        failedUrls: Set<String> = emptySet(),
+    ): String = listOf(art.poster, serverBackdrop, art.backdrop)
+        .map { it.trim() }
+        .firstOrNull { it.isNotBlank() && it !in failedUrls }
+        .orEmpty()
+
+    sealed interface FetchResult {
+        data class Found(val art: Art) : FetchResult
+        data object Miss : FetchResult
+        data object TransientFailure : FetchResult
+    }
+
+    /** Only a definitive no-match is cached as a miss. Network,
+     *  HTTP and parse failures stay uncached so a later visit can
+     *  retry instead of showing initials for 30 days. */
+    fun cacheValueFor(result: FetchResult, today: Long): String? =
+        when (result) {
+            is FetchResult.Found ->
+                if (result.art.backdrop.isNotBlank() ||
+                    result.art.poster.isNotBlank()
+                ) {
+                    "${result.art.backdrop}\n${result.art.poster}"
+                } else "!$today"
+            FetchResult.Miss -> "!$today"
+            FetchResult.TransientFailure -> null
+        }
+
+    /** Kick off resolution for a displayed title (no-op if known).
+     *  Callers compose only visible cards; in-flight keys dedupe
+     *  repeats and the semaphore caps concurrency at four. */
+    fun resolve(item: StreamItem) {
+        if (!needsResolve(item)) return
+        val key = cacheKey(item)
         if (!inFlight.add(key)) return
         scope.launch {
             try {
                 gate.withPermit {
-                    val found = runCatching { fetchArt(item) }.getOrNull()
+                    // Another card may have filled the cache while
+                    // this request waited for a permit.
+                    if (!needsResolve(item)) return@withPermit
+                    val result = runCatching { fetchArt(item) }
+                        .getOrElse { FetchResult.TransientFailure }
                     val today = System.currentTimeMillis() / 86_400_000L
-                    resolved[key] = if (found != null &&
-                        (found.backdrop.isNotBlank() || found.poster.isNotBlank())
-                    ) {
-                        "${found.backdrop}\n${found.poster}"
-                    } else "!$today"
-                    trimToCap()
-                    schedulePersist()
+                    cacheValueFor(result, today)?.let { value ->
+                        resolved[key] = value
+                        trimToCap()
+                        schedulePersist()
+                    }
                 }
             } finally {
                 inFlight.remove(key)
@@ -128,7 +209,7 @@ object BackdropArt {
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun fetchArt(item: StreamItem): Art? {
+    private fun fetchArt(item: StreamItem): FetchResult {
         val cleanTitle = CatalogQuery.titleKey(item.name)
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
@@ -147,8 +228,13 @@ object BackdropArt {
                     JsonUtil.json.parseToJsonElement(body) as? JsonObject
                 }
             }
-        }.getOrNull() ?: return null
-        return matchArt(search, item.name, CatalogQuery.yearOf(item))
+        }.getOrNull() ?: return FetchResult.TransientFailure
+        if (search["metas"] !is JsonArray) {
+            return FetchResult.TransientFailure
+        }
+        val art = matchArt(search, item.name, CatalogQuery.yearOf(item))
+        return if (art == null) FetchResult.Miss
+        else FetchResult.Found(art)
     }
 
     // ---- Pure matching (unit-tested) ----

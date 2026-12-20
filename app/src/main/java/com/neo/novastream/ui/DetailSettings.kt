@@ -4103,6 +4103,8 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                             type = entry.type,
                             title = entry.title,
                             naturalAspect = entry.type != ContentType.LIVE,
+                            fallbackArt = entry.type != ContentType.LIVE,
+                            fallbackItem = heroItem,
                             modifier = Modifier
                                 .width(64.dp)
                                 .clip(RoundedCornerShape(14.dp)),

@@ -1,7 +1,9 @@
 package com.neo.novastream
 
 import com.neo.novastream.data.BackdropArt
+import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.JsonUtil
+import com.neo.novastream.data.StreamItem
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,5 +35,129 @@ class BackdropArtTest {
     @Test
     fun `no match for wrong year`() {
         assertNull(BackdropArt.matchArt(search, "Insidious", 1999))
+    }
+
+    @Test
+    fun `grid fallback prefers poster then wide art`() {
+        val art = BackdropArt.Art(
+            backdrop = "https://img/backdrop.jpg",
+            poster = "https://img/poster.jpg",
+        )
+        assertEquals(
+            "https://img/poster.jpg",
+            BackdropArt.fallbackUrl(art, "https://img/server.jpg"),
+        )
+        assertEquals(
+            "https://img/server.jpg",
+            BackdropArt.fallbackUrl(
+                art,
+                "https://img/server.jpg",
+                setOf("https://img/poster.jpg"),
+            ),
+        )
+        assertEquals(
+            "https://img/backdrop.jpg",
+            BackdropArt.fallbackUrl(
+                art,
+                "https://img/server.jpg",
+                setOf(
+                    "https://img/poster.jpg",
+                    "https://img/server.jpg",
+                ),
+            ),
+        )
+        assertEquals(
+            "",
+            BackdropArt.fallbackUrl(
+                art,
+                failedUrls = setOf(
+                    "https://img/poster.jpg",
+                    "https://img/backdrop.jpg",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `detail cache reused when grid year unknown`() {
+        val item = StreamItem(
+            id = "1",
+            name = "True Love in Disguise",
+            type = ContentType.SERIES,
+        )
+        val entries = mapOf(
+            "SERIES|true love in disguise|2026" to
+                "https://img/backdrop.jpg\nhttps://img/poster.jpg",
+        )
+        assertEquals(
+            "https://img/poster.jpg",
+            BackdropArt.selectCachedArt(entries, item).poster,
+        )
+    }
+
+    @Test
+    fun `ambiguous year variants are not guessed`() {
+        val item = StreamItem(
+            id = "1",
+            name = "Insidious",
+            type = ContentType.MOVIE,
+        )
+        val entries = mapOf(
+            "MOVIE|insidious|2011" to
+                "https://img/a-back.jpg\nhttps://img/a.jpg",
+            "MOVIE|insidious|2023" to
+                "https://img/b-back.jpg\nhttps://img/b.jpg",
+        )
+        assertEquals(
+            BackdropArt.Art(),
+            BackdropArt.selectCachedArt(entries, item),
+        )
+    }
+
+    @Test
+    fun `known year does not reuse another year cache`() {
+        val item = StreamItem(
+            id = "1",
+            name = "Insidious",
+            type = ContentType.MOVIE,
+            releaseDate = "2023-01-01",
+        )
+        val entries = mapOf(
+            "MOVIE|insidious|2011" to
+                "https://img/a-back.jpg\nhttps://img/a.jpg",
+        )
+        assertEquals(
+            BackdropArt.Art(),
+            BackdropArt.selectCachedArt(entries, item),
+        )
+    }
+
+    @Test
+    fun `transient failure is not cached as miss`() {
+        assertNull(
+            BackdropArt.cacheValueFor(
+                BackdropArt.FetchResult.TransientFailure,
+                today = 100L,
+            )
+        )
+        assertEquals(
+            "!100",
+            BackdropArt.cacheValueFor(
+                BackdropArt.FetchResult.Miss,
+                today = 100L,
+            ),
+        )
+        assertEquals(
+            "https://img/back.jpg\nhttps://img/poster.jpg",
+            BackdropArt.cacheValueFor(
+                BackdropArt.FetchResult.Found(
+                    BackdropArt.Art(
+                        backdrop = "https://img/back.jpg",
+                        poster = "https://img/poster.jpg",
+                    )
+                ),
+                today = 100L,
+            ),
+        )
     }
 }

@@ -2167,13 +2167,18 @@ fun PosterImage(
     fitLogo: Boolean = false,
     naturalAspect: Boolean = false,
     thumb: Boolean = false,
-    // Continue Watching: blank/dead server art resolves fetched
-    // poster art by title instead of initials ("MH") placeholder.
+    // Poster cards: blank/dead server art resolves fetched
+    // metadata art instead of initials ("TL") placeholder.
+    // fallbackItem carries the real title/type/release year so
+    // the exact-title + year guard and detail cache key match.
     fallbackArt: Boolean = false,
+    fallbackItem: StreamItem? = null,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
     var serverFailed by remember(url, title) { mutableStateOf(false) }
-    var fetchedFailed by remember(url, title) { mutableStateOf(false) }
+    var failedFallbackUrls by remember(url, title, fallbackItem) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
     // Channel logo resolver: server icon first; on missing/error, the
     // iptv-org/Wikidata logo; monogram art as the final fallback.
     if (isLive && title.isNotBlank() && (url.isBlank() || serverFailed)) {
@@ -2182,24 +2187,58 @@ fun PosterImage(
     val resolvedLogo = if (isLive && title.isNotBlank()) {
         ChannelLogos.logoFor(title)
     } else ""
-    val fetchedPoster = if (fallbackArt && !isLive &&
-        title.isNotBlank() && (url.isBlank() || serverFailed)
+    val fallbackProbe = if (fallbackArt && !isLive &&
+        title.isNotBlank()
     ) {
-        val probe = remember(title, type) {
-            StreamItem(id = "", name = title, type = type)
+        remember(title, type, fallbackItem) {
+            fallbackItem ?: StreamItem(id = "", name = title, type = type)
         }
-        LaunchedEffect(probe) {
+    } else null
+    val probe = fallbackProbe
+    val fallbackNeeded = probe != null &&
+        (url.isBlank() || serverFailed)
+    // Cache-first: art fetched on the detail page (or an earlier
+    // grid visit) paints immediately with no network. Only a
+    // visible card whose server poster is blank/dead and whose
+    // cache has no usable art/fresh miss schedules a resolve.
+    val fetchedArt = if (fallbackNeeded) {
+        com.neo.novastream.data.BackdropArt.artFor(probe!!)
+    } else com.neo.novastream.data.BackdropArt.Art()
+    if (fallbackNeeded &&
+        com.neo.novastream.data.BackdropArt.needsResolve(probe!!)
+    ) {
+        LaunchedEffect(probe, serverFailed) {
+            // Posters win: metadata fallback waits for scrolling
+            // and visible poster downloads to settle. Leaving the
+            // lazy window cancels before network fires; BackdropArt
+            // dedupes repeats and caps concurrency at four.
+            while (ScrollGate.scrolling ||
+                com.neo.novastream.data.PosterLoads.shouldYieldNow()
+            ) {
+                kotlinx.coroutines.delay(120)
+            }
             com.neo.novastream.data.BackdropArt.resolve(probe)
         }
-        com.neo.novastream.data.BackdropArt.artFor(probe).poster
+    }
+    val fallbackUrl = if (fallbackNeeded) {
+        com.neo.novastream.data.BackdropArt.fallbackUrl(
+            art = fetchedArt,
+            serverBackdrop = probe!!.backdrop,
+            failedUrls = failedFallbackUrls +
+                if (serverFailed) setOf(url) else emptySet(),
+        )
     } else ""
     val effectiveUrl = when {
         url.isNotBlank() && !serverFailed -> url
         resolvedLogo.isNotBlank() -> resolvedLogo
-        fetchedPoster.isNotBlank() && !fetchedFailed -> fetchedPoster
-        else -> ""
+        else -> fallbackUrl
     }
-    val reservedAspect = PosterAspects.byUrl[effectiveUrl] ?: (2f / 3f)
+    val wideFallback = effectiveUrl.isNotBlank() &&
+        effectiveUrl != fetchedArt.poster &&
+        (effectiveUrl == fetchedArt.backdrop ||
+            effectiveUrl == probe?.backdrop)
+    val reservedAspect = PosterAspects.byUrl[effectiveUrl]
+        ?: if (wideFallback) 16f / 9f else 2f / 3f
     Box(
         modifier = modifier
             .then(
@@ -2242,10 +2281,15 @@ fun PosterImage(
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
                 onError = {
-                    if (effectiveUrl == url && url.isNotBlank()) {
+                    if (effectiveUrl == url && url.isNotBlank() &&
+                        !serverFailed
+                    ) {
                         serverFailed = true
                     } else if (effectiveUrl.isNotBlank()) {
-                        fetchedFailed = true
+                        // Dead fetched poster advances to wide art;
+                        // dead wide art then falls to initials.
+                        failedFallbackUrls =
+                            failedFallbackUrls + effectiveUrl
                     }
                 },
                 onSuccess = { result ->
@@ -2632,6 +2676,8 @@ fun ItemGridCard(
                     title = item.name,
                     fitLogo = isLive,
                     naturalAspect = naturalAspect && !isLive,
+                    fallbackArt = !isLive,
+                    fallbackItem = item,
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
@@ -2870,6 +2916,8 @@ fun ItemListRow(
                 type = item.type,
                 title = item.name,
                 fitLogo = isLive,
+                fallbackArt = !isLive,
+                fallbackItem = item,
                 modifier = Modifier
                     .size(width = 84.dp, height = 56.dp)
                     .clip(RoundedCornerShape(12.dp)),

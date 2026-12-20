@@ -1787,6 +1787,7 @@ fun HomeScreen(
                                         fitLogo = item.type ==
                                             ContentType.LIVE,
                                         fallbackArt = true,
+                                        fallbackItem = catalogItem ?: item,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(2f / 3f),
@@ -5199,6 +5200,8 @@ private fun SearchResultCard(
                 type = item.type,
                 title = item.name,
                 fitLogo = item.type == ContentType.LIVE,
+                fallbackArt = item.type != ContentType.LIVE,
+                fallbackItem = item,
                 modifier = Modifier.fillMaxSize(),
             )
             Column(
