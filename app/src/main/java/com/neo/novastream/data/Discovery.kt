@@ -996,6 +996,11 @@ object Discovery {
         val newTitleBadges: Map<String, StampBadge> = emptyMap(),
         val acknowledgedBadges: Map<String, Long> = emptyMap(),
         val lastBrowsedAtSecs: Long = 0L,
+        /** fetchedAt of the exact catalog he browsed (v1.2.176).
+         *  Second-granularity browse times could equal the
+         *  baseline fetch second after a quick scroll/open/back/
+         *  refresh, so time alone failed to prove he saw it. */
+        val lastBrowsedCatalogFetchedAt: Long = 0L,
     ) {
         val newEpisodeKeys: Set<String> get() = newEpisodeBadges.keys
         val newTitleKeys: Set<String> get() = newTitleBadges.keys
@@ -1018,8 +1023,10 @@ object Discovery {
     fun encodeSeriesStampBaseline(
         baseline: SeriesStampBaseline,
     ): String = buildString {
-        append("v2\t").append(baseline.catalogFetchedAt)
+        append("v3\t").append(baseline.catalogFetchedAt)
             .append('\t').append(baseline.lastBrowsedAtSecs)
+            .append('\t')
+            .append(baseline.lastBrowsedCatalogFetchedAt)
         for (entry in baseline.entries) {
             append("\nS\t").append(entry.itemKey)
                 .append('\t').append(entry.added)
@@ -1048,11 +1055,15 @@ object Discovery {
         val lines = raw.lineSequence().iterator()
         if (!lines.hasNext()) return null
         val header = lines.next().split('\t')
-        if (header.size !in 2..3 || header[0] !in setOf("v1", "v2")) {
+        if (header.size !in 2..4 ||
+            header[0] !in setOf("v1", "v2", "v3")
+        ) {
             return null
         }
         val fetchedAt = header[1].toLongOrNull() ?: return null
         val lastBrowsed = header.getOrNull(2)?.toLongOrNull() ?: 0L
+        val lastBrowsedCatalog =
+            header.getOrNull(3)?.toLongOrNull() ?: 0L
         val entries = ArrayList<SeriesStampEntry>()
         val episodeBadges = HashMap<String, StampBadge>()
         val titleBadges = HashMap<String, StampBadge>()
@@ -1097,6 +1108,7 @@ object Discovery {
             newTitleBadges = titleBadges,
             acknowledgedBadges = acknowledged,
             lastBrowsedAtSecs = lastBrowsed,
+            lastBrowsedCatalogFetchedAt = lastBrowsedCatalog,
         )
     }
 
@@ -1104,9 +1116,21 @@ object Discovery {
     fun markCatalogBrowsed(
         baseline: SeriesStampBaseline,
         nowSecs: Long,
+        catalogFetchedAt: Long = 0L,
     ): SeriesStampBaseline =
-        if (nowSecs > baseline.lastBrowsedAtSecs) {
-            baseline.copy(lastBrowsedAtSecs = nowSecs)
+        if (nowSecs > baseline.lastBrowsedAtSecs ||
+            (catalogFetchedAt != 0L &&
+                catalogFetchedAt !=
+                baseline.lastBrowsedCatalogFetchedAt)
+        ) {
+            baseline.copy(
+                lastBrowsedAtSecs = maxOf(
+                    nowSecs, baseline.lastBrowsedAtSecs,
+                ),
+                lastBrowsedCatalogFetchedAt =
+                    if (catalogFetchedAt != 0L) catalogFetchedAt
+                    else baseline.lastBrowsedCatalogFetchedAt,
+            )
         } else baseline
 
     /**
@@ -1183,6 +1207,13 @@ object Discovery {
             }
         }
 
+        // He browsed the exact catalog this baseline describes:
+        // proof he saw its NEW badges even when browse and fetch
+        // share the same second (quick scroll/open/back/refresh).
+        val browsedThisCatalog = previous != null &&
+            previous.lastBrowsedCatalogFetchedAt != 0L &&
+            previous.lastBrowsedCatalogFetchedAt ==
+            previous.catalogFetchedAt
         val episodeBadges = HashMap<String, StampBadge>()
         val titleBadges = HashMap<String, StampBadge>()
         val acknowledged = HashMap<String, Long>()
@@ -1201,7 +1232,8 @@ object Discovery {
                 val expired = nowSecs - badge.earnedAtSecs >=
                     NEW_TITLE_MAX_SECS
                 val refreshAfterBrowse = isRefresh &&
-                    previous.lastBrowsedAtSecs > badge.earnedAtSecs
+                    (previous.lastBrowsedAtSecs >
+                        badge.earnedAtSecs || browsedThisCatalog)
                 if (expired || refreshAfterBrowse) {
                     acknowledged[key] = maxOf(stamp, badge.stamp)
                 } else {
@@ -1252,8 +1284,9 @@ object Discovery {
                     if (!fallbackIsNewEp &&
                         currentStamp == previousStamp &&
                         isRefresh &&
-                        previous.lastBrowsedAtSecs >
-                        previous.catalogFetchedAt / 1000
+                        (previous.lastBrowsedAtSecs >
+                            previous.catalogFetchedAt / 1000 ||
+                            browsedThisCatalog)
                     ) {
                         // Seeded/recent titles may show NEW only via
                         // recency fallback, with no earned badge to
@@ -1336,6 +1369,8 @@ object Discovery {
                 newTitleBadges = titleBadges,
                 acknowledgedBadges = acknowledged,
                 lastBrowsedAtSecs = previous?.lastBrowsedAtSecs ?: 0L,
+                lastBrowsedCatalogFetchedAt =
+                    previous?.lastBrowsedCatalogFetchedAt ?: 0L,
             ),
             seeded = previous == null,
         )

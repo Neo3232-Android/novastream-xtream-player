@@ -483,6 +483,80 @@ class DiscoveryTest {
     }
 
     @Test
+    fun quickBrowseOpenBackManualRefreshClearsNewSameSecond() {
+        // Mohammed v1.2.175 exact path: snapshot-seeded grid shows
+        // fallback NEW, he scrolls Series, opens a title, goes
+        // back, manual refresh with identical stamps/fetchedAt.
+        // Browse lands in the SAME second the baseline catalog
+        // was fetched, which the old time-only comparison missed.
+        val now = 1_800_000_000L
+        val year = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now * 1000 }
+            .get(java.util.Calendar.YEAR).toString()
+        fun show(id: String, added: Long) = item(
+            id, "Show $id", ContentType.SERIES,
+            release = year, added = added,
+        )
+        val catalog = Catalog(
+            series = listOf(
+                show("10", now - 3600), show("11", now - 3600),
+            ),
+            fetchedAt = now * 1000,
+        )
+        val seeded = Discovery.updateSeriesStampBaseline(
+            null, catalog, nowSecs = now,
+        ).baseline
+        // Background refresh before browsing keeps unseen NEW.
+        val bg = Discovery.updateSeriesStampBaseline(
+            seeded, catalog, nowSecs = now, isCatalogRefresh = true,
+        )
+        assertTrue(bg.suppressedBadgeKeys.isEmpty())
+        // Scroll + open title + back, all within the fetch second.
+        var browsed = Discovery.markCatalogBrowsed(
+            bg.baseline, now, catalog.fetchedAt,
+        )
+        browsed = Discovery.acknowledgeNewEpisodePoster(
+            browsed, catalog.series[0],
+        ).first
+        // Manual refresh, same fetchedAt and stamps.
+        val manual = Discovery.updateSeriesStampBaseline(
+            browsed, catalog, nowSecs = now + 30,
+            isCatalogRefresh = true,
+        )
+        assertEquals(
+            setOf("SERIES_10", "SERIES_11"),
+            manual.suppressedBadgeKeys,
+        )
+        assertEquals(
+            null,
+            Discovery.badgeLabel(
+                catalog.series[1],
+                Discovery.CatalogDiff(
+                    suppressedBadgeKeys = manual.suppressedBadgeKeys,
+                ),
+                nowSecs = now + 30,
+            ),
+        )
+        // Round-trip keeps the browsed-catalog proof (v3 header),
+        // and a title discovered by a refresh still starts NEW.
+        val decoded = Discovery.decodeSeriesStampBaseline(
+            Discovery.encodeSeriesStampBaseline(browsed),
+        )
+        assertEquals(
+            catalog.fetchedAt,
+            decoded?.lastBrowsedCatalogFetchedAt,
+        )
+        val discovered = Discovery.updateSeriesStampBaseline(
+            browsed,
+            catalog.copy(
+                series = catalog.series + show("12", now - 60),
+            ),
+            nowSecs = now + 30, isCatalogRefresh = true,
+        )
+        assertEquals(setOf("SERIES_12"), discovered.newTitleKeys)
+    }
+
+    @Test
     fun seriesStampBaselineBackwardMissingAndRoundTrip() {
         val now = 1_800_000_000L
         val day = 24L * 3600

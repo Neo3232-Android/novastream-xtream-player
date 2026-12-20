@@ -2266,8 +2266,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // when scrolling starts. Now serialized after Home
             // paints, gated on scroll-idle + poster-quiet.
             launch {
-                awaitBackgroundIdle()
                 var effectiveSmart = smartCollections
+                suspend fun buildSmartIfNeeded() {
                 if (effectiveSmart.isEmpty()) {
                     effectiveSmart = withContext(Dispatchers.Default) {
                         SmartCollections.build(
@@ -2303,7 +2303,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                awaitBackgroundIdle()
+                }
+                // Badge clearing is correctness, not warmth
+                // (v1.2.176): after a manual/auto refresh it must
+                // not wait behind scroll/poster idle + smart-row
+                // building, or cleared NEW badges stay painted
+                // while Mohammed scrolls the refreshed grid.
+                // One off-main pass; everything else stays gated.
+                if (!catalogRefresh) {
+                    awaitBackgroundIdle()
+                    buildSmartIfNeeded()
+                    awaitBackgroundIdle()
+                }
                 baselineJob?.join()
                 val visitBaseline = synchronized(visitBaselines) {
                     visitBaselines[profileId]
@@ -2337,6 +2348,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 Discovery.markCatalogBrowsed(
                                     baseline,
                                     lastCatalogBrowsedSecs,
+                                    lastCatalogBrowsedCatalogFetchedAt,
                                 )
                             } else {
                                 baseline
@@ -2396,6 +2408,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             0L
                         },
                     ),
+                    lastBrowsedCatalogFetchedAt = when {
+                        lastCatalogBrowsedScope == stampScope &&
+                            lastCatalogBrowsedCatalogFetchedAt != 0L ->
+                            lastCatalogBrowsedCatalogFetchedAt
+                        (latestBaseline
+                            ?.lastBrowsedCatalogFetchedAt ?: 0L) != 0L ->
+                            latestBaseline
+                                ?.lastBrowsedCatalogFetchedAt ?: 0L
+                        else -> deferred.third
+                            .lastBrowsedCatalogFetchedAt
+                    },
                     newEpisodeBadges = deferred.third
                         .newEpisodeBadges.filter { (key, badge) ->
                             (mergedAcknowledged[key]
@@ -2437,6 +2460,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         catalogDiff = mergedDiff,
                         versionsByItemKey = deferred.second,
                     )
+                }
+                if (catalogRefresh) {
+                    awaitBackgroundIdle()
+                    buildSmartIfNeeded()
                 }
                 // Rating prefetch plan (posters win via gate).
                 awaitBackgroundIdle()
@@ -3713,6 +3740,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var lastCatalogBrowsedMarkMs = 0L
     @Volatile private var lastCatalogBrowsedScope: String? = null
     @Volatile private var lastCatalogBrowsedSecs: Long = 0L
+    @Volatile private var lastCatalogBrowsedCatalogFetchedAt: Long = 0L
 
     /**
      * Mohammed browsed poster surfaces (Home/Movies/Series/
@@ -3722,17 +3750,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Throttled; called periodically while a browse screen shows.
      */
     fun markCatalogBrowsed() {
-        val nowMs = System.currentTimeMillis()
-        if (nowMs - lastCatalogBrowsedMarkMs < 25_000) return
-        lastCatalogBrowsedMarkMs = nowMs
         val catalog = _state.value.catalog ?: return
         val profileId = _state.value.activeProfileId
         if (profileId.isBlank()) return
+        val nowMs = System.currentTimeMillis()
         val scope = seriesStampScope(profileId, catalog.viaBackupServer)
-        // Synchronous in-memory mark: a refresh starting before
-        // the async persist lands must still see he browsed.
+        // Synchronous in-memory mark on EVERY call (v1.2.176):
+        // the old throttle returned before recording, so a quick
+        // scroll/open/back/refresh could leave the browse time
+        // stale from before the previous refresh and NEW never
+        // cleared. Only the disk persist below is throttled.
         lastCatalogBrowsedScope = scope
         lastCatalogBrowsedSecs = nowMs / 1000
+        lastCatalogBrowsedCatalogFetchedAt = catalog.fetchedAt
+        if (nowMs - lastCatalogBrowsedMarkMs < 25_000) return
+        lastCatalogBrowsedMarkMs = nowMs
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val all = store.seriesStampBaselines.first()
@@ -3740,7 +3772,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     all[scope],
                 ) ?: return@launch
                 val marked = Discovery.markCatalogBrowsed(
-                    baseline, nowMs / 1000,
+                    baseline, nowMs / 1000, catalog.fetchedAt,
                 )
                 if (marked != baseline) {
                     store.saveSeriesStampBaselines(
