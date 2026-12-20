@@ -1061,7 +1061,7 @@ fun hiddenKeys(state: UiState): Set<String> = Visibility.hiddenKeys(
 )
 
 /**
- * Poster badge: NEW EPISODE beats NEW, else none. Diff/exact
+ * Poster badge: NEW EP beats NEW, else none. Diff/exact
  * flags win; a recent server `added` stamp keeps labels visible
  * on a fresh launch before any in-session refresh (v1.2.143).
  * The badge pill reserves the heart's corner in the card, so
@@ -1966,7 +1966,7 @@ fun HomeScreen(
         // Batch C: new since your last visit — diff of the current
         // catalog against the visit-start baseline, precomputed
         // off-main in publishCatalog. NEW = brand-new title,
-        // NEW EPISODE = series whose server stamp moved.
+        // NEW EP = series whose server stamp moved.
         if (diffItems.isNotEmpty()) {
             item(key = "diff_header") {
                 Column {

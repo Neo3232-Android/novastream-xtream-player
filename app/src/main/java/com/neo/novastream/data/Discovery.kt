@@ -868,7 +868,7 @@ object Discovery {
     const val NEW_BADGE_WINDOW_SECS = 4L * 24 * 3600
 
     /**
-     * Poster badge for one title: "NEW EPISODE" beats "NEW".
+     * Poster badge for one title: "NEW EP" beats "NEW".
      *
      * The catalog diff (new since last visit) is authoritative
      * when it has run, but it only exists after an in-session
@@ -877,7 +877,7 @@ object Discovery {
      * (Mohammed, v1.2.142). So a recent server `added` stamp is
      * the fallback: added within [NEW_BADGE_WINDOW_SECS] badges
      * NEW, and for a series from an earlier year that stamp
-     * moving means new episodes landed, so NEW EPISODE.
+     * moving means new episodes landed, so NEW EP.
      * O(1) per card; no scan, no allocation beyond the label.
      */
     fun badgeLabel(
@@ -890,7 +890,7 @@ object Discovery {
         val key = Taste.itemKey(item)
         return when {
             hasExactNewEpisodes ||
-                key in diff.newEpisodeSeriesKeys -> "NEW EPISODE"
+                key in diff.newEpisodeSeriesKeys -> "NEW EP"
             key in diff.newTitleKeys -> "NEW"
             item.added in (nowSecs - NEW_BADGE_WINDOW_SECS)..nowSecs -> {
                 val year = CatalogQuery.yearOf(item)
@@ -899,7 +899,7 @@ object Discovery {
                 if (item.type == ContentType.SERIES &&
                     year != null && year < currentYear
                 ) {
-                    "NEW EPISODE"
+                    "NEW EP"
                 } else {
                     "NEW"
                 }

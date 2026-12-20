@@ -104,7 +104,7 @@ class DiscoveryTest {
         )
         // Older series with a fresh stamp = new episodes.
         assertEquals(
-            "NEW EPISODE",
+            "NEW EP",
             Discovery.badgeLabel(
                 item(
                     "2", "Old Show", ContentType.SERIES,
@@ -123,7 +123,7 @@ class DiscoveryTest {
         )
         // Diff wins over recency.
         assertEquals(
-            "NEW EPISODE",
+            "NEW EP",
             Discovery.badgeLabel(
                 item("4", "Show", ContentType.SERIES, added = 0),
                 Discovery.CatalogDiff(

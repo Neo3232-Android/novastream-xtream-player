@@ -1846,9 +1846,9 @@ fun LiveBadge(modifier: Modifier = Modifier) {
 }
 
 /**
- * Batch C poster badge ("NEW" / "NEW EPISODE"): same pill shape as
+ * Poster badge ("NEW" / "NEW EP"): same pill shape as
  * WatchedBadge, accent gradient so it reads as fresh, not watched.
- * Static — no animation added anywhere in Batch C.
+ * Static — no animation added.
  */
 @Composable
 fun NewBadge(label: String, modifier: Modifier = Modifier) {
@@ -1859,20 +1859,17 @@ fun NewBadge(label: String, modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        // Fixed two sizes (perf pass): this used to run
-        // BoxWithConstraints + a text measurer on every poster
-        // card. Only two labels exist — "NEW" at full
-        // labelSmall and "NEW EPISODE" at 0.65x font AND
-        // letter-spacing, which is pixel-close to what the old
-        // shrink-to-fit settled on for a 130dp card (its 0.6
-        // floor, with letter-spacing left unscaled, rendered
-        // slightly wider). The card caller still reserves the
-        // heart's 54dp corner, and the pill is measured inside
-        // that remaining width, so it can never slide under
-        // the heart; on the narrowest grid cards the centred
-        // label clips inside the pill exactly as the old floor
-        // did. Line height stays labelSmall's, so pill height
-        // is unchanged for both labels.
+        // Fixed two sizes (perf pass): no BoxWithConstraints or
+        // text measurer on every poster card. Only two labels
+        // exist — "NEW" at full labelSmall and "NEW EP"
+        // (Mohammed's approved Option A, v1.2.167) at 0.8x
+        // font AND letter-spacing, so the short pill fits
+        // top-left on 3-column cards with a clear gap before
+        // the heart. The card caller reserves the heart's
+        // 54dp corner and the pill is measured inside that
+        // remaining width, so it can never slide under the
+        // heart. Line height stays labelSmall's, so pill
+        // height is identical for both labels.
         val badgeStyle = MaterialTheme.typography.labelSmall
         val longLabel = label.length > 3
         Text(
@@ -1880,8 +1877,8 @@ fun NewBadge(label: String, modifier: Modifier = Modifier) {
             color = Color.White,
             style = if (longLabel) {
                 badgeStyle.copy(
-                    fontSize = badgeStyle.fontSize * 0.65f,
-                    letterSpacing = badgeStyle.letterSpacing * 0.65f,
+                    fontSize = badgeStyle.fontSize * 0.8f,
+                    letterSpacing = badgeStyle.letterSpacing * 0.8f,
                 )
             } else {
                 badgeStyle
@@ -2556,7 +2553,7 @@ fun ItemGridCard(
     removeLabel: String = "Remove",
     naturalAspect: Boolean = false,
     animateEntrance: Boolean = true,
-    // Batch C: "NEW" / "NEW EPISODE" pill + Versions count pill.
+    // "NEW" / "NEW EP" pill + Versions count pill.
     // Defaults keep every existing card pixel-identical.
     badgeLabel: String? = null,
     versionsCount: Int = 0,
@@ -2629,28 +2626,25 @@ fun ItemGridCard(
                             else Modifier.aspectRatio(if (isLive) 16f / 10f else 2f / 3f)
                         ),
                 )
-                // Long badge ("NEW EPISODE") sits BELOW the heart
-                // corner at full card width: reserving the heart's
-                // 54dp beside it squeezed the pill until its text
-                // clipped on 3-column cards, and labels read as
-                // missing (v1.2.143). Short "NEW" stays top-start
-                // with the heart corner reserved. Either way the
-                // pill can never overlap the heart. Static layout
-                // only — animation v2 untouched.
-                val longBadge = (badgeLabel?.length ?: 0) > 3
+                // Approved Option A (v1.2.167): "NEW" and the
+                // short "NEW EP" both sit top-start at the same
+                // 8dp offset and pill height. The heart's 54dp
+                // corner is always reserved on the end side, so
+                // the pill is measured clear of the heart circle
+                // and can never overlap it on 3-column cards.
+                // Live/Watched badges stack below in this same
+                // column; the remove-X case still drops the
+                // column to 50dp exactly as before. Static
+                // layout only — animation v2 untouched.
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
                         .padding(
                             start = 8.dp,
-                            end = if (longBadge) 8.dp else 54.dp,
+                            end = 54.dp,
                             // Clear the dismiss X / heart corner.
-                            top = when {
-                                onRemove != null -> 50.dp
-                                longBadge -> 54.dp
-                                else -> 8.dp
-                            },
+                            top = if (onRemove != null) 50.dp else 8.dp,
                         ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
