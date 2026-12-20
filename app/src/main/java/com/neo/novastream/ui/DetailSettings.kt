@@ -99,6 +99,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -3764,11 +3765,363 @@ private fun DownloadBulkActions(
     }
 }
 
+/**
+ * Downloaded episode card, variant A "Play circle only"
+ * (Mohammed approved 2026-12-20): same pieces as the detail
+ * EpisodeRow — 104x64 thumb, E badge + full gradient title,
+ * gradient meta pill, description slot — with a Play circle
+ * only on the right (no download icon) and Share / Export /
+ * Delete pills below. Watched check shows only when the episode
+ * is really watched. States: downloading progress + Pause,
+ * paused Resume, failed Retry, missing file Delete only.
+ */
+@Composable
+private fun DownloadedEpisodeCard(
+    entry: DownloadEntry,
+    fallbackPoster: String,
+    cachedEpisode: Episode?,
+    watched: Boolean,
+    status: Int,
+    progress: Int,
+    detail: String,
+    playable: Boolean,
+    missing: Boolean,
+    onPlay: () -> Unit,
+    onShare: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val (season, episodeNum) = DownloadGroups.seasonEpisode(entry)
+    val downloading = status == DownloadManager.STATUS_RUNNING ||
+        status == DownloadManager.STATUS_PENDING
+    val paused = status == DownloadManager.STATUS_PAUSED
+    val failed = status == DownloadManager.STATUS_FAILED
+    val meta = remember(
+        season, status, progress, detail, entry.createdAt, missing,
+    ) {
+        listOf(
+            if (season > 0) "S$season" else "",
+            when {
+                missing -> "File missing"
+                playable -> "Downloaded"
+                downloading -> "Downloading $progress%"
+                paused -> "Paused"
+                failed -> "Failed"
+                else -> "Download"
+            },
+            detail,
+            if (entry.createdAt > 0) {
+                java.text.SimpleDateFormat(
+                    "dd MMM yyyy", java.util.Locale.US,
+                ).format(java.util.Date(entry.createdAt))
+            } else "",
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    GlassCard(
+        onClick = if (playable) onPlay else null,
+        pressScale = 0.955f,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(10.dp),
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.Top) {
+                Box {
+                    PosterImage(
+                        url = cachedEpisode?.icon?.ifBlank { null }
+                            ?: entry.poster.ifBlank { fallbackPoster },
+                        type = ContentType.SERIES,
+                        thumb = true,
+                        modifier = Modifier
+                            .size(width = 104.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                    if (watched) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(NovaColors.accentGradient)
+                                .semantics {
+                                    contentDescription = "Watched"
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    if (episodeNum > 0) {
+                        EpisodeTitleText(
+                            DownloadGroups.episodeName(entry),
+                            episodeNum,
+                        )
+                    } else {
+                        Text(
+                            DownloadGroups.episodeName(entry),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .wrapContentWidth()
+                            .clip(RoundedCornerShape(50))
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        Color(0xFFFF5CA8),
+                                        Color(0xFFB388FF),
+                                        Color(0xFF4DD8FF),
+                                    ),
+                                ),
+                                shape = RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        Color(0xFFFF5CA8),
+                                        Color(0xFFB388FF),
+                                        Color(0xFF4DD8FF),
+                                    ),
+                                ),
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                            textAlign = androidx.compose.ui.text
+                                .style.TextAlign.Center,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                when {
+                    playable -> Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                NovaColors.accentGradientDiagonal,
+                            )
+                            .clickable { onPlay() }
+                            .semantics {
+                                contentDescription = "Play episode"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                        )
+                    }
+                    downloading -> Box(
+                        modifier = Modifier.size(40.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { progress / 100f },
+                            modifier = Modifier.size(40.dp),
+                            color = NovaColors.Magenta,
+                            trackColor = NovaColors.Magenta
+                                .copy(alpha = 0.2f),
+                        )
+                        Text(
+                            "$progress%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    paused -> Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                NovaColors.accentGradientDiagonal,
+                            )
+                            .clickable { onResume() }
+                            .semantics {
+                                contentDescription = "Resume download"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                        )
+                    }
+                    failed -> Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                NovaColors.accentGradientDiagonal,
+                            )
+                            .clickable { onRetry() }
+                            .semantics {
+                                contentDescription = "Retry download"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                        )
+                    }
+                }
+            }
+            if (downloading) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = NovaColors.Magenta,
+                )
+            }
+            val plot = cachedEpisode?.plot.orEmpty()
+            Text(
+                if (plot.isNotBlank()) {
+                    remember(cachedEpisode?.id, plot) {
+                        episodeSummary(plot).text
+                    }
+                } else if (missing) {
+                    "This file is missing from your device. " +
+                        "Delete it to remove this entry."
+                } else {
+                    "Saved on your device and ready to play " +
+                        "offline, even without a connection."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    missing -> GlassButton(
+                        text = "Delete",
+                        icon = Icons.Filled.Delete,
+                        small = true,
+                        onClick = onDelete,
+                        modifier = Modifier.weight(1f),
+                    )
+                    playable -> {
+                        GlassButton(
+                            text = "Share",
+                            icon = Icons.Filled.Share,
+                            small = true,
+                            onClick = onShare,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassButton(
+                            text = "Export",
+                            icon = Icons.Filled.Folder,
+                            small = true,
+                            onClick = onExport,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassButton(
+                            text = "Delete",
+                            icon = Icons.Filled.Delete,
+                            small = true,
+                            onClick = onDelete,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    downloading -> {
+                        GlassButton(
+                            text = "Pause",
+                            icon = Icons.Filled.Pause,
+                            small = true,
+                            onClick = onPause,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassButton(
+                            text = "Delete",
+                            icon = Icons.Filled.Delete,
+                            small = true,
+                            onClick = onDelete,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    paused -> {
+                        GlassButton(
+                            text = "Resume",
+                            icon = Icons.Filled.PlayArrow,
+                            small = true,
+                            onClick = onResume,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassButton(
+                            text = "Delete",
+                            icon = Icons.Filled.Delete,
+                            small = true,
+                            onClick = onDelete,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    failed -> {
+                        GlassButton(
+                            text = "Retry",
+                            icon = Icons.Filled.Refresh,
+                            small = true,
+                            onClick = onRetry,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassButton(
+                            text = "Delete",
+                            icon = Icons.Filled.Delete,
+                            small = true,
+                            onClick = onDelete,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    else -> GlassButton(
+                        text = "Delete",
+                        icon = Icons.Filled.Delete,
+                        small = true,
+                        onClick = onDelete,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
     // Hot downloads slice collected at this leaf only.
     val downloadsState by vm.downloadsState.collectAsState()
+    val progressState by vm.progressState.collectAsState()
     // downloadId -> (status, progress%, speedText)
     var statuses by remember {
         mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
@@ -4088,12 +4441,85 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                 )
             }
             items(selected.entries, key = { it.downloadId }, contentType = { "download" }) { entry ->
-                val (status, progress, _) =
+                val (status, progress, detail) =
                     statuses[entry.downloadId] ?: Triple(-1, 0, "")
                 val playable = status == DownloadManager.STATUS_SUCCESSFUL &&
                     (entry.storageUri.isNotBlank() ||
                         vm.downloadFile(entry) != null)
-                GlassCard(
+                if (selected.type == ContentType.SERIES) {
+                    val cachedEpisode = remember(
+                        entry.downloadId, heroItem.id,
+                    ) {
+                        vm.cachedSeriesDetail(heroItem)?.episodes
+                            ?.firstOrNull { ep ->
+                                (entry.episodeId.isNotBlank() &&
+                                    ep.id == entry.episodeId) ||
+                                    (ep.season to ep.episodeNum) ==
+                                    DownloadGroups.seasonEpisode(entry)
+                            }
+                    }
+                    val watched = remember(
+                        progressState.history, state.activeProfileId,
+                        selected.itemId, entry.downloadId,
+                    ) {
+                        DownloadGroups.seasonEpisode(entry) in
+                            MediumLater.watchedEpisodes(
+                                progressState.history,
+                                state.activeProfileId,
+                                selected.itemId,
+                            )
+                    }
+                    DownloadedEpisodeCard(
+                        entry = entry,
+                        fallbackPoster = selected.poster,
+                        cachedEpisode = cachedEpisode,
+                        watched = watched,
+                        status = status,
+                        progress = progress,
+                        detail = detail,
+                        playable = playable,
+                        missing = status ==
+                            DownloadManager.STATUS_SUCCESSFUL &&
+                            !playable,
+                        onPlay = {
+                            vm.downloadPlayRequest(
+                                entry, selected.entries,
+                            )?.let(onPlay)
+                        },
+                        onShare = {
+                            if (!vm.shareDownload(entry)) {
+                                NovaToast.makeText(
+                                    context,
+                                    "Couldn't share this download",
+                                    NovaToast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        onExport = {
+                            pendingExport = entry
+                            exportDownloadLauncher.launch(entry.fileName)
+                        },
+                        onDelete = { pendingDelete = entry },
+                        onPause = { vm.pauseDownload(entry) },
+                        onResume = { vm.resumeDownload(entry) },
+                        onRetry = {
+                            retryPollUntil =
+                                System.currentTimeMillis() + 30_000
+                            vm.retryDownload(entry) { started ->
+                                NovaToast.makeText(
+                                    context,
+                                    if (started) {
+                                        "Resuming download…"
+                                    } else {
+                                        "Couldn't resume — title " +
+                                            "not in your catalog"
+                                    },
+                                    NovaToast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    )
+                } else GlassCard(
                     onClick = {
                         if (playable) vm.downloadPlayRequest(entry, selected.entries)?.let(onPlay)
                     },
