@@ -27,6 +27,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.clickable
@@ -225,6 +227,9 @@ class BrowseUiState(initialSort: SortMode) {
     var totalVersions by mutableIntStateOf(0)
     /** Full prepared count; > sorted.size only on snapshot paint. */
     var totalItems by mutableIntStateOf(0)
+    var visited by mutableStateOf(false)
+    var categoryCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+    var categoryCountsKey: String? = null
     private val scrollByFilter = mutableMapOf<String, BrowseScroll>()
     fun scrollFor(filterKey: String): BrowseScroll =
         scrollByFilter.getOrPut(filterKey) { BrowseScroll() }
@@ -1177,7 +1182,13 @@ fun NovaApp(vm: AppViewModel) {
                         UpdateAwareFloatingGlassNav(
                             vm = vm,
                             current = currentSection,
-                            onSelect = { section = it },
+                            onSelect = {
+                                if (section != it) {
+                                    com.neo.novastream.data
+                                        .BackgroundWorkGate.onTransition()
+                                }
+                                section = it
+                            },
                         )
                     }
                 },
@@ -1196,7 +1207,13 @@ fun NovaApp(vm: AppViewModel) {
                         UpdateAwareGlassRail(
                             vm = vm,
                             current = currentSection,
-                            onSelect = { section = it },
+                            onSelect = {
+                                if (section != it) {
+                                    com.neo.novastream.data
+                                        .BackgroundWorkGate.onTransition()
+                                }
+                                section = it
+                            },
                         )
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1254,8 +1271,17 @@ fun NovaApp(vm: AppViewModel) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .screenEntrance(
-                                    fromRight = actor != null || detail != null || overlay != null,
+                                .then(
+                                    if (actor != null || detail != null ||
+                                        overlay != null
+                                    ) {
+                                        Modifier.screenEntrance(fromRight = true)
+                                    } else {
+                                        // Tab switch: no whole-screen
+                                        // 3D layer competing with the
+                                        // nav pill + first posters.
+                                        Modifier
+                                    }
                                 ),
                         ) {
                         if (actor != null) {
@@ -3524,6 +3550,13 @@ fun BrowseScreen(
     var versionsFor by remember { mutableStateOf<StreamItem?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
+    // First visit keeps Animation v2 card entrance; switching
+    // back must paint instantly, not replay every card bounce.
+    val animateCardEntrance = remember(type) { !uiState.visited }
+    LaunchedEffect(type) {
+        delay(700)
+        uiState.visited = true
+    }
 
     // v1.2.46: browse header/search/category/count are the first
     // full-span item INSIDE the lazy grid/list, so everything scrolls
@@ -3695,22 +3728,30 @@ fun BrowseScreen(
         ) { hiddenKeys(state) }
         // Previous counts stay while recomputing (v1.2.135):
         // produceState reset to emptyMap, flashing 0 counts.
-        var categoryCounts by remember {
-            mutableStateOf<Map<String, Int>>(emptyMap())
-        }
-        LaunchedEffect(catalog, type, browseHiddenKeys, hideAdult) {
+        var categoryCounts by uiState::categoryCounts
+        val countsKey = "${catalog.fetchedAt}|$type|$hideAdult|" +
+            browseHiddenKeys.hashCode()
+        LaunchedEffect(countsKey) {
+            if (uiState.categoryCountsKey == countsKey &&
+                categoryCounts.isNotEmpty()
+            ) return@LaunchedEffect
+            // Picker counts are not first-paint work: never scan
+            // 32k titles during a tab transition / first fling.
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
             val items = when (type) {
                 ContentType.LIVE -> catalog.live
                 ContentType.VOD -> catalog.vod
                 ContentType.SERIES -> catalog.series
             }
-            categoryCounts = withContext(Dispatchers.Default) {
+            val counts = withContext(Dispatchers.Default) {
                 items.asSequence()
                     .filter {
                         Visibility.isVisible(it, hideAdult, browseHiddenKeys)
                     }
                     .groupingBy { it.categoryId }.eachCount()
             }
+            categoryCounts = counts
+            uiState.categoryCountsKey = countsKey
         }
 
         val allItems = remember(catalog, type, hiddenIds) {
@@ -4145,6 +4186,7 @@ fun BrowseScreen(
                         },
                         watched = cardKey in state.watchedKeys,
                         naturalAspect = true,
+                        animateEntrance = animateCardEntrance,
                         badgeLabel = browseBadgeLabel(state, item),
                         versionsCount = state.versionsByItemKey[cardKey]
                             ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -4199,6 +4241,7 @@ fun BrowseScreen(
                         },
                         index = index,
                         watched = cardKey in state.watchedKeys,
+                        animateEntrance = animateCardEntrance,
                         badgeLabel = browseBadgeLabel(state, item),
                         versionsCount = state.versionsByItemKey[cardKey]
                             ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -6024,19 +6067,50 @@ fun FloatingGlassNav(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
+                key(s) {
                 val selected = current == s
                 val interaction = remember { MutableInteractionSource() }
+                // Layout/draw-phase pill morph (v1.2.180): label is
+                // always composed; progress is read only in layout
+                // + draw, so switching never recomposes the row or
+                // remeasures siblings via animateContentSize.
+                val progress = animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = AnimationPrefs.springSpec(),
+                    label = "navPill",
+                )
                 Row(
                     modifier = Modifier
-                        .animateContentSize(animationSpec = AnimationPrefs.springSpec())
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = 0,
+                                    maxWidth = Int.MAX_VALUE,
+                                )
+                            )
+                            val iconOnly = 38.dp.roundToPx()
+                            val extra = (placeable.width - iconOnly)
+                                .coerceAtLeast(0)
+                            val w = iconOnly + (extra *
+                                progress.value.coerceIn(0f, 1.08f))
+                                .toInt()
+                            layout(w, placeable.height) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
                         .pressBounce(interaction, 0.88f)
                         .clip(RoundedCornerShape(50))
-                        .background(
-                            if (selected) NovaColors.accentGradient
-                            else Brush.horizontalGradient(
-                                listOf(Color.Transparent, Color.Transparent)
-                            )
-                        )
+                        .drawBehind {
+                            val a = progress.value.coerceIn(0f, 1f)
+                            if (a > 0.01f) {
+                                drawRoundRect(
+                                    brush = NovaColors.accentGradient,
+                                    cornerRadius = androidx.compose.ui.geometry
+                                        .CornerRadius(size.height / 2f),
+                                    alpha = a,
+                                )
+                            }
+                        }
                         .semantics {
                             role = Role.Tab
                             this.selected = selected
@@ -6044,7 +6118,6 @@ fun FloatingGlassNav(
                         .clickable(interactionSource = interaction, indication = null) {
                             onSelect(s)
                         }
-                        // 48dp touch height (22dp icon + 13+13).
                         .padding(horizontal = 8.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -6065,7 +6138,6 @@ fun FloatingGlassNav(
                                     scaleX = iconPop.value
                                     scaleY = iconPop.value
                                     translationY = (1f - iconPop.value) * 34f
-                                    // Upright at rest: zero at 1f and 1.24f.
                                     rotationZ = (iconPop.value - 1f) *
                                         (1.24f - iconPop.value) * 260f
                                 },
@@ -6081,16 +6153,20 @@ fun FloatingGlassNav(
                             )
                         }
                     }
-                    if (selected) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            stringResource(s.labelRes),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(s.labelRes),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = progress.value.coerceIn(0f, 1f)
+                            translationX = (1f - progress.value) * -10f
+                        },
+                    )
+                }
                 }
             }
         }

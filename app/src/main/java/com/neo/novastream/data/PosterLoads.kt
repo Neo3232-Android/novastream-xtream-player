@@ -85,6 +85,12 @@ object BackgroundWorkGate {
 
     fun isScrolling(): Boolean = scrolling.get()
 
+    /** Tab transition counts as activity: background work waits
+     *  for the pill morph + first posters to settle. */
+    fun onTransition() {
+        lastScrollActivityMs.set(System.currentTimeMillis())
+    }
+
     /** Pure policy for unit tests. */
     fun canRun(
         nowMs: Long,
