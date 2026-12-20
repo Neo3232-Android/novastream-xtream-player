@@ -1139,11 +1139,12 @@ fun NovaApp(vm: AppViewModel) {
             currentSection, detailItem, actorPerson, overlay,
             state.catalog?.fetchedAt, state.catalogDiff,
         ) {
-            val browsing = detailItem == null && actorPerson == null &&
-                overlay == null && currentSection in setOf(
-                    Section.HOME, Section.VOD, Section.SERIES,
-                    Section.SEARCH,
-                )
+            val browsing = actorPerson == null &&
+                overlay == null && (detailItem != null ||
+                    currentSection in setOf(
+                        Section.HOME, Section.VOD, Section.SERIES,
+                        Section.SEARCH,
+                    ))
             if (!browsing) return@LaunchedEffect
             while (true) {
                 val started = (lifecycleContext as?

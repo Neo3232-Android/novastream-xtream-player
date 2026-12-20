@@ -1001,6 +1001,11 @@ object Discovery {
          *  baseline fetch second after a quick scroll/open/back/
          *  refresh, so time alone failed to prove he saw it. */
         val lastBrowsedCatalogFetchedAt: Long = 0L,
+        /** Blunt browse-first proof (v1.2.177): true only after
+         *  Mohammed browsed poster/detail surfaces since the last
+         *  completed catalog refresh. A refresh consumes it and
+         *  clears every currently-known NEW; no browse, no clear. */
+        val browsedSinceLastCatalogRefresh: Boolean = false,
     ) {
         val newEpisodeKeys: Set<String> get() = newEpisodeBadges.keys
         val newTitleKeys: Set<String> get() = newTitleBadges.keys
@@ -1023,10 +1028,15 @@ object Discovery {
     fun encodeSeriesStampBaseline(
         baseline: SeriesStampBaseline,
     ): String = buildString {
-        append("v3\t").append(baseline.catalogFetchedAt)
+        append("v4\t").append(baseline.catalogFetchedAt)
             .append('\t').append(baseline.lastBrowsedAtSecs)
             .append('\t')
             .append(baseline.lastBrowsedCatalogFetchedAt)
+            .append('\t')
+            .append(
+                if (baseline.browsedSinceLastCatalogRefresh) "1"
+                else "0",
+            )
         for (entry in baseline.entries) {
             append("\nS\t").append(entry.itemKey)
                 .append('\t').append(entry.added)
@@ -1055,8 +1065,8 @@ object Discovery {
         val lines = raw.lineSequence().iterator()
         if (!lines.hasNext()) return null
         val header = lines.next().split('\t')
-        if (header.size !in 2..4 ||
-            header[0] !in setOf("v1", "v2", "v3")
+        if (header.size !in 2..5 ||
+            header[0] !in setOf("v1", "v2", "v3", "v4")
         ) {
             return null
         }
@@ -1064,6 +1074,7 @@ object Discovery {
         val lastBrowsed = header.getOrNull(2)?.toLongOrNull() ?: 0L
         val lastBrowsedCatalog =
             header.getOrNull(3)?.toLongOrNull() ?: 0L
+        val browsedSinceRefresh = header.getOrNull(4) == "1"
         val entries = ArrayList<SeriesStampEntry>()
         val episodeBadges = HashMap<String, StampBadge>()
         val titleBadges = HashMap<String, StampBadge>()
@@ -1109,29 +1120,22 @@ object Discovery {
             acknowledgedBadges = acknowledged,
             lastBrowsedAtSecs = lastBrowsed,
             lastBrowsedCatalogFetchedAt = lastBrowsedCatalog,
+            browsedSinceLastCatalogRefresh = browsedSinceRefresh,
         )
     }
 
-    /** Record that Mohammed browsed poster surfaces at [nowSecs]. */
+    /** Record that Mohammed browsed poster/detail surfaces. */
     fun markCatalogBrowsed(
         baseline: SeriesStampBaseline,
         nowSecs: Long,
         catalogFetchedAt: Long = 0L,
-    ): SeriesStampBaseline =
-        if (nowSecs > baseline.lastBrowsedAtSecs ||
-            (catalogFetchedAt != 0L &&
-                catalogFetchedAt !=
-                baseline.lastBrowsedCatalogFetchedAt)
-        ) {
-            baseline.copy(
-                lastBrowsedAtSecs = maxOf(
-                    nowSecs, baseline.lastBrowsedAtSecs,
-                ),
-                lastBrowsedCatalogFetchedAt =
-                    if (catalogFetchedAt != 0L) catalogFetchedAt
-                    else baseline.lastBrowsedCatalogFetchedAt,
-            )
-        } else baseline
+    ): SeriesStampBaseline = baseline.copy(
+        lastBrowsedAtSecs = maxOf(nowSecs, baseline.lastBrowsedAtSecs),
+        lastBrowsedCatalogFetchedAt =
+            if (catalogFetchedAt != 0L) catalogFetchedAt
+            else baseline.lastBrowsedCatalogFetchedAt,
+        browsedSinceLastCatalogRefresh = true,
+    )
 
     /**
      * Opening a series detail clears its NEW EP *poster* badge for
@@ -1210,10 +1214,8 @@ object Discovery {
         // He browsed the exact catalog this baseline describes:
         // proof he saw its NEW badges even when browse and fetch
         // share the same second (quick scroll/open/back/refresh).
-        val browsedThisCatalog = previous != null &&
-            previous.lastBrowsedCatalogFetchedAt != 0L &&
-            previous.lastBrowsedCatalogFetchedAt ==
-            previous.catalogFetchedAt
+        val clearKnownNew = isRefresh &&
+            previous?.browsedSinceLastCatalogRefresh == true
         val episodeBadges = HashMap<String, StampBadge>()
         val titleBadges = HashMap<String, StampBadge>()
         val acknowledged = HashMap<String, Long>()
@@ -1228,23 +1230,54 @@ object Discovery {
                 }
             }
             for ((key, badge) in previous.newTitleBadges) {
-                val stamp = currentStampByKey[key] ?: continue
+                val stamp = currentStampByKey[key]
                 val expired = nowSecs - badge.earnedAtSecs >=
                     NEW_TITLE_MAX_SECS
-                val refreshAfterBrowse = isRefresh &&
-                    (previous.lastBrowsedAtSecs >
-                        badge.earnedAtSecs || browsedThisCatalog)
-                if (expired || refreshAfterBrowse) {
-                    acknowledged[key] = maxOf(stamp, badge.stamp)
+                if (expired || clearKnownNew) {
+                    // Even if this quality copy vanished from the
+                    // refreshed catalog, acknowledge it so it cannot
+                    // resurrect when the copy returns.
+                    acknowledged[key] = maxOf(
+                        stamp ?: badge.stamp, badge.stamp,
+                    )
                 } else {
                     titleBadges[key] = badge
                 }
             }
             for ((key, stamp) in previous.acknowledgedBadges) {
-                val currentStamp = currentStampByKey[key] ?: continue
-                // Keep suppressing this title's recency fallback.
-                // A fresh earn below removes the acknowledgement.
-                acknowledged[key] = maxOf(stamp, currentStamp)
+                val currentStamp = currentStampByKey[key]
+                // Keep suppressing recency fallback even if a copy
+                // temporarily disappears. Fresh earn removes it.
+                acknowledged[key] = if (currentStamp == null) stamp
+                    else maxOf(stamp, currentStamp)
+            }
+            if (clearKnownNew) {
+                // Fallback-only NEW has no earned record. Acknowledge
+                // every previously-known recent non-NEW-EP copy,
+                // regardless of stamp movement backward, grouping,
+                // or a copy disappearing in this refresh. Titles
+                // whose stamp genuinely moves forward below re-earn
+                // NEW/NEW EP and remove this acknowledgement.
+                val currentYear = java.util.Calendar.getInstance()
+                    .apply { timeInMillis = nowSecs * 1000 }
+                    .get(java.util.Calendar.YEAR)
+                for (entry in previous.entries) {
+                    val fallbackIsNewEp =
+                        entry.itemKey.startsWith("SERIES_") &&
+                            entry.year != null &&
+                            entry.year < currentYear
+                    if (!fallbackIsNewEp &&
+                        entry.added in
+                            (nowSecs - NEW_TITLE_MAX_SECS)..nowSecs &&
+                        entry.itemKey !in episodeBadges
+                    ) {
+                        acknowledged[entry.itemKey] = maxOf(
+                            acknowledged[entry.itemKey] ?: 0L,
+                            entry.added,
+                        )
+                        titleBadges.remove(entry.itemKey)
+                    }
+                }
             }
             for (group in groups) {
                 val identity = identityKey(group.representative)
@@ -1282,11 +1315,8 @@ object Discovery {
                     val fallbackIsNewEp = isSeries &&
                         groupYear != null && groupYear < currentYear
                     if (!fallbackIsNewEp &&
-                        currentStamp == previousStamp &&
-                        isRefresh &&
-                        (previous.lastBrowsedAtSecs >
-                            previous.catalogFetchedAt / 1000 ||
-                            browsedThisCatalog)
+                        currentStamp <= previousStamp &&
+                        clearKnownNew
                     ) {
                         // Seeded/recent titles may show NEW only via
                         // recency fallback, with no earned badge to
@@ -1371,6 +1401,13 @@ object Discovery {
                 lastBrowsedAtSecs = previous?.lastBrowsedAtSecs ?: 0L,
                 lastBrowsedCatalogFetchedAt =
                     previous?.lastBrowsedCatalogFetchedAt ?: 0L,
+                // Any completed refresh consumes the browse proof,
+                // including one that discovered fresh NEW titles:
+                // those stay until he browses, then refreshes again.
+                browsedSinceLastCatalogRefresh =
+                    if (isRefresh) false
+                    else previous?.browsedSinceLastCatalogRefresh
+                        ?: false,
             ),
             seeded = previous == null,
         )

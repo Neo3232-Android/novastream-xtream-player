@@ -557,6 +557,95 @@ class DiscoveryTest {
     }
 
     @Test
+    fun bluntBrowseFlagClearsKnownNewOnlyAfterBrowse() {
+        val now = 1_800_000_000L
+        val year = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now * 1000 }
+            .get(java.util.Calendar.YEAR).toString()
+        fun show(id: String, added: Long, title: String = "Show $id") =
+            item(id, title, ContentType.SERIES, release = year, added = added)
+        val catalog = Catalog(
+            series = listOf(
+                show("10", now - 3600, "Alpha FHD"),
+                show("11", now - 3600, "Alpha 4K"),
+                show("12", now + 3600, "Future Show"),
+            ),
+            fetchedAt = now * 1000,
+        )
+        val seeded = Discovery.updateSeriesStampBaseline(
+            null, catalog, nowSecs = now,
+        ).baseline
+        assertTrue(!seeded.browsedSinceLastCatalogRefresh)
+        // Background refresh, no browse: fallback NEW stays, flag stays false.
+        val bg = Discovery.updateSeriesStampBaseline(
+            seeded, catalog, nowSecs = now + 60,
+            isCatalogRefresh = true,
+        )
+        assertTrue(bg.suppressedBadgeKeys.isEmpty())
+        assertTrue(!bg.baseline.browsedSinceLastCatalogRefresh)
+        // Browse detail/grid, then refresh same stamps/fetchedAt:
+        // both quality copies clear, future stamp is not consumed,
+        // and the refresh consumes the flag.
+        val browsed = Discovery.markCatalogBrowsed(bg.baseline, now + 120)
+        assertTrue(browsed.browsedSinceLastCatalogRefresh)
+        val decoded = Discovery.decodeSeriesStampBaseline(
+            Discovery.encodeSeriesStampBaseline(browsed),
+        )
+        assertTrue(decoded!!.browsedSinceLastCatalogRefresh)
+        val manual = Discovery.updateSeriesStampBaseline(
+            decoded,
+            catalog.copy(series = listOf(
+                show("10", now - 7200, "Alpha FHD"),
+                show("13", now - 60, "Discovered Show"),
+            )),
+            nowSecs = now + 180, isCatalogRefresh = true,
+        )
+        // Backward stamp + disappeared 4K copy both acknowledged.
+        assertEquals(
+            setOf("SERIES_10", "SERIES_11"),
+            manual.suppressedBadgeKeys,
+        )
+        // Discovered in this refresh starts NEW; flag is false, so
+        // another refresh without browsing cannot clear it.
+        assertEquals(setOf("SERIES_13"), manual.newTitleKeys)
+        assertTrue(!manual.baseline.browsedSinceLastCatalogRefresh)
+        val bgAgain = Discovery.updateSeriesStampBaseline(
+            manual.baseline,
+            catalog.copy(series = listOf(
+                show("10", now - 7200, "Alpha FHD"),
+                show("13", now - 60, "Discovered Show"),
+            )),
+            nowSecs = now + 240, isCatalogRefresh = true,
+        )
+        assertEquals(setOf("SERIES_13"), bgAgain.newTitleKeys)
+        // Future stamp becomes recent later and only then badges;
+        // browse + refresh clears it like any known NEW.
+        val futureCatalog = Catalog(
+            series = listOf(show("12", now + 3600, "Future Show")),
+            fetchedAt = (now + 3600) * 1000,
+        )
+        val futureSeen = Discovery.updateSeriesStampBaseline(
+            manual.baseline, futureCatalog, nowSecs = now + 3600,
+        )
+        assertEquals(
+            "NEW",
+            Discovery.badgeLabel(
+                futureCatalog.series[0],
+                Discovery.CatalogDiff(
+                    suppressedBadgeKeys = futureSeen.suppressedBadgeKeys,
+                ),
+                nowSecs = now + 3600,
+            ),
+        )
+        val futureCleared = Discovery.updateSeriesStampBaseline(
+            Discovery.markCatalogBrowsed(futureSeen.baseline, now + 3700),
+            futureCatalog, nowSecs = now + 3800,
+            isCatalogRefresh = true,
+        )
+        assertTrue("SERIES_12" in futureCleared.suppressedBadgeKeys)
+    }
+
+    @Test
     fun seriesStampBaselineBackwardMissingAndRoundTrip() {
         val now = 1_800_000_000L
         val day = 24L * 3600

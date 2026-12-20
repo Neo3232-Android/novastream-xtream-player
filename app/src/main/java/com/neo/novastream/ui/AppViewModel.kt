@@ -2333,6 +2333,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     store.seriesStampBaselines.first()
                 }.getOrDefault(emptyMap())
                 val persistedRaw = persistedBaselines[stampScope]
+                val browsedProof =
+                    stampScope in browsedSinceRefreshScopes
+                if (catalogRefresh) {
+                    // Consume only the in-memory proof captured for
+                    // this refresh. Browsing the refreshed grid
+                    // during the badge pass re-adds the scope and
+                    // counts toward the NEXT refresh. Disk proof
+                    // stays until the merged baseline below saves,
+                    // so a cancelled pass cannot lose it.
+                    browsedSinceRefreshScopes.remove(stampScope)
+                }
                 val deferred = withContext(Dispatchers.Default) {
                     val sessionDiff = visitBaseline?.let { baseline ->
                         Discovery.diff(
@@ -2344,7 +2355,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         Discovery.decodeSeriesStampBaseline(
                             persistedRaw,
                         )?.let { baseline ->
-                            if (lastCatalogBrowsedScope == stampScope) {
+                            if (browsedProof) {
                                 Discovery.markCatalogBrowsed(
                                     baseline,
                                     lastCatalogBrowsedSecs,
@@ -2373,11 +2384,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         suppressedBadgeKeys =
                             stampUpdate.suppressedBadgeKeys,
                     )
-                    Triple(
-                        mergedDiff,
-                        Discovery.versionsByItemKey(catalog),
-                        stampUpdate.baseline,
-                    )
+                    mergedDiff to stampUpdate.baseline
                 }
                 // Merge browse/acknowledge writes that landed
                 // while the badge pass computed, instead of
@@ -2390,7 +2397,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         latestBaselines[stampScope],
                     )
                 val mergedAcknowledged = HashMap(
-                    deferred.third.acknowledgedBadges,
+                    deferred.second.acknowledgedBadges,
                 )
                 latestBaseline?.acknowledgedBadges?.forEach {
                     (key, stamp) ->
@@ -2398,9 +2405,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         mergedAcknowledged[key] ?: 0L, stamp,
                     )
                 }
-                val mergedBaseline = deferred.third.copy(
+                val mergedBaseline = deferred.second.copy(
                     lastBrowsedAtSecs = maxOf(
-                        deferred.third.lastBrowsedAtSecs,
+                        deferred.second.lastBrowsedAtSecs,
                         latestBaseline?.lastBrowsedAtSecs ?: 0L,
                         if (lastCatalogBrowsedScope == stampScope) {
                             lastCatalogBrowsedSecs
@@ -2416,20 +2423,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             ?.lastBrowsedCatalogFetchedAt ?: 0L) != 0L ->
                             latestBaseline
                                 ?.lastBrowsedCatalogFetchedAt ?: 0L
-                        else -> deferred.third
+                        else -> deferred.second
                             .lastBrowsedCatalogFetchedAt
                     },
-                    newEpisodeBadges = deferred.third
+                    newEpisodeBadges = deferred.second
                         .newEpisodeBadges.filter { (key, badge) ->
                             (mergedAcknowledged[key]
                                 ?: Long.MIN_VALUE) < badge.stamp
                         },
-                    newTitleBadges = deferred.third
+                    newTitleBadges = deferred.second
                         .newTitleBadges.filter { (key, badge) ->
                             (mergedAcknowledged[key]
                                 ?: Long.MIN_VALUE) < badge.stamp
                         },
                     acknowledgedBadges = mergedAcknowledged,
+                    browsedSinceLastCatalogRefresh =
+                        stampScope in browsedSinceRefreshScopes ||
+                            (!catalogRefresh &&
+                                (deferred.second
+                                    .browsedSinceLastCatalogRefresh ||
+                                    latestBaseline
+                                        ?.browsedSinceLastCatalogRefresh
+                                        == true)),
                 )
                 val encodedBaseline =
                     Discovery.encodeSeriesStampBaseline(
@@ -2455,11 +2470,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         mergedBaseline.suppressedBadgeKeys,
                 )
                 if (_state.value.catalog !== catalog) return@launch
-                _state.update {
-                    it.copy(
-                        catalogDiff = mergedDiff,
-                        versionsByItemKey = deferred.second,
-                    )
+                // Repaint badges immediately; the full versions
+                // pass must not delay cleared NEW leaving the grid
+                // (snapshot-painted cards read this diff).
+                _state.update { it.copy(catalogDiff = mergedDiff) }
+                val versions = withContext(Dispatchers.Default) {
+                    Discovery.versionsByItemKey(catalog)
+                }
+                if (_state.value.catalog === catalog) {
+                    _state.update {
+                        it.copy(versionsByItemKey = versions)
+                    }
                 }
                 if (catalogRefresh) {
                     awaitBackgroundIdle()
@@ -3741,6 +3762,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var lastCatalogBrowsedScope: String? = null
     @Volatile private var lastCatalogBrowsedSecs: Long = 0L
     @Volatile private var lastCatalogBrowsedCatalogFetchedAt: Long = 0L
+    private val browsedSinceRefreshScopes =
+        java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
      * Mohammed browsed poster surfaces (Home/Movies/Series/
@@ -3763,6 +3786,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         lastCatalogBrowsedScope = scope
         lastCatalogBrowsedSecs = nowMs / 1000
         lastCatalogBrowsedCatalogFetchedAt = catalog.fetchedAt
+        browsedSinceRefreshScopes.add(scope)
         if (nowMs - lastCatalogBrowsedMarkMs < 25_000) return
         lastCatalogBrowsedMarkMs = nowMs
         viewModelScope.launch(Dispatchers.IO) {
