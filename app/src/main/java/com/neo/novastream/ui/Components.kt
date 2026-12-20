@@ -2314,6 +2314,43 @@ fun PosterImage(
 }
 
 /**
+ * Detail-hero layout prediction (v1.2.172, Mohammed-approved
+ * preview): wide-only art — a landscape backdrop fallback with
+ * no portrait poster (True Love in Disguise) — gets a
+ * full-width banner below the back button instead of the small
+ * 52% poster box. Predicted from the same poster-first
+ * candidate order [WideArtImage] uses, so the banner aspect is
+ * reserved on the first frame: a known loaded aspect wins,
+ * then the first candidate's kind (backdrop = wide, poster =
+ * portrait). No candidate yet while a metadata fetch is
+ * pending reserves the wide banner, so a backdrop landing
+ * does not expand/jump the header; a definitive miss with no
+ * art predicts portrait, keeping the monogram as before.
+ * The actual loaded/broken candidate still reports back via
+ * [WideArtImage]'s onWideArtChanged, which overrides this.
+ */
+internal fun detailHeroPredictedWideBanner(
+    icon: String,
+    backdrop: String,
+    fetchedPoster: String,
+    fetchedBackdrop: String,
+    fetchPending: Boolean,
+    knownAspects: Map<String, Float>,
+): Boolean {
+    val candidates = listOf(
+        icon to (2f / 3f),
+        fetchedPoster to (2f / 3f),
+        backdrop to (16f / 9f),
+        fetchedBackdrop to (16f / 9f),
+    ).map { (url, aspect) -> url.trim() to aspect }
+        .filter { it.first.isNotBlank() }
+        .distinctBy { it.first }
+    val first = candidates.firstOrNull() ?: return fetchPending
+    knownAspects[first.first]?.let { return it > 1.2f }
+    return first.second > 1.2f
+}
+
+/**
  * Hero art with NO cropping and NO bars: the container is sized to
  * the art's own aspect ratio and the full image is Fit inside it.
  *
@@ -2338,6 +2375,12 @@ fun WideArtImage(
     modifier: Modifier = Modifier,
     posterFirst: Boolean = false,
     stableWideAspect: Boolean = false,
+    // Detail hero only: reports whether the art actually
+    // showing is wide (>1.2 aspect), or null when no candidate
+    // exists yet (fetch pending / monogram), so the header can
+    // size the banner vs the small poster box. Featured passes
+    // nothing and is unchanged.
+    onWideArtChanged: ((Boolean?) -> Unit)? = null,
 ) {
     // Only fetch TMDB art when the primary art is actually missing.
     // v1.2.25 resolved unconditionally: every Featured page + detail
@@ -2384,6 +2427,19 @@ fun WideArtImage(
                 ?: (16f / 9f)
         )
     }
+    // Report the showing art's shape to the detail header:
+    // candidate kind first (backdrop reserves wide on frame
+    // one), corrected by the loaded intrinsic aspect, and
+    // advanced when a broken poster falls through to a
+    // backdrop. Null = no candidate yet, header keeps its
+    // prediction instead of collapsing the reserved banner.
+    LaunchedEffect(current?.first, aspect, stableWideAspect) {
+        onWideArtChanged?.invoke(
+            current?.let {
+                (if (stableWideAspect) 16f / 9f else aspect) > 1.2f
+            }
+        )
+    }
     Box(
         modifier = modifier
             .aspectRatio(
@@ -2406,7 +2462,9 @@ fun WideArtImage(
             val context = LocalContext.current
             // Decode at display size, not 1280x1280: detail poster is
             // ~52% of screen width, hero backdrop ~full width 16:9.
-            val wide = current.second >= 1f
+            // A server "poster" that is actually wide art also
+            // decodes at banner size once its aspect is known.
+            val wide = current.second >= 1f || aspect > 1.2f
             val request = remember(current.first, wide) {
                 ImageRequest.Builder(context)
                     .data(current.first)

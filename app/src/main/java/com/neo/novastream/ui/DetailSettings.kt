@@ -562,6 +562,30 @@ private fun rememberMergedGenre(detail: StreamItem): String {
 
 @Composable
 private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
+    // Wide-only detail art (v1.2.172, Mohammed-approved
+    // preview): a landscape backdrop fallback with no portrait
+    // poster becomes a full-width banner below the back button
+    // instead of a small wide rectangle in the 52% poster box.
+    // Predicted on the first frame (cached backdrop / known
+    // aspect / fetch-pending reserve) so nothing jumps, then
+    // corrected by the art actually showing (broken poster
+    // advancing to a backdrop, or a wide server "poster").
+    // Portrait titles keep the small centred poster exactly.
+    val fetchedArt = com.neo.novastream.data.BackdropArt.artFor(detail)
+    var actualWideArt by remember(detail.id, detail.type) {
+        mutableStateOf<Boolean?>(null)
+    }
+    val predictedWideBanner = detail.type != ContentType.LIVE &&
+        detailHeroPredictedWideBanner(
+            icon = detail.icon,
+            backdrop = detail.backdrop,
+            fetchedPoster = fetchedArt.poster,
+            fetchedBackdrop = fetchedArt.backdrop,
+            fetchPending = detail.icon.isBlank() &&
+                com.neo.novastream.data.BackdropArt.needsResolve(detail),
+            knownAspects = PosterAspects.byUrl,
+        )
+    val wideBanner = actualWideArt ?: predictedWideBanner
     val mergedGenre = rememberMergedGenre(detail)
     val meta = remember(detail.releaseDate, mergedGenre, detail.durationSecs) {
         listOf(
@@ -600,6 +624,10 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 modifier = Modifier.size(26.dp),
             )
         }
+        // Wide banner only: clean gap so the banner never
+        // overlaps/touches the back button (Mohammed rejected
+        // the overlapping preview). Portrait layout unchanged.
+        if (wideBanner) Spacer(Modifier.height(12.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -624,12 +652,23 @@ private fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 // theme, NO purple glow frame, NO rim border —
                 // the v1.2.57 radial glow read as a thick purple
                 // frame around the art on device.
+                // Wide-only art (v1.2.172): full-width banner
+                // aligned with the cards/buttons below (16dp
+                // side padding), natural ratio, rounded.
                 WideArtImage(
                     item = detail,
                     posterFirst = true,
-                    modifier = Modifier
-                        .fillMaxWidth(0.52f)
-                        .clip(RoundedCornerShape(18.dp)),
+                    onWideArtChanged = { actualWideArt = it },
+                    modifier = if (wideBanner) {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    } else {
+                        Modifier
+                            .fillMaxWidth(0.52f)
+                            .clip(RoundedCornerShape(18.dp))
+                    },
                 )
             }
         }
