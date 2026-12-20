@@ -825,6 +825,32 @@ fun NovaApp(vm: AppViewModel) {
 
         val currentSection = section ?: Section.HOME
 
+        // Badge clearing: browsing poster surfaces marks NEW
+        // badges as seen, so they clear at the next catalog
+        // refresh (or after 1 day). Background refresh before
+        // browsing must not clear unseen NEW, so only mark while
+        // the app is started and a browse section is showing.
+        LaunchedEffect(
+            currentSection, detailItem, actorPerson, overlay,
+            state.catalog?.fetchedAt, state.catalogDiff,
+        ) {
+            val browsing = detailItem == null && actorPerson == null &&
+                overlay == null && currentSection in setOf(
+                    Section.HOME, Section.VOD, Section.SERIES,
+                    Section.SEARCH,
+                )
+            if (!browsing) return@LaunchedEffect
+            while (true) {
+                val started = (lifecycleContext as?
+                    androidx.activity.ComponentActivity)?.lifecycle
+                    ?.currentState?.isAtLeast(
+                        androidx.lifecycle.Lifecycle.State.STARTED,
+                    ) ?: true
+                if (started) vm.markCatalogBrowsed()
+                delay(30_000)
+            }
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
             // Aurora design: lights move behind the WHOLE app

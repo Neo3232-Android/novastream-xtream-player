@@ -2315,12 +2315,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     val mergedDiff = sessionDiff.copy(
                         newEpisodeSeriesKeys =
-                            sessionDiff.newEpisodeSeriesKeys +
-                                stampUpdate.newEpisodeKeys,
+                            (sessionDiff.newEpisodeSeriesKeys +
+                                stampUpdate.newEpisodeKeys) -
+                                stampUpdate.suppressedBadgeKeys,
                         newTitleKeys =
                             (sessionDiff.newTitleKeys +
                                 stampUpdate.newTitleKeys) -
-                                stampUpdate.newEpisodeKeys,
+                                stampUpdate.newEpisodeKeys -
+                                stampUpdate.suppressedBadgeKeys,
+                        suppressedBadgeKeys =
+                            stampUpdate.suppressedBadgeKeys,
                     )
                     Triple(
                         mergedDiff,
@@ -3619,6 +3623,83 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .mapValues { (_, ids) -> ids.joinToString(",") }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { store.saveNewEpisodes(raw) }
+        }
+    }
+
+    private var lastCatalogBrowsedMarkMs = 0L
+
+    /**
+     * Mohammed browsed poster surfaces (Home/Movies/Series/
+     * Search). Persisted so a NEW badge clears at the next
+     * catalog refresh after browsing — and so a background
+     * refresh before browsing cannot clear an unseen NEW.
+     * Throttled; called periodically while a browse screen shows.
+     */
+    fun markCatalogBrowsed() {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastCatalogBrowsedMarkMs < 25_000) return
+        lastCatalogBrowsedMarkMs = nowMs
+        val catalog = _state.value.catalog ?: return
+        val profileId = _state.value.activeProfileId
+        if (profileId.isBlank()) return
+        val scope = seriesStampScope(profileId, catalog.viaBackupServer)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val all = store.seriesStampBaselines.first()
+                val baseline = Discovery.decodeSeriesStampBaseline(
+                    all[scope],
+                ) ?: return@launch
+                val marked = Discovery.markCatalogBrowsed(
+                    baseline, nowMs / 1000,
+                )
+                if (marked != baseline) {
+                    store.saveSeriesStampBaselines(
+                        all + (scope to Discovery
+                            .encodeSeriesStampBaseline(marked)),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Opening a series detail clears its NEW EP poster badge
+     * (every quality copy). Exact new-episode badges inside stay
+     * until those episodes are played.
+     */
+    fun acknowledgeNewEpisodePoster(item: StreamItem) {
+        if (item.type != ContentType.SERIES) return
+        val catalog = _state.value.catalog ?: return
+        val profileId = _state.value.activeProfileId
+        if (profileId.isBlank()) return
+        val scope = seriesStampScope(profileId, catalog.viaBackupServer)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val all = store.seriesStampBaselines.first()
+                val baseline = Discovery.decodeSeriesStampBaseline(
+                    all[scope],
+                ) ?: return@launch
+                val (updated, clearedKeys) = Discovery
+                    .acknowledgeNewEpisodePoster(baseline, item)
+                if (updated != baseline) {
+                    store.saveSeriesStampBaselines(
+                        all + (scope to Discovery
+                            .encodeSeriesStampBaseline(updated)),
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    _state.update { state ->
+                        state.copy(
+                            catalogDiff = state.catalogDiff.copy(
+                                newEpisodeSeriesKeys = state.catalogDiff
+                                    .newEpisodeSeriesKeys - clearedKeys,
+                                suppressedBadgeKeys = state.catalogDiff
+                                    .suppressedBadgeKeys + clearedKeys,
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 

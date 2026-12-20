@@ -802,6 +802,11 @@ fun ItemDetailScreen(
         // off-main immediately (never visibly deferred).
         similar = vm.similarFor(detail)
     }
+    // NEW EP poster badge clears on entering the detail; exact
+    // episode badges inside stay until played.
+    LaunchedEffect(detailStateKey) {
+        vm.acknowledgeNewEpisodePoster(item)
+    }
     LaunchedEffect(item.id) {
         // Description fetch starts immediately (v1.2.34) — no
         // entrance delay. Only cast/preconnect wait for the

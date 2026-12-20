@@ -100,12 +100,12 @@ class BackdropArtTest {
         val item = StreamItem(
             id = "1",
             name = "Insidious",
-            type = ContentType.MOVIE,
+            type = ContentType.VOD,
         )
         val entries = mapOf(
-            "MOVIE|insidious|2011" to
+            "VOD|insidious|2011" to
                 "https://img/a-back.jpg\nhttps://img/a.jpg",
-            "MOVIE|insidious|2023" to
+            "VOD|insidious|2023" to
                 "https://img/b-back.jpg\nhttps://img/b.jpg",
         )
         assertEquals(
@@ -119,11 +119,11 @@ class BackdropArtTest {
         val item = StreamItem(
             id = "1",
             name = "Insidious",
-            type = ContentType.MOVIE,
+            type = ContentType.VOD,
             releaseDate = "2023-01-01",
         )
         val entries = mapOf(
-            "MOVIE|insidious|2011" to
+            "VOD|insidious|2011" to
                 "https://img/a-back.jpg\nhttps://img/a.jpg",
         )
         assertEquals(

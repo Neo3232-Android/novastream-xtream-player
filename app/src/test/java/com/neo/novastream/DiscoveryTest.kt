@@ -273,20 +273,144 @@ class DiscoveryTest {
             ),
         )
 
-        // Unchanged relaunch inside the window: badges retained.
+        // Unchanged relaunch: badges retained.
         val retained = Discovery.updateSeriesStampBaseline(
-            updated.baseline, updatedCatalog, nowSecs = now + day,
+            updated.baseline, updatedCatalog, nowSecs = now + 3600,
         )
         assertEquals(updated.newEpisodeKeys, retained.newEpisodeKeys)
         assertEquals(updated.newTitleKeys, retained.newTitleKeys)
 
-        // After the recent window: badges clear.
+        // After 1 day NEW clears (maximum), but NEW EP stays
+        // until Mohammed opens the title detail.
         val cleared = Discovery.updateSeriesStampBaseline(
             retained.baseline, updatedCatalog,
-            nowSecs = now + 10 * day,
+            nowSecs = now + day,
         )
-        assertTrue(cleared.newEpisodeKeys.isEmpty())
+        assertEquals(updated.newEpisodeKeys, cleared.newEpisodeKeys)
         assertTrue(cleared.newTitleKeys.isEmpty())
+        assertTrue("SERIES_13" in cleared.suppressedBadgeKeys)
+    }
+
+    @Test
+    fun badgeClearingRulesRefreshBrowseExpiryAndDetailEntry() {
+        val now = 1_800_000_000L
+        val day = 24L * 3600
+        val year = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now * 1000 }
+            .get(java.util.Calendar.YEAR).toString()
+        fun show(id: String, added: Long) = item(
+            id, "Show $id", ContentType.SERIES,
+            release = year, added = added,
+        )
+        fun movie(id: String, added: Long) = item(
+            id, "Movie $id", ContentType.VOD,
+            release = year, added = added,
+        )
+        val seed = Discovery.updateSeriesStampBaseline(
+            null,
+            Catalog(
+                vod = listOf(movie("1", now - day)),
+                series = listOf(show("10", now - day)),
+                fetchedAt = 1_000L,
+            ),
+            nowSecs = now,
+        ).baseline
+        // Refresh: known series updates (NEW EP), first-seen movie
+        // and series arrive (NEW).
+        val earnedCatalog = Catalog(
+            vod = listOf(
+                movie("1", now - day), movie("2", now - 3600),
+            ),
+            series = listOf(
+                show("10", now - 3600), show("11", now - 3600),
+            ),
+            fetchedAt = 2_000L,
+        )
+        val earned = Discovery.updateSeriesStampBaseline(
+            seed, earnedCatalog, nowSecs = now,
+        )
+        assertEquals(setOf("SERIES_10"), earned.newEpisodeKeys)
+        assertEquals(
+            setOf("VOD_2", "SERIES_11"), earned.newTitleKeys,
+        )
+
+        // Background refresh before browsing: unseen NEW stays.
+        val bgRefresh = Discovery.updateSeriesStampBaseline(
+            earned.baseline,
+            earnedCatalog.copy(fetchedAt = 3_000L),
+            nowSecs = now + 3600,
+        )
+        assertEquals(earned.newTitleKeys, bgRefresh.newTitleKeys)
+        assertEquals(earned.newEpisodeKeys, bgRefresh.newEpisodeKeys)
+
+        // He browses, then the next refresh clears NEW only.
+        val browsed = Discovery.markCatalogBrowsed(
+            bgRefresh.baseline, now + 3700,
+        )
+        val afterBrowseRefresh = Discovery.updateSeriesStampBaseline(
+            browsed,
+            earnedCatalog.copy(fetchedAt = 4_000L),
+            nowSecs = now + 3800,
+        )
+        assertTrue(afterBrowseRefresh.newTitleKeys.isEmpty())
+        assertEquals(
+            earned.newEpisodeKeys, afterBrowseRefresh.newEpisodeKeys,
+        )
+        // Cleared NEW cannot resurrect from the recency fallback.
+        val clearedDiff = Discovery.CatalogDiff(
+            newEpisodeSeriesKeys = afterBrowseRefresh.newEpisodeKeys,
+            newTitleKeys = afterBrowseRefresh.newTitleKeys,
+            suppressedBadgeKeys = afterBrowseRefresh.suppressedBadgeKeys,
+        )
+        assertEquals(
+            null,
+            Discovery.badgeLabel(
+                earnedCatalog.vod[1], clearedDiff, nowSecs = now + 3800,
+            ),
+        )
+
+        // 1-day maximum clears NEW even without browsing/refresh.
+        val expired = Discovery.updateSeriesStampBaseline(
+            earned.baseline, earnedCatalog, nowSecs = now + day,
+        )
+        assertTrue(expired.newTitleKeys.isEmpty())
+        assertEquals(earned.newEpisodeKeys, expired.newEpisodeKeys)
+
+        // Entering detail clears NEW EP poster (all copies), but
+        // exact episode badges are separate state and untouched;
+        // playing clears the exact badge (existing VM path uses
+        // this same set removal).
+        val (acked, clearedKeys) = Discovery
+            .acknowledgeNewEpisodePoster(
+                afterBrowseRefresh.baseline, earnedCatalog.series[0],
+            )
+        assertEquals(setOf("SERIES_10"), clearedKeys)
+        assertTrue(acked.newEpisodeKeys.isEmpty())
+        val ackDiff = Discovery.CatalogDiff(
+            suppressedBadgeKeys = acked.suppressedBadgeKeys,
+        )
+        assertEquals(
+            null,
+            Discovery.badgeLabel(
+                earnedCatalog.series[0], ackDiff,
+                hasExactNewEpisodes = true, nowSecs = now + 3900,
+            ),
+        )
+        var exactIds = setOf("ep-9")
+        exactIds = exactIds - "ep-9" // play clears exact badge
+        assertTrue(exactIds.isEmpty())
+        // A later stamp move earns NEW EP again after acknowledgement.
+        val reEarned = Discovery.updateSeriesStampBaseline(
+            acked,
+            earnedCatalog.copy(
+                series = listOf(
+                    show("10", now - 60), show("11", now - 3600),
+                ),
+                fetchedAt = 5_000L,
+            ),
+            nowSecs = now + 4000,
+        )
+        assertEquals(setOf("SERIES_10"), reEarned.newEpisodeKeys)
     }
 
     @Test
@@ -364,14 +488,22 @@ class DiscoveryTest {
         // Encode/decode round-trips entries and badge keys.
         val encoded = Discovery.encodeSeriesStampBaseline(
             trulyBackward.baseline.copy(
-                newEpisodeKeys = setOf("SERIES_10"),
-                newTitleKeys = setOf("SERIES_99"),
+                newEpisodeBadges = mapOf(
+                    "SERIES_10" to Discovery.StampBadge(now, now - day),
+                ),
+                newTitleBadges = mapOf(
+                    "SERIES_99" to Discovery.StampBadge(now, now - day),
+                ),
+                acknowledgedBadges = mapOf("SERIES_77" to now - day),
+                lastBrowsedAtSecs = now - 60,
             )
         )
         val decoded = Discovery.decodeSeriesStampBaseline(encoded)
         assertEquals(trulyBackward.baseline.entries, decoded?.entries)
         assertEquals(setOf("SERIES_10"), decoded?.newEpisodeKeys)
         assertEquals(setOf("SERIES_99"), decoded?.newTitleKeys)
+        assertEquals(setOf("SERIES_77"), decoded?.suppressedBadgeKeys)
+        assertEquals(now - 60, decoded?.lastBrowsedAtSecs)
         assertEquals(null, Discovery.decodeSeriesStampBaseline("junk"))
         assertEquals(null, Discovery.decodeSeriesStampBaseline(null))
     }

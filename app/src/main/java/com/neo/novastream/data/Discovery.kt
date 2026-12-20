@@ -801,6 +801,8 @@ object Discovery {
         val newEpisodeSeriesKeys: Set<String> = emptySet(),
         /** itemKeys of genuinely new titles in [items]. */
         val newTitleKeys: Set<String> = emptySet(),
+        /** Cleared poster badges: recency must not resurrect them. */
+        val suppressedBadgeKeys: Set<String> = emptySet(),
     ) {
         val isEmpty: Boolean get() = items.isEmpty()
     }
@@ -888,6 +890,10 @@ object Discovery {
     ): String? {
         if (item.type == ContentType.LIVE) return null
         val key = Taste.itemKey(item)
+        // Cleared by the chosen rules (NEW refresh/1-day, NEW EP
+        // detail entry): never resurrect from recency or session
+        // diff. Exact episode badges inside are separate.
+        if (key in diff.suppressedBadgeKeys) return null
         return when {
             hasExactNewEpisodes ||
                 key in diff.newEpisodeSeriesKeys -> "NEW EP"
@@ -944,12 +950,41 @@ object Discovery {
         val year: Int?,
     )
 
+    /** Earned poster badge: when it appeared + stamp it belongs to. */
+    data class StampBadge(
+        val earnedAtSecs: Long,
+        val stamp: Long,
+    )
+
+    /**
+     * Persisted badge state (profile/server scoped by the caller).
+     *
+     * Clearing rules chosen by Mohammed:
+     * - NEW clears at the next catalog refresh after he has
+     *   browsed ([lastBrowsedAtSecs] after the badge was earned),
+     *   or after [NEW_TITLE_MAX_SECS] at most, whichever first.
+     *   A background refresh before browsing must not silently
+     *   clear an unseen NEW.
+     * - NEW EP poster badge clears when he opens the title detail
+     *   ([acknowledgeNewEpisodePoster]); exact episode badges
+     *   inside the series are separate and clear only on play.
+     * - [acknowledgedBadges] remembers cleared badges by stamp so
+     *   the recency fallback cannot resurrect them; a later stamp
+     *   move can earn a fresh badge.
+     */
     data class SeriesStampBaseline(
         val catalogFetchedAt: Long = 0L,
         val entries: List<SeriesStampEntry> = emptyList(),
-        val newEpisodeKeys: Set<String> = emptySet(),
-        val newTitleKeys: Set<String> = emptySet(),
-    )
+        val newEpisodeBadges: Map<String, StampBadge> = emptyMap(),
+        val newTitleBadges: Map<String, StampBadge> = emptyMap(),
+        val acknowledgedBadges: Map<String, Long> = emptyMap(),
+        val lastBrowsedAtSecs: Long = 0L,
+    ) {
+        val newEpisodeKeys: Set<String> get() = newEpisodeBadges.keys
+        val newTitleKeys: Set<String> get() = newTitleBadges.keys
+        val suppressedBadgeKeys: Set<String>
+            get() = acknowledgedBadges.keys
+    }
 
     data class SeriesStampUpdate(
         val baseline: SeriesStampBaseline,
@@ -957,23 +992,35 @@ object Discovery {
     ) {
         val newEpisodeKeys: Set<String> get() = baseline.newEpisodeKeys
         val newTitleKeys: Set<String> get() = baseline.newTitleKeys
+        val suppressedBadgeKeys: Set<String>
+            get() = baseline.suppressedBadgeKeys
     }
+
+    const val NEW_TITLE_MAX_SECS = 24L * 60 * 60
 
     fun encodeSeriesStampBaseline(
         baseline: SeriesStampBaseline,
     ): String = buildString {
-        append("v1\t").append(baseline.catalogFetchedAt)
+        append("v2\t").append(baseline.catalogFetchedAt)
+            .append('\t').append(baseline.lastBrowsedAtSecs)
         for (entry in baseline.entries) {
             append("\nS\t").append(entry.itemKey)
                 .append('\t').append(entry.added)
                 .append('\t').append(entry.year?.toString().orEmpty())
                 .append('\t').append(entry.identity)
         }
-        for (key in baseline.newEpisodeKeys.sorted()) {
+        for ((key, badge) in baseline.newEpisodeBadges.toSortedMap()) {
             append("\nE\t").append(key)
+                .append('\t').append(badge.earnedAtSecs)
+                .append('\t').append(badge.stamp)
         }
-        for (key in baseline.newTitleKeys.sorted()) {
+        for ((key, badge) in baseline.newTitleBadges.toSortedMap()) {
             append("\nN\t").append(key)
+                .append('\t').append(badge.earnedAtSecs)
+                .append('\t').append(badge.stamp)
+        }
+        for ((key, stamp) in baseline.acknowledgedBadges.toSortedMap()) {
+            append("\nA\t").append(key).append('\t').append(stamp)
         }
     }
 
@@ -984,11 +1031,15 @@ object Discovery {
         val lines = raw.lineSequence().iterator()
         if (!lines.hasNext()) return null
         val header = lines.next().split('\t')
-        if (header.size != 2 || header[0] != "v1") return null
+        if (header.size !in 2..3 || header[0] !in setOf("v1", "v2")) {
+            return null
+        }
         val fetchedAt = header[1].toLongOrNull() ?: return null
+        val lastBrowsed = header.getOrNull(2)?.toLongOrNull() ?: 0L
         val entries = ArrayList<SeriesStampEntry>()
-        val episodeKeys = HashSet<String>()
-        val titleKeys = HashSet<String>()
+        val episodeBadges = HashMap<String, StampBadge>()
+        val titleBadges = HashMap<String, StampBadge>()
+        val acknowledged = HashMap<String, Long>()
         while (lines.hasNext()) {
             val parts = lines.next().split('\t', limit = 5)
             when (parts.firstOrNull()) {
@@ -1004,34 +1055,95 @@ object Discovery {
                         )
                     )
                 }
-                "E" -> parts.getOrNull(1)?.let { episodeKeys.add(it) }
-                "N" -> parts.getOrNull(1)?.let { titleKeys.add(it) }
+                "E", "N" -> {
+                    val key = parts.getOrNull(1) ?: continue
+                    val badge = StampBadge(
+                        earnedAtSecs = parts.getOrNull(2)
+                            ?.toLongOrNull() ?: fetchedAt / 1000,
+                        stamp = parts.getOrNull(3)
+                            ?.toLongOrNull() ?: 0L,
+                    )
+                    if (parts[0] == "E") episodeBadges[key] = badge
+                    else titleBadges[key] = badge
+                }
+                "A" -> {
+                    val key = parts.getOrNull(1) ?: continue
+                    acknowledged[key] =
+                        parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                }
             }
         }
         return SeriesStampBaseline(
             catalogFetchedAt = fetchedAt,
             entries = entries,
-            newEpisodeKeys = episodeKeys,
-            newTitleKeys = titleKeys,
+            newEpisodeBadges = episodeBadges,
+            newTitleBadges = titleBadges,
+            acknowledgedBadges = acknowledged,
+            lastBrowsedAtSecs = lastBrowsed,
         )
+    }
+
+    /** Record that Mohammed browsed poster surfaces at [nowSecs]. */
+    fun markCatalogBrowsed(
+        baseline: SeriesStampBaseline,
+        nowSecs: Long,
+    ): SeriesStampBaseline =
+        if (nowSecs > baseline.lastBrowsedAtSecs) {
+            baseline.copy(lastBrowsedAtSecs = nowSecs)
+        } else baseline
+
+    /**
+     * Opening a series detail clears its NEW EP *poster* badge for
+     * every quality copy. Exact episode badges are untouched.
+     * Returns the updated baseline plus the cleared item keys.
+     */
+    fun acknowledgeNewEpisodePoster(
+        baseline: SeriesStampBaseline,
+        item: StreamItem,
+    ): Pair<SeriesStampBaseline, Set<String>> {
+        if (item.type != ContentType.SERIES) return baseline to emptySet()
+        val identity = identityKey(item)
+        val year = CatalogQuery.yearOf(item)
+        val groupEntries = baseline.entries.filter {
+            it.identity == identity && yearsCompatible(it.year, year)
+        }
+        val keys = if (groupEntries.isEmpty()) {
+            setOf(Taste.itemKey(item))
+        } else groupEntries.map { it.itemKey }.toSet()
+        val stampByKey = groupEntries.associate { it.itemKey to it.added }
+        val acknowledged = baseline.acknowledgedBadges.toMutableMap()
+        for (key in keys) {
+            acknowledged[key] = maxOf(
+                acknowledged[key] ?: 0L,
+                stampByKey[key] ?: item.added,
+            )
+        }
+        return baseline.copy(
+            newEpisodeBadges = baseline.newEpisodeBadges - keys,
+            acknowledgedBadges = acknowledged,
+        ) to keys
     }
 
     /**
      * Compare [current] with the persisted [previous] baseline.
-     * Pure and off-main: one grouping pass over series only.
-     * Badge keys are retained only while the title's stamp stays
-     * inside [NEW_BADGE_WINDOW_SECS]; after that they clear and
-     * the advanced baseline prevents re-earning them.
+     * Pure and off-main: one grouping pass over movies + series
+     * (movies included so NEW clearing covers them too; only
+     * series can earn NEW EP). Seeding earns no badges.
      */
     fun updateSeriesStampBaseline(
         previous: SeriesStampBaseline?,
         current: Catalog,
         nowSecs: Long = System.currentTimeMillis() / 1000,
     ): SeriesStampUpdate {
-        val groups = groupVersions(current.series)
+        val groups = groupVersions(current.vod) +
+            groupVersions(current.series)
         val recentFrom = nowSecs - NEW_BADGE_WINDOW_SECS
         fun isRecent(stamp: Long): Boolean =
             stamp in recentFrom..nowSecs
+        // A genuinely newer catalog fetch = a catalog refresh.
+        // Republishing the same fetched catalog (relaunch) is not.
+        val isRefresh = previous != null &&
+            current.fetchedAt > previous.catalogFetchedAt
 
         val previousByKey = previous?.entries
             ?.associateBy { it.itemKey }.orEmpty()
@@ -1048,21 +1160,36 @@ object Discovery {
             }
         }
 
-        val episodeKeys = HashSet<String>()
-        val titleKeys = HashSet<String>()
+        val episodeBadges = HashMap<String, StampBadge>()
+        val titleBadges = HashMap<String, StampBadge>()
+        val acknowledged = HashMap<String, Long>()
         if (previous != null) {
-            // Retain earned badges inside the recent window.
-            for (key in previous.newEpisodeKeys) {
+            // Retain / clear earned badges by the chosen rules.
+            for ((key, badge) in previous.newEpisodeBadges) {
                 val stamp = currentStampByKey[key]
-                if (stamp != null && isRecent(stamp)) {
-                    episodeKeys.add(key)
+                // NEW EP stays until detail entry acknowledges it;
+                // a missing/backward stamp does not clear it.
+                if (stamp != null && stamp >= badge.stamp) {
+                    episodeBadges[key] = badge
                 }
             }
-            for (key in previous.newTitleKeys) {
-                val stamp = currentStampByKey[key]
-                if (stamp != null && isRecent(stamp)) {
-                    titleKeys.add(key)
+            for ((key, badge) in previous.newTitleBadges) {
+                val stamp = currentStampByKey[key] ?: continue
+                val expired = nowSecs - badge.earnedAtSecs >=
+                    NEW_TITLE_MAX_SECS
+                val refreshAfterBrowse = isRefresh &&
+                    previous.lastBrowsedAtSecs > badge.earnedAtSecs
+                if (expired || refreshAfterBrowse) {
+                    acknowledged[key] = maxOf(stamp, badge.stamp)
+                } else {
+                    titleBadges[key] = badge
                 }
+            }
+            for ((key, stamp) in previous.acknowledgedBadges) {
+                val currentStamp = currentStampByKey[key] ?: continue
+                // Keep suppressing this title's recency fallback.
+                // A fresh earn below removes the acknowledgement.
+                acknowledged[key] = maxOf(stamp, currentStamp)
             }
             for (group in groups) {
                 val identity = identityKey(group.representative)
@@ -1077,16 +1204,35 @@ object Discovery {
                 if (!isRecent(currentStamp)) continue
                 val keys = group.versions.map { Taste.itemKey(it) }
                 if (knownEntries.isEmpty()) {
-                    // First-seen title: NEW, never NEW EP.
-                    titleKeys.addAll(keys)
+                    // First-seen title: NEW, never NEW EP. Do not
+                    // re-earn a badge already cleared for this stamp.
+                    val fresh = keys.filter { key ->
+                        key !in titleBadges &&
+                            (acknowledged[key] ?: Long.MIN_VALUE) <
+                            currentStamp
+                    }
+                    for (key in fresh) {
+                        titleBadges[key] =
+                            StampBadge(nowSecs, currentStamp)
+                        acknowledged.remove(key)
+                    }
                 } else {
                     val previousStamp = knownEntries.maxOf { it.added }
-                    if (previousStamp > 0 && currentStamp > previousStamp) {
+                    val isSeries = group.representative.type ==
+                        ContentType.SERIES
+                    if (isSeries && previousStamp > 0 &&
+                        currentStamp > previousStamp
+                    ) {
                         // Known series, stamp moved forward: new
                         // episodes, even in the release year. Every
-                        // quality copy badges.
-                        episodeKeys.addAll(keys)
-                        titleKeys.removeAll(keys.toSet())
+                        // quality copy badges; any earlier NEW or
+                        // acknowledgement for the old stamp clears.
+                        for (key in keys) {
+                            episodeBadges[key] =
+                                StampBadge(nowSecs, currentStamp)
+                            titleBadges.remove(key)
+                            acknowledged.remove(key)
+                        }
                     }
                 }
             }
@@ -1125,8 +1271,10 @@ object Discovery {
             baseline = SeriesStampBaseline(
                 catalogFetchedAt = current.fetchedAt,
                 entries = nextEntries,
-                newEpisodeKeys = episodeKeys,
-                newTitleKeys = titleKeys,
+                newEpisodeBadges = episodeBadges,
+                newTitleBadges = titleBadges,
+                acknowledgedBadges = acknowledged,
+                lastBrowsedAtSecs = previous?.lastBrowsedAtSecs ?: 0L,
             ),
             seeded = previous == null,
         )
