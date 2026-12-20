@@ -130,8 +130,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import com.neo.novastream.data.BrowseSnapshotLogic
+import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.SharedCompute
 import com.neo.novastream.data.ExplainedItem
 import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.Taste
@@ -148,6 +152,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -218,6 +223,8 @@ class BrowseUiState(initialSort: SortMode) {
     var filters by mutableStateOf(Discovery.BrowseFilters())
     var versionCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var totalVersions by mutableIntStateOf(0)
+    /** Full prepared count; > sorted.size only on snapshot paint. */
+    var totalItems by mutableIntStateOf(0)
     private val scrollByFilter = mutableMapOf<String, BrowseScroll>()
     fun scrollFor(filterKey: String): BrowseScroll =
         scrollByFilter.getOrPut(filterKey) { BrowseScroll() }
@@ -225,33 +232,52 @@ class BrowseUiState(initialSort: SortMode) {
 }
 
 /**
- * Instant browse cache (v1.2.139): Mohammed saw Movies/Series sit
- * on "0 items · refreshing…" while the 32k-title filter/dedupe
- * recomputed on entry. The last computed list per exact input set
- * is kept (keyed to the catalog object, so a refresh misses and
- * recomputes) and prewarmed for Movies/Series when the catalog
- * publishes, so first entry paints posters instantly.
+ * Instant browse cache (v1.2.139, durable snapshot v1.2.173):
+ * Mohammed saw Movies/Series sit on "Loading titles…" for ~2s on
+ * first entry every launch while the 32k-title filter/dedupe
+ * recomputed. The prepared default list now also persists as a
+ * BrowseSnapshot (ordered IDs + first window), seeded here on
+ * catalog publish and verified by fingerprint in the background.
+ * Entries live in a snapshot state map so a seed/swap landing
+ * after the user already tapped the section repaints the grid
+ * instead of leaving it on the loading text. Prewarm and tap
+ * share ONE computation per key via SharedCompute; a tapped
+ * section outranks queued prewarm.
  */
 object BrowseResultCache {
-    private data class Entry(
+    class Entry(
         val catalog: Any,
         val result: Discovery.BrowseResult,
+        val categoryCounts: Map<String, Int> = emptyMap(),
+        /** False for a snapshot paint not yet fingerprint-verified. */
+        val verified: Boolean = true,
     )
 
-    private val entries = mutableMapOf<String, Entry>()
+    private val entries =
+        mutableStateMapOf<String, Entry>()
 
     // Catalog generation the cache currently serves. Entries
     // hold whole browse results (tens of thousands of items),
     // so a refreshed catalog must evict the previous
     // generation's lists instead of pinning them until the
     // size cap happened to clear everything.
+    @Volatile
     private var generation: Any? = null
+
+    private val shared =
+        SharedCompute<String, Discovery.BrowseResult>()
+
+    /** Latest default-scope snapshot hash per section (save guard). */
+    private val latestDefaultKeyHash = HashMap<ContentType, String>()
 
     /** New catalog published: drop every older generation. */
     @Synchronized
     fun evictStale(catalog: Any) {
         generation = catalog
-        entries.values.removeAll { it.catalog !== catalog }
+        val stale = entries.entries
+            .filter { it.value.catalog !== catalog }
+            .map { it.key }
+        stale.forEach { entries.remove(it) }
     }
 
     /** No catalog (logout / cleared): drop everything, so the
@@ -260,7 +286,23 @@ object BrowseResultCache {
     fun clear() {
         generation = null
         entries.clear()
+        synchronized(latestDefaultKeyHash) { latestDefaultKeyHash.clear() }
     }
+
+    fun isCurrent(catalog: Any): Boolean = generation === catalog
+
+    @Synchronized
+    fun markLatestDefault(type: ContentType, keyHash: String) {
+        synchronized(latestDefaultKeyHash) {
+            latestDefaultKeyHash[type] = keyHash
+        }
+    }
+
+    @Synchronized
+    fun isLatestDefault(type: ContentType, keyHash: String): Boolean =
+        synchronized(latestDefaultKeyHash) {
+            latestDefaultKeyHash[type] == keyHash
+        }
 
     fun key(
         type: ContentType,
@@ -292,12 +334,20 @@ object BrowseResultCache {
         },
     ).joinToString("|")
 
-    @Synchronized
+    fun entry(key: String, catalog: Any): Entry? =
+        entries[key]?.takeIf { it.catalog === catalog }
+
     fun get(key: String, catalog: Any): Discovery.BrowseResult? =
-        entries[key]?.takeIf { it.catalog === catalog }?.result
+        entry(key, catalog)?.result
 
     @Synchronized
-    fun put(key: String, catalog: Any, result: Discovery.BrowseResult) {
+    fun put(
+        key: String,
+        catalog: Any,
+        result: Discovery.BrowseResult,
+        categoryCounts: Map<String, Int> = emptyMap(),
+        verified: Boolean = true,
+    ) {
         val current = generation
         if (current != null && current !== catalog) {
             // A browse compute for the previous catalog finished
@@ -306,9 +356,180 @@ object BrowseResultCache {
             return
         }
         if (current == null) generation = catalog
-        entries.values.removeAll { it.catalog !== catalog }
+        val stale = entries.entries
+            .filter { it.value.catalog !== catalog }
+            .map { it.key }
+        stale.forEach { entries.remove(it) }
         if (entries.size > 24) entries.clear()
-        entries[key] = Entry(catalog, result)
+        entries[key] = Entry(catalog, result, categoryCounts, verified)
+    }
+
+    /**
+     * Adopt-or-start the one computation for [key] on this catalog
+     * generation. [block] runs off-main; returning Retry requeues
+     * behind higher-priority work, Cancelled drops the task (its
+     * waiters see CancellationException and their effects restart
+     * with fresh inputs).
+     */
+    suspend fun computeOnce(
+        key: String,
+        catalog: Any,
+        priority: Int,
+        block: suspend (() -> Boolean) -> ComputeOutcome<Discovery.BrowseResult>,
+    ): Discovery.BrowseResult {
+        entry(key, catalog)?.takeIf { it.verified }?.let { return it.result }
+        return shared.computeOnce(
+            System.identityHashCode(catalog).toString() + "|" + key,
+            priority,
+            block,
+        )
+    }
+}
+
+/**
+ * Prepare the default Movies/Series browse list (v1.2.173):
+ * seed from the durable snapshot for instant paint, verify the
+ * catalog fingerprint, and only run the full 32k filter/sort/
+ * dedupe when the snapshot is missing or stale. Prewarm (low
+ * priority) and a user tap (high priority) adopt the same shared
+ * computation; the result is persisted for the next cold launch
+ * when it is the default sort/scope.
+ */
+suspend fun prepareDefaultBrowse(
+    vm: AppViewModel,
+    catalog: Catalog,
+    type: ContentType,
+    profileId: String,
+    viewerId: String,
+    sort: SortMode,
+    hideAdult: Boolean,
+    hiddenKeys: Set<String>,
+    hiddenCategoryIds: Set<String>,
+    tasteHiddenKeys: Set<String>,
+    priority: Int,
+): Discovery.BrowseResult {
+    val filters = Discovery.BrowseFilters()
+    val key = BrowseResultCache.key(
+        type, profileId, viewerId, null, "", sort,
+        hideAdult, hiddenKeys, filters, tasteHiddenKeys,
+        emptySet(), emptySet(),
+    )
+    val snapshotEligible =
+        sort == CatalogQuery.defaultSortFor(type)
+    val keyHash = if (snapshotEligible) {
+        BrowseSnapshotLogic.keyHash(
+            type, profileId, viewerId, sort, hideAdult,
+            hiddenKeys, hiddenCategoryIds, tasteHiddenKeys, filters,
+        )
+    } else {
+        ""
+    }
+    if (snapshotEligible) {
+        BrowseResultCache.markLatestDefault(type, keyHash)
+    }
+    return BrowseResultCache.computeOnce(key, catalog, priority) { shouldContinue ->
+        if (!BrowseResultCache.isCurrent(catalog)) {
+            return@computeOnce ComputeOutcome.Cancelled
+        }
+        val sectionItems = when (type) {
+            ContentType.VOD -> catalog.vod
+            ContentType.SERIES -> catalog.series
+            ContentType.LIVE -> catalog.live
+        }
+        val categories = when (type) {
+            ContentType.VOD -> catalog.vodCategories
+            ContentType.SERIES -> catalog.seriesCategories
+            ContentType.LIVE -> catalog.liveCategories
+        }
+        var fingerprint = ""
+        if (snapshotEligible) {
+            val snapshot = vm.loadBrowseSnapshot(profileId, viewerId, type)
+            if (snapshot != null && BrowseSnapshotLogic.isValid(
+                    snapshot, keyHash, type, catalog.fetchedAt,
+                )
+            ) {
+                // Instant paint first, verify after: the grid
+                // repaints from the state map even if the user
+                // already tapped into the section.
+                val resolved = BrowseSnapshotLogic.resolve(
+                    snapshot, sectionItems,
+                )
+                BrowseResultCache.put(
+                    key, catalog, resolved,
+                    categoryCounts = snapshot.categoryCounts,
+                    verified = false,
+                )
+                fingerprint = BrowseSnapshotLogic.fingerprint(
+                    type, sectionItems, categories,
+                )
+                if (fingerprint == snapshot.catalogFingerprint &&
+                    BrowseSnapshotLogic.isFullyResolved(snapshot, resolved)
+                ) {
+                    BrowseResultCache.put(
+                        key, catalog, resolved,
+                        categoryCounts = snapshot.categoryCounts,
+                        verified = true,
+                    )
+                    return@computeOnce ComputeOutcome.Completed(resolved)
+                }
+                // Stale/corrupt snapshot: fall through to the full
+                // compute, which swaps the paint and overwrites it.
+            }
+        }
+        if (!shouldContinue()) {
+            return@computeOnce if (BrowseResultCache.isCurrent(catalog)) {
+                ComputeOutcome.Retry
+            } else {
+                ComputeOutcome.Cancelled
+            }
+        }
+        val items = sectionItems.filterNot {
+            it.categoryId in hiddenCategoryIds
+        }
+        val result = Discovery.browseList(
+            items, null, "", sort, hideAdult,
+            hiddenKeys = hiddenKeys,
+            filters = filters,
+            tasteHiddenKeys = tasteHiddenKeys,
+            shouldContinue = {
+                shouldContinue() && BrowseResultCache.isCurrent(catalog)
+            },
+        )
+        if (!BrowseResultCache.isCurrent(catalog)) {
+            return@computeOnce ComputeOutcome.Cancelled
+        }
+        if (!shouldContinue()) {
+            return@computeOnce ComputeOutcome.Retry
+        }
+        val categoryCounts = sectionItems.asSequence()
+            .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
+            .groupingBy { it.categoryId }.eachCount()
+        BrowseResultCache.put(
+            key, catalog, result,
+            categoryCounts = categoryCounts,
+            verified = true,
+        )
+        if (snapshotEligible &&
+            BrowseResultCache.isLatestDefault(type, keyHash) &&
+            BrowseResultCache.isCurrent(catalog)
+        ) {
+            if (fingerprint.isBlank()) {
+                fingerprint = BrowseSnapshotLogic.fingerprint(
+                    type, sectionItems, categories,
+                )
+            }
+            BrowseSnapshotLogic.fromResult(
+                keyHash = keyHash,
+                type = type,
+                catalogFetchedAt = catalog.fetchedAt,
+                catalogFingerprint = fingerprint,
+                result = result,
+                categoryCounts = categoryCounts,
+            )?.let { snapshot ->
+                vm.saveBrowseSnapshot(profileId, viewerId, snapshot)
+            }
+        }
+        ComputeOutcome.Completed(result)
     }
 }
 
@@ -416,12 +637,17 @@ fun NovaApp(vm: AppViewModel) {
     ) {
         ContentType.entries.associateWith { BrowseUiState(vm.sortFor(it)) }
     }
-    // Prewarm Movies/Series browse lists off-main as soon as the
-    // catalog publishes (v1.2.139), so entering them paints from
-    // BrowseResultCache instantly instead of "0 items refreshing".
+    // Prewarm Movies/Series browse lists as soon as the catalog
+    // publishes (v1.2.139; durable snapshot v1.2.173). Snapshot
+    // seeding paints instantly on cold launch; full compute only
+    // runs when the snapshot is missing/stale. A user tap adopts
+    // the same shared computation at higher priority instead of
+    // starting a duplicate 32k dedupe.
     LaunchedEffect(
         state.catalog, state.activeProfileId, state.activeViewerId,
         state.tasteByKey, state.hiddenCategories,
+        state.settings.parentalEnabled, state.adultUnlocked,
+        state.activeViewer?.maturity,
     ) {
         val catalog = state.catalog
         if (catalog == null) {
@@ -438,49 +664,49 @@ fun NovaApp(vm: AppViewModel) {
         val tasteHidden = state.tasteByKey.entries
             .filter { it.value == TasteSignal.HIDDEN }
             .map { it.key }.toSet()
-        // Movies first (instant titles), Series after a quiet
-        // beat so both 32k dedupes never compete with Home.
         for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
-            // Playback wins: 32k dedupe on Dispatchers.Default
+            // Playback wins for the full compute: a 32k dedupe
             // must never land mid-playback when he plays quickly
-            // after launch/catalog publish. Wait out the player;
-            // browse lists prewarm after exit instead.
+            // after launch. Snapshot seeding inside
+            // prepareDefaultBrowse is IO + O(n) resolve, but it
+            // shares the compute task, so wait out the player
+            // first; a tap on the section still adopts/raises it.
             while (playState.value != null) delay(500)
             if (type == ContentType.SERIES) {
+                // Brief quiet beat only (was up to 15s, which made
+                // first Series entry always recompute): snapshot
+                // paint makes the wait unnecessary, and a tap
+                // outranks this prewarm anyway.
                 var waitedMs = 0
                 while ((ScrollGate.scrolling ||
                         com.neo.novastream.data.PosterLoads
-                            .shouldYieldNow()) && waitedMs < 15_000
+                            .shouldYieldNow()) && waitedMs < 1_500
                 ) {
                     delay(250); waitedMs += 250
                 }
                 while (playState.value != null) delay(500)
             }
-            withContext(Dispatchers.Default) {
-                val hiddenIds = state.hiddenCategories
-                    .filter { it.profileId == profileId && it.type == type }
-                    .map { it.categoryId }.toSet()
-                val items = when (type) {
-                    ContentType.VOD -> catalog.vod
-                    else -> catalog.series
-                }.filterNot { it.categoryId in hiddenIds }
-                val sort = vm.sortFor(type)
-                val key = BrowseResultCache.key(
-                    type, profileId, viewerId, null, "", sort,
-                    hideAdult, hidden, Discovery.BrowseFilters(),
-                    tasteHidden, emptySet(), emptySet(),
+            val hiddenIds = state.hiddenCategories
+                .filter { it.profileId == profileId && it.type == type }
+                .map { it.categoryId }.toSet()
+            try {
+                prepareDefaultBrowse(
+                    vm = vm,
+                    catalog = catalog,
+                    type = type,
+                    profileId = profileId,
+                    viewerId = viewerId,
+                    sort = vm.sortFor(type),
+                    hideAdult = hideAdult,
+                    hiddenKeys = hidden,
+                    hiddenCategoryIds = hiddenIds,
+                    tasteHiddenKeys = tasteHidden,
+                    priority = if (type == ContentType.VOD) 0 else -1,
                 )
-                if (BrowseResultCache.get(key, catalog) == null) {
-                    BrowseResultCache.put(
-                        key, catalog,
-                        Discovery.browseList(
-                            items, null, "", sort, hideAdult,
-                            hiddenKeys = hidden,
-                            filters = Discovery.BrowseFilters(),
-                            tasteHiddenKeys = tasteHidden,
-                        ),
-                    )
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Prewarm is best-effort; entry recomputes.
             }
         }
     }
@@ -3431,8 +3657,10 @@ fun BrowseScreen(
         // title dedupe on top of the same pipeline (posters win).
         var sorted by uiState::sorted
         var querying by uiState::querying
-        // Instant cached paint (v1.2.139): exact-input cache hit
-        // seeds the list in the first frame and skips recompute.
+        // Instant cached paint (v1.2.139; snapshot v1.2.173):
+        // exact-input cache hit seeds the list in the first frame.
+        // Read directly (not remember) so a snapshot seed/verify
+        // swap landing after entry repaints via the state map.
         val browseCacheKey = BrowseResultCache.key(
             type, state.activeProfileId, state.activeViewerId,
             selectedCategory, query, sort, hideAdult,
@@ -3445,54 +3673,108 @@ fun BrowseScreen(
             if (type == ContentType.LIVE) emptySet() else tasteHiddenKeys,
             watchedFilterKeys, downloadedFilterKeys,
         )
-        val cachedBrowse = remember(browseCacheKey, catalog) {
-            BrowseResultCache.get(browseCacheKey, catalog)?.also { hit ->
-                if (uiState.sorted !== hit.items) {
-                    uiState.sorted = hit.items
-                    uiState.versionCounts = hit.versionCounts
-                    uiState.totalVersions = hit.totalVersions
-                }
-                uiState.querying = false
+        val cachedEntry = BrowseResultCache.entry(browseCacheKey, catalog)
+        val cachedBrowse = cachedEntry?.result
+        LaunchedEffect(cachedEntry) {
+            val hit = cachedEntry ?: return@LaunchedEffect
+            if (uiState.sorted !== hit.result.items) {
+                uiState.sorted = hit.result.items
+                uiState.versionCounts = hit.result.versionCounts
+                uiState.totalVersions = hit.result.totalVersions
+                uiState.totalItems = hit.result.totalItems
             }
+            if (hit.categoryCounts.isNotEmpty()) {
+                categoryCounts = hit.categoryCounts
+            }
+            uiState.querying = false
         }
+        val isDefaultBrowse = type != ContentType.LIVE &&
+            selectedCategory == null && query.isBlank() &&
+            filters == Discovery.BrowseFilters()
         LaunchedEffect(
             allItems, selectedCategory, query, sort, hideAdult,
             browseHiddenKeys, filters, watchedFilterKeys,
             downloadedFilterKeys, tasteHiddenKeys,
         ) {
-            if (cachedBrowse != null) {
+            if (cachedEntry?.verified == true) {
                 querying = false
                 return@LaunchedEffect
             }
-            querying = true
+            // Snapshot paint already on screen stays while the
+            // shared verify/compute runs; only an empty list shows
+            // the loading state.
+            querying = sorted.isEmpty()
             if (query.isNotBlank()) delay(160)
-            val browseJob = currentCoroutineContext()[kotlinx.coroutines.Job]
-            val result = withContext(Dispatchers.Default) {
-                Discovery.browseList(
-                    allItems, selectedCategory, query, sort, hideAdult,
-                    hiddenKeys = browseHiddenKeys,
-                    filters = if (type == ContentType.LIVE) {
-                        Discovery.BrowseFilters(dedupe = false)
-                    } else {
-                        filters
-                    },
-                    categoryNames = categoryNames,
-                    watchedKeys = watchedFilterKeys,
-                    downloadedKeys = downloadedFilterKeys,
-                    tasteHiddenKeys = if (type == ContentType.LIVE) {
-                        emptySet()
-                    } else {
-                        tasteHiddenKeys
-                    },
-                    shouldContinue = { browseJob?.isActive != false },
-                )
+            val result = try {
+                if (isDefaultBrowse) {
+                    // Tap priority: adopts/raises the prewarm task
+                    // for this exact key instead of duplicating it.
+                    prepareDefaultBrowse(
+                        vm = vm,
+                        catalog = catalog,
+                        type = type,
+                        profileId = state.activeProfileId,
+                        viewerId = state.activeViewerId,
+                        sort = sort,
+                        hideAdult = hideAdult,
+                        hiddenKeys = browseHiddenKeys,
+                        hiddenCategoryIds = hiddenIds,
+                        tasteHiddenKeys = tasteHiddenKeys,
+                        priority = 10,
+                    )
+                } else {
+                    BrowseResultCache.computeOnce(
+                        browseCacheKey, catalog, priority = 10,
+                    ) { shouldContinue ->
+                        if (!BrowseResultCache.isCurrent(catalog)) {
+                            return@computeOnce ComputeOutcome.Cancelled
+                        }
+                        val computed = Discovery.browseList(
+                            allItems, selectedCategory, query, sort,
+                            hideAdult,
+                            hiddenKeys = browseHiddenKeys,
+                            filters = if (type == ContentType.LIVE) {
+                                Discovery.BrowseFilters(dedupe = false)
+                            } else {
+                                filters
+                            },
+                            categoryNames = categoryNames,
+                            watchedKeys = watchedFilterKeys,
+                            downloadedKeys = downloadedFilterKeys,
+                            tasteHiddenKeys = if (
+                                type == ContentType.LIVE
+                            ) {
+                                emptySet()
+                            } else {
+                                tasteHiddenKeys
+                            },
+                            shouldContinue = {
+                                shouldContinue() &&
+                                    BrowseResultCache.isCurrent(catalog)
+                            },
+                        )
+                        if (!BrowseResultCache.isCurrent(catalog)) {
+                            return@computeOnce ComputeOutcome.Cancelled
+                        }
+                        if (!shouldContinue()) {
+                            return@computeOnce ComputeOutcome.Retry
+                        }
+                        BrowseResultCache.put(
+                            browseCacheKey, catalog, computed,
+                        )
+                        ComputeOutcome.Completed(computed)
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Obsolete shared task (catalog replaced) or this
+                // effect restarted with fresh inputs; the new
+                // effect owns the list now.
+                return@LaunchedEffect
             }
-            if (browseJob?.isActive != false) {
-                sorted = result.items
-                uiState.versionCounts = result.versionCounts
-                uiState.totalVersions = result.totalVersions
-                BrowseResultCache.put(browseCacheKey, catalog, result)
-            }
+            sorted = result.items
+            uiState.versionCounts = result.versionCounts
+            uiState.totalVersions = result.totalVersions
+            uiState.totalItems = result.totalItems
             querying = false
         }
         // Rating sort beyond the cached ratings, without lag: the
@@ -3542,26 +3824,49 @@ fun BrowseScreen(
                 lastSize = latest
                 val (inputs, hide) = ratingSortInputs.value
                 val (filterInputs, keyInputs) = ratingFilterInputs.value
-                val resortJob =
-                    currentCoroutineContext()[kotlinx.coroutines.Job]
-                val result = withContext(Dispatchers.Default) {
-                    Discovery.browseList(
-                        inputs.first, inputs.second, inputs.third,
-                        sort, hide,
-                        hiddenKeys = browseHiddenKeys,
-                        filters = filterInputs.first,
-                        categoryNames = filterInputs.second,
-                        watchedKeys = keyInputs.first,
-                        downloadedKeys = filterInputs.third,
-                        tasteHiddenKeys = keyInputs.second,
-                        shouldContinue = { resortJob?.isActive != false },
-                    )
+                // Low priority through the shared coordinator: a
+                // rating re-sort never competes with a tapped
+                // section's browse compute (v1.2.173).
+                val result = try {
+                    BrowseResultCache.computeOnce(
+                        "rating-resort|$browseCacheKey|$latest",
+                        catalog, priority = -10,
+                    ) { shouldContinue ->
+                        if (!BrowseResultCache.isCurrent(catalog)) {
+                            return@computeOnce ComputeOutcome.Cancelled
+                        }
+                        val computed = Discovery.browseList(
+                            inputs.first, inputs.second, inputs.third,
+                            sort, hide,
+                            hiddenKeys = browseHiddenKeys,
+                            filters = filterInputs.first,
+                            categoryNames = filterInputs.second,
+                            watchedKeys = keyInputs.first,
+                            downloadedKeys = filterInputs.third,
+                            tasteHiddenKeys = keyInputs.second,
+                            shouldContinue = {
+                                shouldContinue() &&
+                                    BrowseResultCache.isCurrent(catalog)
+                            },
+                        )
+                        if (!BrowseResultCache.isCurrent(catalog)) {
+                            return@computeOnce ComputeOutcome.Cancelled
+                        }
+                        if (!shouldContinue()) {
+                            return@computeOnce ComputeOutcome.Retry
+                        }
+                        BrowseResultCache.put(
+                            browseCacheKey, catalog, computed,
+                        )
+                        ComputeOutcome.Completed(computed)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    return@collect
                 }
-                if (resortJob?.isActive != false) {
-                    sorted = result.items
-                    uiState.versionCounts = result.versionCounts
-                    uiState.totalVersions = result.totalVersions
-                }
+                sorted = result.items
+                uiState.versionCounts = result.versionCounts
+                uiState.totalVersions = result.totalVersions
+                uiState.totalItems = result.totalItems
             }
         }
 
@@ -3633,14 +3938,19 @@ fun BrowseScreen(
             if (sorted.isEmpty() && (querying || state.catalogLoading)) {
                 "Loading titles…"
             } else (if (type != ContentType.LIVE && filters.dedupe &&
-                uiState.totalVersions > sorted.size
+                uiState.totalVersions >
+                maxOf(sorted.size, uiState.totalItems)
             ) {
                 "%,d titles · %,d versions".format(
-                    java.util.Locale.US, sorted.size,
+                    java.util.Locale.US,
+                    maxOf(sorted.size, uiState.totalItems),
                     uiState.totalVersions,
                 )
             } else {
-                "%,d items".format(java.util.Locale.US, sorted.size)
+                "%,d items".format(
+                    java.util.Locale.US,
+                    maxOf(sorted.size, uiState.totalItems),
+                )
             }) +
                 if (filters.activeCount > 0) {
                     " · ${filters.activeCount} filters on"

@@ -675,13 +675,23 @@ object Discovery {
      * position); the representative is the best copy (FHD first,
      * 4K last — Mohammed's rule); versions are best-first.
      */
-    fun groupVersions(items: List<StreamItem>): List<VersionGroup> {
+    fun groupVersions(
+        items: List<StreamItem>,
+        shouldContinue: () -> Boolean = { true },
+    ): List<VersionGroup> {
         class Bucket(val identity: String, val year: Int?) {
             val members = ArrayList<StreamItem>()
         }
         val buckets = ArrayList<Bucket>()
         val byIdentity = HashMap<String, MutableList<Bucket>>()
+        var scanned = 0
         for (item in items) {
+            // Cooperative abort (v1.2.173): a low-priority prewarm
+            // grouping yields to a tapped section; caller treats an
+            // aborted empty result as retry, never as the list.
+            if (++scanned % 1024 == 0 && !shouldContinue()) {
+                return emptyList()
+            }
             val identity = identityKey(item)
             val year = CatalogQuery.yearOf(item)
             var bucket: Bucket? = null
@@ -1375,6 +1385,12 @@ object Discovery {
         val versionCounts: Map<String, Int> = emptyMap(),
         /** Copies behind the cards (== items.size when not deduped). */
         val totalVersions: Int = items.size,
+        /**
+         * Full prepared title count. Equals items.size except for a
+         * partial snapshot first-window paint (v1.2.173), where the
+         * header must still report the real total.
+         */
+        val totalItems: Int = items.size,
     )
 
     /**
@@ -1414,10 +1430,12 @@ object Discovery {
                     )
             }
         }
+        if (!shouldContinue()) return BrowseResult(emptyList())
         val dedupe = filters.dedupe &&
             filtered.firstOrNull()?.type != ContentType.LIVE
         if (!dedupe) return BrowseResult(filtered)
-        val groups = groupVersions(filtered)
+        val groups = groupVersions(filtered, shouldContinue)
+        if (!shouldContinue()) return BrowseResult(emptyList())
         return BrowseResult(
             items = groups.map { it.representative },
             versionCounts = groups.associate {

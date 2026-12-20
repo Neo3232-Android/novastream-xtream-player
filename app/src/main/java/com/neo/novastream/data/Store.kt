@@ -1026,13 +1026,130 @@ class Store(rawContext: Context) {
             runCatching {
                 File(context.filesDir, cacheFile(profileId).name + ".tmp").delete()
             }
+            // Prepared browse snapshots belong to the profile too.
+            val prefix = browseSnapshotPrefix(profileId)
+            context.filesDir.listFiles { f -> f.name.startsWith(prefix) }
+                ?.forEach { runCatching { it.delete() } }
         }
     }
 
     fun clearCatalogCaches() {
         synchronized(CATALOG_CACHE_LOCK) {
-            context.filesDir.listFiles { f -> f.name.startsWith("catalog_") }
-                ?.forEach { runCatching { it.delete() } }
+            context.filesDir.listFiles { f ->
+                f.name.startsWith("catalog_") || f.name.startsWith("browse_")
+            }?.forEach { runCatching { it.delete() } }
+        }
+    }
+
+    // ---- Prepared browse snapshots (v1.2.173) ----
+    // One small file per profile/viewer/section. Disposable: a
+    // corrupt, oversized or stale snapshot is ignored and the
+    // browse list recomputes. Filenames are hashes only.
+
+    private fun browseSnapshotPrefix(profileId: String): String =
+        "browse_" + BrowseSnapshotLogic.sha256Hex(profileId).take(24) + "_"
+
+    private fun browseSnapshotFile(
+        profileId: String,
+        viewerId: String,
+        type: ContentType,
+    ): File = File(
+        context.filesDir,
+        browseSnapshotPrefix(profileId) + type.name + "_" +
+            BrowseSnapshotLogic.sha256Hex(viewerId).take(16) + ".json",
+    )
+
+    suspend fun loadBrowseSnapshot(
+        profileId: String,
+        viewerId: String,
+        type: ContentType,
+    ): BrowseSnapshot? = withContext(Dispatchers.IO) {
+        val file = browseSnapshotFile(profileId, viewerId, type)
+        if (!file.exists() ||
+            file.length() > BrowseSnapshotLogic.MAX_SNAPSHOT_BYTES
+        ) {
+            return@withContext null
+        }
+        try {
+            val raw = file.readText(Charsets.UTF_8)
+            BrowseSnapshotLogic.decode(raw)?.let { snapshot ->
+                snapshot.copy(
+                    firstItems = snapshot.firstItems.map { it.plainForm() },
+                )
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    suspend fun saveBrowseSnapshot(
+        profileId: String,
+        viewerId: String,
+        snapshot: BrowseSnapshot,
+    ) {
+        withContext(Dispatchers.IO) {
+            val target = browseSnapshotFile(profileId, viewerId, snapshot.type)
+            val tmp = File(
+                context.filesDir,
+                target.name + "." + java.util.UUID.randomUUID() + ".tmp",
+            )
+            try {
+                val stored = snapshot.copy(
+                    firstItems = snapshot.firstItems.map { it.storedForm() },
+                )
+                val raw = BrowseSnapshotLogic.encode(stored)
+                if (raw.toByteArray(Charsets.UTF_8).size >
+                    BrowseSnapshotLogic.MAX_SNAPSHOT_BYTES
+                ) {
+                    return@withContext
+                }
+                tmp.writeText(raw, Charsets.UTF_8)
+                synchronized(CATALOG_CACHE_LOCK) {
+                    if (!tmp.renameTo(target)) {
+                        tmp.inputStream().use { input ->
+                            target.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        tmp.delete()
+                    }
+                    trimBrowseSnapshots(keepName = target.name)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                runCatching { tmp.delete() }
+                throw e
+            } catch (e: Exception) {
+                runCatching { tmp.delete() }
+            }
+        }
+    }
+
+    /** Cap snapshot files: newest 8, ~8 MB total, keepName exempt. */
+    private fun trimBrowseSnapshots(keepName: String) {
+        runCatching {
+            val files = context.filesDir
+                .listFiles { f ->
+                    f.name.startsWith("browse_") && f.name.endsWith(".json")
+                }
+                .orEmpty()
+                .sortedByDescending { it.lastModified() }
+            var total = 0L
+            files.forEachIndexed { index, file ->
+                total += file.length()
+                if (file.name != keepName &&
+                    (index >= 8 || total > 8L * 1024 * 1024)
+                ) {
+                    runCatching { file.delete() }
+                }
+            }
+            // Stale tmp files from interrupted writes.
+            val now = System.currentTimeMillis()
+            context.filesDir.listFiles { f ->
+                f.name.startsWith("browse_") && f.name.endsWith(".tmp") &&
+                    now - f.lastModified() > 10 * 60 * 1000L
+            }?.forEach { runCatching { it.delete() } }
         }
     }
 
@@ -1055,7 +1172,10 @@ class Store(rawContext: Context) {
                     .filter { it.isFile }
                     .sumOf { it.length() }
             val catalog = context.filesDir
-                .listFiles { f -> f.name.startsWith("catalog_") }
+                .listFiles { f ->
+                    f.name.startsWith("catalog_") ||
+                        f.name.startsWith("browse_")
+                }
                 ?.sumOf { it.length() } ?: 0L
             val cacheDir = context.cacheDir
             val named = setOf(

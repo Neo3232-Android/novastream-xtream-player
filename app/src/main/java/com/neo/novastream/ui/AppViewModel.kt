@@ -323,6 +323,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setSessionSort(type: ContentType, mode: SortMode) {
         sessionSorts[type] = mode
     }
+
+    /** Durable prepared browse snapshot (v1.2.173), disposable. */
+    suspend fun loadBrowseSnapshot(
+        profileId: String,
+        viewerId: String,
+        type: ContentType,
+    ): com.neo.novastream.data.BrowseSnapshot? =
+        store.loadBrowseSnapshot(profileId, viewerId, type)
+
+    suspend fun saveBrowseSnapshot(
+        profileId: String,
+        viewerId: String,
+        snapshot: com.neo.novastream.data.BrowseSnapshot,
+    ) = store.saveBrowseSnapshot(profileId, viewerId, snapshot)
     /** Profile whose catalog is currently published in state. */
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null

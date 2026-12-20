@@ -1,0 +1,355 @@
+package com.neo.novastream
+
+import com.neo.novastream.data.BrowseSnapshot
+import com.neo.novastream.data.BrowseSnapshotLogic
+import com.neo.novastream.data.Category
+import com.neo.novastream.data.ComputeOutcome
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.SharedCompute
+import com.neo.novastream.data.SortMode
+import com.neo.novastream.data.StreamItem
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Durable prepared browse snapshot (v1.2.173): Mohammed's Movies
+ * sat on "Loading titles…" ~2s on first entry every cold launch.
+ * These pin encode/decode, scope invalidation, stale-catalog
+ * rejection, shared-compute dedupe/priority, and snapshot size /
+ * resolve cost at his real ~32k catalog scale.
+ */
+class BrowseSnapshotTest {
+
+    private fun item(id: Int, name: String = "Movie $id 2024") = StreamItem(
+        id = id.toString(),
+        name = name,
+        icon = "https://img.example/$id.jpg",
+        categoryId = "${id % 40}",
+        type = ContentType.VOD,
+        added = 1_700_000_000L + id,
+    )
+
+    private fun keyHash(
+        profileId: String = "p1",
+        viewerId: String = "v1",
+        sort: SortMode = SortMode.RECENT,
+        hideAdult: Boolean = false,
+        hidden: Set<String> = emptySet(),
+        hiddenCats: Set<String> = emptySet(),
+        taste: Set<String> = emptySet(),
+        filters: Discovery.BrowseFilters = Discovery.BrowseFilters(),
+    ) = BrowseSnapshotLogic.keyHash(
+        ContentType.VOD, profileId, viewerId, sort, hideAdult,
+        hidden, hiddenCats, taste, filters,
+    )
+
+    private fun snapshot(
+        items: List<StreamItem>,
+        fetchedAt: Long = 1234L,
+        hash: String = keyHash(),
+    ): BrowseSnapshot {
+        val result = Discovery.BrowseResult(
+            items = items,
+            versionCounts = mapOf("VOD_1" to 3, "VOD_2" to 1),
+            totalVersions = items.size + 2,
+        )
+        return BrowseSnapshotLogic.fromResult(
+            keyHash = hash,
+            type = ContentType.VOD,
+            catalogFetchedAt = fetchedAt,
+            catalogFingerprint = BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD, items, emptyList(),
+            ),
+            result = result,
+            categoryCounts = mapOf("1" to items.size),
+        )!!
+    }
+
+    @Test
+    fun `snapshot encode decode round trip caps first window`() {
+        val items = (1..1000).map { item(it) }
+        val snap = snapshot(items)
+        assertEquals(BrowseSnapshotLogic.MAX_FIRST_ITEMS, snap.firstItems.size)
+        assertEquals(1000, snap.orderedIds.size)
+        // Only multi-version counts persist.
+        assertEquals(mapOf("VOD_1" to 3), snap.versionCounts)
+        val decoded = BrowseSnapshotLogic.decode(
+            BrowseSnapshotLogic.encode(snap),
+        )
+        assertEquals(snap, decoded)
+    }
+
+    @Test
+    fun `corrupt and oversized snapshots decode to null`() {
+        assertNull(BrowseSnapshotLogic.decode(null))
+        assertNull(BrowseSnapshotLogic.decode(""))
+        assertNull(BrowseSnapshotLogic.decode("{not json"))
+        assertNull(
+            BrowseSnapshotLogic.decode(
+                "x".repeat(
+                    BrowseSnapshotLogic.MAX_SNAPSHOT_BYTES.toInt() + 1,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `key hash changes with every scope input`() {
+        val base = keyHash()
+        assertNotEquals(base, keyHash(profileId = "p2"))
+        assertNotEquals(base, keyHash(viewerId = "v2"))
+        assertNotEquals(base, keyHash(sort = SortMode.NAME))
+        assertNotEquals(base, keyHash(hideAdult = true))
+        assertNotEquals(base, keyHash(hidden = setOf("VOD_9")))
+        assertNotEquals(base, keyHash(hiddenCats = setOf("9")))
+        assertNotEquals(base, keyHash(taste = setOf("VOD_9")))
+        assertNotEquals(
+            base,
+            keyHash(filters = Discovery.BrowseFilters(genre = "Drama")),
+        )
+        // Set order must not matter.
+        assertEquals(
+            keyHash(hidden = setOf("a", "b")),
+            keyHash(hidden = setOf("b", "a")),
+        )
+    }
+
+    @Test
+    fun `validation rejects stale catalog wrong scope and tampering`() {
+        val items = (1..10).map { item(it) }
+        val snap = snapshot(items)
+        assertTrue(
+            BrowseSnapshotLogic.isValid(
+                snap, keyHash(), ContentType.VOD, 1234L,
+            ),
+        )
+        // Stale catalog (refresh landed) never paints.
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap, keyHash(), ContentType.VOD, 9999L,
+            ),
+        )
+        // Wrong profile/sort/filter scope never paints.
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap, keyHash(profileId = "p2"), ContentType.VOD, 1234L,
+            ),
+        )
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap, keyHash(), ContentType.SERIES, 1234L,
+            ),
+        )
+        // Tampered counts / first window / version are rejected.
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap.copy(totalItems = 999),
+                keyHash(), ContentType.VOD, 1234L,
+            ),
+        )
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap.copy(firstItems = listOf(item(999))),
+                keyHash(), ContentType.VOD, 1234L,
+            ),
+        )
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap.copy(version = 99),
+                keyHash(), ContentType.VOD, 1234L,
+            ),
+        )
+    }
+
+    @Test
+    fun `fingerprint changes when catalog content changes`() {
+        val items = (1..100).map { item(it) }
+        val cats = listOf(Category("1", "Action", ContentType.VOD))
+        val base = BrowseSnapshotLogic.fingerprint(
+            ContentType.VOD, items, cats,
+        )
+        assertEquals(
+            base,
+            BrowseSnapshotLogic.fingerprint(ContentType.VOD, items, cats),
+        )
+        // New episode stamp move / rename / poster / category change.
+        assertNotEquals(
+            base,
+            BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD,
+                items.mapIndexed { i, it ->
+                    if (i == 0) it.copy(added = it.added + 1) else it
+                },
+                cats,
+            ),
+        )
+        assertNotEquals(
+            base,
+            BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD,
+                items.mapIndexed { i, it ->
+                    if (i == 0) it.copy(name = "Renamed 2024") else it
+                },
+                cats,
+            ),
+        )
+        assertNotEquals(
+            base,
+            BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD, items,
+                listOf(Category("1", "Drama", ContentType.VOD)),
+            ),
+        )
+        assertNotEquals(
+            base,
+            BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD, items + item(101), cats,
+            ),
+        )
+    }
+
+    @Test
+    fun `resolve full order and partial first window`() {
+        val items = (1..1000).map { item(it) }
+        val snap = snapshot(items)
+        val full = BrowseSnapshotLogic.resolve(snap, items.reversed())
+        assertEquals(items.map { it.id }, full.items.map { it.id })
+        assertEquals(1000, full.totalItems)
+        assertTrue(BrowseSnapshotLogic.isFullyResolved(snap, full))
+
+        // Catalog lost titles: partial paint keeps the real total
+        // for the header and is never fully resolved (caller
+        // recomputes and swaps).
+        val partial = BrowseSnapshotLogic.resolve(
+            snap, items.drop(500),
+        )
+        assertEquals(snap.firstItems, partial.items)
+        assertEquals(1000, partial.totalItems)
+        assertFalse(BrowseSnapshotLogic.isFullyResolved(snap, partial))
+    }
+
+    @Test
+    fun `snapshot at 32k scale is compact and resolves fast`() {
+        val items = (1..32_753).map { item(it) }
+        val snap = snapshot(items)
+        val encoded = BrowseSnapshotLogic.encode(snap)
+        val bytes = encoded.toByteArray(Charsets.UTF_8).size
+        println("browse snapshot 32k: $bytes bytes")
+        assertTrue("snapshot $bytes bytes", bytes < 1_500_000)
+
+        val decoded = BrowseSnapshotLogic.decode(encoded)!!
+        // Warm up, then measure fingerprint + resolve (the cold
+        // launch seed/verify path that replaces the 2s compute).
+        BrowseSnapshotLogic.fingerprint(
+            ContentType.VOD, items.take(2000), emptyList(),
+        )
+        val startNs = System.nanoTime()
+        val fingerprint = BrowseSnapshotLogic.fingerprint(
+            ContentType.VOD, items, emptyList(),
+        )
+        val resolved = BrowseSnapshotLogic.resolve(decoded, items)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
+        println("browse snapshot fingerprint+resolve 32k: ${elapsedMs}ms")
+        assertEquals(snap.catalogFingerprint, fingerprint)
+        assertEquals(items.size, resolved.items.size)
+        assertTrue("seed/verify took ${elapsedMs}ms", elapsedMs < 2_000)
+    }
+
+    @Test
+    fun `shared compute dedupes concurrent waiters`() = runBlocking {
+        val shared = SharedCompute<String, Int>()
+        val runs = AtomicInteger(0)
+        val a = async {
+            shared.computeOnce("k", priority = 0) {
+                runs.incrementAndGet()
+                delay(150)
+                ComputeOutcome.Completed(42)
+            }
+        }
+        val b = async {
+            shared.computeOnce("k", priority = 10) {
+                runs.incrementAndGet()
+                ComputeOutcome.Completed(7)
+            }
+        }
+        assertEquals(42, a.await())
+        assertEquals(42, b.await())
+        assertEquals(1, runs.get())
+        assertEquals(0, shared.inFlightCount)
+    }
+
+    @Test
+    fun `tapped priority jumps queued prewarm and aborted prewarm retries`() =
+        runBlocking {
+            val shared = SharedCompute<String, String>()
+            val order = mutableListOf<String>()
+            // Low-priority prewarm starts first and aborts when the
+            // tapped task queues behind it.
+            val prewarm = async {
+                shared.computeOnce("series", priority = -1) { shouldContinue ->
+                    synchronized(order) { order.add("series-start") }
+                    var waited = 0
+                    while (shouldContinue() && waited < 200) {
+                        delay(10)
+                        waited++
+                    }
+                    if (!shouldContinue()) {
+                        synchronized(order) { order.add("series-abort") }
+                        ComputeOutcome.Retry
+                    } else {
+                        synchronized(order) { order.add("series-done") }
+                        ComputeOutcome.Completed("series")
+                    }
+                }
+            }
+            delay(50)
+            val tapped = async {
+                shared.computeOnce("movies", priority = 10) {
+                    synchronized(order) { order.add("movies-done") }
+                    ComputeOutcome.Completed("movies")
+                }
+            }
+            assertEquals("movies", tapped.await())
+            assertEquals("series", prewarm.await())
+            val snapshotOrder = synchronized(order) { order.toList() }
+            assertTrue(
+                snapshotOrder.toString(),
+                snapshotOrder.indexOf("movies-done") <
+                    snapshotOrder.indexOf("series-done"),
+            )
+            assertEquals(0, shared.inFlightCount)
+        }
+
+    @Test
+    fun `cancelling one waiter keeps shared work for the other`() =
+        runBlocking {
+            val shared = SharedCompute<String, Int>()
+            val runs = AtomicInteger(0)
+            val first = async {
+                shared.computeOnce("k", priority = 0) {
+                    runs.incrementAndGet()
+                    delay(150)
+                    ComputeOutcome.Completed(5)
+                }
+            }
+            val second = async {
+                shared.computeOnce("k", priority = 0) {
+                    runs.incrementAndGet()
+                    ComputeOutcome.Completed(9)
+                }
+            }
+            delay(30)
+            first.cancel()
+            assertEquals(5, second.await())
+            assertEquals(1, runs.get())
+        }
+}
