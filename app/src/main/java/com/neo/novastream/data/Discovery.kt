@@ -916,8 +916,15 @@ object Discovery {
                     year != null && year < currentYear
                 ) {
                     "NEW EP"
-                } else {
+                } else if (
+                    item.added >= nowSecs - NEW_TITLE_MAX_SECS
+                ) {
+                    // Fallback NEW obeys the same 1-day maximum;
+                    // earned NEW in diff keys may outlive its stamp
+                    // until refresh/1 day from discovery.
                     "NEW"
+                } else {
+                    null
                 }
             }
             else -> null
@@ -1144,6 +1151,7 @@ object Discovery {
         previous: SeriesStampBaseline?,
         current: Catalog,
         nowSecs: Long = System.currentTimeMillis() / 1000,
+        isCatalogRefresh: Boolean = false,
     ): SeriesStampUpdate {
         val groups = groupVersions(current.vod) +
             groupVersions(current.series)
@@ -1152,8 +1160,13 @@ object Discovery {
             stamp in recentFrom..nowSecs
         // A genuinely newer catalog fetch = a catalog refresh.
         // Republishing the same fetched catalog (relaunch) is not.
+        // Explicit refresh event wins: a section-fallback catalog
+        // deliberately keeps its old fetchedAt for auto-refresh
+        // retry timing, but a completed manual/auto refresh must
+        // still clear browsed NEW badges.
         val isRefresh = previous != null &&
-            current.fetchedAt > previous.catalogFetchedAt
+            (isCatalogRefresh ||
+                current.fetchedAt > previous.catalogFetchedAt)
 
         val previousByKey = previous?.entries
             ?.associateBy { it.itemKey }.orEmpty()
@@ -1230,7 +1243,45 @@ object Discovery {
                     val previousStamp = knownEntries.maxOf { it.added }
                     val isSeries = group.representative.type ==
                         ContentType.SERIES
-                    if (isSeries && previousStamp > 0 &&
+                    val groupYear = groupYears.filterNotNull()
+                        .maxOrNull()
+                    val currentYear = java.util.Calendar
+                        .getInstance().get(java.util.Calendar.YEAR)
+                    val fallbackIsNewEp = isSeries &&
+                        groupYear != null && groupYear < currentYear
+                    if (!fallbackIsNewEp &&
+                        currentStamp == previousStamp &&
+                        isRefresh &&
+                        previous.lastBrowsedAtSecs >
+                        previous.catalogFetchedAt / 1000
+                    ) {
+                        // Seeded/recent titles may show NEW only via
+                        // recency fallback, with no earned badge to
+                        // clear. Browsing that catalog then refreshing
+                        // (manual or auto) acknowledges every copy.
+                        for (key in keys) {
+                            titleBadges.remove(key)
+                            acknowledged[key] = maxOf(
+                                acknowledged[key] ?: 0L,
+                                currentStamp,
+                            )
+                        }
+                    } else if (!isSeries &&
+                        previousStamp > 0 &&
+                        currentStamp > previousStamp &&
+                        keys.none { key ->
+                            (acknowledged[key] ?: Long.MIN_VALUE) >=
+                                currentStamp
+                        }
+                    ) {
+                        // Known movie stamp moved in this refresh:
+                        // freshly earned NEW, not cleared by it.
+                        for (key in keys) {
+                            titleBadges[key] =
+                                StampBadge(nowSecs, currentStamp)
+                            acknowledged.remove(key)
+                        }
+                    } else if (isSeries && previousStamp > 0 &&
                         currentStamp > previousStamp
                     ) {
                         // Known series, stamp moved forward: new

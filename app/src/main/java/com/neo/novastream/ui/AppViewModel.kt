@@ -1891,6 +1891,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         rawCatalog: Catalog,
         profileId: String = catalogProfileId,
         adultMarked: Boolean = false,
+        catalogRefresh: Boolean = false,
     ) {
         // Detail/episode ids are server-specific: a primary<->backup
         // routing change invalidates cached details.
@@ -1926,7 +1927,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         series = mark(rawCatalog.series),
                     )
                 }
-                publishCatalog(marked, profileId, adultMarked = true)
+                publishCatalog(
+                    marked, profileId, adultMarked = true,
+                    catalogRefresh = catalogRefresh,
+                )
             }
             return
         }
@@ -2325,12 +2329,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             hiddenKeys, tasteHiddenKeys,
                         )
                     } ?: Discovery.CatalogDiff()
+                    val persistedBaseline =
+                        Discovery.decodeSeriesStampBaseline(
+                            persistedRaw,
+                        )?.let { baseline ->
+                            if (lastCatalogBrowsedScope == stampScope) {
+                                Discovery.markCatalogBrowsed(
+                                    baseline,
+                                    lastCatalogBrowsedSecs,
+                                )
+                            } else {
+                                baseline
+                            }
+                        }
                     val stampUpdate =
                         Discovery.updateSeriesStampBaseline(
-                            Discovery.decodeSeriesStampBaseline(
-                                persistedRaw,
-                            ),
+                            persistedBaseline,
                             catalog,
+                            isCatalogRefresh = catalogRefresh,
                         )
                     val mergedDiff = sessionDiff.copy(
                         newEpisodeSeriesKeys =
@@ -2348,25 +2364,77 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     Triple(
                         mergedDiff,
                         Discovery.versionsByItemKey(catalog),
-                        Discovery.encodeSeriesStampBaseline(
-                            stampUpdate.baseline,
-                        ),
+                        stampUpdate.baseline,
                     )
                 }
-                if (deferred.third != persistedRaw &&
+                // Merge browse/acknowledge writes that landed
+                // while the badge pass computed, instead of
+                // overwriting them with the older snapshot.
+                val latestBaselines = runCatching {
+                    store.seriesStampBaselines.first()
+                }.getOrDefault(persistedBaselines)
+                val latestBaseline =
+                    Discovery.decodeSeriesStampBaseline(
+                        latestBaselines[stampScope],
+                    )
+                val mergedAcknowledged = HashMap(
+                    deferred.third.acknowledgedBadges,
+                )
+                latestBaseline?.acknowledgedBadges?.forEach {
+                    (key, stamp) ->
+                    mergedAcknowledged[key] = maxOf(
+                        mergedAcknowledged[key] ?: 0L, stamp,
+                    )
+                }
+                val mergedBaseline = deferred.third.copy(
+                    lastBrowsedAtSecs = maxOf(
+                        deferred.third.lastBrowsedAtSecs,
+                        latestBaseline?.lastBrowsedAtSecs ?: 0L,
+                        if (lastCatalogBrowsedScope == stampScope) {
+                            lastCatalogBrowsedSecs
+                        } else {
+                            0L
+                        },
+                    ),
+                    newEpisodeBadges = deferred.third
+                        .newEpisodeBadges.filter { (key, badge) ->
+                            (mergedAcknowledged[key]
+                                ?: Long.MIN_VALUE) < badge.stamp
+                        },
+                    newTitleBadges = deferred.third
+                        .newTitleBadges.filter { (key, badge) ->
+                            (mergedAcknowledged[key]
+                                ?: Long.MIN_VALUE) < badge.stamp
+                        },
+                    acknowledgedBadges = mergedAcknowledged,
+                )
+                val encodedBaseline =
+                    Discovery.encodeSeriesStampBaseline(
+                        mergedBaseline,
+                    )
+                if (encodedBaseline != latestBaselines[stampScope] &&
                     _state.value.profiles.any { it.id == profileId }
                 ) {
                     runCatching {
                         store.saveSeriesStampBaselines(
-                            persistedBaselines +
-                                (stampScope to deferred.third),
+                            latestBaselines +
+                                (stampScope to encodedBaseline),
                         )
                     }
                 }
+                val mergedDiff = deferred.first.copy(
+                    newEpisodeSeriesKeys = deferred.first
+                        .newEpisodeSeriesKeys -
+                        mergedBaseline.suppressedBadgeKeys,
+                    newTitleKeys = deferred.first.newTitleKeys -
+                        mergedBaseline.suppressedBadgeKeys,
+                    suppressedBadgeKeys =
+                        mergedBaseline.suppressedBadgeKeys,
+                )
                 if (_state.value.catalog !== catalog) return@launch
                 _state.update {
                     it.copy(
-                        catalogDiff = deferred.first,
+                        catalogDiff = mergedDiff,
                         versionsByItemKey = deferred.second,
                     )
                 }
@@ -2374,7 +2442,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 awaitBackgroundIdle()
                 if (gateAllowed(GateAction.PREFETCH)) {
                     val priority = displayedFeatured +
-                        deferred.first.items + home.recentlyAdded +
+                        mergedDiff.items + home.recentlyAdded +
                         home.topRated + home.spotlightItems +
                         effectiveSmart.flatMap { it.items }
                     val plan = withContext(Dispatchers.Default) {
@@ -2990,7 +3058,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     // Publish first; encoding/writing a 60k-title
                     // cache delayed the visible result (audit).
-                    publishCatalog(fresh, profile.id)
+                    publishCatalog(
+                        fresh, profile.id, catalogRefresh = true,
+                    )
                     viewModelScope.launch(Dispatchers.IO) {
                         delay(2_000)
                         // Commit-time guard: cancel/delete/clear
@@ -3641,6 +3711,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var lastCatalogBrowsedMarkMs = 0L
+    @Volatile private var lastCatalogBrowsedScope: String? = null
+    @Volatile private var lastCatalogBrowsedSecs: Long = 0L
 
     /**
      * Mohammed browsed poster surfaces (Home/Movies/Series/
@@ -3657,6 +3729,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val profileId = _state.value.activeProfileId
         if (profileId.isBlank()) return
         val scope = seriesStampScope(profileId, catalog.viaBackupServer)
+        // Synchronous in-memory mark: a refresh starting before
+        // the async persist lands must still see he browsed.
+        lastCatalogBrowsedScope = scope
+        lastCatalogBrowsedSecs = nowMs / 1000
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val all = store.seriesStampBaselines.first()

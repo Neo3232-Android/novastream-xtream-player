@@ -414,6 +414,75 @@ class DiscoveryTest {
     }
 
     @Test
+    fun manualRefreshAfterBrowseClearsFallbackOnlyNew() {
+        val now = 1_800_000_000L
+        val year = java.util.Calendar.getInstance()
+            .apply { timeInMillis = now * 1000 }
+            .get(java.util.Calendar.YEAR).toString()
+        fun show(id: String, added: Long) = item(
+            id, "Show $id", ContentType.SERIES,
+            release = year, added = added,
+        )
+        val catalog = Catalog(
+            series = listOf(
+                show("10", now - 3600), show("11", now - 3600),
+            ),
+            fetchedAt = now * 1000,
+        )
+        // Seed earns no stored badge; visible NEW is fallback-only.
+        val seeded = Discovery.updateSeriesStampBaseline(
+            null, catalog, nowSecs = now,
+        ).baseline
+        assertTrue(seeded.newTitleKeys.isEmpty())
+        assertEquals(
+            "NEW",
+            Discovery.badgeLabel(
+                catalog.series[0], Discovery.CatalogDiff(),
+                nowSecs = now,
+            ),
+        )
+        // Background refresh before browsing keeps unseen NEW.
+        val bg = Discovery.updateSeriesStampBaseline(
+            seeded, catalog.copy(fetchedAt = (now + 60) * 1000),
+            nowSecs = now + 60, isCatalogRefresh = true,
+        )
+        assertTrue(bg.suppressedBadgeKeys.isEmpty())
+        // Browse, then manual refresh with same stamps and even
+        // the same fetchedAt (section fallback) clears fallback.
+        val browsed = Discovery.markCatalogBrowsed(
+            bg.baseline, now + 120,
+        )
+        val manual = Discovery.updateSeriesStampBaseline(
+            browsed, catalog.copy(fetchedAt = (now + 60) * 1000),
+            nowSecs = now + 180, isCatalogRefresh = true,
+        )
+        assertEquals(
+            setOf("SERIES_10", "SERIES_11"),
+            manual.suppressedBadgeKeys,
+        )
+        val diff = Discovery.CatalogDiff(
+            newTitleKeys = setOf("SERIES_10", "SERIES_11"),
+            suppressedBadgeKeys = manual.suppressedBadgeKeys,
+        )
+        assertEquals(
+            null,
+            Discovery.badgeLabel(
+                catalog.series[0], diff, nowSecs = now + 180,
+            ),
+        )
+        // A title discovered by that refresh starts NEW instead.
+        val discovered = Discovery.updateSeriesStampBaseline(
+            browsed,
+            catalog.copy(
+                series = catalog.series + show("12", now - 60),
+                fetchedAt = (now + 60) * 1000,
+            ),
+            nowSecs = now + 180, isCatalogRefresh = true,
+        )
+        assertEquals(setOf("SERIES_12"), discovered.newTitleKeys)
+    }
+
+    @Test
     fun seriesStampBaselineBackwardMissingAndRoundTrip() {
         val now = 1_800_000_000L
         val day = 24L * 3600
