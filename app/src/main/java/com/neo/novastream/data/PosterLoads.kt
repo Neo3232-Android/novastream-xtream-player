@@ -1,7 +1,9 @@
 package com.neo.novastream.data
 
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.delay
 
 /**
  * Poster-load activity tracker (v1.2.123).
@@ -50,4 +52,66 @@ object PosterLoads {
 
     fun shouldYieldNow(): Boolean =
         shouldYield(System.currentTimeMillis())
+
+    fun lastActivityMs(): Long = lastActivityMs.get()
+}
+
+/**
+ * Scroll/poster settle gate for background work (v1.2.174).
+ *
+ * v1.2.173 painted Movies/Series instantly from the durable
+ * snapshot, but Mohammed then felt scrolling slower for ~2s:
+ * snapshot fingerprint/full recompute, the other section's
+ * prewarm, rating prefetch and catalog index passes were all
+ * competing with the first fling and visible poster decode.
+ * Visible posters + scroll now win outright: non-urgent
+ * background work waits until scrolling has stopped AND no
+ * poster has loaded for [SETTLE_MS]. Urgent work (a tapped
+ * section with nothing painted, search/filter the user just
+ * asked for) bypasses the gate.
+ */
+object BackgroundWorkGate {
+    const val SETTLE_MS = 2_500L
+
+    private val scrolling = AtomicBoolean(false)
+    private val lastScrollActivityMs = AtomicLong(0L)
+
+    fun onScrollingChanged(value: Boolean) {
+        scrolling.set(value)
+        // Both edges count as activity: the settle window runs
+        // from the moment the fling actually ends.
+        lastScrollActivityMs.set(System.currentTimeMillis())
+    }
+
+    fun isScrolling(): Boolean = scrolling.get()
+
+    /** Pure policy for unit tests. */
+    fun canRun(
+        nowMs: Long,
+        scrollingNow: Boolean,
+        lastScrollActivityMs: Long,
+        posterPending: Int,
+        lastPosterActivityMs: Long,
+        settleMs: Long = SETTLE_MS,
+        urgent: Boolean = false,
+    ): Boolean {
+        if (urgent) return true
+        if (scrollingNow || posterPending > 0) return false
+        return nowMs - lastScrollActivityMs >= settleMs &&
+            nowMs - lastPosterActivityMs >= settleMs
+    }
+
+    fun canRunNow(urgent: Boolean = false): Boolean = canRun(
+        nowMs = System.currentTimeMillis(),
+        scrollingNow = scrolling.get(),
+        lastScrollActivityMs = lastScrollActivityMs.get(),
+        posterPending = PosterLoads.pending.get(),
+        lastPosterActivityMs = PosterLoads.lastActivityMs(),
+        urgent = urgent,
+    )
+
+    /** Poll until idle+settled; cancellable, no busy spin. */
+    suspend fun awaitIdle(urgent: Boolean = false) {
+        while (!canRunNow(urgent)) delay(120)
+    }
 }

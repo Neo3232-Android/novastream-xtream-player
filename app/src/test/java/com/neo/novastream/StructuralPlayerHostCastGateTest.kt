@@ -174,7 +174,8 @@ class StructuralPlayerHostCastGateTest {
         )
         assertTrue(vm.contains("!watchingNow && gateAllowed"))
         assertTrue(vm.contains("while (watchingNow ||"))
-        assertTrue(vm.contains("while (watchingNow) delay(250)"))
+        assertTrue(vm.contains("awaitBackgroundIdle()"))
+        assertTrue(vm.contains("BackgroundWorkGate.canRunNow()"))
 
         val player = source(
             "app/src/main/java/com/neo/novastream/player/" +

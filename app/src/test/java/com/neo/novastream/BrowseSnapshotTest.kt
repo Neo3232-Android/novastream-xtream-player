@@ -1,6 +1,7 @@
 package com.neo.novastream
 
 import com.neo.novastream.data.BrowseSnapshot
+import com.neo.novastream.data.BackgroundWorkGate
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Category
 import com.neo.novastream.data.ComputeOutcome
@@ -269,14 +270,14 @@ class BrowseSnapshotTest {
         val shared = SharedCompute<String, Int>()
         val runs = AtomicInteger(0)
         val a = async {
-            shared.computeOnce("k", priority = 0) {
+            shared.computeOnce("k", priority = 0) { _, _ ->
                 runs.incrementAndGet()
                 delay(150)
                 ComputeOutcome.Completed(42)
             }
         }
         val b = async {
-            shared.computeOnce("k", priority = 10) {
+            shared.computeOnce("k", priority = 10) { _, _ ->
                 runs.incrementAndGet()
                 ComputeOutcome.Completed(7)
             }
@@ -295,7 +296,7 @@ class BrowseSnapshotTest {
             // Low-priority prewarm starts first and aborts when the
             // tapped task queues behind it.
             val prewarm = async {
-                shared.computeOnce("series", priority = -1) { shouldContinue ->
+                shared.computeOnce("series", priority = -1) { shouldContinue, _ ->
                     synchronized(order) { order.add("series-start") }
                     var waited = 0
                     while (shouldContinue() && waited < 200) {
@@ -313,7 +314,7 @@ class BrowseSnapshotTest {
             }
             delay(50)
             val tapped = async {
-                shared.computeOnce("movies", priority = 10) {
+                shared.computeOnce("movies", priority = 10) { _, _ ->
                     synchronized(order) { order.add("movies-done") }
                     ComputeOutcome.Completed("movies")
                 }
@@ -335,14 +336,14 @@ class BrowseSnapshotTest {
             val shared = SharedCompute<String, Int>()
             val runs = AtomicInteger(0)
             val first = async {
-                shared.computeOnce("k", priority = 0) {
+                shared.computeOnce("k", priority = 0) { _, _ ->
                     runs.incrementAndGet()
                     delay(150)
                     ComputeOutcome.Completed(5)
                 }
             }
             val second = async {
-                shared.computeOnce("k", priority = 0) {
+                shared.computeOnce("k", priority = 0) { _, _ ->
                     runs.incrementAndGet()
                     ComputeOutcome.Completed(9)
                 }
@@ -351,5 +352,99 @@ class BrowseSnapshotTest {
             first.cancel()
             assertEquals(5, second.await())
             assertEquals(1, runs.get())
+        }
+
+    @Test
+    fun `background gate waits for scroll and poster settle`() {
+        val now = 100_000L
+        // Scrolling now: never run, even if posters are idle.
+        assertTrue(
+            !BackgroundWorkGate.canRun(
+                now, scrollingNow = true,
+                lastScrollActivityMs = now - 10_000,
+                posterPending = 0,
+                lastPosterActivityMs = now - 10_000,
+            ),
+        )
+        // Scroll ended 1s ago: still inside the settle window.
+        assertTrue(
+            !BackgroundWorkGate.canRun(
+                now, scrollingNow = false,
+                lastScrollActivityMs = now - 1_000,
+                posterPending = 0,
+                lastPosterActivityMs = now - 10_000,
+            ),
+        )
+        // Posters still decoding: never run.
+        assertTrue(
+            !BackgroundWorkGate.canRun(
+                now, scrollingNow = false,
+                lastScrollActivityMs = now - 10_000,
+                posterPending = 2,
+                lastPosterActivityMs = now - 10_000,
+            ),
+        )
+        // Poster finished 1s ago: settle not reached.
+        assertTrue(
+            !BackgroundWorkGate.canRun(
+                now, scrollingNow = false,
+                lastScrollActivityMs = now - 10_000,
+                posterPending = 0,
+                lastPosterActivityMs = now - 1_000,
+            ),
+        )
+        // Idle + settled: run. Urgent tap/search always runs.
+        assertTrue(
+            BackgroundWorkGate.canRun(
+                now, scrollingNow = false,
+                lastScrollActivityMs = now - 3_000,
+                posterPending = 0,
+                lastPosterActivityMs = now - 3_000,
+            ),
+        )
+        assertTrue(
+            BackgroundWorkGate.canRun(
+                now, scrollingNow = true,
+                lastScrollActivityMs = now,
+                posterPending = 5,
+                lastPosterActivityMs = now,
+                urgent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `deferred background work frees slot and later completes`() =
+        runBlocking {
+            val shared = SharedCompute<String, String>()
+            val order = mutableListOf<String>()
+            var attempts = 0
+            val deferred = async {
+                shared.computeOnce("verify", priority = -20) { _, _ ->
+                    attempts++
+                    synchronized(order) { order.add("verify-$attempts") }
+                    if (attempts == 1) {
+                        ComputeOutcome.Deferred(300)
+                    } else {
+                        ComputeOutcome.Completed("verified")
+                    }
+                }
+            }
+            delay(50)
+            // While verify is deferred, other work uses the slot.
+            val tapped = async {
+                shared.computeOnce("movies", priority = 10) { _, _ ->
+                    synchronized(order) { order.add("movies") }
+                    ComputeOutcome.Completed("movies")
+                }
+            }
+            assertEquals("movies", tapped.await())
+            assertEquals("verified", deferred.await())
+            val snapshotOrder = synchronized(order) { order.toList() }
+            assertEquals(
+                listOf("verify-1", "movies", "verify-2"),
+                snapshotOrder,
+            )
+            assertEquals(0, shared.inFlightCount)
         }
 }

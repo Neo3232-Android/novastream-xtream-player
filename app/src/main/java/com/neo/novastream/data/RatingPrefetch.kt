@@ -148,7 +148,7 @@ object RatingPrefetch {
      *  loading, and none start during it (v1.2.123). */
     suspend fun awaitIdle() {
         while (!gateOpen() ||
-            PosterLoads.shouldYieldNow() ||
+            !BackgroundWorkGate.canRunNow() ||
             ImdbRatings.visiblePending.get() > 0 ||
             TmdbRatings.visiblePending.get() > 0
         ) {

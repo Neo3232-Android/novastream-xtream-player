@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -248,6 +249,12 @@ sealed interface ComputeOutcome<out V> {
     data object Retry : ComputeOutcome<Nothing>
     /** Obsolete (e.g. catalog replaced); drop me. */
     data object Cancelled : ComputeOutcome<Nothing>
+    /**
+     * Background gate closed (scrolling/posters busy): free the
+     * compute slot and requeue after [retryAfterMs] instead of
+     * occupying it while waiting (v1.2.174). Waiters stay adopted.
+     */
+    data class Deferred(val retryAfterMs: Long) : ComputeOutcome<Nothing>
 }
 
 /**
@@ -267,11 +274,12 @@ class SharedCompute<K, V>(
     private class Task<K, V>(
         val key: K,
         var priority: Int,
-        val block: suspend (() -> Boolean) -> ComputeOutcome<V>,
+        val block: suspend (() -> Boolean, () -> Int) -> ComputeOutcome<V>,
         val deferred: CompletableDeferred<V> = CompletableDeferred(),
     ) {
         var started: Boolean = false
         var waiters: Int = 0
+        var notBeforeMs: Long = 0L
     }
 
     private val lock = Any()
@@ -283,7 +291,7 @@ class SharedCompute<K, V>(
     suspend fun computeOnce(
         key: K,
         priority: Int = 0,
-        block: suspend (() -> Boolean) -> ComputeOutcome<V>,
+        block: suspend (() -> Boolean, () -> Int) -> ComputeOutcome<V>,
     ): V {
         val task = synchronized(lock) {
             val existing = tasks[key]
@@ -314,8 +322,9 @@ class SharedCompute<K, V>(
         val toStart = ArrayList<Task<K, V>>()
         synchronized(lock) {
             while (running < maxConcurrent) {
+                val nowMs = System.currentTimeMillis()
                 val next = tasks.values
-                    .filter { !it.started }
+                    .filter { !it.started && it.notBeforeMs <= nowMs }
                     .maxByOrNull { it.priority }
                     ?: break
                 next.started = true
@@ -327,13 +336,19 @@ class SharedCompute<K, V>(
             scope.launch {
                 var outcome: ComputeOutcome<V> = ComputeOutcome.Cancelled
                 try {
-                    outcome = task.block {
-                        // Abort/requeue when higher-priority work
-                        // waits, or when every waiter left (typing
-                        // moved on, prewarm inputs changed).
-                        !hasHigherPriorityWaiting(task.priority) &&
-                            synchronized(lock) { task.waiters > 0 }
-                    }
+                    outcome = task.block(
+                        {
+                            // Abort/requeue when higher-priority work
+                            // waits, or when every waiter left (typing
+                            // moved on, prewarm inputs changed).
+                            !hasHigherPriorityWaiting(task.priority) &&
+                                synchronized(lock) { task.waiters > 0 }
+                        },
+                        // Live priority: a tap adopting queued
+                        // prewarm raises it, so gate checks inside
+                        // the block see the tap, not the prewarm.
+                        { synchronized(lock) { task.priority } },
+                    )
                 } catch (e: CancellationException) {
                     outcome = ComputeOutcome.Cancelled
                 } catch (e: Exception) {
@@ -346,11 +361,24 @@ class SharedCompute<K, V>(
                     return@launch
                 }
                 var requeue = false
+                var deferMs = 0L
                 synchronized(lock) {
                     running--
                     when (outcome) {
                         is ComputeOutcome.Completed -> tasks.remove(task.key)
                         ComputeOutcome.Cancelled -> tasks.remove(task.key)
+                        is ComputeOutcome.Deferred -> {
+                            if (task.deferred.isActive && task.waiters > 0) {
+                                task.started = false
+                                task.notBeforeMs =
+                                    System.currentTimeMillis() +
+                                        outcome.retryAfterMs
+                                deferMs = outcome.retryAfterMs
+                                requeue = true
+                            } else {
+                                tasks.remove(task.key)
+                            }
+                        }
                         ComputeOutcome.Retry -> {
                             // Requeue only if a waiter still wants it
                             // and higher-priority work is the reason.
@@ -376,6 +404,11 @@ class SharedCompute<K, V>(
                         task.deferred.complete(outcome.value)
                     ComputeOutcome.Cancelled ->
                         task.deferred.cancel()
+                    is ComputeOutcome.Deferred -> {
+                        if (!requeue && task.deferred.isActive) {
+                            task.deferred.cancel()
+                        }
+                    }
                     ComputeOutcome.Retry -> {
                         if (!requeue && task.deferred.isActive) {
                             // No higher-priority work remains: run the
@@ -385,6 +418,15 @@ class SharedCompute<K, V>(
                             // requeue flag; this branch means obsolete.
                             task.deferred.cancel()
                         }
+                    }
+                }
+                if (deferMs > 0) {
+                    // Slot is free meanwhile; requeue after the
+                    // gate recheck interval. Other queued work
+                    // may use the slot right away.
+                    scope.launch {
+                        delay(deferMs)
+                        pump()
                     }
                 }
                 pump()

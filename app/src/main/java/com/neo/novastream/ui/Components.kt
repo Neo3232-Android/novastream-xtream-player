@@ -647,7 +647,16 @@ fun NovaToastHost(modifier: Modifier = Modifier) {
  * NovaApp via snapshotFlow — boolean flips only, no per-frame work.
  */
 object ScrollGate {
-    var scrolling by mutableStateOf(false)
+    private var state by mutableStateOf(false)
+    var scrolling: Boolean
+        get() = state
+        set(value) {
+            if (state != value) {
+                state = value
+                com.neo.novastream.data.BackgroundWorkGate
+                    .onScrollingChanged(value)
+            }
+        }
 }
 
 /**
@@ -1765,11 +1774,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             // anyway. Prefetch-ahead covers most chips; a still-
             // unknown chip resolves the moment the screen settles
             // (effect cancels if the card scrolls away first).
-            while (ScrollGate.scrolling ||
-                com.neo.novastream.data.PosterLoads.shouldYieldNow()
-            ) {
-                kotlinx.coroutines.delay(120)
-            }
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
             ImdbRatings.resolve(item)
             if (ImdbRatings.ratingFor(item) == null) TmdbRatings.resolve(item)
         }
@@ -2212,11 +2217,7 @@ fun PosterImage(
             // and visible poster downloads to settle. Leaving the
             // lazy window cancels before network fires; BackdropArt
             // dedupes repeats and caps concurrency at four.
-            while (ScrollGate.scrolling ||
-                com.neo.novastream.data.PosterLoads.shouldYieldNow()
-            ) {
-                kotlinx.coroutines.delay(120)
-            }
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
             com.neo.novastream.data.BackdropArt.resolve(probe)
         }
     }

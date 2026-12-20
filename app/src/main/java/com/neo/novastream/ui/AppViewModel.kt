@@ -901,6 +901,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Background catalog passes wait for playback end AND
+     * scroll/poster idle + settle (v1.2.174): instant snapshot
+     * paint means Mohammed can scroll within the first seconds,
+     * so no full-catalog pass may compete with that fling.
+     * No cap: long scrolling simply defers warmth, never forces
+     * it mid-scroll.
+     */
+    private suspend fun awaitBackgroundIdle() {
+        while (watchingNow ||
+            !com.neo.novastream.data.BackgroundWorkGate.canRunNow()
+        ) {
+            delay(250)
+        }
+    }
+
     private fun cancelTrailerPreloads() {
         val jobs = synchronized(trailerPreloadInFlight) {
             trailerPreloadJobs.values.toList()
@@ -2246,19 +2262,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // when scrolling starts. Now serialized after Home
             // paints, gated on scroll-idle + poster-quiet.
             launch {
-                var waitedMs = 0
-                // Watching is a hard gate, not part of the 20s
-                // scroll/poster cap: deferred catalog passes and
-                // the rating plan must never land mid-playback
-                // just because the user pressed Play quickly.
-                while (watchingNow ||
-                    ((ScrollGate.scrolling ||
-                        com.neo.novastream.data.PosterLoads
-                            .shouldYieldNow()) && waitedMs < 20_000)
-                ) {
-                    delay(250)
-                    if (!watchingNow) waitedMs += 250
-                }
+                awaitBackgroundIdle()
                 var effectiveSmart = smartCollections
                 if (effectiveSmart.isEmpty()) {
                     effectiveSmart = withContext(Dispatchers.Default) {
@@ -2295,6 +2299,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                awaitBackgroundIdle()
                 baselineJob?.join()
                 val visitBaseline = synchronized(visitBaselines) {
                     visitBaselines[profileId]
@@ -2366,6 +2371,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 // Rating prefetch plan (posters win via gate).
+                awaitBackgroundIdle()
                 if (gateAllowed(GateAction.PREFETCH)) {
                     val priority = displayedFeatured +
                         deferred.first.items + home.recentlyAdded +
@@ -2395,16 +2401,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .take(8)
                 for (warmItem in warm) {
                     if (_state.value.catalog !== catalog) break
-                    var gateWaitMs = 0
-                    while (watchingNow ||
-                        ((ScrollGate.scrolling ||
-                            com.neo.novastream.data.PosterLoads
-                                .shouldYieldNow()) &&
-                            gateWaitMs < 10_000)
-                    ) {
-                        delay(250)
-                        if (!watchingNow) gateWaitMs += 250
-                    }
+                    awaitBackgroundIdle()
                     if (cachedSimilar(warmItem) == null) {
                         runCatching { similarFor(warmItem) }
                         delay(30)
@@ -2424,10 +2421,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         indexJob?.cancel()
         indexJob = viewModelScope.launch {
             delay(250)
-            // Index builds are browse warmth. If Play was pressed
-            // immediately after publish, wait until browse again
-            // instead of competing with initial buffering.
-            while (watchingNow) delay(250)
+            // Index builds are browse warmth: wait for playback
+            // end and scroll/poster settle, rechecking between
+            // passes so a fling starting mid-build pauses the
+            // next pass instead of competing with it.
+            awaitBackgroundIdle()
             if (_state.value.catalog !== catalog) return@launch
             val startNs = System.nanoTime()
             // SQLite cast index instead of the in-memory people map:
@@ -2440,9 +2438,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            awaitBackgroundIdle()
             val title = withContext(Dispatchers.Default) {
                 CatalogQuery.buildTitleIndex(catalog)
             }
+            awaitBackgroundIdle()
             val search = withContext(Dispatchers.Default) {
                 CatalogQuery.buildSearchIndex(catalog)
             }

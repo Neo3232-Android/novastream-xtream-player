@@ -375,7 +375,7 @@ object BrowseResultCache {
         key: String,
         catalog: Any,
         priority: Int,
-        block: suspend (() -> Boolean) -> ComputeOutcome<Discovery.BrowseResult>,
+        block: suspend (() -> Boolean, () -> Int) -> ComputeOutcome<Discovery.BrowseResult>,
     ): Discovery.BrowseResult {
         entry(key, catalog)?.takeIf { it.verified }?.let { return it.result }
         return shared.computeOnce(
@@ -384,16 +384,41 @@ object BrowseResultCache {
             block,
         )
     }
+
+    private val backgroundScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.Default,
+    )
+
+    /**
+     * Fire-and-forget low-priority shared work (snapshot verify).
+     * Deduped by [key] through the same coordinator, so repeated
+     * entries never stack duplicate verifies; the block itself
+     * returns Deferred while the scroll/poster gate is closed.
+     */
+    fun scheduleBackground(
+        key: String,
+        catalog: Any,
+        block: suspend (() -> Boolean, () -> Int) ->
+            ComputeOutcome<Discovery.BrowseResult>,
+    ) {
+        backgroundScope.launch {
+            runCatching { computeOnce(key, catalog, -20, block) }
+        }
+    }
 }
 
 /**
- * Prepare the default Movies/Series browse list (v1.2.173):
- * seed from the durable snapshot for instant paint, verify the
- * catalog fingerprint, and only run the full 32k filter/sort/
- * dedupe when the snapshot is missing or stale. Prewarm (low
- * priority) and a user tap (high priority) adopt the same shared
- * computation; the result is persisted for the next cold launch
- * when it is the default sort/scope.
+ * Prepare the default Movies/Series browse list (v1.2.173,
+ * scroll-first scheduling v1.2.174): seed from the durable
+ * snapshot for instant paint, then verify the catalog
+ * fingerprint as separate low-priority background work that
+ * waits for scroll/poster idle + settle. Mohammed felt the
+ * first ~2s of scrolling slower after instant paint landed
+ * because verify/full-recompute/other-section prewarm competed
+ * with the first fling. A tapped section with nothing painted
+ * (priority 10) still computes immediately; prewarm full
+ * compute defers while the gate is closed, freeing the shared
+ * slot instead of occupying it.
  */
 suspend fun prepareDefaultBrowse(
     vm: AppViewModel,
@@ -427,62 +452,23 @@ suspend fun prepareDefaultBrowse(
     if (snapshotEligible) {
         BrowseResultCache.markLatestDefault(type, keyHash)
     }
-    return BrowseResultCache.computeOnce(key, catalog, priority) { shouldContinue ->
-        if (!BrowseResultCache.isCurrent(catalog)) {
-            return@computeOnce ComputeOutcome.Cancelled
-        }
-        val sectionItems = when (type) {
-            ContentType.VOD -> catalog.vod
-            ContentType.SERIES -> catalog.series
-            ContentType.LIVE -> catalog.live
-        }
-        val categories = when (type) {
-            ContentType.VOD -> catalog.vodCategories
-            ContentType.SERIES -> catalog.seriesCategories
-            ContentType.LIVE -> catalog.liveCategories
-        }
-        var fingerprint = ""
-        if (snapshotEligible) {
-            val snapshot = vm.loadBrowseSnapshot(profileId, viewerId, type)
-            if (snapshot != null && BrowseSnapshotLogic.isValid(
-                    snapshot, keyHash, type, catalog.fetchedAt,
-                )
-            ) {
-                // Instant paint first, verify after: the grid
-                // repaints from the state map even if the user
-                // already tapped into the section.
-                val resolved = BrowseSnapshotLogic.resolve(
-                    snapshot, sectionItems,
-                )
-                BrowseResultCache.put(
-                    key, catalog, resolved,
-                    categoryCounts = snapshot.categoryCounts,
-                    verified = false,
-                )
-                fingerprint = BrowseSnapshotLogic.fingerprint(
-                    type, sectionItems, categories,
-                )
-                if (fingerprint == snapshot.catalogFingerprint &&
-                    BrowseSnapshotLogic.isFullyResolved(snapshot, resolved)
-                ) {
-                    BrowseResultCache.put(
-                        key, catalog, resolved,
-                        categoryCounts = snapshot.categoryCounts,
-                        verified = true,
-                    )
-                    return@computeOnce ComputeOutcome.Completed(resolved)
-                }
-                // Stale/corrupt snapshot: fall through to the full
-                // compute, which swaps the paint and overwrites it.
-            }
-        }
-        if (!shouldContinue()) {
-            return@computeOnce if (BrowseResultCache.isCurrent(catalog)) {
-                ComputeOutcome.Retry
-            } else {
-                ComputeOutcome.Cancelled
-            }
-        }
+    val sectionItems = when (type) {
+        ContentType.VOD -> catalog.vod
+        ContentType.SERIES -> catalog.series
+        ContentType.LIVE -> catalog.live
+    }
+    val categories = when (type) {
+        ContentType.VOD -> catalog.vodCategories
+        ContentType.SERIES -> catalog.seriesCategories
+        ContentType.LIVE -> catalog.liveCategories
+    }
+
+    // Full 32k compute + persist. Returns null when aborted for
+    // higher-priority work / a replaced catalog.
+    suspend fun computeAndSave(
+        shouldContinue: () -> Boolean,
+        fingerprintIn: String,
+    ): Discovery.BrowseResult? {
         val items = sectionItems.filterNot {
             it.categoryId in hiddenCategoryIds
         }
@@ -495,12 +481,8 @@ suspend fun prepareDefaultBrowse(
                 shouldContinue() && BrowseResultCache.isCurrent(catalog)
             },
         )
-        if (!BrowseResultCache.isCurrent(catalog)) {
-            return@computeOnce ComputeOutcome.Cancelled
-        }
-        if (!shouldContinue()) {
-            return@computeOnce ComputeOutcome.Retry
-        }
+        if (!BrowseResultCache.isCurrent(catalog)) return null
+        if (!shouldContinue()) return null
         val categoryCounts = sectionItems.asSequence()
             .filter { Visibility.isVisible(it, hideAdult, hiddenKeys) }
             .groupingBy { it.categoryId }.eachCount()
@@ -513,8 +495,8 @@ suspend fun prepareDefaultBrowse(
             BrowseResultCache.isLatestDefault(type, keyHash) &&
             BrowseResultCache.isCurrent(catalog)
         ) {
-            if (fingerprint.isBlank()) {
-                fingerprint = BrowseSnapshotLogic.fingerprint(
+            val fingerprint = fingerprintIn.ifBlank {
+                BrowseSnapshotLogic.fingerprint(
                     type, sectionItems, categories,
                 )
             }
@@ -529,6 +511,105 @@ suspend fun prepareDefaultBrowse(
                 vm.saveBrowseSnapshot(profileId, viewerId, snapshot)
             }
         }
+        return result
+    }
+
+    return BrowseResultCache.computeOnce(key, catalog, priority) { shouldContinue, currentPriority ->
+        if (!BrowseResultCache.isCurrent(catalog)) {
+            return@computeOnce ComputeOutcome.Cancelled
+        }
+        if (snapshotEligible) {
+            val snapshot = vm.loadBrowseSnapshot(profileId, viewerId, type)
+            if (snapshot != null && BrowseSnapshotLogic.isValid(
+                    snapshot, keyHash, type, catalog.fetchedAt,
+                )
+            ) {
+                // Instant paint first. Verification is separate
+                // background work: it must not hold this task
+                // (or the shared slot) while the user scrolls.
+                val resolved = BrowseSnapshotLogic.resolve(
+                    snapshot, sectionItems,
+                )
+                BrowseResultCache.put(
+                    key, catalog, resolved,
+                    categoryCounts = snapshot.categoryCounts,
+                    verified = false,
+                )
+                // Minimum settle after paint too: even with no
+                // scroll yet, verify never starts inside the
+                // first seconds Mohammed scrolls through.
+                val verifyEarliestMs = System.currentTimeMillis() +
+                    com.neo.novastream.data.BackgroundWorkGate.SETTLE_MS
+                BrowseResultCache.scheduleBackground(
+                    "$key|verify", catalog,
+                ) { verifyContinue, _ ->
+                    if (!BrowseResultCache.isCurrent(catalog)) {
+                        return@scheduleBackground ComputeOutcome.Cancelled
+                    }
+                    val remainingMs = verifyEarliestMs -
+                        System.currentTimeMillis()
+                    if (remainingMs > 0 ||
+                        !com.neo.novastream.data.BackgroundWorkGate
+                            .canRunNow()
+                    ) {
+                        return@scheduleBackground ComputeOutcome.Deferred(
+                            maxOf(400L, remainingMs),
+                        )
+                    }
+                    val fingerprint = BrowseSnapshotLogic.fingerprint(
+                        type, sectionItems, categories,
+                    )
+                    if (fingerprint == snapshot.catalogFingerprint &&
+                        BrowseSnapshotLogic.isFullyResolved(
+                            snapshot, resolved,
+                        )
+                    ) {
+                        BrowseResultCache.put(
+                            key, catalog, resolved,
+                            categoryCounts = snapshot.categoryCounts,
+                            verified = true,
+                        )
+                        return@scheduleBackground ComputeOutcome.Completed(
+                            resolved,
+                        )
+                    }
+                    // Stale/corrupt snapshot: full compute swaps
+                    // the paint and overwrites the snapshot.
+                    val result = computeAndSave(
+                        verifyContinue, fingerprint,
+                    ) ?: return@scheduleBackground if (
+                        BrowseResultCache.isCurrent(catalog)
+                    ) {
+                        ComputeOutcome.Retry
+                    } else {
+                        ComputeOutcome.Cancelled
+                    }
+                    ComputeOutcome.Completed(result)
+                }
+                return@computeOnce ComputeOutcome.Completed(resolved)
+            }
+        }
+        // Nothing painted: a tap (priority 10, incl. adopting
+        // queued prewarm) computes now; prewarm defers while
+        // scrolling/posters are busy, freeing the shared slot.
+        if (currentPriority() < 10 &&
+            !com.neo.novastream.data.BackgroundWorkGate.canRunNow()
+        ) {
+            return@computeOnce ComputeOutcome.Deferred(400)
+        }
+        if (!shouldContinue()) {
+            return@computeOnce if (BrowseResultCache.isCurrent(catalog)) {
+                ComputeOutcome.Retry
+            } else {
+                ComputeOutcome.Cancelled
+            }
+        }
+        val result = computeAndSave(shouldContinue, "")
+            ?: return@computeOnce if (BrowseResultCache.isCurrent(catalog)) {
+                ComputeOutcome.Retry
+            } else {
+                ComputeOutcome.Cancelled
+            }
         ComputeOutcome.Completed(result)
     }
 }
@@ -673,18 +754,16 @@ fun NovaApp(vm: AppViewModel) {
             // first; a tap on the section still adopts/raises it.
             while (playState.value != null) delay(500)
             if (type == ContentType.SERIES) {
-                // Brief quiet beat only (was up to 15s, which made
-                // first Series entry always recompute): snapshot
-                // paint makes the wait unnecessary, and a tap
-                // outranks this prewarm anyway.
-                var waitedMs = 0
-                while ((ScrollGate.scrolling ||
-                        com.neo.novastream.data.PosterLoads
-                            .shouldYieldNow()) && waitedMs < 1_500
+                // Series prewarm is pure background warmth: wait
+                // for scroll/poster idle + settle (v1.2.174). A
+                // tap on Series seeds/computes urgently itself
+                // and this prewarm later adopts that result.
+                while (playState.value != null ||
+                    !com.neo.novastream.data.BackgroundWorkGate
+                        .canRunNow()
                 ) {
-                    delay(250); waitedMs += 250
+                    delay(250)
                 }
-                while (playState.value != null) delay(500)
             }
             val hiddenIds = state.hiddenCategories
                 .filter { it.profileId == profileId && it.type == type }
@@ -3725,7 +3804,7 @@ fun BrowseScreen(
                 } else {
                     BrowseResultCache.computeOnce(
                         browseCacheKey, catalog, priority = 10,
-                    ) { shouldContinue ->
+                    ) { shouldContinue, _ ->
                         if (!BrowseResultCache.isCurrent(catalog)) {
                             return@computeOnce ComputeOutcome.Cancelled
                         }
@@ -3831,7 +3910,7 @@ fun BrowseScreen(
                     BrowseResultCache.computeOnce(
                         "rating-resort|$browseCacheKey|$latest",
                         catalog, priority = -10,
-                    ) { shouldContinue ->
+                    ) { shouldContinue, _ ->
                         if (!BrowseResultCache.isCurrent(catalog)) {
                             return@computeOnce ComputeOutcome.Cancelled
                         }
@@ -3906,6 +3985,10 @@ fun BrowseScreen(
             if (type != ContentType.LIVE && visibleCount < sorted.size &&
                 vm.gateAllowed(com.neo.novastream.data.GateAction.PREFETCH)
             ) {
+                // Enqueue filtering itself is background work:
+                // while scrolling this effect keeps restarting,
+                // so only the settled window ever enqueues.
+                com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
                 // Bounded copy only (polish pass): drop() built a
                 // ~30k-item list on the main thread at every window
                 // expansion, exactly mid-fling.
