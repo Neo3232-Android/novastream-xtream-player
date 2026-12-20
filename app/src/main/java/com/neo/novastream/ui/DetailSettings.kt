@@ -3605,6 +3605,13 @@ private fun ProfileEditorDialog(
  * Stylish bulk download actions (v1.2.100): gradient Stop-all
  * pill beside a destructive magenta Delete-all pill. Either can
  * be hidden by passing a null label (e.g. nothing downloading).
+ *
+ * v1.2.169 (Mohammed-approved preview): on the Downloads page
+ * the orphan Clean up pill joins this row inside the storage
+ * card — every present pill takes an equal weight(1f) slot so
+ * the row fills the card width with no empty side gaps, at the
+ * approved low 36dp height. A single remaining pill fills the
+ * whole row. The title-page caller keeps the default 50dp.
  */
 @Composable
 private fun DownloadBulkActions(
@@ -3613,19 +3620,40 @@ private fun DownloadBulkActions(
     onStopAll: () -> Unit,
     onDeleteAll: () -> Unit,
     modifier: Modifier = Modifier,
+    cleanupLabel: String? = null,
+    onCleanup: () -> Unit = {},
+    lowHeight: Boolean = false,
 ) {
-    if (stopLabel == null && deleteLabel == null) return
+    if (cleanupLabel == null && stopLabel == null &&
+        deleteLabel == null
+    ) {
+        return
+    }
+    val pillHeight = if (lowHeight) 36.dp else 50.dp
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(
+            if (lowHeight) 7.dp else 10.dp,
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (cleanupLabel != null) {
+            GradientButton(
+                text = cleanupLabel,
+                onClick = onCleanup,
+                icon = Icons.Filled.Delete,
+                fitText = true,
+                minHeight = pillHeight,
+                modifier = Modifier.weight(1f),
+            )
+        }
         if (stopLabel != null) {
             GradientButton(
                 text = stopLabel,
                 onClick = onStopAll,
                 icon = Icons.Filled.Stop,
                 fitText = true,
+                minHeight = pillHeight,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -3657,29 +3685,74 @@ private fun DownloadBulkActions(
                         interactionSource = interaction,
                         indication = null,
                     ) { onDeleteAll() }
-                    .heightIn(min = 50.dp)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .heightIn(min = pillHeight)
+                    .padding(
+                        horizontal = 10.dp,
+                        vertical = if (lowHeight) 4.dp else 8.dp,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                // Shrink-to-fit like GradientButton's fitText:
+                // with Clean up + Stop all + Delete all sharing
+                // the row, the label scales down instead of
+                // clipping at the pill edge.
+                androidx.compose.foundation.layout.BoxWithConstraints(
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp),
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        deleteLabel,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    val measurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val baseStyle =
+                        MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                        )
+                    val iconSpace = if (lowHeight) 24.dp else 26.dp
+                    val availablePx = with(density) {
+                        (maxWidth - iconSpace).toPx()
+                    }
+                    val measuredPx = remember(
+                        deleteLabel, baseStyle, density.fontScale,
+                    ) {
+                        measurer.measure(
+                            deleteLabel, baseStyle,
+                            maxLines = 1, softWrap = false,
+                        ).size.width
+                    }
+                    val scale = if (measuredPx > 0 &&
+                        availablePx > 0
+                    ) {
+                        (availablePx * 0.98f / measuredPx)
+                            .coerceIn(0.50f, 1f)
+                    } else {
+                        1f
+                    }
+                    Row(
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(
+                                if (lowHeight) 17.dp else 19.dp,
+                            ),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            deleteLabel,
+                            color = Color.White,
+                            style = baseStyle.copy(
+                                fontSize =
+                                    baseStyle.fontSize * scale,
+                            ),
+                            textAlign = androidx.compose.ui.text
+                                .style.TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -4245,36 +4318,85 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
                         )
-                        if (summary.orphanCount > 0) {
-                            GradientButton(
-                                text = "Clean up " + summary.orphanCount +
-                                    " file" +
-                                    if (summary.orphanCount == 1) {
+                        // Approved preview (v1.2.169): Clean up
+                        // and Delete all side by side inside the
+                        // storage card as low full-row pills —
+                        // no giant standalone Delete all bar, no
+                        // empty side gaps. Stop all takes the
+                        // same equal slot while downloads are
+                        // active; a single pill fills the row.
+                        val active = activeEntries(visibleDownloads)
+                        DownloadBulkActions(
+                            cleanupLabel =
+                                if (summary.orphanCount > 0) {
+                                    "Clean up " +
+                                        summary.orphanCount +
+                                        " file" +
+                                        if (summary.orphanCount == 1) {
+                                            ""
+                                        } else {
+                                            "s"
+                                        }
+                                } else {
+                                    null
+                                },
+                            onCleanup = {
+                                downloadsScope.launch {
+                                    val freed = vm.cleanUpOrphans()
+                                    storageSummary =
+                                        vm.downloadStorageSummary()
+                                    NovaToast.makeText(
+                                        context,
+                                        "Freed " + DownloadStorage
+                                            .formatBytes(freed),
+                                        NovaToast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            stopLabel = if (active.isNotEmpty()) {
+                                "Stop all (${active.size})"
+                            } else {
+                                null
+                            },
+                            deleteLabel =
+                                if (visibleDownloads.isNotEmpty()) {
+                                    "Delete all " +
+                                        "(${visibleDownloads.size})"
+                                } else {
+                                    null
+                                },
+                            onStopAll = {
+                                pendingStopAll = active to
+                                    "${active.size} download" +
+                                    if (active.size == 1) {
                                         ""
                                     } else {
                                         "s"
-                                    },
-                                icon = Icons.Filled.Delete,
-                                compact = true,
-                                onClick = {
-                                    downloadsScope.launch {
-                                        val freed = vm.cleanUpOrphans()
-                                        storageSummary =
-                                            vm.downloadStorageSummary()
-                                        NovaToast.makeText(
-                                            context,
-                                            "Freed " + DownloadStorage
-                                                .formatBytes(freed),
-                                            NovaToast.LENGTH_SHORT,
-                                        ).show()
                                     }
-                                },
-                            )
-                        }
+                            },
+                            onDeleteAll = {
+                                pendingDeleteAll =
+                                    visibleDownloads to
+                                        "all ${visibleDownloads.size} " +
+                                        "download" +
+                                        if (visibleDownloads.size == 1) {
+                                            ""
+                                        } else {
+                                            "s"
+                                        }
+                            },
+                            lowHeight = true,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
                     }
                 }
             }
-            if (visibleDownloads.isNotEmpty()) {
+            // Storage summary still loading: keep Stop/Delete
+            // reachable in the same low row until the card (and
+            // its integrated row) appears.
+            if (storageSummary == null &&
+                visibleDownloads.isNotEmpty()
+            ) {
                 val active = activeEntries(visibleDownloads)
                 DownloadBulkActions(
                     stopLabel = if (active.isNotEmpty()) {
@@ -4293,6 +4415,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                             "all ${visibleDownloads.size} download" +
                             if (visibleDownloads.size == 1) "" else "s"
                     },
+                    lowHeight = true,
                     modifier = Modifier.padding(
                         horizontal = 16.dp, vertical = 4.dp,
                     ),

@@ -1056,6 +1056,9 @@ fun DangerButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    // Downloads approved low pill (v1.2.169): 36dp there,
+    // default 50dp everywhere else unchanged.
+    minHeight: Dp = 50.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -1075,8 +1078,11 @@ fun DangerButton(
                 interactionSource = interaction, indication = null,
                 enabled = enabled,
             ) { onClick() }
-            .heightIn(min = 50.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .heightIn(min = minHeight)
+            .padding(
+                horizontal = 12.dp,
+                vertical = if (minHeight < 50.dp) 4.dp else 8.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -1086,7 +1092,9 @@ fun DangerButton(
             if (icon != null) {
                 Icon(
                     icon, contentDescription = null, tint = Color.White,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(
+                        if (minHeight < 50.dp) 17.dp else 19.dp,
+                    ),
                 )
                 Spacer(Modifier.width(7.dp))
             }
@@ -1247,6 +1255,9 @@ fun GradientButton(
     // Detail Play/Resume only: deeper gradient + soft shadow
     // (option 2). Other gradient buttons keep current colours.
     deepGradient: Boolean = false,
+    // Downloads approved low pill (v1.2.169): 36dp there,
+    // default 50dp everywhere else unchanged.
+    minHeight: Dp = 50.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -1262,14 +1273,14 @@ fun GradientButton(
                 indication = null,
                 enabled = enabled,
             ) { onClick() }
-            .heightIn(min = 50.dp)
+            .heightIn(min = minHeight)
             .padding(
                 horizontal = when {
                     compact -> 6.dp
                     fitText -> 10.dp
                     else -> 20.dp
                 },
-                vertical = 8.dp,
+                vertical = if (minHeight < 50.dp) 4.dp else 8.dp,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -1386,7 +1397,9 @@ fun GradientButton(
                         }
                     } else {
                         Icon(icon, contentDescription = null, tint = Color.White,
-                            modifier = Modifier.size(20.dp))
+                            modifier = Modifier.size(
+                                if (minHeight < 50.dp) 17.dp else 20.dp,
+                            ))
                     }
                     Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
                 }
