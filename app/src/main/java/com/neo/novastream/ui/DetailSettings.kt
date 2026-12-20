@@ -4246,17 +4246,15 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, onPlay: (PlayRequest) -> U
                                 .onSurfaceVariant,
                         )
                         if (summary.orphanCount > 0) {
-                            GlassButton(
+                            GradientButton(
                                 text = "Clean up " + summary.orphanCount +
-                                    " orphaned file" +
+                                    " file" +
                                     if (summary.orphanCount == 1) {
                                         ""
                                     } else {
                                         "s"
-                                    } + " (" + DownloadStorage
-                                        .formatBytes(summary.orphanBytes) +
-                                    ")",
-                                small = true,
+                                    },
+                                icon = Icons.Filled.Delete,
                                 compact = true,
                                 onClick = {
                                     downloadsScope.launch {
