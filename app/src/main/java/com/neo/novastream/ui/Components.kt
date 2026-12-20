@@ -145,19 +145,24 @@ fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
     val progress = remember { Animatable(0f) }
     var finished by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (AnimationPrefs.bouncy) {
+        if (AnimationPrefs.bouncy && AnimationPrefs.scrollStyle != "Off") {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
             // mid-fling: waiting out the delay at progress 0 left it
             // visibly stuck offset, then it snapped in (v1.2.110).
             // stagger=false starts the same bounce immediately.
-            if (stagger && index in 1..8) kotlinx.coroutines.delay(index * 22L)
+            if (stagger && index in 1..8) kotlinx.coroutines.delay(
+                index * if (AnimationPrefs.scrollStyle == "Cascade") 42L else 22L
+            )
             progress.animateTo(
                 1f,
-                androidx.compose.animation.core.spring(
-                    dampingRatio = 0.42f,
-                    stiffness = 240f,
-                ),
+                when (AnimationPrefs.scrollStyle) {
+                    "Silk Glide" -> tween(420, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                    "Cascade" -> tween(460, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                    "Parallax Depth" -> tween(520, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                    "Tilt Flow" -> androidx.compose.animation.core.spring(0.62f, 220f)
+                    else -> androidx.compose.animation.core.spring(0.42f, 240f)
+                },
             )
         } else {
             progress.snapTo(1f)
@@ -174,13 +179,35 @@ fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
         // are draw-phase only; no alpha (offscreen layer per card).
         val t = progress.value
         val rest = 1f - t
-        translationY = rest * 190f
-        translationX = rest * if (index % 2 == 0) -72f else 72f
-        scaleX = 1f - rest * 0.32f
-        scaleY = 1f - rest * 0.22f
-        rotationZ = rest * -8f
-        rotationX = rest * 16f
-        rotationY = rest * if (index % 2 == 0) 14f else -14f
+        when (AnimationPrefs.scrollStyle) {
+            "Silk Glide" -> {
+                alpha = t.coerceIn(0f, 1f); translationY = rest * 72f
+                scaleX = 1f - rest * 0.04f; scaleY = scaleX
+            }
+            "Cascade" -> {
+                alpha = t.coerceIn(0f, 1f); translationY = rest * 128f
+                translationX = rest * if (index % 3 == 0) -28f else 28f
+                scaleX = 1f - rest * 0.06f; scaleY = scaleX
+            }
+            "Parallax Depth" -> {
+                alpha = (0.35f + 0.65f * t).coerceIn(0f, 1f)
+                translationY = rest * 58f; scaleX = 1f + rest * 0.05f; scaleY = scaleX
+                rotationX = rest * 7f
+            }
+            "Tilt Flow" -> {
+                translationY = rest * 104f; scaleX = 1f - rest * 0.10f; scaleY = scaleX
+                rotationX = rest * 18f
+                rotationY = rest * if (index % 2 == 0) 16f else -16f
+                rotationZ = rest * -4f
+            }
+            else -> {
+                translationY = rest * 190f
+                translationX = rest * if (index % 2 == 0) -72f else 72f
+                scaleX = 1f - rest * 0.32f; scaleY = 1f - rest * 0.22f
+                rotationZ = rest * -8f; rotationX = rest * 16f
+                rotationY = rest * if (index % 2 == 0) 14f else -14f
+            }
+        }
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -274,14 +301,20 @@ fun Modifier.cardMotion(
     val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
     var entranceDone by remember { mutableStateOf(!animateEntrance) }
     LaunchedEffect(Unit) {
-        if (animateEntrance && AnimationPrefs.bouncy) {
-            if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
+        if (animateEntrance && AnimationPrefs.bouncy &&
+            AnimationPrefs.scrollStyle != "Off"
+        ) {
+            if (index in 1..8) kotlinx.coroutines.delay(
+                index * if (AnimationPrefs.scrollStyle == "Cascade") 42L else 22L
+            )
             progress.animateTo(
                 1f,
-                androidx.compose.animation.core.spring(
-                    dampingRatio = 0.42f,
-                    stiffness = 240f,
-                ),
+                when (AnimationPrefs.scrollStyle) {
+                    "Silk Glide", "Cascade", "Parallax Depth" ->
+                        tween(460, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                    "Tilt Flow" -> androidx.compose.animation.core.spring(0.62f, 220f)
+                    else -> androidx.compose.animation.core.spring(0.42f, 240f)
+                },
             )
         } else {
             progress.snapTo(1f)
@@ -318,24 +351,64 @@ fun Modifier.cardMotion(
     LaunchedEffect(pressed) {
         pressSettled = false
         press.animateTo(
-            if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
-            AnimationPrefs.pressSpec(),
+            when {
+                !pressed || !AnimationPrefs.bouncy ||
+                    AnimationPrefs.tapStyle == "Off" -> 1f
+                AnimationPrefs.tapStyle == "Glow Press" -> 0.97f
+                AnimationPrefs.tapStyle == "Scale Bounce" -> 0.90f
+                AnimationPrefs.tapStyle == "Zoom Open" -> 1.06f
+                AnimationPrefs.tapStyle == "Ripple Ring" -> 0.98f
+                else -> pressedScale
+            },
+            if (AnimationPrefs.tapStyle == "Scale Bounce") {
+                androidx.compose.animation.core.spring(0.34f, 460f)
+            } else AnimationPrefs.pressSpec(),
         )
         pressSettled = true
     }
     // Perf: drop the hardware layer at rest (bounce identical).
     if (entranceDone && pressSettled && !pressed) return this
-    return this.graphicsLayer {
+    return this.drawBehind {
+        if (AnimationPrefs.tapStyle == "Ripple Ring" && press.value < 1f) {
+            val p = ((1f - press.value) / 0.02f).coerceIn(0f, 1f)
+            drawCircle(
+                color = Color(0xFF22D3EE).copy(alpha = 0.55f * (1f - p * 0.4f)),
+                radius = size.minDimension * (0.18f + 0.42f * p),
+                center = center,
+                style = Stroke(width = 3f),
+            )
+            drawCircle(
+                color = Color(0xFFEC4899).copy(alpha = 0.35f),
+                radius = size.minDimension * (0.10f + 0.28f * p),
+                center = center,
+                style = Stroke(width = 2f),
+            )
+        }
+    }.graphicsLayer {
         val t = progress.value
         val rest = 1f - t
         val s = press.value
-        translationY = rest * 190f + (1f - s) * 26f
-        translationX = rest * if (index % 2 == 0) -72f else 72f
-        scaleX = (1f - rest * 0.32f) * (1f + (1f - s) * 0.85f)
-        scaleY = (1f - rest * 0.22f) * s
-        rotationZ = rest * -8f + (1f - s) * -2.5f
-        rotationX = rest * 16f + (1f - s) * 12f
-        rotationY = rest * if (index % 2 == 0) 14f else -14f
+        var baseScaleX = 1f; var baseScaleY = 1f
+        when (AnimationPrefs.scrollStyle) {
+            "Silk Glide" -> { alpha = t.coerceIn(0f,1f); translationY = rest*72f; baseScaleX = 1f-rest*0.04f; baseScaleY = baseScaleX }
+            "Cascade" -> { alpha = t.coerceIn(0f,1f); translationY = rest*128f; translationX = rest*if(index%3==0)-28f else 28f; baseScaleX = 1f-rest*0.06f; baseScaleY = baseScaleX }
+            "Parallax Depth" -> { alpha = (0.35f+0.65f*t).coerceIn(0f,1f); translationY = rest*58f; baseScaleX = 1f+rest*0.05f; baseScaleY = baseScaleX; rotationX = rest*7f }
+            "Tilt Flow" -> { translationY = rest*104f; baseScaleX = 1f-rest*0.10f; baseScaleY = baseScaleX; rotationX = rest*18f; rotationY = rest*if(index%2==0)16f else -16f; rotationZ = rest*-4f }
+            else -> { translationY = rest*190f; translationX = rest*if(index%2==0)-72f else 72f; baseScaleX = 1f-rest*0.32f; baseScaleY = 1f-rest*0.22f; rotationZ = rest*-8f; rotationX = rest*16f; rotationY = rest*if(index%2==0)14f else -14f }
+        }
+        if (AnimationPrefs.tapStyle == "Animation v2") {
+            translationY += (1f - s) * 26f
+            scaleX = baseScaleX * (1f + (1f - s) * 0.85f)
+            scaleY = baseScaleY * s
+            rotationZ += (1f - s) * -2.5f
+            rotationX += (1f - s) * 12f
+        } else {
+            scaleX = baseScaleX * s; scaleY = baseScaleY * s
+        }
+        if (AnimationPrefs.tapStyle == "Glow Press" && s < 1f) {
+            shadowElevation = (1f - s) * 900f
+            spotShadowColor = Color(0xFFEC4899); ambientShadowColor = Color(0xFF22D3EE)
+        }
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -350,7 +423,15 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
     LaunchedEffect(pressed) {
         settled = false
         scale.animateTo(
-            if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
+            when {
+                !pressed || !AnimationPrefs.bouncy ||
+                    AnimationPrefs.tapStyle == "Off" -> 1f
+                AnimationPrefs.tapStyle == "Glow Press" -> 0.97f
+                AnimationPrefs.tapStyle == "Scale Bounce" -> 0.90f
+                AnimationPrefs.tapStyle == "Zoom Open" -> 1.06f
+                AnimationPrefs.tapStyle == "Ripple Ring" -> 0.98f
+                else -> pressedScale
+            },
             AnimationPrefs.pressSpec(),
         )
         settled = true
@@ -360,11 +441,15 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
         // Squash-and-stretch: pressed = shorter + wider, release
         // overshoots taller + narrower, then settles. Draw-phase only.
         val s = scale.value
-        scaleY = s
-        scaleX = 1f + (1f - s) * 0.9f
-        translationY = (1f - s) * 26f
-        rotationX = (1f - s) * 14f
-        rotationZ = (1f - s) * -2.2f
+        if (AnimationPrefs.tapStyle == "Animation v2") {
+            scaleY = s; scaleX = 1f + (1f - s) * 0.9f
+            translationY = (1f - s) * 26f
+            rotationX = (1f - s) * 14f; rotationZ = (1f - s) * -2.2f
+        } else { scaleX = s; scaleY = s }
+        if (AnimationPrefs.tapStyle == "Glow Press" && s < 1f) {
+            shadowElevation = (1f - s) * 900f
+            spotShadowColor = Color(0xFFEC4899); ambientShadowColor = Color(0xFF22D3EE)
+        }
         cameraDistance = 16f * density
     }
 }
@@ -2787,8 +2872,8 @@ fun ItemGridCard(
                             .align(Alignment.BottomStart)
                             .wrapContentWidth(Alignment.Start)
                             .padding(
-                                start = 8.dp,
-                                bottom = 8.dp,
+                                start = 2.dp,
+                                bottom = 4.dp,
                             )
                             .heightIn(min = 48.dp)
                             .semantics {

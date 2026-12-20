@@ -58,6 +58,16 @@ object DesignPrefs {
 /** Global animation preference, mirrored from settings (read by components). */
 object AnimationPrefs {
     var bouncy: Boolean by mutableStateOf(true)
+    var scrollStyle: String by mutableStateOf("Animation v2")
+    var tapStyle: String by mutableStateOf("Animation v2")
+    val scrollOptions = listOf(
+        "Animation v2", "Silk Glide", "Cascade",
+        "Parallax Depth", "Tilt Flow", "Off",
+    )
+    val tapOptions = listOf(
+        "Animation v2", "Glow Press", "Scale Bounce",
+        "Zoom Open", "Ripple Ring", "Off",
+    )
 
     fun <T> springSpec() = if (bouncy) {
         spring<T>(
@@ -705,6 +715,10 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // itself is untouched — with the toggle off nothing changes.
     AnimationPrefs.bouncy = settings.bouncyAnimations &&
         !settings.dataSaver && !settings.reduceMotion
+    AnimationPrefs.scrollStyle =
+        if (AnimationPrefs.bouncy) settings.scrollAnimation else "Off"
+    AnimationPrefs.tapStyle =
+        if (AnimationPrefs.bouncy) settings.tapAnimation else "Off"
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
     DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"
