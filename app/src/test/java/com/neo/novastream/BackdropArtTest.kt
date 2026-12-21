@@ -86,7 +86,7 @@ class BackdropArtTest {
             type = ContentType.SERIES,
         )
         val entries = mapOf(
-            "SERIES|true love in disguise|2026" to
+            "art2|SERIES|true love in disguise|2026" to
                 "https://img/backdrop.jpg\nhttps://img/poster.jpg",
         )
         assertEquals(
@@ -103,9 +103,9 @@ class BackdropArtTest {
             type = ContentType.VOD,
         )
         val entries = mapOf(
-            "VOD|insidious|2011" to
+            "art2|VOD|insidious|2011" to
                 "https://img/a-back.jpg\nhttps://img/a.jpg",
-            "VOD|insidious|2023" to
+            "art2|VOD|insidious|2023" to
                 "https://img/b-back.jpg\nhttps://img/b.jpg",
         )
         assertEquals(
@@ -123,12 +123,24 @@ class BackdropArtTest {
             releaseDate = "2023-01-01",
         )
         val entries = mapOf(
-            "VOD|insidious|2011" to
+            "art2|VOD|insidious|2011" to
                 "https://img/a-back.jpg\nhttps://img/a.jpg",
         )
         assertEquals(
             BackdropArt.Art(),
             BackdropArt.selectCachedArt(entries, item),
+        )
+    }
+
+    @Test
+    fun `arabic title searches raw and matches arabic meta`() {
+        assertEquals("سر الحنين", BackdropArt.searchQueries("سر الحنين مدبلج").first())
+        val arabic = JsonUtil.json.parseToJsonElement(
+            """{"metas":[{"name":"سر الحنين","poster":"https://img/ar.jpg"}]}"""
+        ) as JsonObject
+        assertEquals(
+            "https://img/ar.jpg",
+            BackdropArt.matchArt(arabic, "سر الحنين مدبلج", null)?.poster,
         )
     }
 

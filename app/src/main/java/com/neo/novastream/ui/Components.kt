@@ -2265,17 +2265,14 @@ fun PosterImage(
             )
             // Fill only behind monogram/loading art: a solid fill
             // under every loaded poster is pure overdraw (v1.2.57).
-            .then(
-                if (effectiveUrl.isBlank() || serverFailed) {
-                    Modifier.background(Color(0xFF14142B))
-                }
-                else Modifier
-            ),
+            .background(NovaColors.posterGradient(title.ifBlank { url })),
         contentAlignment = Alignment.Center,
     ) {
-        if (effectiveUrl.isBlank()) {
-            MonogramArt(title = title, type = type)
-        } else {
+        // Title gradient art underneath until real art loads:
+        // blank/broken/slow provider art never empty dark card.
+        var artLoaded by remember(effectiveUrl) { mutableStateOf(false) }
+        if (!artLoaded) MonogramArt(title = title, type = type)
+        if (effectiveUrl.isNotBlank()) {
             val context = LocalContext.current
             val request = remember(effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled) {
                 ImageRequest.Builder(context)
@@ -2311,6 +2308,7 @@ fun PosterImage(
                     }
                 },
                 onSuccess = { result ->
+                    artLoaded = true
                     val size = result.painter.intrinsicSize
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()
@@ -2439,6 +2437,13 @@ fun WideArtImage(
         mutableStateOf(0)
     }
     val current = candidates.getOrNull(index)
+    // Broken provider art: once every candidate failed, resolve
+    // fetched art even though icon was non-blank.
+    LaunchedEffect(index, candidates.size) {
+        if (candidates.isNotEmpty() && index >= candidates.size) {
+            com.neo.novastream.data.BackdropArt.resolve(item)
+        }
+    }
     var aspect by remember(current?.first) {
         mutableStateOf(
             current?.let { PosterAspects.byUrl[it.first] } ?: current?.second
@@ -2467,16 +2472,14 @@ fun WideArtImage(
             // Gradient only behind monogram fallback: under real
             // art it showed as a purple frame/halo around the
             // detail poster and was pure overdraw (v1.2.58).
-            .then(
-                if (current == null) Modifier.background(
-                    NovaColors.posterGradient(item.name.ifBlank { item.icon })
-                ) else Modifier
+            .background(
+                NovaColors.posterGradient(item.name.ifBlank { item.icon })
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (current == null) {
-            MonogramArt(title = item.name, type = item.type)
-        } else {
+        var heroLoaded by remember(current?.first) { mutableStateOf(false) }
+        if (!heroLoaded) MonogramArt(title = item.name, type = item.type)
+        if (current != null) {
             val context = LocalContext.current
             // Decode at display size, not 1280x1280: detail poster is
             // ~52% of screen width, hero backdrop ~full width 16:9.
@@ -2501,6 +2504,7 @@ fun WideArtImage(
                 error = ColorPainter(Color.Transparent),
                 onError = { index += 1 },
                 onSuccess = { result ->
+                    heroLoaded = true
                     val size = result.painter.intrinsicSize
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()
@@ -2549,19 +2553,26 @@ private fun MonogramArt(title: String, type: ContentType) {
             Icons.Filled.Movie
         else -> Icons.Filled.LiveTv
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize().padding(12.dp),
+    ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(22.dp),
+            tint = Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.size(28.dp),
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            initials,
-            color = Color.White.copy(alpha = 0.92f),
-            style = MaterialTheme.typography.headlineSmall,
+            title.trim().ifBlank { initials },
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.ExtraBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

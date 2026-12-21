@@ -76,7 +76,7 @@ object BackdropArt {
         "Streamora/1.2.26 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/streamora-downloads)"
 
-    fun cacheKey(item: StreamItem): String = ImdbRatings.cacheKey(item)
+    fun cacheKey(item: StreamItem): String = "art2|" + ImdbRatings.cacheKey(item)
 
     fun loadCached(cached: Map<String, String>) {
         // Trim BEFORE merging so an oversized legacy persisted map
@@ -104,7 +104,7 @@ object BackdropArt {
     ): Art {
         parseArt(entries[cacheKey(item)])?.let { return it }
         if (CatalogQuery.yearOf(item) != null) return Art()
-        val prefix = "${item.type}|${CatalogQuery.titleKey(item.name)}|"
+        val prefix = "art2|${item.type}|${CatalogQuery.titleKey(item.name)}|"
         val variants = entries.entries.asSequence()
             .filter { it.key.startsWith(prefix) }
             .mapNotNull { parseArt(it.value) }
@@ -217,32 +217,70 @@ object BackdropArt {
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun fetchArt(item: StreamItem): FetchResult {
-        val cleanTitle = CatalogQuery.titleKey(item.name)
-            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { item.name.trim() }
+        val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
+        var sawSearch = false
+        for (query in searchQueries(item.name)) {
+            val request = Request.Builder()
+                .url(
+                    "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
+                        enc(query) + ".json"
+                )
+                .header("User-Agent", UA)
+                .build()
+            val search = runCatching {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null
+                    else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.let { body ->
+                        JsonUtil.json.parseToJsonElement(body) as? JsonObject
+                    }
+                }
+            }.getOrNull() ?: continue
+            if (search["metas"] !is JsonArray) continue
+            sawSearch = true
+            matchArt(search, item.name, CatalogQuery.yearOf(item))?.let {
+                return FetchResult.Found(it)
+            }
+            // Cinemeta fallback for Arabic titles TMDB addon misses.
+            fetchCinemetaArt(item, query)?.let { return FetchResult.Found(it) }
+        }
+        return if (sawSearch) FetchResult.Miss else FetchResult.TransientFailure
+    }
+
+    private fun fetchCinemetaArt(item: StreamItem, query: String): Art? {
         val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
         val request = Request.Builder()
-            .url(
-                "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
-                    enc(cleanTitle) + ".json"
-            )
-            .header("User-Agent", UA)
-            .build()
+            .url("https://v3-cinemeta.strem.io/catalog/$catalogType/top/search=" + enc(query) + ".json")
+            .header("User-Agent", UA).build()
         val search = runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.let { body ->
-                    JsonUtil.json.parseToJsonElement(body) as? JsonObject
+                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.let {
+                    JsonUtil.json.parseToJsonElement(it) as? JsonObject
                 }
             }
-        }.getOrNull() ?: return FetchResult.TransientFailure
-        if (search["metas"] !is JsonArray) {
-            return FetchResult.TransientFailure
-        }
-        val art = matchArt(search, item.name, CatalogQuery.yearOf(item))
-        return if (art == null) FetchResult.Miss
-        else FetchResult.Found(art)
+        }.getOrNull() ?: return null
+        return matchArt(search, item.name, CatalogQuery.yearOf(item))
     }
+
+    /** Raw Arabic first (TMDB/Cinemeta index Arabic names), then
+     *  transliterated key. Strip dub/sub tags in both scripts. */
+    fun searchQueries(rawTitle: String): List<String> {
+        val cleaned = rawTitle
+            .replace(Regex("""(?i)\b(dubbed|subbed|arabic|english|مدبلج|مترجم)\b"""), " ")
+            .replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
+            .replace(Regex("""\s+"""), " ").trim()
+        val translit = CatalogQuery.titleKey(rawTitle)
+            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+        return listOf(cleaned, translit).filter { it.isNotBlank() }.distinct()
+    }
+
+    fun arabicKey(raw: String): String = raw.lowercase()
+        .replace(Regex("""[ً-ٰٟ]"""), "")
+        .replace('أ','ا').replace('إ','ا').replace('آ','ا')
+        .replace('ة','ه').replace('ى','ي')
+        .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+        .replace(Regex("""\b(مدبلج|مترجم)\b"""), " ")
+        .replace(Regex("""\s+"""), " ").trim()
 
     // ---- Pure matching (unit-tested) ----
 
@@ -257,7 +295,9 @@ object BackdropArt {
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
-            if (CatalogQuery.titleKey(name) != wantedKey) continue
+            val arabicMatch = arabicKey(name).isNotBlank() &&
+                arabicKey(name) == arabicKey(title)
+            if (!arabicMatch && CatalogQuery.titleKey(name) != wantedKey) continue
             val art = Art(
                 backdrop = downscale(
                     (meta["background"] as? JsonPrimitive)?.content.orEmpty()
