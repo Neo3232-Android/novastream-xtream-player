@@ -2280,13 +2280,14 @@ fun PosterImage(
         if (!artLoaded) MonogramArt(title = title, type = type)
         if (effectiveUrl.isNotBlank()) {
             val context = LocalContext.current
-            val request = remember(effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled) {
+            val density = LocalDensity.current.density
+            val request = remember(effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled, density) {
+                val decode = com.neo.novastream.data.PosterDecodeSize.grid(
+                    density, thumb, fitLogo, DataSaverPrefs.enabled,
+                )
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
-                    .size(
-                        if (thumb) 288 else if (fitLogo) 320 else if (DataSaverPrefs.enabled) 180 else 300,
-                        if (thumb) 168 else if (fitLogo) 200 else if (DataSaverPrefs.enabled) 270 else 450,
-                    )
+                    .size(decode.first, decode.second)
                     .crossfade(false)
                     .placeholderMemoryCacheKey(effectiveUrl)
                     // Hardware bitmaps: GPU-resident posters, smooth
@@ -2492,10 +2493,12 @@ fun WideArtImage(
             // A server "poster" that is actually wide art also
             // decodes at banner size once its aspect is known.
             val wide = current.second >= 1f || aspect > 1.2f
-            val request = remember(current.first, wide) {
+            val density = LocalDensity.current.density
+            val request = remember(current.first, wide, density) {
+                val decode = com.neo.novastream.data.PosterDecodeSize.hero(density, wide)
                 ImageRequest.Builder(context)
                     .data(current.first)
-                    .size(if (wide) 1152 else 512, if (wide) 648 else 768)
+                    .size(decode.first, decode.second)
                     .crossfade(false)
                     .allowHardware(true)
                     .build()
@@ -2618,10 +2621,12 @@ fun PersonAvatar(
         )
         if (photoUrl.isNotBlank()) {
             val context = LocalContext.current
-            val request = remember(photoUrl) {
+            val density = LocalDensity.current.density
+            val request = remember(photoUrl, density, size) {
+                val decode = com.neo.novastream.data.PosterDecodeSize.castPhoto(density, size.value)
                 ImageRequest.Builder(context)
                     .data(photoUrl)
-                    .size(320, 320)
+                    .size(decode, decode)
                     .crossfade(250)
                     .build()
             }

@@ -22,6 +22,50 @@ object PlaybackRecovery {
 
     enum class Action { RETRY_SAME, FLIP_FORMAT, TRY_BACKUP, GIVE_UP }
 
+    /** Decoder-family errors (audit playback batch). */
+    val decoderErrorCodes: Set<Int> = setOf(
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    )
+
+    fun isDecoderError(errorCode: Int): Boolean =
+        errorCode in decoderErrorCodes
+
+    /**
+     * Delay gate: only renderer-family failures (decoder 4xxx,
+     * audio-track 5xxx) may drop the user's audio/subtitle delay
+     * and rebuild stock. Network (2xxx), parsing (3xxx), DRM and
+     * live-window errors are not caused by the delay chain, so
+     * they go through bounded recovery WITH the delay kept —
+     * previously any error silently discarded the delay.
+     */
+    fun shouldDropDelayForError(errorCode: Int): Boolean =
+        errorCode in 4000..5999
+
+    /** Live latency targets per buffer profile (HLS/DASH only).
+     *  Conservative: never below the profile's rebuffer need. */
+    data class LiveLatency(
+        val targetOffsetMs: Long,
+        val minOffsetMs: Long,
+        val maxOffsetMs: Long,
+    )
+
+    fun liveLatency(profileName: String): LiveLatency = when (profileName) {
+        "LOW" -> LiveLatency(12_000L, 6_000L, 30_000L)
+        "HIGH" -> LiveLatency(35_000L, 15_000L, 90_000L)
+        else -> LiveLatency(20_000L, 10_000L, 45_000L)
+    }
+
+    /** LiveConfiguration only helps adaptive live (HLS/DASH);
+     *  progressive TS/MKV live keeps stock behaviour. */
+    fun shouldApplyLiveLatency(isLive: Boolean, mimeType: String?): Boolean =
+        isLive && mimeType in setOf(
+            "application/x-mpegURL", "application/dash+xml",
+        )
+
     /**
      * Ordered, bounded recovery steps for one incident. At most
      * four automatic attempts, then the real error is shown —

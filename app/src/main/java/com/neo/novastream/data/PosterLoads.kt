@@ -121,3 +121,34 @@ object BackgroundWorkGate {
         while (!canRunNow(urgent)) delay(120)
     }
 }
+
+/**
+ * Density-aware poster decode size (audit playback batch).
+ * Fixed 300x450 under-decoded on high-density phones (blurry)
+ * and over-decoded on low-density ones (memory/scroll cost).
+ * Decode near display size: grid poster ~120dp wide, capped so
+ * weak devices never decode hero-size bitmaps in a grid.
+ */
+object PosterDecodeSize {
+    fun grid(density: Float, thumb: Boolean, fitLogo: Boolean, dataSaver: Boolean): Pair<Int, Int> {
+        val d = density.coerceIn(1f, 4f)
+        return when {
+            thumb -> (96f * d).toInt().coerceIn(192, 384) to (56f * d).toInt().coerceIn(112, 224)
+            fitLogo -> (110f * d).toInt().coerceIn(220, 440) to (69f * d).toInt().coerceIn(138, 276)
+            dataSaver -> 180 to 270
+            else -> (120f * d).toInt().coerceIn(240, 420) to (180f * d).toInt().coerceIn(360, 630)
+        }
+    }
+
+    fun hero(density: Float, wide: Boolean): Pair<Int, Int> {
+        val d = density.coerceIn(1f, 4f)
+        return if (wide) {
+            (400f * d).toInt().coerceIn(800, 1280) to (225f * d).toInt().coerceIn(450, 720)
+        } else {
+            (200f * d).toInt().coerceIn(400, 720) to (300f * d).toInt().coerceIn(600, 1080)
+        }
+    }
+
+    fun castPhoto(density: Float, sizeDp: Float): Int =
+        (sizeDp * density.coerceIn(1f, 4f)).toInt().coerceIn(160, 384)
+}

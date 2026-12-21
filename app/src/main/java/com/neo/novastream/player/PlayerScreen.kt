@@ -620,6 +620,10 @@ fun PlayerScreen(
                     }
                 }
             }.apply {
+                // Decoder fallback: if the preferred MediaCodec
+                // decoder fails init/query, try the next decoder
+                // for the format instead of erroring the title.
+                setEnableDecoderFallback(true)
                 setExtensionRendererMode(
                     if (useFfmpegFallback) {
                         DefaultRenderersFactory
@@ -1546,6 +1550,23 @@ fun PlayerScreen(
             .setUri(url)
             .apply { if (mime != null) setMimeType(mime) }
             .apply {
+                if (PlaybackRecovery.shouldApplyLiveLatency(
+                        isLive, mime,
+                    )
+                ) {
+                    val latency = PlaybackRecovery.liveLatency(
+                        settings.bufferProfile.name
+                    )
+                    setLiveConfiguration(
+                        MediaItem.LiveConfiguration.Builder()
+                            .setTargetOffsetMs(latency.targetOffsetMs)
+                            .setMinOffsetMs(latency.minOffsetMs)
+                            .setMaxOffsetMs(latency.maxOffsetMs)
+                            .build()
+                    )
+                }
+            }
+            .apply {
                 if (settings.backgroundAudio) {
                     // Notification / lock-screen / Bluetooth
                     // metadata (Batch B, opt-in only).
@@ -2123,7 +2144,11 @@ fun PlayerScreen(
                 // position instead of showing an error. The
                 // delay values are kept; re-applying from the
                 // sheet re-enables them.
-                if (useDelayProcessor || useSubtitleDelayRenderer) {
+                if ((useDelayProcessor || useSubtitleDelayRenderer) &&
+                    PlaybackRecovery.shouldDropDelayForError(
+                        error.errorCode
+                    )
+                ) {
                     // 0 = error before playback started: leave -1 so
                     // the rebuild falls back to the resume point
                     // instead of restarting the title.
@@ -2142,15 +2167,7 @@ fun PlayerScreen(
                 // spot. Network errors never take this path, so
                 // normal recovery/buffering is untouched.
                 if (useFfmpegFallback && decoderErrorCount == 0 &&
-                    error.errorCode in setOf(
-                        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-                        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-                        PlaybackException.ERROR_CODE_DECODING_FAILED,
-                        PlaybackException
-                            .ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-                        PlaybackException
-                            .ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                    )
+                    PlaybackRecovery.isDecoderError(error.errorCode)
                 ) {
                     decoderErrorCount += 1
                     if (attemptRecovery("decoder")) return
@@ -2162,15 +2179,8 @@ fun PlayerScreen(
                     isBuffering = true
                     return
                 }
-                if (useFfmpegFallback && error.errorCode in setOf(
-                        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-                        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-                        PlaybackException.ERROR_CODE_DECODING_FAILED,
-                        PlaybackException
-                            .ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-                        PlaybackException
-                            .ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                    )
+                if (useFfmpegFallback &&
+                    PlaybackRecovery.isDecoderError(error.errorCode)
                 ) {
                     // Second decoder error: now flip FFmpeg off.
                     rebuildResumeMs =
