@@ -15,8 +15,8 @@ class PlaybackNetTest {
         val d = PlaybackTuning.forProfile(BufferProfile.DEFAULT)
         // Fast first frame + fast stall recovery, deep ahead
         // buffer, and a real back buffer for seek-back.
-        assertEquals(500, d.bufferForPlaybackMs)
-        assertEquals(1_600, d.bufferForPlaybackAfterRebufferMs)
+        assertEquals(400, d.bufferForPlaybackMs)
+        assertEquals(900, d.bufferForPlaybackAfterRebufferMs)
         assertEquals(30_000, d.backBufferMs)
         assertTrue(d.maxBufferMs >= 60_000)
         assertTrue(PlaybackTuning.forProfile(BufferProfile.LOW).bufferForPlaybackMs < d.bufferForPlaybackMs)
