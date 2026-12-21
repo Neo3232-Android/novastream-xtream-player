@@ -215,6 +215,8 @@ import kotlinx.coroutines.delay
  * surface, gradient check disc when selected. Replaces the
  * plain TextButton lists (aspect/speed/tracks/sleep/EQ...).
  */
+/** Glass bottom sheet used for every player menu. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SheetOption(
     label: String,
