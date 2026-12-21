@@ -492,7 +492,7 @@ internal fun PlayerCastDialog(refs: PlayerRefs) {
                                                             .lastPositionMs
                                                     } else 0L,
                                                 ).takeIf { it > 0L }
-                                                    ?: request
+                                                    ?: refs.request
                                                         .resumePositionMs
                                                 val castClaim =
                                                     refs.claimCast(

@@ -121,7 +121,7 @@ internal fun SettingsDataGroup(
                         refs.settingsScope.launch {
                             refs.cacheBreakdown = runCatching {
                                 vm.clearMediaCaches()
-                            }.getOrNull() ?: cacheBreakdown
+                            }.getOrNull() ?: refs.cacheBreakdown
                             refs.cacheClearing = false
                             NovaToast.makeText(
                                 refs.context,

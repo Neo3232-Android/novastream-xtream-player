@@ -1254,11 +1254,11 @@ fun PlayerScreen(
     // loses the resume spot (v1.2.40).
     val lastPositionState = rememberUpdatedState(positionMs)
     val lastDurationState = rememberUpdatedState(durationMs)
-    val castActiveState = rememberUpdatedState(castActive)
+    val castActiveUpdated = rememberUpdatedState(castActive)
     val dlnaActiveState = rememberUpdatedState(dlnaDevice != null)
     val dlnaPositionState = rememberUpdatedState(dlnaPositionMs)
     val dlnaDurationState = rememberUpdatedState(dlnaDurationMs)
-    val castTokenState = rememberUpdatedState(castToken)
+    val castTokenUpdated = rememberUpdatedState(castToken)
     val castMismatchState = rememberUpdatedState(castTitleMismatch)
     val dlnaMismatchState = rememberUpdatedState(dlnaTitleMismatch)
     val isLive = request.type == ContentType.LIVE && !request.isCatchup
@@ -1950,7 +1950,7 @@ fun PlayerScreen(
             return dlnaPositionState.value to
                 dlnaDurationState.value.coerceAtLeast(lastDurationState.value)
         }
-        if (!castActiveState.value) {
+        if (!castActiveUpdated.value) {
             return localPos.coerceAtLeast(lastPositionState.value) to
                 localDur.coerceAtLeast(lastDurationState.value)
         }
@@ -2636,7 +2636,7 @@ fun PlayerScreen(
                 // TV is playing: its polled progress (below) is
                 // persisted; never overwrite it with the paused
                 // local player's stale position.
-            } else if (castActiveState.value) {
+            } else if (castActiveUpdated.value) {
                 // TV is the playing device: track + persist ITS
                 // progress, never the paused local player's.
                 val session = CastSupport.currentSession(context)
@@ -2919,7 +2919,7 @@ fun PlayerScreen(
         while (true) {
             delay(5_000L)
             tick++
-            val pollToken = castTokenState.value
+            val pollToken = castTokenUpdated.value
             if (pollToken != null &&
                 !CastGate.isCurrent(pollToken)
             ) {

@@ -370,7 +370,7 @@ internal fun PlayerKeypadDialog(refs: PlayerRefs) {
                                             "⌫" -> entered = entered.dropLast(1)
                                             "Go" -> {
                                                 entered.toIntOrNull()?.let { number ->
-                                                    if (number in 1..request.liveSiblings.size) {
+                                                    if (number in 1..refs.request.liveSiblings.size) {
                                                         refs.showKeypad = false
                                                         refs.navZapIndex(number)
                                                     }
