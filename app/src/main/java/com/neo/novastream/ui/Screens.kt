@@ -816,14 +816,9 @@ fun NovaApp(vm: AppViewModel) {
         }.collect { ScrollGate.scrolling = it }
     }
 
-    // Auto-refresh due-check while open: defer while watching, background while browsing.
-    LaunchedEffect(state.ready) {
-        if (!state.ready) return@LaunchedEffect
-        while (true) {
-            delay(60_000)
-            vm.checkAutoRefresh(watching = playState.value != null)
-        }
-    }
+    // v1.2.188: no periodic auto-refresh due-check while open.
+    // Catalog auto-refresh runs only on app open when due, or
+    // on manual refresh — never a loading bar mid-session.
     LaunchedEffect(playRequest) {
         vm.setWatching(playRequest != null)
         if (playRequest == null) vm.onPlayerExited()

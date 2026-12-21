@@ -952,30 +952,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         RatingPrefetch.gateOpen = {
             !watchingNow && gateAllowed(GateAction.PREFETCH)
         }
-        val listener: (NetSnapshot) -> Unit = { snapshot ->
-            if (snapshot.connected && !snapshot.metered &&
-                _state.value.pendingAutoRefresh
-            ) {
-                viewModelScope.launch {
-                    delay(500)
-                    if (_state.value.pendingAutoRefresh &&
-                        !watchingNow &&
-                        gateAllowed(GateAction.AUTO_REFRESH)
-                    ) {
-                        _state.update {
-                            it.copy(pendingAutoRefresh = false)
-                        }
-                        _state.value.activeProfile?.let { profile ->
-                            loadCatalog(
-                                profile,
-                                manualRefresh = true, background = true,
-                                autoRefresh = true,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // v1.2.188: a deferred auto-refresh never fires
+        // mid-session (network change included); it runs on the
+        // next app open when due, or on manual refresh.
+        val listener: (NetSnapshot) -> Unit = { }
         networkListener = listener
         NetworkMonitor.addListener(listener)
         // Batch D: merge finished-download locations (SAF folder
@@ -2836,34 +2816,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Periodic due-check while the app is open. Watching -> defer until the
-     * player exits; browsing -> quiet background update with indicator.
+     * Mid-session due-check (v1.2.188): never starts a refresh
+     * while browsing or watching, so no loading bar appears
+     * during use. A due refresh is only marked pending; the
+     * next app open fetches it (launch loadCatalog due-check),
+     * or Mohammed taps manual refresh.
      */
     fun checkAutoRefresh(watching: Boolean) {
         watchingNow = watching
         if (watching) cancelTrailerPreloads()
         val st = _state.value
-        val profile = st.activeProfile ?: return
+        if (st.activeProfile == null) return
         if (st.catalogLoading || st.showLoadingScreen) return
-        // Batch D: due auto-refresh defers on metered data while
-        // Data saver is on; the network listener / player exit /
-        // next due-check fires it once unmetered. Manual refresh
-        // is never gated.
-        if (st.catalog != null &&
-            !gateAllowed(GateAction.AUTO_REFRESH)
-        ) {
-            val dueNow = CatalogQuery.shouldFetchCatalog(
-                hasCache = true,
-                manualRefresh = false,
-                profileEdited = false,
-                autoRefreshOption = st.settings.autoRefresh,
-                cacheFetchedAtMs = st.catalog.fetchedAt,
-            )
-            if (dueNow) {
-                _state.update { it.copy(pendingAutoRefresh = true) }
-            }
-            return
-        }
         val due = CatalogQuery.shouldFetchCatalog(
             hasCache = st.catalog != null,
             manualRefresh = false,
@@ -2871,31 +2835,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             autoRefreshOption = st.settings.autoRefresh,
             cacheFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
         )
-        when (CatalogQuery.refreshAction(due, watching, manual = false, atLaunch = false)) {
-            CatalogQuery.RefreshAction.DEFER_UNTIL_PLAYER_EXIT ->
-                _state.update { it.copy(pendingAutoRefresh = true) }
-            CatalogQuery.RefreshAction.BACKGROUND ->
-                loadCatalog(
-                    profile, manualRefresh = true,
-                    background = true, autoRefresh = true,
-                )
-            else -> Unit
+        if (CatalogQuery.refreshAction(
+                due, watching, manual = false, atLaunch = false,
+            ) == CatalogQuery.RefreshAction.DEFER_UNTIL_NEXT_OPEN
+        ) {
+            _state.update { it.copy(pendingAutoRefresh = true) }
         }
     }
 
     fun onPlayerExited() {
         watchingNow = false
         flushContinuePersist()
-        if (_state.value.pendingAutoRefresh &&
-            gateAllowed(GateAction.AUTO_REFRESH)
-        ) {
-            _state.update { it.copy(pendingAutoRefresh = false) }
-            val profile = _state.value.activeProfile ?: return
-            loadCatalog(
-                profile, manualRefresh = true,
-                background = true, autoRefresh = true,
-            )
-        }
+        // v1.2.188: pending auto-refresh stays pending until
+        // next app open / manual refresh; player exit must not
+        // start a loading bar over browsing.
     }
 
     fun cancelRefresh() {

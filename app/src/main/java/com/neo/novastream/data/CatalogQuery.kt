@@ -2211,13 +2211,14 @@ object CatalogQuery {
         return next == null || nowMs >= next
     }
 
-    enum class RefreshAction { NONE, LOADING_SCREEN, BACKGROUND, DEFER_UNTIL_PLAYER_EXIT }
+    enum class RefreshAction { NONE, LOADING_SCREEN, DEFER_UNTIL_NEXT_OPEN }
 
     /**
      * What to do when a refresh is (or isn't) due:
      * manual -> loading screen; due at launch -> loading screen;
-     * due while watching -> defer (never interrupt playback);
-     * due while browsing -> quiet background update.
+     * due mid-session (browsing or watching) -> defer until the
+     * next app open, so no loading bar ever appears while
+     * Mohammed is using the app (v1.2.188).
      */
     fun refreshAction(
         due: Boolean,
@@ -2227,9 +2228,8 @@ object CatalogQuery {
     ): RefreshAction = when {
         manual -> RefreshAction.LOADING_SCREEN
         !due -> RefreshAction.NONE
-        watching -> RefreshAction.DEFER_UNTIL_PLAYER_EXIT
         atLaunch -> RefreshAction.LOADING_SCREEN
-        else -> RefreshAction.BACKGROUND
+        else -> RefreshAction.DEFER_UNTIL_NEXT_OPEN
     }
 
     // ---- External filmography title matching (pure, unit-tested) ----

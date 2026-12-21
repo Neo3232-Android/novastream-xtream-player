@@ -5843,7 +5843,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Never interrupts playback",
+                            "On app open when due, never mid-session",
                             style = MaterialTheme.typography.bodySmall,
                             color = NovaColors.TextSecondary,
                         )
