@@ -277,28 +277,64 @@ class WatchTogetherSecurityTest {
     }
 
     @Test
-    fun legacyHostPinsByIdThenUpgradesToSigned() {
+    fun legacyUnsignedHostRejectedAfterSunset() {
         val guard = guestGuard()
-        // Pre-signing host: unsigned state pins the memberId.
-        val established = guard.accept(hostState("oldHost", seq = 100))
+        // Legacy sunset: unsigned host authority is rejected.
+        assertNull(guard.accept(hostState("oldHost", seq = 100)))
+        val hostKeys = WatchTogether.newSigningKeyPair()
+        val established = guard.accept(
+            signed(hostKeys, hostState("oldHost", seq = 101)),
+        )
         assertNotNull(established)
         assertTrue(established!!.establishedHost)
-        // A different member cannot take over as host.
-        assertNull(guard.accept(hostState("guest9", seq = 101)))
-        // The same host on a new app version upgrades the pin...
+        assertNull(guard.accept(hostState("oldHost", seq = 102)))
+    }
+
+    @Test
+    fun signedHandoverPromotesKnownGuest() {
+        val guard = guestGuard()
         val hostKeys = WatchTogether.newSigningKeyPair()
+        val guestKeys = WatchTogether.newSigningKeyPair()
+        assertNotNull(
+            guard.accept(signed(hostKeys, hostState("host1", seq = 1))),
+        )
         assertNotNull(
             guard.accept(
-                signed(hostKeys, hostState("oldHost", seq = 102)),
+                signed(
+                    guestKeys,
+                    WatchTogether.Message(
+                        kind = "hello", memberId = "guest1",
+                        memberName = "Guest", seq = 1,
+                    ),
+                ),
             ),
         )
-        // ...after which unsigned same-ID messages are rejected.
-        assertNull(guard.accept(hostState("oldHost", seq = 103)))
-        val attackerKeys = WatchTogether.newSigningKeyPair()
+        // Unsigned / guest-sent handover is rejected.
         assertNull(
             guard.accept(
-                signed(attackerKeys, hostState("oldHost", seq = 104)),
+                WatchTogether.Message(
+                    kind = "handover", memberId = "host1", isHost = true,
+                    successorMemberId = "guest1", seq = 2,
+                ),
             ),
+        )
+        val handed = guard.accept(
+            signed(
+                hostKeys,
+                WatchTogether.Message(
+                    kind = "handover", memberId = "host1", isHost = true,
+                    successorMemberId = "guest1", seq = 3,
+                ),
+            ),
+        )
+        assertNotNull(handed)
+        assertEquals("guest1", guard.pinnedHostMemberId)
+        // New host state is accepted; old host state is not.
+        assertNotNull(
+            guard.accept(signed(guestKeys, hostState("guest1", seq = 2))),
+        )
+        assertNull(
+            guard.accept(signed(hostKeys, hostState("host1", seq = 4))),
         )
     }
 
