@@ -1,11 +1,25 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Pure model/settings-registry module (audit modularize/DI batch):
-// no Android, Compose UI, player or network code may enter here, so
-// model changes compile/test in seconds and cannot drag UI with them.
+// Pure model/settings module (audit modularize/DI batch): models,
+// viewer profiles and the settings registry only. No UI, player or
+// network code may enter here, so model changes compile/test fast
+// and cannot drag screens with them.
+android {
+    namespace = "com.neo.novastream.core"
+    compileSdk = 37
+    compileSdkMinor = 1
+    defaultConfig {
+        minSdk = 26
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
