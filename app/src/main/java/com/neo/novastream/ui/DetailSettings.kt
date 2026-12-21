@@ -5419,7 +5419,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 AnimationPrefs.scrollOptions.forEach { option ->
                     NovaChip(option, settings.scrollAnimation == option) {
                         vm.updateSettings {
-                            it.copy(scrollAnimation = option, bouncyAnimations = true)
+                            it.copy(scrollAnimation = option, bouncyAnimations = true, reduceMotion = option == "Off" && it.reduceMotion)
                         }
                     }
                 }
@@ -5429,7 +5429,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 AnimationPrefs.tapOptions.forEach { option ->
                     NovaChip(option, settings.tapAnimation == option) {
                         vm.updateSettings {
-                            it.copy(tapAnimation = option, bouncyAnimations = true)
+                            it.copy(tapAnimation = option, bouncyAnimations = true, reduceMotion = option == "Off" && it.reduceMotion)
                         }
                     }
                 }

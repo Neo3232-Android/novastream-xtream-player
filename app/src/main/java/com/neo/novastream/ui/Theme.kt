@@ -113,6 +113,29 @@ object AnimationPrefs {
 }
 
 /**
+ * Scroll-entrance gate (v1.2.183): a card animates the first time
+ * it is composed for the CURRENT scrolling style, then paints
+ * instantly on revisit (v1.2.180 smoothness). Keying by style means
+ * picking a new style in Settings replays entrances as cards are
+ * composed while scrolling — v1.2.182 instead suppressed every
+ * entrance after the first visit to Movies/Series, so the chosen
+ * scrolling style never played while actually scrolling.
+ */
+object ScrollEntranceGate {
+    private val seen = LinkedHashSet<String>()
+    @Synchronized
+    fun claim(itemKey: String, style: String): Boolean {
+        if (style == "Off") return false
+        val key = "$style|$itemKey"
+        if (key in seen) return false
+        if (seen.size > 4000) seen.clear()
+        seen.add(key)
+        return true
+    }
+    @Synchronized fun resetForTest() = seen.clear()
+}
+
+/**
  * NovaStream design tokens — cinematic streaming look:
  * near-black surfaces, violet → magenta → cyan accent gradient,
  * glass panels with hairline borders.
@@ -713,8 +736,10 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // Reduce motion (opt-in, default off): calms bouncy/ambient
     // animation through the same gate as Data saver. Animation v2
     // itself is untouched — with the toggle off nothing changes.
+    // Data saver limits data/poster work; it must not silently
+    // override an animation style Mohammed explicitly picked.
     AnimationPrefs.bouncy = settings.bouncyAnimations &&
-        !settings.dataSaver && !settings.reduceMotion
+        !settings.reduceMotion
     AnimationPrefs.scrollStyle =
         if (AnimationPrefs.bouncy) settings.scrollAnimation else "Off"
     AnimationPrefs.tapStyle =

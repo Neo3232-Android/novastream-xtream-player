@@ -142,17 +142,20 @@ import java.util.Locale
  */
 @Composable
 fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
-    val progress = remember { Animatable(0f) }
-    var finished by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    val style = AnimationPrefs.scrollStyle
+    val progress = remember(style) { Animatable(0f) }
+    var finished by remember(style) { mutableStateOf(false) }
+    LaunchedEffect(style) {
         if (AnimationPrefs.bouncy && AnimationPrefs.scrollStyle != "Off") {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
             // mid-fling: waiting out the delay at progress 0 left it
             // visibly stuck offset, then it snapped in (v1.2.110).
             // stagger=false starts the same bounce immediately.
-            if (stagger && index in 1..8) kotlinx.coroutines.delay(
-                index * if (AnimationPrefs.scrollStyle == "Cascade") 42L else 22L
+            if (stagger) kotlinx.coroutines.delay(
+                if (AnimationPrefs.scrollStyle == "Cascade") {
+                    (index.coerceAtLeast(0) % 3) * 55L
+                } else if (index in 1..8) index * 22L else 0L
             )
             progress.animateTo(
                 1f,
@@ -298,14 +301,27 @@ fun Modifier.cardMotion(
     pressedScale: Float = 0.94f,
     animateEntrance: Boolean = true,
 ): Modifier {
-    val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
-    var entranceDone by remember { mutableStateOf(!animateEntrance) }
-    LaunchedEffect(Unit) {
-        if (animateEntrance && AnimationPrefs.bouncy &&
-            AnimationPrefs.scrollStyle != "Off"
-        ) {
-            if (index in 1..8) kotlinx.coroutines.delay(
-                index * if (AnimationPrefs.scrollStyle == "Cascade") 42L else 22L
+    val style = AnimationPrefs.scrollStyle
+    val itemKey = "${item.type}_${item.id}"
+    // First composition for this style animates (including cards
+    // entering while scrolling); revisits paint instantly. A style
+    // change re-claims, so the new style is visible immediately.
+    val shouldAnimate = remember(style, itemKey, animateEntrance) {
+        animateEntrance && AnimationPrefs.bouncy &&
+            ScrollEntranceGate.claim(itemKey, style)
+    }
+    val progress = remember(style, itemKey) {
+        Animatable(if (shouldAnimate) 0f else 1f)
+    }
+    var entranceDone by remember(style, itemKey) {
+        mutableStateOf(!shouldAnimate)
+    }
+    LaunchedEffect(style, itemKey) {
+        if (shouldAnimate) {
+            kotlinx.coroutines.delay(
+                if (AnimationPrefs.scrollStyle == "Cascade") {
+                    (index.coerceAtLeast(0) % 3) * 55L
+                } else if (index in 1..8) index * 22L else 0L
             )
             progress.animateTo(
                 1f,

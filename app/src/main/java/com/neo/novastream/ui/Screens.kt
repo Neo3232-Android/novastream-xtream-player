@@ -67,7 +67,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredItemsIndexed
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -3550,13 +3550,11 @@ fun BrowseScreen(
     var versionsFor by remember { mutableStateOf<StreamItem?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
-    // First visit keeps Animation v2 card entrance; switching
-    // back must paint instantly, not replay every card bounce.
-    val animateCardEntrance = remember(type) { !uiState.visited }
-    LaunchedEffect(type) {
-        delay(700)
-        uiState.visited = true
-    }
+    // Scrolling styles animate cards as they enter while
+    // scrolling on every visit; ScrollEntranceGate keeps already
+    // seen cards instant on revisit (v1.2.180 smoothness) without
+    // suppressing entrances for newly scrolled-to cards.
+    val animateCardEntrance = true
 
     // v1.2.46: browse header/search/category/count are the first
     // full-span item INSIDE the lazy grid/list, so everything scrolls
@@ -4169,11 +4167,11 @@ fun BrowseScreen(
                     span = StaggeredGridItemSpan.FullLine,
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
-                staggeredItems(
+                staggeredItemsIndexed(
                     windowed,
-                    key = { "${it.type}_${it.id}" },
-                    contentType = { "card" },
-                ) { item ->
+                    key = { _, it -> "${it.type}_${it.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
                     val cardKey = "${item.type}_${item.id}"
                     ItemGridCard(
                         item = item,
@@ -4184,6 +4182,7 @@ fun BrowseScreen(
                         onToggleFavorite = remember(cardKey) {
                             { vm.toggleFavorite(item) }
                         },
+                        index = index,
                         watched = cardKey in state.watchedKeys,
                         naturalAspect = true,
                         animateEntrance = animateCardEntrance,
