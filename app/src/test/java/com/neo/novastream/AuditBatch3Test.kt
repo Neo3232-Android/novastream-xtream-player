@@ -44,7 +44,7 @@ class AuditBatch3Test {
     @Test fun settingsGroupsCoverGlobalFields() {
         assertEquals("appearance", SettingsRegistry.groupOf("designTheme"))
         assertEquals("playback", SettingsRegistry.groupOf("bufferProfile"))
-        assertEquals("downloads", SettingsRegistry.groupOf("downloadWifiOnly"))
+        assertEquals("storage", SettingsRegistry.groupOf("downloadWifiOnly"))
         assertEquals("catalog", SettingsRegistry.groupOf("autoRefresh"))
     }
 

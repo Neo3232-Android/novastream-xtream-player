@@ -51,7 +51,7 @@ object SettingsRegistry {
             "dlnaArabicSubtitles","matchFrameRate","extraPlayerGestures",
             "eqPreset","dialogueBoost",
         ),
-        "downloads" to setOf(
+        "storage" to setOf(
             "downloadWifiOnly","downloadScheduleEnabled",
             "downloadScheduleStartHour","downloadScheduleEndHour",
             "downloadSpeedLimitKbps",
