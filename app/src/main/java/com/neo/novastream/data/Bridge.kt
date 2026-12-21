@@ -218,7 +218,26 @@ object BridgeCrypto {
      * tie-break as the reference client, so every platform converges
      * to the same winner without a coordinator.
      */
-    fun mergeStates(a: BridgeState, b: BridgeState): BridgeState {
+    /** Clock guard: a device with a far-future clock must not win
+     *  every merge forever. Timestamps beyond now+1day are clamped
+     *  for comparison and rewritten clamped in the winner. */
+    fun clampedTimestampMs(record: BridgeRecord, nowMs: Long): Long =
+        minOf(timestampMs(record.updatedAt), nowMs + 86_400_000L)
+
+    fun mergeStates(
+        a: BridgeState,
+        b: BridgeState,
+        nowMs: Long = System.currentTimeMillis(),
+    ): BridgeState {
+        fun clamped(record: BridgeRecord): BridgeRecord {
+            val ts = timestampMs(record.updatedAt)
+            val cap = nowMs + 86_400_000L
+            return if (ts > cap) {
+                record.copy(updatedAt = timestamp(cap))
+            } else {
+                record
+            }
+        }
         fun mergeCollection(
             left: Map<String, BridgeRecord>,
             right: Map<String, BridgeRecord>,
@@ -227,12 +246,12 @@ object BridgeCrypto {
             (left.keys + right.keys).sorted().forEach { id ->
                 val ra = left[id]
                 val rb = right[id]
-                out[id] = when {
+                out[id] = clamped(when {
                     ra == null -> rb!!
                     rb == null -> ra
                     else -> {
-                        val ta = timestampMs(ra.updatedAt)
-                        val tb = timestampMs(rb.updatedAt)
+                        val ta = clampedTimestampMs(ra, nowMs)
+                        val tb = clampedTimestampMs(rb, nowMs)
                         when {
                             ta != tb -> if (ta > tb) ra else rb
                             ra.updatedAt != rb.updatedAt ->
@@ -240,7 +259,7 @@ object BridgeCrypto {
                             else -> if (ra.deviceId >= rb.deviceId) ra else rb
                         }
                     }
-                }
+                })
             }
             return out
         }

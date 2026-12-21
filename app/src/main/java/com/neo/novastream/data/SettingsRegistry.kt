@@ -34,4 +34,30 @@ object SettingsRegistry {
         else -> SyncClass.GLOBAL
     }
     fun unclassified(): Set<String> = emptySet() // GLOBAL is explicit default; test guards viewer/secret lists.
+
+    /** Per-group global settings sync (audit sync safety): two
+     *  devices editing different groups no longer clobber each
+     *  other through one whole-settings record. */
+    val globalGroups: Map<String, Set<String>> = mapOf(
+        "appearance" to setOf(
+            "themeMode","dynamicColor","themePack","designTheme",
+            "amoledBlack","fontScale","refreshRate","appLanguage",
+            "reduceMotion","highContrast","bouncyAnimations",
+        ),
+        "playback" to setOf(
+            "streamFormat","bufferProfile","userAgentPreset","autoPip",
+            "keepScreenOn","resumeLastLive","skipIntroSeconds",
+            "skipSegmentsEnabled","statsOverlay","backgroundAudio",
+            "dlnaArabicSubtitles","matchFrameRate","extraPlayerGestures",
+            "eqPreset","dialogueBoost",
+        ),
+        "downloads" to setOf(
+            "downloadWifiOnly","downloadScheduleEnabled",
+            "downloadScheduleStartHour","downloadScheduleEndHour",
+            "downloadSpeedLimitKbps",
+        ),
+    )
+    fun groupOf(field: String): String =
+        globalGroups.entries.firstOrNull { field in it.value }?.key ?: "catalog"
+    val groupNames: List<String> get() = globalGroups.keys.toList() + "catalog"
 }

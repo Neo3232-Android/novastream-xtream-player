@@ -124,6 +124,8 @@ data class ViewerProfile(
     val isDefault: Boolean = false,
     val createdAt: Long = 0L,
     val settings: ViewerSettings = ViewerSettings(),
+    /** Stable Streamora Sync identity (UUID), survives renames. */
+    val syncId: String = "",
 ) {
     val isKids: Boolean get() = maturity == ViewerMaturity.KIDS
 }

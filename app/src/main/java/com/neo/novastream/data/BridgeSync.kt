@@ -61,6 +61,7 @@ object BridgeSync {
         val downloads: List<DownloadEntry>,
         val globalSettings: AppSettings,
         val viewers: List<ViewerProfile>,
+        val profiles: List<Profile> = emptyList(),
         val representedIds: Map<String, List<String>>,
         val deviceNames: List<String>,
     )
@@ -77,10 +78,39 @@ object BridgeSync {
     private fun normalizedName(value: String): String =
         value.trim().lowercase().replace(Regex("\\s+"), " ")
 
-    fun profileScope(profile: Profile): String =
+    /** Legacy name scope (pre-UUID records / old devices). */
+    fun profileLegacyScope(profile: Profile): String =
         BridgeCrypto.sha256Hex(
             "profile|${profile.type.name}|${normalizedName(profile.name)}",
         ).take(24)
+
+    /** Stable scope: UUID when assigned (rename-proof), else legacy. */
+    fun profileScope(profile: Profile): String =
+        if (profile.syncId.isNotBlank()) {
+            BridgeCrypto.sha256Hex("profile-uuid|${profile.syncId}").take(24)
+        } else {
+            profileLegacyScope(profile)
+        }
+
+    /** Fill missing sync UUIDs. Pure; caller persists the result. */
+    fun ensureSyncIds(
+        profiles: List<Profile>,
+        viewers: List<ViewerProfile>,
+        newId: () -> String,
+    ): Pair<List<Profile>, List<ViewerProfile>> =
+        profiles.map {
+            if (it.syncId.isBlank()) it.copy(syncId = newId()) else it
+        } to viewers.map {
+            if (it.syncId.isBlank()) it.copy(syncId = newId()) else it
+        }
+
+    /** Convergent adoption: both devices adopt the smaller UUID,
+     *  so independently-created identities merge to one scope. */
+    fun adoptSyncId(local: String, remote: String): String = when {
+        remote.isBlank() -> local
+        local.isBlank() -> remote
+        else -> minOf(local, remote)
+    }
 
     private fun profileScopeFor(
         snapshot: Snapshot,
@@ -94,10 +124,17 @@ object BridgeSync {
         }
     }
 
-    fun viewerScope(profileScope: String, viewer: ViewerProfile): String =
+    fun viewerLegacyScope(profileScope: String, viewer: ViewerProfile): String =
         BridgeCrypto.sha256Hex(
             "viewer|$profileScope|${normalizedName(viewer.name)}|${viewer.maturity.name}",
         ).take(24)
+
+    fun viewerScope(profileScope: String, viewer: ViewerProfile): String =
+        if (viewer.syncId.isNotBlank()) {
+            BridgeCrypto.sha256Hex("viewer-uuid|${viewer.syncId}").take(24)
+        } else {
+            viewerLegacyScope(profileScope, viewer)
+        }
 
     private fun viewerFor(
         snapshot: Snapshot,
@@ -373,6 +410,12 @@ object BridgeSync {
                 put("viewerScope", vScope)
                 put("viewerName", viewer?.name ?: "Main")
                 put("viewerMaturity", viewer?.maturity?.name ?: "ADULT")
+                put("profileSyncId", profile?.syncId.orEmpty())
+                put("viewerSyncId", viewer?.syncId.orEmpty())
+                put(
+                    "profileLegacyScope",
+                    profile?.let { profileLegacyScope(it) }.orEmpty(),
+                )
                 put("type", row.type.name)
                 put("itemId", row.itemId)
                 put("name", row.name)
@@ -407,6 +450,12 @@ object BridgeSync {
                 put("viewerScope", vScope)
                 put("viewerName", viewer?.name ?: "Main")
                 put("viewerMaturity", viewer?.maturity?.name ?: "ADULT")
+                put("profileSyncId", profile?.syncId.orEmpty())
+                put("viewerSyncId", viewer?.syncId.orEmpty())
+                put(
+                    "profileLegacyScope",
+                    profile?.let { profileLegacyScope(it) }.orEmpty(),
+                )
                 put("type", row.type.name)
                 put("itemId", row.itemId)
                 put("name", row.name)
@@ -444,6 +493,12 @@ object BridgeSync {
                 put("viewerScope", vScope)
                 put("viewerName", viewer?.name ?: "Main")
                 put("viewerMaturity", viewer?.maturity?.name ?: "ADULT")
+                put("profileSyncId", profile?.syncId.orEmpty())
+                put("viewerSyncId", viewer?.syncId.orEmpty())
+                put(
+                    "profileLegacyScope",
+                    profile?.let { profileLegacyScope(it) }.orEmpty(),
+                )
                 put("key", row.key)
                 put("title", row.title)
                 put("icon", sanitizeArtUrl(row.icon))
@@ -493,6 +548,31 @@ object BridgeSync {
             snapshot.deviceId, globalData,
         )
         mark("settings", "global")
+        // Per-group records: editing appearance on one device and
+        // playback on another both survive (no whole-record clobber).
+        val safeGlobal = safeGlobalSettings(snapshot.globalSettings)
+        SettingsRegistry.groupNames.forEach { group ->
+            val values = JsonObject(
+                safeGlobal.filterKeys {
+                    SettingsRegistry.groupOf(it) == group
+                },
+            )
+            val id = "global:$group"
+            val data = buildJsonObject {
+                put("kind", "global-group")
+                put("group", group)
+                put("values", values)
+            }
+            settings[id] = record(
+                id,
+                localTimestamp(
+                    shadow.settings[id], data, 0L, nowMs,
+                    local.preferRemoteOnFirstSync,
+                ),
+                snapshot.deviceId, data,
+            )
+            mark("settings", id)
+        }
 
         snapshot.viewers.forEach { viewer ->
             val profile = snapshot.profiles
@@ -508,6 +588,9 @@ object BridgeSync {
                 put("viewerScope", vScope)
                 put("viewerName", viewer.name)
                 put("viewerMaturity", viewer.maturity.name)
+                put("profileSyncId", profile.syncId)
+                put("viewerSyncId", viewer.syncId)
+                put("profileLegacyScope", profileLegacyScope(profile))
                 put("values", safeViewerSettings(viewer.settings))
             }
             settings[id] = record(
@@ -648,9 +731,26 @@ object BridgeSync {
                 "${scopeOf(record)}|row|${record.id}"
             }
         }
-        return state.copy(
-            history = history,
-            progress = progress,
+        // Tombstone compaction: deletions older than 180 days (or
+        // beyond the newest 2000 per collection) are dropped so the
+        // vault cannot grow forever. Recent tombstones stay, so a
+        // device offline for months still learns the deletion.
+        fun compact(
+            records: Map<String, BridgeRecord>,
+        ): Map<String, BridgeRecord> {
+            val cutoff = nowMs - 180L * 86_400_000L
+            val tombstones = records.values.filter { it.deleted }
+                .sortedByDescending { BridgeCrypto.timestampMs(it.updatedAt) }
+            val keep = tombstones
+                .filter { BridgeCrypto.timestampMs(it.updatedAt) >= cutoff }
+                .take(2000).map { it.id }.toSet()
+            return records.filterValues { !it.deleted || it.id in keep }
+        }
+        return BridgeState(
+            favorites = compact(state.favorites),
+            progress = compact(progress),
+            history = compact(history),
+            settings = compact(state.settings),
         ).normalized()
     }
 
@@ -740,7 +840,14 @@ object BridgeSync {
     ): Profile? {
         if (snapshot.profiles.isEmpty()) return null
         val scope = data.str("profileScope")
-        return snapshot.profiles.firstOrNull { profileScope(it) == scope }
+        val syncId = data.str("profileSyncId")
+        return snapshot.profiles.firstOrNull {
+            syncId.isNotBlank() && it.syncId == syncId
+        } ?: snapshot.profiles.firstOrNull { profileScope(it) == scope }
+            ?: snapshot.profiles.firstOrNull {
+                data.str("profileLegacyScope").isNotBlank() &&
+                    profileLegacyScope(it) == data.str("profileLegacyScope")
+            }
             ?: snapshot.profiles.firstOrNull {
                 normalizedName(it.name) ==
                     normalizedName(data.str("profileName")) &&
@@ -758,8 +865,14 @@ object BridgeSync {
     ): ViewerProfile? {
         val siblings = ViewerProfiles.forServer(snapshot.viewers, profile.id)
         val pScope = profileScope(profile)
+        val syncId = data.str("viewerSyncId")
         return siblings.firstOrNull {
+            syncId.isNotBlank() && it.syncId == syncId
+        } ?: siblings.firstOrNull {
             viewerScope(pScope, it) == data.str("viewerScope")
+        } ?: siblings.firstOrNull {
+            viewerLegacyScope(profileLegacyScope(profile), it) ==
+                data.str("viewerScope")
         } ?: siblings.firstOrNull {
             normalizedName(it.name) ==
                 normalizedName(data.str("viewerName")) &&
@@ -818,6 +931,8 @@ object BridgeSync {
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer?.id.orEmpty(),
                     )
+                }.distinctBy {
+                    "${it.profileId}|${it.viewerId}|${it.type.name}|${it.itemId}"
                 }
         }
 
@@ -933,6 +1048,18 @@ object BridgeSync {
             }
         }
 
+        // Per-group settings win over the legacy whole record,
+        // oldest group first so the newest edit per group lands last.
+        merged.settings.values
+            .filter { !it.deleted && it.data.str("kind") == "global-group" }
+            .sortedBy { BridgeCrypto.timestampMs(it.updatedAt) }
+            .forEach { record ->
+                val values = record.data["values"] as? JsonObject
+                    ?: return@forEach
+                globalSettings = applyGlobalSettings(globalSettings, values)
+                mark("settings", record.id)
+            }
+
         var viewers = snapshot.viewers
         merged.settings.values
             .filter { !it.deleted && it.data.str("kind") == "viewer" }
@@ -966,13 +1093,57 @@ object BridgeSync {
             ?.takeIf { !it.deleted }
             ?.let { mark("settings", it.id) }
 
+        // Adopt convergent sync UUIDs from records matched to local
+        // profiles/viewers (by UUID, legacy scope or name).
+        var adoptedProfiles = snapshot.profiles
+        var adoptedViewers = viewers
+        merged.settings.values
+            .filter { !it.deleted }
+            .forEach { record ->
+                val remoteProfile = record.data.str("profileSyncId")
+                val remoteViewer = record.data.str("viewerSyncId")
+                if (remoteProfile.isBlank() && remoteViewer.isBlank()) {
+                    return@forEach
+                }
+                val profile = resolveProfile(snapshot, record.data)
+                    ?: return@forEach
+                if (remoteProfile.isNotBlank()) {
+                    adoptedProfiles = adoptedProfiles.map {
+                        if (it.id == profile.id) {
+                            it.copy(
+                                syncId = adoptSyncId(it.syncId, remoteProfile),
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+                if (remoteViewer.isNotBlank()) {
+                    val viewer = resolveViewer(snapshot, profile, record.data)
+                    if (viewer != null) {
+                        adoptedViewers = adoptedViewers.map {
+                            if (it.id == viewer.id) {
+                                it.copy(
+                                    syncId = adoptSyncId(
+                                        it.syncId, remoteViewer,
+                                    ),
+                                )
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                }
+            }
+
         return Applied(
+            profiles = adoptedProfiles,
             favorites = favorites,
             history = history,
             continueWatching = continueWatching,
             downloads = downloads,
             globalSettings = globalSettings,
-            viewers = viewers,
+            viewers = adoptedViewers,
             representedIds = represented.mapValues { it.value.distinct() },
             deviceNames = deviceNames,
         )

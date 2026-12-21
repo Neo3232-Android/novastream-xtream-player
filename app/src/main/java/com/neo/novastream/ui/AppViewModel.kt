@@ -7197,10 +7197,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun bridgeSnapshot(): BridgeSync.Snapshot =
-        BridgeSync.Snapshot(
-            profiles = _state.value.profiles,
-            viewers = allViewers,
+    private fun bridgeSnapshot(): BridgeSync.Snapshot {
+        // Stable sync UUIDs: assign once, persist, rename-proof.
+        val (profilesWithIds, viewersWithIds) = BridgeSync.ensureSyncIds(
+            _state.value.profiles, allViewers,
+        ) { UUID.randomUUID().toString() }
+        if (profilesWithIds != _state.value.profiles) {
+            _state.update { it.copy(profiles = profilesWithIds) }
+            viewModelScope.launch { store.saveProfiles(profilesWithIds) }
+        }
+        if (viewersWithIds != allViewers) {
+            allViewers = viewersWithIds
+            viewModelScope.launch { store.saveViewerProfiles(viewersWithIds) }
+        }
+        return BridgeSync.Snapshot(
+            profiles = profilesWithIds,
+            viewers = viewersWithIds,
             activeProfileId = _state.value.activeProfileId,
             favorites = allFavorites,
             history = allHistory,
@@ -7214,6 +7226,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             },
             deviceName = bridgeLocal.deviceName.ifBlank { bridgeDeviceName() },
         )
+    }
 
     private fun bridgeDataReady(): Boolean =
         coreReady && viewersReady && activeViewersReady &&
@@ -7433,6 +7446,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             allHistory = applied.history
             allContinue = applied.continueWatching
             allViewers = applied.viewers
+            if (applied.profiles.isNotEmpty() &&
+                applied.profiles != _state.value.profiles
+            ) {
+                _state.update { it.copy(profiles = applied.profiles) }
+                store.saveProfiles(applied.profiles)
+            }
             globalSettings = applied.globalSettings
             invalidateContinueHistoryPersist(
                 applied.continueWatching, applied.history,

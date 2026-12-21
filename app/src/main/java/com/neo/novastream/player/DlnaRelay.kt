@@ -140,6 +140,33 @@ object DlnaRelay {
         }
     }
 
+    /**
+     * Segment allowlist (audit sync/security safety): a token
+     * holder must not turn the relay into an arbitrary-URL proxy
+     * into the LAN. Public CDN segment hosts are allowed (HLS
+     * segments legitimately live elsewhere); loopback/private/
+     * link-local hosts are allowed only when they ARE the
+     * upstream host (local server casting keeps working).
+     */
+    fun isAllowedSegmentUrl(segmentUrl: String, upstreamUrl: String): Boolean {
+        val segment = runCatching { URL(segmentUrl) }.getOrNull()
+            ?: return false
+        if (segment.protocol != "http" && segment.protocol != "https") {
+            return false
+        }
+        val host = segment.host.lowercase()
+        if (host.isBlank()) return false
+        val upstreamHost = runCatching { URL(upstreamUrl).host }
+            .getOrNull()?.lowercase().orEmpty()
+        if (host == upstreamHost) return true
+        if (host == "localhost" || host.endsWith(".local") ||
+            host.endsWith(".internal") || host == "::1"
+        ) {
+            return false
+        }
+        return !Dlna.isPrivateLanUrl(segmentUrl)
+    }
+
     fun decodeSegmentUrl(encoded: String): String? = runCatching {
         val decoded = String(
             Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8,
@@ -1027,7 +1054,9 @@ object DlnaRelay {
             serveClip(output, method, rangeHeader, up)
         } else if (rest.startsWith("seg/")) {
             val segmentUrl = decodeSegmentUrl(rest.removePrefix("seg/"))
-            if (segmentUrl == null) {
+            if (segmentUrl == null ||
+                !isAllowedSegmentUrl(segmentUrl, up.url)
+            ) {
                 writeSimple(output, 404, "Not Found")
                 false
             } else {

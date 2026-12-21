@@ -22,6 +22,9 @@ data class Profile(
     val m3uUrl: String = "",
     /** Optional backup Xtream server used if the primary fails to load. */
     val backupServer: String = "",
+    /** Stable Streamora Sync identity (UUID). Survives renames;
+     *  "" on legacy profiles until first sync assigns/adopts one. */
+    val syncId: String = "",
 )
 
 @Serializable
