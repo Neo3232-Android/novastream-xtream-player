@@ -86,7 +86,7 @@ object WatchTogether {
 
     @Serializable
     data class Message(
-        val kind: String, // hello|state|buffering|ready|chat|reaction|leave
+        val kind: String, // hello|state|buffering|ready|chat|reaction|leave|handover
         val memberId: String,
         val memberName: String = "",
         val isHost: Boolean = false,
@@ -108,6 +108,8 @@ object WatchTogether {
         // clients; old clients ignore both fields (unknown keys).
         val senderKey: String = "",
         val signature: String = "",
+        // Host migration: signed handover naming the successor.
+        val successorMemberId: String = "",
     )
 
     data class Candidate(val item: StreamItem, val score: Double)
@@ -241,7 +243,7 @@ object WatchTogether {
 
     private val messageKinds = setOf(
         "hello", "state", "buffering", "ready", "chat", "reaction",
-        "leave",
+        "leave", "handover",
     )
     private val identityTypes = setOf("VOD", "SERIES", "LIVE")
     private const val MAX_POSITION_MS = 7L * 24 * 60 * 60 * 1000
@@ -264,6 +266,18 @@ object WatchTogether {
             !message.memberId.all {
                 it.isLetterOrDigit() || it == '-' || it == '_'
             }
+        ) {
+            return false
+        }
+        if (message.successorMemberId.length > 64 ||
+            !message.successorMemberId.all {
+                it.isLetterOrDigit() || it == '-' || it == '_'
+            }
+        ) {
+            return false
+        }
+        if (message.kind == "handover" &&
+            (message.successorMemberId.isBlank() || !message.isHost)
         ) {
             return false
         }
@@ -756,7 +770,7 @@ class WatchTogetherRateLimiter(
  * downstream UI cannot be fooled by fields on the wrong kind.
  */
 class WatchTogetherRoomGuard(
-    private val selfIsHost: Boolean,
+    selfIsHost: Boolean,
     private val selfMemberId: String,
     private val roomCode: String,
     private val maxMembers: Int = WatchTogether.MAX_MEMBERS,
@@ -778,6 +792,31 @@ class WatchTogetherRoomGuard(
 
     var pinnedHostMemberId: String? = null
         private set
+
+    var selfIsHost: Boolean = selfIsHost
+        private set
+
+    /** Promote self after a signed handover / host-leave election. */
+    @Synchronized
+    fun becomeHost() {
+        selfIsHost = true
+        pinnedHostMemberId = selfMemberId
+        roles[selfMemberId] = Role.HOST
+    }
+
+    /** Deterministic successor: smallest known member id. */
+    fun electSuccessor(candidates: Collection<String>): String? =
+        candidates.filter { it.isNotBlank() }.minOrNull()
+
+    /** Re-pin host after handover/election (known signed guest). */
+    @Synchronized
+    fun repinHost(memberId: String): Boolean {
+        if (memberId == selfMemberId) { becomeHost(); return true }
+        if (pins[memberId].isNullOrEmpty()) return false
+        pinnedHostMemberId = memberId
+        roles[memberId] = Role.HOST
+        return true
+    }
 
     /** Known members including self (host establishment may exceed
      * the cap by one so a Sybil-filled room cannot lock the host out). */
@@ -819,6 +858,25 @@ class WatchTogetherRoomGuard(
             return null
         }
 
+        // Legacy sunset: host authority (hello/state/handover)
+        // must be signed; unsigned legacy hosts are rejected.
+        if (raw.isHost && (raw.kind == "hello" || raw.kind == "state" ||
+                raw.kind == "handover") && !signed
+        ) {
+            return null
+        }
+        if (raw.kind == "handover") {
+            if (selfIsHost || raw.memberId != pinnedHostMemberId) {
+                return null
+            }
+            val successor = raw.successorMemberId
+            if (successor == raw.memberId) return null
+            if (successor != selfMemberId &&
+                pins[successor].isNullOrEmpty()
+            ) {
+                return null
+            }
+        }
         val hostClaim = raw.isHost &&
             (raw.kind == "hello" || raw.kind == "state")
         var establishingHost = false
@@ -882,6 +940,16 @@ class WatchTogetherRoomGuard(
             // chat-first member cannot later claim host.
             roles[raw.memberId] = Role.GUEST
         }
+        if (raw.kind == "handover") {
+            // Old host steps down; successor (maybe self) is host.
+            roles[raw.memberId] = Role.GUEST
+            if (raw.successorMemberId == selfMemberId) {
+                becomeHost()
+            } else {
+                pinnedHostMemberId = raw.successorMemberId
+                roles[raw.successorMemberId] = Role.HOST
+            }
+        }
         if (raw.seq > 0) lastSeq[raw.memberId] = raw.seq
         val cleanName = WatchTogether.cleanText(
             raw.memberName, WatchTogether.MAX_MEMBER_NAME_CHARS,
@@ -889,8 +957,8 @@ class WatchTogetherRoomGuard(
         if (cleanName.isNotBlank() && raw.memberId !in names) {
             names[raw.memberId] = cleanName
         }
-        val hostSender = !selfIsHost &&
-            pinnedHostMemberId == raw.memberId
+        val hostSender = raw.kind == "handover" ||
+            (!selfIsHost && pinnedHostMemberId == raw.memberId)
         val displayName = names[raw.memberId]
             ?: if (hostSender) "Host" else "Guest"
         val normalized = raw.copy(
@@ -934,6 +1002,11 @@ class WatchTogetherRoomGuard(
                 raw.scheduledPauseAtHostMs
             } else {
                 0L
+            },
+            successorMemberId = if (raw.kind == "handover") {
+                raw.successorMemberId
+            } else {
+                ""
             },
             text = if (raw.kind == "chat" || raw.kind == "reaction") {
                 WatchTogether.cleanText(
@@ -1993,13 +2066,47 @@ object WatchTogetherSession {
                         "${message.memberName}: ${message.text}")
                         .takeLast(50),
                 )
+                "handover" -> {
+                    val promoted = message.successorMemberId == memberId
+                    if (promoted) ownIsHost = true
+                    current.copy(
+                        isHost = promoted || current.isHost,
+                        status = if (promoted) {
+                            "You are now the host"
+                        } else {
+                            "Host changed"
+                        },
+                    )
+                }
                 "leave" -> {
                     val buffering =
                         current.bufferingMembers - message.memberId
+                    // Host left without handover: deterministic
+                    // election among remaining known members.
+                    val wasHost = message.isHost && !ownIsHost
+                    val remaining = (current.members - message.memberId).keys
+                    val elected = if (wasHost) {
+                        roomGuard.electSuccessor(remaining)
+                    } else {
+                        null
+                    }
+                    val promoted = elected == memberId
+                    if (promoted) {
+                        ownIsHost = true
+                        roomGuard.becomeHost()
+                    } else if (elected != null) {
+                        roomGuard.repinHost(elected)
+                    }
                     current.copy(
                         members = current.members - message.memberId,
                         bufferingMembers = buffering,
                         roomPausedForBuffering = buffering.isNotEmpty(),
+                        isHost = promoted || current.isHost,
+                        status = if (promoted) {
+                            "You are now the host"
+                        } else {
+                            current.status
+                        },
                     )
                 }
                 else -> current
@@ -2030,7 +2137,9 @@ object WatchTogetherSession {
             replyHello =
                 (ownIsHost && message.kind == "hello" &&
                     accepted.isNewMember) ||
-                    (!ownIsHost && accepted.establishedHost)
+                    (!ownIsHost && accepted.establishedHost) ||
+                    (ownIsHost && (message.kind == "handover" ||
+                        message.kind == "leave"))
         }
         if (replyHello) sendHello()
     }
@@ -2099,9 +2208,26 @@ object WatchTogetherSession {
     private fun stopLocked() {
         if (client != null) {
             runCatching {
+                if (ownIsHost) {
+                    val successor = guard?.electSuccessor(
+                        _state.value.members.keys - memberId,
+                    )
+                    if (successor != null) {
+                        send(
+                            WatchTogether.Message(
+                                kind = "handover",
+                                memberId = memberId,
+                                memberName = ownMemberName,
+                                isHost = true,
+                                successorMemberId = successor,
+                            )
+                        )
+                    }
+                }
                 send(
                     WatchTogether.Message(
                         kind = "leave", memberId = memberId,
+                        isHost = ownIsHost,
                     )
                 )
             }
