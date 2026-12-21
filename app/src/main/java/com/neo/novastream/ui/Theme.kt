@@ -113,6 +113,80 @@ object AnimationPrefs {
 }
 
 /**
+ * Scrolling style strength (v1.2.184). Mohammed found the four
+ * non-default styles far too subtle beside Animation v2, so each
+ * now travels/scales/tilts at a comparable, clearly visible amount
+ * while keeping its own character. Transform + alpha only.
+ * Animation v2 values are byte-for-byte the approved default.
+ */
+data class ScrollMotionSpec(
+    val durationMs: Int,
+    val delayMs: Long,
+    val risePx: Float,
+    val driftXPx: Float,
+    val startScaleX: Float,
+    val startScaleY: Float,
+    val rotationXDeg: Float,
+    val rotationYDeg: Float,
+    val rotationZDeg: Float,
+    val startAlpha: Float,
+    val springDamping: Float = 0f,
+    val springStiffness: Float = 0f,
+)
+
+fun scrollMotionSpec(style: String, index: Int): ScrollMotionSpec {
+    val i = index.coerceAtLeast(0)
+    val side = if (i % 2 == 0) -1f else 1f
+    val column = i % 3
+    val firstScreenDelay = if (i in 1..8) i * 28L else 0L
+    return when (style) {
+        "Silk Glide" -> ScrollMotionSpec(
+            durationMs = 780, delayMs = firstScreenDelay,
+            risePx = 220f, driftXPx = side * 42f,
+            startScaleX = 0.82f, startScaleY = 0.82f,
+            rotationXDeg = 8f, rotationYDeg = side * 7f,
+            rotationZDeg = side * 3f, startAlpha = 0f,
+        )
+        "Cascade" -> ScrollMotionSpec(
+            durationMs = 840, delayMs = column * 95L,
+            risePx = 300f, driftXPx = (column - 1) * 96f,
+            startScaleX = 0.76f, startScaleY = 0.76f,
+            rotationXDeg = 12f, rotationYDeg = (column - 1) * 10f,
+            rotationZDeg = (column - 1) * 5f, startAlpha = 0f,
+        )
+        "Parallax Depth" -> ScrollMotionSpec(
+            durationMs = 880, delayMs = firstScreenDelay,
+            risePx = 185f, driftXPx = side * 64f,
+            startScaleX = 1.20f, startScaleY = 1.20f,
+            rotationXDeg = 18f, rotationYDeg = side * 12f,
+            rotationZDeg = side * 2f, startAlpha = 0f,
+        )
+        "Tilt Flow" -> ScrollMotionSpec(
+            durationMs = 0, delayMs = firstScreenDelay,
+            risePx = 250f, driftXPx = side * 58f,
+            startScaleX = 0.74f, startScaleY = 0.74f,
+            rotationXDeg = 30f, rotationYDeg = -side * 28f,
+            rotationZDeg = -8f, startAlpha = 1f,
+            springDamping = 0.48f, springStiffness = 170f,
+        )
+        "Off" -> ScrollMotionSpec(
+            durationMs = 0, delayMs = 0L, risePx = 0f, driftXPx = 0f,
+            startScaleX = 1f, startScaleY = 1f, rotationXDeg = 0f,
+            rotationYDeg = 0f, rotationZDeg = 0f, startAlpha = 1f,
+        )
+        else -> ScrollMotionSpec(
+            durationMs = 0,
+            delayMs = if (i in 1..8) i * 22L else 0L,
+            risePx = 190f, driftXPx = side * 72f,
+            startScaleX = 0.68f, startScaleY = 0.78f,
+            rotationXDeg = 16f, rotationYDeg = -side * 14f,
+            rotationZDeg = -8f, startAlpha = 1f,
+            springDamping = 0.42f, springStiffness = 240f,
+        )
+    }
+}
+
+/**
  * Scroll-entrance gate (v1.2.183): a card animates the first time
  * it is composed for the CURRENT scrolling style, then paints
  * instantly on revisit (v1.2.180 smoothness). Keying by style means

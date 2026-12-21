@@ -152,19 +152,16 @@ fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
             // mid-fling: waiting out the delay at progress 0 left it
             // visibly stuck offset, then it snapped in (v1.2.110).
             // stagger=false starts the same bounce immediately.
-            if (stagger) kotlinx.coroutines.delay(
-                if (AnimationPrefs.scrollStyle == "Cascade") {
-                    (index.coerceAtLeast(0) % 3) * 55L
-                } else if (index in 1..8) index * 22L else 0L
-            )
+            val spec = scrollMotionSpec(style, index)
+            if (stagger) kotlinx.coroutines.delay(spec.delayMs)
             progress.animateTo(
                 1f,
-                when (AnimationPrefs.scrollStyle) {
-                    "Silk Glide" -> tween(420, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-                    "Cascade" -> tween(460, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-                    "Parallax Depth" -> tween(520, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-                    "Tilt Flow" -> androidx.compose.animation.core.spring(0.62f, 220f)
-                    else -> androidx.compose.animation.core.spring(0.42f, 240f)
+                if (spec.durationMs > 0) {
+                    tween(spec.durationMs, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                } else {
+                    androidx.compose.animation.core.spring(
+                        spec.springDamping, spec.springStiffness,
+                    )
                 },
             )
         } else {
@@ -182,35 +179,16 @@ fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
         // are draw-phase only; no alpha (offscreen layer per card).
         val t = progress.value
         val rest = 1f - t
-        when (AnimationPrefs.scrollStyle) {
-            "Silk Glide" -> {
-                alpha = t.coerceIn(0f, 1f); translationY = rest * 72f
-                scaleX = 1f - rest * 0.04f; scaleY = scaleX
-            }
-            "Cascade" -> {
-                alpha = t.coerceIn(0f, 1f); translationY = rest * 128f
-                translationX = rest * if (index % 3 == 0) -28f else 28f
-                scaleX = 1f - rest * 0.06f; scaleY = scaleX
-            }
-            "Parallax Depth" -> {
-                alpha = (0.35f + 0.65f * t).coerceIn(0f, 1f)
-                translationY = rest * 58f; scaleX = 1f + rest * 0.05f; scaleY = scaleX
-                rotationX = rest * 7f
-            }
-            "Tilt Flow" -> {
-                translationY = rest * 104f; scaleX = 1f - rest * 0.10f; scaleY = scaleX
-                rotationX = rest * 18f
-                rotationY = rest * if (index % 2 == 0) 16f else -16f
-                rotationZ = rest * -4f
-            }
-            else -> {
-                translationY = rest * 190f
-                translationX = rest * if (index % 2 == 0) -72f else 72f
-                scaleX = 1f - rest * 0.32f; scaleY = 1f - rest * 0.22f
-                rotationZ = rest * -8f; rotationX = rest * 16f
-                rotationY = rest * if (index % 2 == 0) 14f else -14f
-            }
-        }
+        val spec = scrollMotionSpec(style, index)
+        alpha = (spec.startAlpha + (1f - spec.startAlpha) * t)
+            .coerceIn(0f, 1f)
+        translationY = rest * spec.risePx
+        translationX = rest * spec.driftXPx
+        scaleX = 1f - rest * (1f - spec.startScaleX)
+        scaleY = 1f - rest * (1f - spec.startScaleY)
+        rotationX = rest * spec.rotationXDeg
+        rotationY = rest * spec.rotationYDeg
+        rotationZ = rest * spec.rotationZDeg
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -318,18 +296,16 @@ fun Modifier.cardMotion(
     }
     LaunchedEffect(style, itemKey) {
         if (shouldAnimate) {
-            kotlinx.coroutines.delay(
-                if (AnimationPrefs.scrollStyle == "Cascade") {
-                    (index.coerceAtLeast(0) % 3) * 55L
-                } else if (index in 1..8) index * 22L else 0L
-            )
+            val spec = scrollMotionSpec(style, index)
+            kotlinx.coroutines.delay(spec.delayMs)
             progress.animateTo(
                 1f,
-                when (AnimationPrefs.scrollStyle) {
-                    "Silk Glide", "Cascade", "Parallax Depth" ->
-                        tween(460, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-                    "Tilt Flow" -> androidx.compose.animation.core.spring(0.62f, 220f)
-                    else -> androidx.compose.animation.core.spring(0.42f, 240f)
+                if (spec.durationMs > 0) {
+                    tween(spec.durationMs, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                } else {
+                    androidx.compose.animation.core.spring(
+                        spec.springDamping, spec.springStiffness,
+                    )
                 },
             )
         } else {
@@ -405,13 +381,16 @@ fun Modifier.cardMotion(
         val rest = 1f - t
         val s = press.value
         var baseScaleX = 1f; var baseScaleY = 1f
-        when (AnimationPrefs.scrollStyle) {
-            "Silk Glide" -> { alpha = t.coerceIn(0f,1f); translationY = rest*72f; baseScaleX = 1f-rest*0.04f; baseScaleY = baseScaleX }
-            "Cascade" -> { alpha = t.coerceIn(0f,1f); translationY = rest*128f; translationX = rest*if(index%3==0)-28f else 28f; baseScaleX = 1f-rest*0.06f; baseScaleY = baseScaleX }
-            "Parallax Depth" -> { alpha = (0.35f+0.65f*t).coerceIn(0f,1f); translationY = rest*58f; baseScaleX = 1f+rest*0.05f; baseScaleY = baseScaleX; rotationX = rest*7f }
-            "Tilt Flow" -> { translationY = rest*104f; baseScaleX = 1f-rest*0.10f; baseScaleY = baseScaleX; rotationX = rest*18f; rotationY = rest*if(index%2==0)16f else -16f; rotationZ = rest*-4f }
-            else -> { translationY = rest*190f; translationX = rest*if(index%2==0)-72f else 72f; baseScaleX = 1f-rest*0.32f; baseScaleY = 1f-rest*0.22f; rotationZ = rest*-8f; rotationX = rest*16f; rotationY = rest*if(index%2==0)14f else -14f }
-        }
+        val spec = scrollMotionSpec(style, index)
+        alpha = (spec.startAlpha + (1f - spec.startAlpha) * t)
+            .coerceIn(0f, 1f)
+        translationY = rest * spec.risePx
+        translationX = rest * spec.driftXPx
+        baseScaleX = 1f - rest * (1f - spec.startScaleX)
+        baseScaleY = 1f - rest * (1f - spec.startScaleY)
+        rotationX = rest * spec.rotationXDeg
+        rotationY = rest * spec.rotationYDeg
+        rotationZ = rest * spec.rotationZDeg
         if (AnimationPrefs.tapStyle == "Animation v2") {
             translationY += (1f - s) * 26f
             scaleX = baseScaleX * (1f + (1f - s) * 0.85f)
