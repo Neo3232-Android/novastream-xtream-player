@@ -128,7 +128,7 @@ data class TasteSeed(
 object Discovery {
 
     fun identityKey(item: StreamItem): String =
-        "${item.type}|${CatalogQuery.titleKey(item.name).ifBlank { item.id }}"
+        CanonicalId.identityKey(item)
 
     private fun genreKeys(genre: String): Set<String> =
         if (genre.isBlank()) emptySet()

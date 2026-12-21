@@ -525,6 +525,17 @@ object WatchTogether {
         val scored = ArrayList<Candidate>()
         for (item in pool) {
             if (!Visibility.isVisible(item, hideAdult, hiddenKeys)) continue
+            // Canonical identity first: exact IMDb match wins
+            // outright (Arabic/English names irrelevant); a
+            // provably different IMDb id is a remake, never a match.
+            val itemImdb = CanonicalId.imdbId(item.canonicalId)
+                ?: ImdbRatings.imdbIdFor(item)
+            if (identity.imdbId.isNotBlank() && itemImdb != null) {
+                if (itemImdb == identity.imdbId) {
+                    scored.add(Candidate(item, 200.0))
+                }
+                continue
+            }
             var best = 0.0
             for (query in queries) {
                 val score = CatalogQuery.smartMatchScore(query, item.name) ?: 0.0
@@ -624,6 +635,9 @@ object WatchTogether {
         if (guest.type != host.type) return false
         if (guest.season != host.season || guest.episode != host.episode) {
             return false
+        }
+        if (guest.imdbId.isNotBlank() && host.imdbId.isNotBlank()) {
+            return guest.imdbId == host.imdbId
         }
         fun keys(id: Identity): Set<String> =
             (listOf(id.canonicalTitle, id.title) + id.aliases)

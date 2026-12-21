@@ -109,6 +109,7 @@ internal object CatalogStreamParser {
                         ?.toInt() ?: 0,
                     epgChannelId = f["epg_channel_id"].orEmpty().take(256),
                     isAdult = isTruthy(f["is_adult"]),
+                    canonicalId = CanonicalId.fromFields(f, type),
                 )
             )
         }
@@ -187,7 +188,7 @@ internal object CatalogStreamParser {
         "container_extension", "rating", "rating_5based", "added", "added_at", "last_modified",
         "genre", "releaseDate", "release_date", "youtube_trailer",
         "tv_archive", "tv_archive_duration", "epg_channel_id", "is_adult",
-        "backdrop_path", "tmdb_id",
+        "backdrop_path", "tmdb_id", "imdb_id", "imdb", "tmdb",
     )
 
     private val WRAPPER_KEYS = setOf(

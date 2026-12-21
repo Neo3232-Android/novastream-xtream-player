@@ -133,6 +133,9 @@ data class StreamItem(
      * cache and never logged (Cookie can carry credentials).
      */
     val httpHeaders: Map<String, String> = emptyMap(),
+    /** Canonical metadata id ("imdb:tt…" / "tmdb:movie:123"), ""
+     *  when the provider gave none. Persisted with catalog cache. */
+    val canonicalId: String = "",
 )
 
 @androidx.compose.runtime.Immutable

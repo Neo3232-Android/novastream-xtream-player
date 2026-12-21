@@ -55,7 +55,7 @@ object CatalogQuery {
      * "Breaking Bad" and "Breaking Bad 4K" count as the same show.
      */
     fun homeTitleKey(item: StreamItem): String =
-        "${item.type}|${titleKey(item.name).ifBlank { item.id }}"
+        CanonicalId.identityKey(item)
 
     fun dedupeByTitle(items: List<StreamItem>): List<StreamItem> {
         val kept = ArrayList<StreamItem>(items.size)
@@ -64,16 +64,32 @@ object CatalogQuery {
         // so large pools stay linear instead of scanning kept.
         val indicesByKey = HashMap<String, MutableList<Int>>()
         for (item in items) {
-            val key = "${item.type}|${titleKey(item.name).ifBlank { item.id }}"
+            val key = CanonicalId.identityKey(item)
+            // Also probe the title key: a copy WITH canonical id
+            // must collapse with its twin that lacks one.
+            val titleProbe =
+                "${item.type}|${titleKey(item.name).ifBlank { item.id }}"
             val year = yearOf(item)
             var dup = -1
-            for (i in indicesByKey[key].orEmpty()) {
+            val candidates = (
+                indicesByKey[key].orEmpty() +
+                    indicesByKey[titleProbe].orEmpty()
+                ).distinct()
+            for (i in candidates) {
+                // Provably different canonical ids = remakes: never
+                // collapse even when title+year match.
+                if (CanonicalId.sameTitle(kept[i], item) == false) continue
                 if (keptYears[i] == null || year == null ||
-                    keptYears[i] == year
+                    keptYears[i] == year ||
+                    CanonicalId.sameTitle(kept[i], item) == true
                 ) { dup = i; break }
             }
             if (dup < 0) {
                 indicesByKey.getOrPut(key) { ArrayList() }.add(kept.size)
+                if (titleProbe != key) {
+                    indicesByKey.getOrPut(titleProbe) { ArrayList() }
+                        .add(kept.size)
+                }
                 kept.add(item); keptYears.add(year)
             } else {
                 val existing = kept[dup]

@@ -78,7 +78,8 @@ object ImdbRatings {
      *  entries). Also present on "!epochDay|tt…|genres" entries:
      *  title matched on Cinemeta but has no IMDb rating yet. */
     fun imdbIdFor(item: StreamItem): String? =
-        resolved[cacheKey(item)]
+        CanonicalId.imdbId(item.canonicalId)
+            ?: resolved[cacheKey(item)]
             ?.split('|')?.getOrNull(1)?.takeIf { it.startsWith("tt") }
 
     /** Cinemeta genres cached for an item (empty when unknown).

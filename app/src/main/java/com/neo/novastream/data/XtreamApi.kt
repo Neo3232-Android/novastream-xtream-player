@@ -740,6 +740,13 @@ class XtreamApi(private val userAgent: String) {
                 archiveDurationDays = o.int("tv_archive_duration"),
                 epgChannelId = o.str("epg_channel_id"),
                 isAdult = o.bool("is_adult"),
+                canonicalId = CanonicalId.fromFields(
+                    mapOf(
+                        "imdb_id" to o.firstStr("imdb_id", "imdb"),
+                        "tmdb_id" to o.firstStr("tmdb_id", "tmdb"),
+                    ),
+                    type,
+                ),
             )
         }.distinctBy { it.id }
 
