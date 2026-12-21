@@ -5086,7 +5086,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     // collect them, never the root.
     val downloadsState by vm.downloadsState.collectAsState()
     val progress by vm.progressState.collectAsState()
-    val bridge by vm.bridgeUiState.collectAsState()
     var showPinSetup by remember { mutableStateOf(false) }
     var showViewers by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
@@ -5815,7 +5814,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             item(key = "sync") {
                 SyncBridgeCard(
                     vm = vm,
-                    bridge = bridge,
                     onDebugExport = {
                         bridgeDebugLauncher.launch(
                             "streamora-debug-report.json",
@@ -7410,11 +7408,13 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
  * by Mohammed copying it himself.
  */
 @Composable
-private fun SyncBridgeCard(
+internal fun SyncBridgeCard(
     vm: AppViewModel,
-    bridge: BridgeUiState,
     onDebugExport: () -> Unit,
 ) {
+    // Collect here, not in SettingsScreen: Bridge status ticks must
+    // recompose only this card, never the whole Settings list.
+    val bridge by vm.bridgeUiState.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showJoin by remember { mutableStateOf(false) }
@@ -7425,24 +7425,32 @@ private fun SyncBridgeCard(
     val cardBrush = remember(surfaceHigh, surface) {
         Brush.verticalGradient(listOf(surfaceHigh, surface))
     }
-    Row(
+    // No IntrinsicSize.Min here (v1.2.192 crash fix): intrinsic
+    // measurement reaches GradientButton(fitText=true), whose
+    // BoxWithConstraints cannot answer intrinsic queries and
+    // crashes composition on entering Settings. The accent line
+    // is an overlay matched to the measured card instead.
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(cardBrush)
-            .border(1.dp, NovaColors.auroraRim, shape)
-            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-            .padding(start = 14.dp, top = 16.dp, bottom = 16.dp, end = 16.dp),
+            .border(1.dp, NovaColors.auroraRim, shape),
     ) {
         Box(
             Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 14.dp, top = 16.dp, bottom = 16.dp)
                 .width(3.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(50))
                 .background(NovaColors.accentGradientVertical),
         )
-        Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f)) {
+        Column(
+            Modifier.padding(
+                start = 30.dp, top = 16.dp, bottom = 16.dp, end = 16.dp,
+            ),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -7683,7 +7691,7 @@ private fun SyncBridgeCard(
                 "Enter the pairing code from your other device. " +
                     "This phone joins that vault and pulls its " +
                     "favorites, Continue, resume, history, " +
-                    "downloads list and settings. Treat the code " +
+                    history and settings. Treat the code " +
                     "like a password — anyone with it can join.",
             )
             Spacer(Modifier.height(14.dp))

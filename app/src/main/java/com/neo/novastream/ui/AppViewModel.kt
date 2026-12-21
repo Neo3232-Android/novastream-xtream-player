@@ -342,6 +342,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var bridgeApplying = false
     private var bridgeGeneration = 0
     private var lastBridgeFingerprint: String = ""
+    private var cachedBridgeShadow: com.neo.novastream.data.BridgeState? = null
+    private var cachedBridgeDeviceNames: List<String> = emptyList()
 
     // Trailer/filmography caches have no UI readers: private
     // vars (searchIndex precedent), never state, so resolving a
@@ -1152,14 +1154,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.downloads.collect { list ->
-                val changed = bridgeDownloadsReady &&
-                    list != _downloadsState.value.downloads
+                // Downloads are local-only: never trigger Bridge.
                 _downloadsState.update { it.copy(downloads = list) }
                 bridgeDownloadsReady = true
-                maybeQueueBridgeOpenSync()
-                if (changed && !bridgeApplying) {
-                    scheduleBridgeSync(delayMs = 2_500L)
-                }
             }
         }
         viewModelScope.launch {
@@ -1759,7 +1756,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 hiddenCategories = st.hiddenCategories,
                 reminders = st.reminders,
                 castIndex = _metadataState.value.castIndex,
-                downloads = _downloadsState.value.downloads,
+                downloads = emptyList(), // local-only, excluded from Bridge
                 lastLiveKey = st.lastLiveKey,
                 homeSnapshotProfileId = lastHomeSnapshot?.profileId ?: "",
             )
@@ -7113,6 +7110,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun publishBridgeUi(syncing: Boolean = bridgeJob?.isActive == true) {
+        if (cachedBridgeShadow === bridgeLocal.shadow) {
+            val next = BridgeUiState(
+                enabled = bridgeLocal.enabled,
+                pairingCode = BridgeCrypto.formatPairingCode(bridgePairingCode),
+                lastSyncedAtMs = bridgeLocal.lastSyncedAtMs,
+                status = bridgeLocal.status,
+                error = bridgeLocal.error,
+                deviceName = bridgeLocal.deviceName.ifBlank { "This phone" },
+                deviceNames = cachedBridgeDeviceNames,
+                syncing = syncing,
+            )
+            if (_bridgeUiState.value != next) _bridgeUiState.value = next
+            return
+        }
         val deviceNames = bridgeLocal.shadow.settings.values
             .filter {
                 !it.deleted &&
@@ -7127,6 +7138,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ?.content.orEmpty().ifBlank { "Device" }
             }
             .distinct()
+        cachedBridgeShadow = bridgeLocal.shadow
+        cachedBridgeDeviceNames = deviceNames
         _bridgeUiState.value = BridgeUiState(
             enabled = bridgeLocal.enabled,
             pairingCode = BridgeCrypto.formatPairingCode(bridgePairingCode),
@@ -7147,7 +7160,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             favorites = allFavorites,
             history = allHistory,
             continueWatching = allContinue,
-            downloads = _downloadsState.value.downloads,
+            downloads = emptyList(), // local-only, excluded from Bridge
             globalSettings = globalSettings,
             deviceId = bridgeLocal.deviceId.ifBlank {
                 UUID.randomUUID().toString().also {
@@ -7159,7 +7172,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun bridgeDataReady(): Boolean =
         coreReady && viewersReady && activeViewersReady &&
-            bridgeDownloadsReady && bridgeContinueReady && bridgeReady
+            bridgeContinueReady && bridgeReady
 
     private fun maybeQueueBridgeOpenSync() {
         if (bridgeOpenSyncQueued || !bridgeDataReady()) return
@@ -7187,16 +7200,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             bridgePending = true
             return
         }
-        if (checkFingerprint && lastBridgeFingerprint.isNotBlank() &&
-            bridgeDataReady()
-        ) {
-            val fingerprint = BridgeSync.fingerprint(bridgeSnapshot())
-            if (fingerprint == lastBridgeFingerprint) return
-        }
         bridgePending = true
         bridgeScheduleJob?.cancel()
         bridgeScheduleJob = viewModelScope.launch {
             delay(delayMs)
+            if (!bridgePending || watchingNow) return@launch
+            // Fingerprint canonicalises favorites/history/settings;
+            // never do that synchronously on the caller (main)
+            // thread for every mutation (v1.2.192 smoothness).
+            if (checkFingerprint &&
+                lastBridgeFingerprint.isNotBlank() && bridgeDataReady()
+            ) {
+                val snapshot = bridgeSnapshot()
+                val fingerprint = withContext(Dispatchers.Default) {
+                    BridgeSync.fingerprint(snapshot)
+                }
+                if (fingerprint == lastBridgeFingerprint) {
+                    bridgePending = false
+                    return@launch
+                }
+            }
             if (bridgePending && !watchingNow) startBridgeSync()
         }
     }
@@ -7296,8 +7319,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     lastLocalIds = applied.representedIds,
                 )
                 store.saveBridgeState(bridgeLocal)
-                lastBridgeFingerprint =
-                    BridgeSync.fingerprint(bridgeSnapshot())
+                val appliedSnapshot = bridgeSnapshot()
+                lastBridgeFingerprint = withContext(Dispatchers.Default) {
+                    BridgeSync.fingerprint(appliedSnapshot)
+                }
                 publishBridgeUi(syncing = false)
                 // Normalization tombstones or edits made during the
                 // sync still need one more push to reach the vault.
@@ -7364,13 +7389,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             invalidateContinueHistoryPersist(
                 applied.continueWatching, applied.history,
             )
-            _downloadsState.update { it.copy(downloads = applied.downloads) }
             publishViewerState()
             store.saveFavorites(applied.favorites)
             store.saveContinueAndHistory(
                 applied.continueWatching, applied.history,
             )
-            store.saveDownloads(applied.downloads)
             store.saveSettings(applied.globalSettings)
             store.saveViewerProfiles(applied.viewers)
         } finally {
