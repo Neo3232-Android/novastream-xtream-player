@@ -25,21 +25,31 @@ object PlaybackTuning {
     fun forProfile(profile: BufferProfile): BufferTuning { val base = when (profile) {
         // Fast first frame, modest ceiling, short seek-back cache.
         BufferProfile.LOW ->
-            BufferTuning(8_000, 30_000, 350, 900, 15_000, 64 * 1024 * 1024)
+            BufferTuning(8_000, 30_000, 300, 700, 15_000, 96 * 1024 * 1024)
         // Default: start on ~0.5s of media instead of waiting for
         // a full second, recover on 1.6s after a stall, then keep
         // buffering up to 90s ahead so brief network dips do not
         // stall playback. 30s back buffer makes -10s / seek-back
         // instant instead of refetching from the server.
         BufferProfile.DEFAULT ->
-            BufferTuning(20_000, 90_000, 500, 1_600, 30_000, 128 * 1024 * 1024)
+            BufferTuning(20_000, 90_000, 400, 900, 30_000, 256 * 1024 * 1024)
         // High: still starts fast, buffers deepest for unstable
         // servers, and retains more behind the playhead.
         BufferProfile.HIGH ->
-            BufferTuning(30_000, 180_000, 750, 2_400, 45_000, 192 * 1024 * 1024)
+            BufferTuning(30_000, 180_000, 500, 1_600, 45_000, 384 * 1024 * 1024)
     }
         return base.copy(targetBufferBytes = MemoryScaling.bufferCapBytes(memoryClassMb, base.targetBufferBytes))
     }
+
+    /**
+     * Capable devices buffer by TIME again (pre-v1.2.197 feel):
+     * the v197 byte cap governing on a high-bitrate title held
+     * far less than 90s ahead, so seeks landed outside the
+     * buffer and refetched. Low-memory devices keep the byte
+     * cap governing for safety.
+     */
+    fun prioritizeTimeOverSize(): Boolean =
+        memoryClassMb == 0 || memoryClassMb >= 384
 
     /**
      * Container MIME from the URL *path* suffix only.

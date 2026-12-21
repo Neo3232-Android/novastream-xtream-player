@@ -527,10 +527,13 @@ fun PlayerScreen(
                 tuning.bufferForPlaybackMs,
                 tuning.bufferForPlaybackAfterRebufferMs,
             )
-            // Byte cap governs: time-only buffering could hold
-            // ~600MB on a 40Mbps title and pressure long play.
+            // Byte cap is a ceiling on low-memory devices;
+            // capable devices buffer by time (deep ahead =
+            // seeks land in-buffer and feel instant).
             .setTargetBufferBytes(tuning.targetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(
+                PlaybackTuning.prioritizeTimeOverSize()
+            )
             // Retain behind the playhead so -10s/seek-back does
             // not refetch and rebuffer on a slow server.
             .setBackBuffer(tuning.backBufferMs, true)
@@ -1420,7 +1423,11 @@ fun PlayerScreen(
      * seeking outside it restarts the stall clock so the new
      * load gets its own full patience.
      */
-    fun phoneSeekTo(targetMs: Long, exact: Boolean = false) {
+    fun phoneSeekTo(
+        targetMs: Long,
+        exact: Boolean = false,
+        exactToleranceMs: Long = 750L,
+    ) {
         val target = targetMs.coerceAtLeast(0L)
         pendingSeekJob?.cancel()
         pendingSeekJob = null
@@ -1439,7 +1446,11 @@ fun PlayerScreen(
                 .forProfile(settings.bufferProfile).backBufferMs
             val inBuffer = target in
                 (current - backBufferMs)..buffered
-            val tolerance = if (exact) 0L else
+            val tolerance = if (exact) {
+                PlaybackRecovery.preciseSeekToleranceMs(
+                    exactToleranceMs, inBuffer,
+                )
+            } else
                 PlaybackRecovery.seekToleranceMs(
                     kotlin.math.abs(target - current), inBuffer,
                 )
@@ -1465,10 +1476,16 @@ fun PlayerScreen(
      * Skip Intro, where landing up to 2s off would break the
      * promise. Transport seeks keep the sync tolerance.
      */
-    fun exactPhoneSeekTo(targetMs: Long) {
-        // Exact must reach phoneSeekTo itself; setting EXACT
-        // first was overwritten by its tolerance calculation.
-        phoneSeekTo(targetMs, exact = true)
+    fun exactPhoneSeekTo(
+        targetMs: Long,
+        toleranceMs: Long = 750L,
+    ) {
+        // Precise-but-fast: exact in-buffer, 750ms keyframe
+        // window outside it. WT/Skip Intro pass 0 = exact.
+        phoneSeekTo(
+            targetMs, exact = true,
+            exactToleranceMs = toleranceMs,
+        )
     }
 
     /** Route a relative seek to whoever owns playback. */
@@ -1509,7 +1526,7 @@ fun PlayerScreen(
                     pendingSeekTargetMs = target
                     pendingSeekJob?.cancel()
                     pendingSeekJob = playerScope.launch {
-                        delay(300L)
+                        delay(120L)
                         if (pendingSeekTargetMs == target) {
                             phoneSeekTo(target)
                         }
@@ -3367,7 +3384,7 @@ fun PlayerScreen(
         ) {
             WatchTogether.SyncAction.PAUSE -> player.pause()
             WatchTogether.SyncAction.HARD_SEEK -> {
-                exactPhoneSeekTo(hostPositionNow)
+                exactPhoneSeekTo(hostPositionNow, toleranceMs = 0L)
             }
             WatchTogether.SyncAction.SCHEDULED_RESUME -> {
                 // Pre-buffer paused at the future host position, then
@@ -3376,7 +3393,8 @@ fun PlayerScreen(
                 exactPhoneSeekTo(
                     WatchTogether.scheduledSeekTarget(
                         hostPositionNow, waitMs,
-                    )
+                    ),
+                    toleranceMs = 0L,
                 )
                 if (waitMs > 0) delay(waitMs)
                 player.play()
@@ -4313,7 +4331,7 @@ fun PlayerScreen(
                 positionMs >= introSeg.startMs && positionMs < introSeg.endMs -> {
                 TextButton(
                     onClick = {
-                        exactPhoneSeekTo(introSeg.endMs)
+                        exactPhoneSeekTo(introSeg.endMs, toleranceMs = 0L)
                         positionMs = introSeg.endMs
                         gestureHint = "Intro skipped"
                     },
@@ -4697,9 +4715,12 @@ fun PlayerScreen(
                                 loadPlaybackUrl(
                                     activePlaybackUrl, handoffResumeMs,
                                 )
-                            } else if (player.playWhenReady) {
+                            } else if (player.isPlaying) {
                                 player.pause()
                             } else {
+                                // Buffering tap = play intent;
+                                // playWhenReady here paused a
+                                // buffering title (v1.2.197).
                                 player.play()
                             }
                         },

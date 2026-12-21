@@ -36,7 +36,7 @@ class V197BatchTest {
     }
 
     @Test fun bufferByteCapsAndSessionScopeType() {
-        assertEquals(128 * 1024 * 1024,
+        assertEquals(256 * 1024 * 1024,
             PlaybackTuning.forProfile(BufferProfile.DEFAULT).targetBufferBytes)
         assertFalse(
             PlayerSession.scopeKey("", "42", "X", "LIVE") ==
@@ -56,7 +56,7 @@ class V197BatchTest {
         val screens = src("com/neo/novastream/ui/Screens.kt")
         assertTrue(screens.contains("Section.HOME, Section.VOD"))
         val player = src("com/neo/novastream/player/PlayerScreen.kt")
-        assertTrue(player.contains("phoneSeekTo(targetMs, exact = true)"))
+        assertTrue(player.contains("exact = true"))
         assertTrue(player.contains("player.playWhenReady"))
     }
 }

@@ -54,9 +54,9 @@ object PlaybackRecovery {
     )
 
     fun liveLatency(profileName: String): LiveLatency = when (profileName) {
-        "LOW" -> LiveLatency(12_000L, 6_000L, 30_000L)
-        "HIGH" -> LiveLatency(35_000L, 15_000L, 90_000L)
-        else -> LiveLatency(20_000L, 10_000L, 45_000L)
+        "LOW" -> LiveLatency(8_000L, 4_000L, 20_000L)
+        "HIGH" -> LiveLatency(20_000L, 10_000L, 45_000L)
+        else -> LiveLatency(12_000L, 6_000L, 30_000L)
     }
 
     /** LiveConfiguration only helps adaptive live (HLS/DASH);
@@ -217,6 +217,20 @@ object PlaybackRecovery {
      * little more tolerance, where a few seconds either way
      * is invisible but a stall is not.
      */
+    /**
+     * Resume/recovery tolerance: exact inside the buffer
+     * (instant anyway); outside it a 750ms sync-point window
+     * lands on the nearby keyframe instead of exact-frame
+     * hunting through a whole GOP over a fresh range request
+     * (v1.2.197 made every resume truly exact and play felt
+     * slow). Landing stays within 0.75s of the promise.
+     * Watch Together / Skip Intro pass 0 and stay exact.
+     */
+    fun preciseSeekToleranceMs(
+        requestedMs: Long,
+        inBuffer: Boolean,
+    ): Long = if (inBuffer) 0L else requestedMs
+
     fun seekToleranceMs(distanceMs: Long, inBuffer: Boolean): Long =
         when {
             inBuffer -> 0L
