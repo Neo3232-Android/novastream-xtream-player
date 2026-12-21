@@ -361,6 +361,48 @@ class BridgeTest {
     }
 
     @Test
+    fun devicePresenceDoesNotSelfTriggerSyncLoop() {
+        // v1.2.192 loop: prepareLocal rewrote the device record
+        // with a fresh lastSeen/updatedAt every sync, so merged
+        // always differed from the vault and another sync was
+        // scheduled forever (constant Syncing/Just now).
+        val first = BridgeSync.prepareLocal(
+            snapshot(favorites = listOf(favorite())),
+            BridgeLocalState(enabled = true, deviceId = "device-a"),
+            now,
+        )
+        val second = BridgeSync.prepareLocal(
+            snapshot(favorites = listOf(favorite())),
+            BridgeLocalState(
+                enabled = true, deviceId = "device-a",
+                shadow = first.state,
+                lastLocalIds = first.representedIds,
+            ),
+            now + 5_000,
+        )
+        assertEquals(
+            first.state.settings.getValue("device:device-a"),
+            second.state.settings.getValue("device:device-a"),
+        )
+        assertFalse(
+            BridgeSync.hasMeaningfulDifference(second.state, first.state),
+        )
+        // A real content change still counts.
+        val changed = BridgeSync.prepareLocal(
+            snapshot(),
+            BridgeLocalState(
+                enabled = true, deviceId = "device-a",
+                shadow = first.state,
+                lastLocalIds = first.representedIds,
+            ),
+            now + 6_000,
+        )
+        assertTrue(
+            BridgeSync.hasMeaningfulDifference(changed.state, first.state),
+        )
+    }
+
+    @Test
     fun syncNowCreatesVaultWithCiphertextOnlyAndRetriesConflict() {
         val server = MockWebServer()
         server.start()

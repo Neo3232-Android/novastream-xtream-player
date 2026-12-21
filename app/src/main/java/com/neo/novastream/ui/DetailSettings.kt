@@ -5814,6 +5814,16 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             item(key = "sync") {
                 SyncBridgeCard(
                     vm = vm,
+                    expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "sync" else "sync" !in searchCollapsed,
+                    onToggle = {
+                        if (settingsQuery.isBlank()) {
+                            expandedSettingsGroup =
+                                if (expandedSettingsGroup == "sync") null else "sync"
+                        } else {
+                            searchCollapsed = if ("sync" in searchCollapsed)
+                                searchCollapsed - "sync" else searchCollapsed + "sync"
+                        }
+                    },
                     onDebugExport = {
                         bridgeDebugLauncher.launch(
                             "streamora-debug-report.json",
@@ -7400,16 +7410,18 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 }
 
 /**
- * Sync & Bridge card (v1.2.190), built to Mohammed's approved
- * preview: expanded Nebula card between Playback and Catalog,
- * vertical accent-gradient line, gradient toggle, pairing-code
- * box with Copy pill, Last synced / Devices / Debug export rows.
- * Opt-in only; the pairing code never leaves this phone except
- * by Mohammed copying it himself.
+ * Sync & Bridge group (v1.2.190, expandable like every other
+ * Settings group since v1.2.193): collapsed summary header,
+ * expanded Nebula controls with vertical accent-gradient line,
+ * gradient toggle, pairing-code box with Copy pill, Last synced
+ * / Devices / Debug export rows. Opt-in only; the pairing code
+ * never leaves this phone except by Mohammed copying it himself.
  */
 @Composable
 internal fun SyncBridgeCard(
     vm: AppViewModel,
+    expanded: Boolean = false,
+    onToggle: () -> Unit = {},
     onDebugExport: () -> Unit,
 ) {
     // Collect here, not in SettingsScreen: Bridge status ticks must
@@ -7419,38 +7431,39 @@ internal fun SyncBridgeCard(
     val clipboard = LocalClipboardManager.current
     var showJoin by remember { mutableStateOf(false) }
     var showNewCode by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(22.dp)
-    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
-    val surface = MaterialTheme.colorScheme.surfaceContainer
-    val cardBrush = remember(surfaceHigh, surface) {
-        Brush.verticalGradient(listOf(surfaceHigh, surface))
+    val summary = when {
+        bridge.syncing || bridge.status == "syncing" ->
+            "Syncing… • Favorites, Continue, resume"
+        bridge.status == "error" ->
+            "Sync problem • Tap to check"
+        bridge.enabled && bridge.lastSyncedAtMs > 0L ->
+            "On • Synced ${bridgeLastSyncedText(bridge).substringBefore(" ·").lowercase()}"
+        bridge.enabled -> "On • Favorites, Continue, resume"
+        else -> "Off • Favorites, Continue, resume everywhere"
     }
+    SettingsGroupCard(
+        title = "Sync & Bridge",
+        subtitle = summary,
+        icon = "sync",
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
     // No IntrinsicSize.Min here (v1.2.192 crash fix): intrinsic
     // measurement reaches GradientButton(fitText=true), whose
     // BoxWithConstraints cannot answer intrinsic queries and
     // crashes composition on entering Settings. The accent line
-    // is an overlay matched to the measured card instead.
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(cardBrush)
-            .border(1.dp, NovaColors.auroraRim, shape),
-    ) {
+    // is an overlay matched to the measured content instead.
+    Box(Modifier.fillMaxWidth()) {
         Box(
             Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 14.dp, top = 16.dp, bottom = 16.dp)
+                .padding(top = 2.dp, bottom = 2.dp)
                 .width(3.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(50))
                 .background(NovaColors.accentGradientVertical),
         )
-        Column(
-            Modifier.padding(
-                start = 30.dp, top = 16.dp, bottom = 16.dp, end = 16.dp,
-            ),
-        ) {
+        Column(Modifier.padding(start = 16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -7460,10 +7473,8 @@ internal fun SyncBridgeCard(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        "Sync & Bridge",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 19.sp, lineHeight = 23.sp,
-                        ),
+                        "Bridge sync",
+                        style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -7651,6 +7662,7 @@ internal fun SyncBridgeCard(
                 }
             }
         }
+    }
     }
 
     if (showJoin) {
@@ -8288,6 +8300,32 @@ private fun SettingsGroupIcon(kind: String) {
                         close()
                     }
                     drawPath(tri, NovaColors.Magenta)
+                }
+                "sync" -> {
+                    drawArc(
+                        NovaColors.Cyan, -35f, 235f, false,
+                        topLeft = Offset(w * 0.16f, h * 0.16f),
+                        size = Size(w * 0.68f, h * 0.68f), style = stroke,
+                    )
+                    drawArc(
+                        NovaColors.Magenta, 145f, 235f, false,
+                        topLeft = Offset(w * 0.16f, h * 0.16f),
+                        size = Size(w * 0.68f, h * 0.68f), style = stroke,
+                    )
+                    val topHead = Path().apply {
+                        moveTo(w * 0.82f, h * 0.10f)
+                        lineTo(w * 0.84f, h * 0.34f)
+                        lineTo(w * 0.62f, h * 0.24f)
+                        close()
+                    }
+                    drawPath(topHead, NovaColors.Cyan)
+                    val bottomHead = Path().apply {
+                        moveTo(w * 0.18f, h * 0.90f)
+                        lineTo(w * 0.16f, h * 0.66f)
+                        lineTo(w * 0.38f, h * 0.76f)
+                        close()
+                    }
+                    drawPath(bottomHead, NovaColors.Magenta)
                 }
                 "extras" -> {
                     listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->

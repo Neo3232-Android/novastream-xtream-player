@@ -533,16 +533,33 @@ object BridgeSync {
         }
 
         val deviceRecordId = "device:${snapshot.deviceId}"
-        val deviceData = buildJsonObject {
-            put("kind", "device")
-            put("deviceId", snapshot.deviceId)
-            put("name", snapshot.deviceName)
-            put("platform", "Android")
-            put("lastSeenAtMs", nowMs)
+        val previousDevice = shadow.settings[deviceRecordId]
+        val previousLastSeen = previousDevice?.data?.long("lastSeenAtMs") ?: 0L
+        // Device presence must not make every sync look changed:
+        // rewriting lastSeen/updatedAt on each prepare made the
+        // post-sync merged state always differ from the vault,
+        // which scheduled another sync forever (Syncing/Just now
+        // loop, v1.2.192). Reuse the shadow record until the name
+        // changes or it is a day old.
+        val deviceUnchanged = previousDevice != null &&
+            !previousDevice.deleted &&
+            previousDevice.data.str("name") == snapshot.deviceName &&
+            previousDevice.data.str("platform") == "Android" &&
+            nowMs - previousLastSeen in 0 until 86_400_000L
+        if (deviceUnchanged) {
+            settings[deviceRecordId] = previousDevice
+        } else {
+            val deviceData = buildJsonObject {
+                put("kind", "device")
+                put("deviceId", snapshot.deviceId)
+                put("name", snapshot.deviceName)
+                put("platform", "Android")
+                put("lastSeenAtMs", nowMs)
+            }
+            settings[deviceRecordId] = record(
+                deviceRecordId, nowMs, snapshot.deviceId, deviceData,
+            )
         }
-        settings[deviceRecordId] = record(
-            deviceRecordId, nowMs, snapshot.deviceId, deviceData,
-        )
         mark("settings", deviceRecordId)
 
         // Explicit deletions: represented after the last sync, absent
@@ -646,6 +663,27 @@ object BridgeSync {
             history = history,
             progress = progress,
         ).normalized()
+    }
+
+    /**
+     * True when [merged] carries a real content change the vault
+     * ([vault]) does not have yet. Device-presence records are
+     * ignored: they are bookkeeping, and treating a fresh
+     * lastSeen timestamp as a change self-triggered an endless
+     * sync loop. Normalization tombstones still count.
+     */
+    fun hasMeaningfulDifference(
+        merged: BridgeState,
+        vault: BridgeState,
+    ): Boolean {
+        fun withoutDevices(state: BridgeState): BridgeState =
+            state.copy(
+                settings = state.settings.filterValues {
+                    it.data.str("kind") != "device"
+                },
+            )
+        return withoutDevices(merged.normalized()) !=
+            withoutDevices(vault.normalized())
     }
 
     fun fingerprint(snapshot: Snapshot): String {

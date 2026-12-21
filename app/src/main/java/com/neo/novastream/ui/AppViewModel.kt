@@ -7326,7 +7326,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 publishBridgeUi(syncing = false)
                 // Normalization tombstones or edits made during the
                 // sync still need one more push to reach the vault.
-                if (merged != result.state ||
+                if (BridgeSync.hasMeaningfulDifference(
+                        merged, result.state,
+                    ) ||
                     currentPrepared.fingerprint != prepared.fingerprint
                 ) {
                     bridgePending = true
@@ -7368,9 +7370,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (bridgePending && bridgeLocal.enabled &&
                     !watchingNow
                 ) {
-                    scheduleBridgeSync(
-                        delayMs = 1_200L, checkFingerprint = false,
-                    )
+                    // Fingerprint-checked: if nothing really
+                    // changed since the applied state, this stops
+                    // instead of syncing forever.
+                    scheduleBridgeSync(delayMs = 1_200L)
                 } else {
                     publishBridgeUi(syncing = false)
                 }

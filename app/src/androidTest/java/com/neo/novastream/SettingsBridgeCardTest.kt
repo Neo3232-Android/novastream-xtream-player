@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
  * Regression test for the v1.2.191 Settings crash: SyncBridgeCard
  * used IntrinsicSize.Min, forcing intrinsic measurement through
  * GradientButton(fitText=true) / BoxWithConstraints, which cannot
- * answer intrinsic queries. Rendering the real card as a
+ * answer intrinsic queries. Rendering the real expanded group as a
  * LazyColumn item (the Settings navigation path) must compose,
  * measure and draw without crashing.
  */
@@ -41,7 +41,7 @@ class SettingsBridgeCardTest {
                     MaterialTheme {
                         LazyColumn {
                             item(key = "sync") {
-                                SyncBridgeCard(vm = vm, onDebugExport = {})
+                                SyncBridgeCard(vm = vm, expanded = true, onToggle = {}, onDebugExport = {})
                             }
                         }
                     }
