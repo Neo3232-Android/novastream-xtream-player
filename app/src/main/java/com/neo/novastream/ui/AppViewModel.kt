@@ -306,8 +306,9 @@ data class UiState(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val store = Store(application)
-    private val castDb by lazy { CastIndexDb(application) }
+    private val container = com.neo.novastream.di.AppContainer(application)
+    private val store get() = container.store
+    private val castDb get() = container.castDb
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
     private val _catalogLoadState = MutableStateFlow(CatalogLoadState())
@@ -387,7 +388,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
     /** Generation guard: stale loads never touch state/cache again. */
-    private val catalogVm = CatalogViewModel()
+    private val catalogVm = container.catalogViewModel()
     private val metadataVm = MetadataViewModel(keyOf = { detailKey(it) })
     private var catalogLoadProfileId: String = ""
     private var derivedJob: Job? = null

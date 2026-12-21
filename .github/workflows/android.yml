@@ -67,6 +67,8 @@ jobs:
             buildscript-gradle.lockfile
             app/gradle.lockfile
             app/buildscript-gradle.lockfile
+            core/gradle.lockfile
+            core/buildscript-gradle.lockfile
             baselineprofile/gradle.lockfile
             baselineprofile/buildscript-gradle.lockfile
           if-no-files-found: ignore

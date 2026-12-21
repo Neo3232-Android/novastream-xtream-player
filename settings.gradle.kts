@@ -14,4 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "NovaStream"
 include(":app")
+include(":core")
 include(":baselineprofile")
