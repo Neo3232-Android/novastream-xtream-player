@@ -103,23 +103,6 @@ object AnimationPrefs {
 }
 
 /**
- * Card entrance gate: Animation v2 plays the first time a card is
- * composed, including while scrolling; revisits paint instantly so
- * tab switches and scroll-back stay smooth.
- */
-object ScrollEntranceGate {
-    private val seen = LinkedHashSet<String>()
-    @Synchronized
-    fun claim(itemKey: String): Boolean {
-        if (itemKey in seen) return false
-        if (seen.size > 4000) seen.clear()
-        seen.add(itemKey)
-        return true
-    }
-    @Synchronized fun resetForTest() = seen.clear()
-}
-
-/**
  * NovaStream design tokens — cinematic streaming look:
  * near-black surfaces, violet → magenta → cyan accent gradient,
  * glass panels with hairline borders.

@@ -271,17 +271,10 @@ fun Modifier.cardMotion(
     pressedScale: Float = 0.94f,
     animateEntrance: Boolean = true,
 ): Modifier {
-    val itemKey = "${item.type}_${item.id}"
-    val shouldAnimate = remember(itemKey, animateEntrance) {
-        animateEntrance && AnimationPrefs.bouncy &&
-            ScrollEntranceGate.claim(itemKey)
-    }
-    val progress = remember(itemKey) {
-        Animatable(if (shouldAnimate) 0f else 1f)
-    }
-    var entranceDone by remember(itemKey) { mutableStateOf(!shouldAnimate) }
-    LaunchedEffect(itemKey) {
-        if (shouldAnimate) {
+    val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
+    var entranceDone by remember { mutableStateOf(!animateEntrance) }
+    LaunchedEffect(Unit) {
+        if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,
