@@ -2831,8 +2831,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(catalogRefreshPrompt = false) }
     }
 
-    /** Refresh now on the due prompt: a normal manual refresh. */
-    fun refreshCatalogFromPrompt() = refreshCatalog()
+    /**
+     * Refresh now on the due prompt (v1.2.189): navigate to the
+     * catalog refresh screen immediately — synchronous state, so
+     * the Live/Movies/Series progress page is the next frame,
+     * never a background update behind browsing. The manual
+     * refresh then runs on that screen (background = false).
+     */
+    fun refreshCatalogFromPrompt() {
+        if (_state.value.activeProfile == null) return
+        _catalogLoadState.value = CatalogLoadState(loadStep = "account")
+        _state.update {
+            it.copy(
+                catalogRefreshPrompt = false,
+                pendingAutoRefresh = false,
+                catalogLoading = true,
+                showLoadingScreen = true,
+                catalogUpdating = false,
+            )
+        }
+        refreshCatalog()
+    }
 
     private var catalogRefreshPromptDeferredUntilMs: Long = 0L
 
