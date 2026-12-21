@@ -87,6 +87,7 @@ class Store(rawContext: Context) {
     // would otherwise keep that component (and its window /
     // view hierarchy) alive for the whole process.
     private val context: Context = rawContext.applicationContext
+    private val catalogRoom by lazy { CatalogRoomStore(context) }
 
     private object Keys {
         val PROFILES = stringPreferencesKey("profiles")
@@ -963,14 +964,19 @@ class Store(rawContext: Context) {
     // ---- Catalog cache (files, one per profile) ----
 
     /** Hashed filename: profile IDs can come from imported backups (path traversal). */
-    private fun cacheFile(profileId: String): File {
-        val hash = MessageDigest.getInstance("SHA-256")
+    private fun profileHash(profileId: String): String =
+        MessageDigest.getInstance("SHA-256")
             .digest(profileId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return File(context.filesDir, "catalog_$hash.json")
-    }
+
+    private fun cacheFile(profileId: String): File =
+        File(context.filesDir, "catalog_${profileHash(profileId)}.json")
 
     suspend fun loadCatalogCache(profileId: String): Catalog? = withContext(Dispatchers.IO) {
+        // Room paging store first; any Room failure falls back to
+        // the file cache below (rollback builds keep working).
+        runCatching { catalogRoom.load(profileHash(profileId)) }
+            .getOrNull()?.let { return@withContext it.plainForm() }
         val file = cacheFile(profileId)
         if (!file.exists() || file.length() > MAX_CACHE_BYTES) return@withContext null
         // LRU touch + trim other profiles (IO thread, cheap listing).
@@ -1029,6 +1035,11 @@ class Store(rawContext: Context) {
                     // LRU-trim oldest other profiles (v1.2.50).
                     trimCatalogCaches(keepName = target.name)
                 }
+                if (shouldCommit()) {
+                    runCatching {
+                        catalogRoom.save(profileHash(profileId), catalog.storedForm())
+                    }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 runCatching { tmp.delete() }
                 throw e
@@ -1040,7 +1051,23 @@ class Store(rawContext: Context) {
         }
     }
 
+    /** One page of stored-form items from Room (LIMIT/OFFSET). */
+    suspend fun catalogPage(
+        profileId: String,
+        type: ContentType,
+        limit: Int,
+        offset: Int,
+    ): List<StreamItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            catalogRoom.page(profileHash(profileId), type, limit, offset)
+                .map { it.plainForm() }
+        }.getOrDefault(emptyList())
+    }
+
     fun deleteCatalogCache(profileId: String) {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { catalogRoom.delete(profileHash(profileId)) }
+        }
         synchronized(CATALOG_CACHE_LOCK) {
             runCatching { cacheFile(profileId).delete() }
             runCatching {
@@ -1054,6 +1081,9 @@ class Store(rawContext: Context) {
     }
 
     fun clearCatalogCaches() {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { catalogRoom.clear() }
+        }
         synchronized(CATALOG_CACHE_LOCK) {
             context.filesDir.listFiles { f ->
                 f.name.startsWith("catalog_") || f.name.startsWith("browse_")
