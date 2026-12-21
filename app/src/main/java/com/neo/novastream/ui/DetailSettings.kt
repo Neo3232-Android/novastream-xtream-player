@@ -7691,7 +7691,7 @@ internal fun SyncBridgeCard(
                 "Enter the pairing code from your other device. " +
                     "This phone joins that vault and pulls its " +
                     "favorites, Continue, resume, history, " +
-                    history and settings. Treat the code " +
+                    "settings. Treat the code " +
                     "like a password — anyone with it can join.",
             )
             Spacer(Modifier.height(14.dp))
