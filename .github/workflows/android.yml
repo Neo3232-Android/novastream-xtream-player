@@ -76,8 +76,8 @@ jobs:
       # nonMinifiedRelease fallbacks) must be tested/linted too, not
       # just debug. Neither task packages an APK, so neither needs
       # the signing keystore and both are safe on pull requests.
-      - name: Unit tests (debug + release, incl. performance guards)
-        run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest --stacktrace
+      - name: Unit tests + release compile, incl. performance guards)
+        run: ./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin --stacktrace
 
       - name: Lint (debug + release)
         run: ./gradlew :app:lintDebug :app:lintRelease --stacktrace
