@@ -301,19 +301,6 @@ class BackgroundAudioService : MediaSessionService() {
             null
         }
 
-    companion object {
-        fun isAllowedController(
-            controllerPackage: String,
-            ownPackage: String,
-        ): Boolean = controllerPackage == ownPackage ||
-            controllerPackage in setOf(
-                "com.android.systemui",
-                "android",
-                "com.android.bluetooth",
-                "com.google.android.bluetooth",
-            )
-    }
-
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep playing when the task is swiped away while audio
         // is actually playing; otherwise do not linger.
@@ -337,6 +324,17 @@ class BackgroundAudioService : MediaSessionService() {
     }
 
     companion object {
+        fun isAllowedController(
+            controllerPackage: String,
+            ownPackage: String,
+        ): Boolean = controllerPackage == ownPackage ||
+            controllerPackage in setOf(
+                "com.android.systemui",
+                "android",
+                "com.android.bluetooth",
+                "com.google.android.bluetooth",
+            )
+
         const val ACTION_ATTACH =
             "com.neo.novastream.action.BACKGROUND_AUDIO_ATTACH"
         private const val CHANNEL_ID = "background_audio"
