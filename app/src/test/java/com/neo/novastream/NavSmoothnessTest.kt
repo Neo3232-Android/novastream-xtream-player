@@ -30,7 +30,9 @@ class NavSmoothnessTest {
         val s = screens()
         assertTrue(s.contains("Tab switch: no whole-screen"))
         assertTrue(s.contains("uiState.categoryCountsKey == countsKey"))
-        assertTrue(s.contains("animateEntrance = animateCardEntrance"))
+        assertTrue(s.contains("animateEntrance = true"))
+        assertFalse(s.contains("uiState.visited"))
+        assertFalse(s.contains("animateCardEntrance"))
         assertTrue(s.contains("BackgroundWorkGate.onTransition()"))
     }
 }

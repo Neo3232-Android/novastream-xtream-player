@@ -227,7 +227,6 @@ class BrowseUiState(initialSort: SortMode) {
     var totalVersions by mutableIntStateOf(0)
     /** Full prepared count; > sorted.size only on snapshot paint. */
     var totalItems by mutableIntStateOf(0)
-    var visited by mutableStateOf(false)
     var categoryCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var categoryCountsKey: String? = null
     private val scrollByFilter = mutableMapOf<String, BrowseScroll>()
@@ -3550,13 +3549,10 @@ fun BrowseScreen(
     var versionsFor by remember { mutableStateOf<StreamItem?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
-    // First visit keeps Animation v2 card entrance; switching
-    // back must paint instantly, not replay every card bounce.
-    val animateCardEntrance = remember(type) { !uiState.visited }
-    LaunchedEffect(type) {
-        delay(700)
-        uiState.visited = true
-    }
+    // Animation v2 entrance runs for every newly composed card:
+    // entering while scrolling and re-entering a tab both bounce.
+    // Lazy item keys keep already-visible cards composed, so they
+    // do not replay; the motion is one transform-only layer.
 
     // v1.2.46: browse header/search/category/count are the first
     // full-span item INSIDE the lazy grid/list, so everything scrolls
@@ -4186,7 +4182,7 @@ fun BrowseScreen(
                         },
                         watched = cardKey in state.watchedKeys,
                         naturalAspect = true,
-                        animateEntrance = animateCardEntrance,
+                        animateEntrance = true,
                         badgeLabel = browseBadgeLabel(state, item),
                         versionsCount = state.versionsByItemKey[cardKey]
                             ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -4241,7 +4237,7 @@ fun BrowseScreen(
                         },
                         index = index,
                         watched = cardKey in state.watchedKeys,
-                        animateEntrance = animateCardEntrance,
+                        animateEntrance = true,
                         badgeLabel = browseBadgeLabel(state, item),
                         versionsCount = state.versionsByItemKey[cardKey]
                             ?.size ?: uiState.versionCounts[cardKey] ?: 0,
