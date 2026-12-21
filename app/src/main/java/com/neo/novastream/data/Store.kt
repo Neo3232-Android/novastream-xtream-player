@@ -153,6 +153,10 @@ class Store(rawContext: Context) {
         // imdbId -> Wikidata franchise members (P179 collection).
         val FRANCHISE_MEMBERS =
             stringPreferencesKey("franchise_members_v1")
+        // Private Bridge (v1.2.190): opt-in encrypted sync state.
+        // The pairing code inside is Keystore-encrypted; the shadow
+        // is the last merged vault state for tombstone detection.
+        val BRIDGE_STATE = stringPreferencesKey("bridge_state_v1")
     }
 
     private val json = JsonUtil.json
@@ -494,6 +498,15 @@ class Store(rawContext: Context) {
     val history: Flow<List<HistoryItem>> = keyFlow(Keys.HISTORY) { raw -> decodeList(raw, HistoryItem.serializer()).map { it.plainForm() } }
     val continueWatching: Flow<List<ContinueItem>> = keyFlow(Keys.CONTINUE) { raw -> decodeList(raw, ContinueItem.serializer()).map { it.plainForm() } }
     val downloads: Flow<List<DownloadEntry>> = keyFlow(Keys.DOWNLOADS) { decodeList(it, DownloadEntry.serializer()) }
+    val bridgeState: Flow<BridgeLocalState> = keyFlow(Keys.BRIDGE_STATE) { raw ->
+        raw?.let {
+            runCatching {
+                BridgeCrypto.json.decodeFromString(
+                    BridgeLocalState.serializer(), it,
+                )
+            }.getOrNull()
+        } ?: BridgeLocalState()
+    }
     val watchlist: Flow<List<FavItem>> = keyFlow(Keys.WATCHLIST) { raw -> decodeList(raw, FavItem.serializer()).map { it.plainForm() } }
     val favGroups: Flow<List<FavGroup>> = keyFlow(Keys.FAV_GROUPS) { decodeList(it, FavGroup.serializer()) }
     val hiddenCategories: Flow<List<HiddenCategory>> = keyFlow(Keys.HIDDEN_CATEGORIES) { decodeList(it, HiddenCategory.serializer()) }
@@ -881,6 +894,13 @@ class Store(rawContext: Context) {
     }
 
     suspend fun saveDownloads(list: List<DownloadEntry>) = saveList(Keys.DOWNLOADS, list, DownloadEntry.serializer())
+    suspend fun saveBridgeState(state: BridgeLocalState) {
+        context.dataStore.edit {
+            it[Keys.BRIDGE_STATE] = BridgeCrypto.json.encodeToString(
+                BridgeLocalState.serializer(), state,
+            )
+        }
+    }
     suspend fun saveWatchlist(list: List<FavItem>) = saveList(Keys.WATCHLIST, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveFavGroups(list: List<FavGroup>) = saveList(Keys.FAV_GROUPS, list, FavGroup.serializer())
     suspend fun saveHiddenCategories(list: List<HiddenCategory>) =

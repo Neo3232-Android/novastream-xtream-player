@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.ui.geometry.Offset
@@ -57,6 +58,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -5084,6 +5086,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     // collect them, never the root.
     val downloadsState by vm.downloadsState.collectAsState()
     val progress by vm.progressState.collectAsState()
+    val bridge by vm.bridgeUiState.collectAsState()
     var showPinSetup by remember { mutableStateOf(false) }
     var showViewers by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
@@ -5270,6 +5273,35 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }.onFailure {
                 NovaToast.makeText(
                     context, "Export failed", NovaToast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val bridgeDebugLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            settingsScope.launch {
+                val ok = runCatching {
+                    val text = withContext(Dispatchers.Default) {
+                        vm.bridgeDebugExport()
+                    }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)
+                            ?.use { out ->
+                                out.write(text.toByteArray(Charsets.UTF_8))
+                            } ?: error("no output")
+                    }
+                    true
+                }.getOrDefault(false)
+                NovaToast.makeText(
+                    context,
+                    if (ok) {
+                        "Safe debug report saved (no credentials or URLs)"
+                    } else {
+                        "Export failed"
+                    },
+                    NovaToast.LENGTH_LONG,
                 ).show()
             }
         }
@@ -5776,6 +5808,20 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             )
         }
                 }
+            }
+        }
+
+        if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("sync"))) {
+            item(key = "sync") {
+                SyncBridgeCard(
+                    vm = vm,
+                    bridge = bridge,
+                    onDebugExport = {
+                        bridgeDebugLauncher.launch(
+                            "streamora-debug-report.json",
+                        )
+                    },
+                )
             }
         }
 
@@ -7355,9 +7401,514 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     }
 }
 
+/**
+ * Sync & Bridge card (v1.2.190), built to Mohammed's approved
+ * preview: expanded Nebula card between Playback and Catalog,
+ * vertical accent-gradient line, gradient toggle, pairing-code
+ * box with Copy pill, Last synced / Devices / Debug export rows.
+ * Opt-in only; the pairing code never leaves this phone except
+ * by Mohammed copying it himself.
+ */
+@Composable
+private fun SyncBridgeCard(
+    vm: AppViewModel,
+    bridge: BridgeUiState,
+    onDebugExport: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var showJoin by remember { mutableStateOf(false) }
+    var showNewCode by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(22.dp)
+    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val cardBrush = remember(surfaceHigh, surface) {
+        Brush.verticalGradient(listOf(surfaceHigh, surface))
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(cardBrush)
+            .border(1.dp, NovaColors.auroraRim, shape)
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+            .padding(start = 14.dp, top = 16.dp, bottom = 16.dp, end = 16.dp),
+    ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(50))
+                .background(NovaColors.accentGradientVertical),
+        )
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        "Sync & Bridge",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp, lineHeight = 23.sp,
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Favorites, Continue, resume everywhere",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.sp, lineHeight = 17.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+                BridgeToggle(
+                    checked = bridge.enabled,
+                    onCheckedChange = { vm.setBridgeEnabled(it) },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Encrypted on this phone before it leaves. " +
+                    "The bridge only ever stores scrambled data.",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp, lineHeight = 20.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (bridge.pairingCode.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            MaterialTheme.colorScheme
+                                .surfaceContainerHighest.copy(alpha = 0.72f),
+                        )
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(18.dp),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            "Pairing code",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        Text(
+                            bridge.pairingCode,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp, lineHeight = 24.sp,
+                                letterSpacing = 1.sp,
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    GradientButton(
+                        text = "Copy",
+                        fitText = true,
+                        minHeight = 42.dp,
+                        onClick = {
+                            clipboard.setText(
+                                AnnotatedString(bridge.pairingCode),
+                            )
+                            NovaToast.makeText(
+                                context,
+                                "Pairing code copied — keep it private",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            BridgeRow(
+                label = "Last synced",
+                value = bridgeLastSyncedText(bridge),
+            )
+            BridgeDivider()
+            BridgeRow(
+                label = "Devices",
+                value = bridgeDevicesText(bridge),
+            )
+            BridgeDivider()
+            BridgeRow(
+                label = "Debug export",
+                value = "Share a safe report",
+                onClick = onDebugExport,
+            )
+            val statusText = when {
+                bridge.syncing || bridge.status == "syncing" ->
+                    "Syncing…"
+                bridge.status == "waiting" ->
+                    "Will sync after playback"
+                bridge.status == "error" && bridge.error.isNotBlank() ->
+                    bridge.error
+                !bridge.enabled && bridge.pairingCode.isNotBlank() ->
+                    "Sync is off — your data stays on this phone"
+                else -> ""
+            }
+            if (statusText.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp, lineHeight = 17.sp,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (bridge.status == "error") {
+                        NovaColors.Magenta
+                    } else {
+                        NovaColors.Cyan
+                    },
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            if (bridge.pairingCode.isBlank()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GradientButton(
+                        text = "Create code",
+                        fitText = true,
+                        minHeight = 46.dp,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (vm.generateBridgeCode()) {
+                                NovaToast.makeText(
+                                    context,
+                                    "Bridge on — copy the code to " +
+                                        "your other device",
+                                    NovaToast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    )
+                    GlassButton(
+                        text = "Join with code",
+                        small = true,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = { showJoin = true },
+                    )
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassButton(
+                        text = "Sync now",
+                        icon = Icons.Filled.Refresh,
+                        small = true,
+                        compact = true,
+                        enabled = bridge.enabled && !bridge.syncing,
+                        modifier = Modifier.weight(1f),
+                        onClick = { vm.syncBridgeNow() },
+                    )
+                    GlassButton(
+                        text = "Join code",
+                        small = true,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = { showJoin = true },
+                    )
+                    GlassButton(
+                        text = "New code",
+                        small = true,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = { showNewCode = true },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showJoin) {
+        var codeInput by remember { mutableStateOf("") }
+        var joinError by remember { mutableStateOf("") }
+        NovaDialog(
+            onDismissRequest = { showJoin = false },
+            icon = Icons.Filled.Sync,
+            title = "Join with code",
+            subtitle = "Sync & Bridge",
+            buttons = {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = { showJoin = false },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                GradientButton(
+                    text = "Join",
+                    fitText = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (vm.joinBridge(codeInput)) {
+                            showJoin = false
+                            NovaToast.makeText(
+                                context,
+                                "Joining your Bridge…",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            joinError = "That code doesn't look " +
+                                "complete — check it and try again."
+                        }
+                    },
+                )
+            },
+        ) {
+            NovaDialogText(
+                "Enter the pairing code from your other device. " +
+                    "This phone joins that vault and pulls its " +
+                    "favorites, Continue, resume, history, " +
+                    "downloads list and settings. Treat the code " +
+                    "like a password — anyone with it can join.",
+            )
+            Spacer(Modifier.height(14.dp))
+            OutlinedTextField(
+                value = codeInput,
+                onValueChange = {
+                    codeInput = it.uppercase().take(16)
+                    joinError = ""
+                },
+                label = { Text("Pairing code") },
+                placeholder = { Text("XXXX-XXXX-XXXX") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = novaFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (joinError.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    joinError,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NovaColors.Magenta,
+                )
+            }
+        }
+    }
+
+    if (showNewCode) {
+        NovaDialog(
+            onDismissRequest = { showNewCode = false },
+            icon = Icons.Filled.Refresh,
+            title = "Create a new code?",
+            subtitle = "Sync & Bridge",
+            danger = true,
+            buttons = {
+                GlassButton(
+                    text = "Keep mine",
+                    onClick = { showNewCode = false },
+                    modifier = Modifier.weight(1f), compact = true,
+                )
+                GradientButton(
+                    text = "New code",
+                    fitText = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        showNewCode = false
+                        if (vm.generateBridgeCode()) {
+                            NovaToast.makeText(
+                                context,
+                                "New code created — other devices " +
+                                    "need it to keep syncing",
+                                NovaToast.LENGTH_LONG,
+                            ).show()
+                        }
+                    },
+                )
+            },
+        ) {
+            NovaDialogText(
+                "This phone starts a fresh vault with a new " +
+                    "pairing code. Your other devices keep the " +
+                    "old code and stop syncing with this phone " +
+                    "until you enter the new code on them. " +
+                    "Nothing on this phone is deleted.",
+            )
+        }
+    }
+}
+
+@Composable
+private fun BridgeToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val thumbOffset by animateFloatAsState(
+        targetValue = if (checked) 24f else 0f,
+        animationSpec = if (AnimationPrefs.bouncy) {
+            spring(dampingRatio = 0.62f, stiffness = 420f)
+        } else {
+            tween(durationMillis = 220, easing = FastOutSlowInEasing)
+        },
+        label = "bridgeToggle",
+    )
+    Box(
+        modifier = Modifier
+            .size(width = 56.dp, height = 48.dp)
+            .pressBounce(interaction, 0.94f)
+            .semantics {
+                role = Role.Switch
+                contentDescription = "Sync & Bridge"
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { onCheckedChange(!checked) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 56.dp, height = 32.dp)
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (checked) {
+                        Modifier.background(NovaColors.accentGradient)
+                    } else {
+                        Modifier.background(
+                            MaterialTheme.colorScheme
+                                .surfaceContainerHighest,
+                        ).border(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(50),
+                        )
+                    },
+                )
+                .padding(3.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .graphicsLayer {
+                        translationX = thumbOffset.dp.toPx()
+                    }
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BridgeRow(
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pressBounce(interaction, 0.98f)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp, lineHeight = 20.sp,
+            ),
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp, lineHeight = 18.sp,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun BridgeDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    )
+}
+
+private fun bridgeLastSyncedText(bridge: BridgeUiState): String {
+    if (bridge.syncing || bridge.status == "syncing") return "Syncing…"
+    if (bridge.lastSyncedAtMs <= 0L) return "Never"
+    val ageMs = System.currentTimeMillis() - bridge.lastSyncedAtMs
+    val whenText = when {
+        ageMs < 90_000L -> "Just now"
+        ageMs < 3_600_000L -> "${ageMs / 60_000L}m ago"
+        ageMs < 86_400_000L -> "${ageMs / 3_600_000L}h ago"
+        else -> java.text.SimpleDateFormat(
+            "d MMM, HH:mm", java.util.Locale.getDefault(),
+        ).format(java.util.Date(bridge.lastSyncedAtMs))
+    }
+    val device = bridge.deviceName
+        .removePrefix("realme ").removePrefix("samsung ")
+        .ifBlank { "This phone" }
+    return "$whenText · $device"
+}
+
+private fun bridgeDevicesText(bridge: BridgeUiState): String {
+    val names = bridge.deviceNames.filter { it.isNotBlank() }
+    if (names.isEmpty()) return "This phone"
+    if (names.size == 1 && names.first() == bridge.deviceName) {
+        return "This phone"
+    }
+    val shown = names.take(2).joinToString(" · ")
+    return if (names.size > 2) "$shown +${names.size - 2}" else shown
+}
+
 private val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
     "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility",
     "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on background audio lock screen bluetooth notification cast chromecast brightness volume",
+    "sync" to "Sync & Bridge Favorites, Continue, resume everywhere sync bridge pairing code copy generate join encrypted favorites continue resume history downloads settings devices debug export safe report",
     "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account",
     "downloads" to "Downloads & storage Folder • Wi-Fi only • schedule • speed download folder storage wifi wi-fi only schedule hours night speed limit kbps mbps pause resume share export orphan cleanup free space total metered data saver",
     "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language",

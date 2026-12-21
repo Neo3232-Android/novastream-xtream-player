@@ -1,0 +1,469 @@
+package com.neo.novastream.data
+
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Private Streamora Bridge client (v1.2.190).
+ *
+ * This is the Android port of `streamora-bridge/client/bridge-client.mjs`.
+ * The derivation strings, PBKDF2 parameters, payload envelope and record
+ * shape must stay byte-compatible with that reference client:
+ *
+ *   vaultId    = sha256hex("streamora-bridge-v1:vault:" + code)
+ *   writeToken = sha256hex("streamora-bridge-v1:write:" + code)
+ *   key        = PBKDF2-HMAC-SHA256(code,
+ *                  salt="streamora-bridge-v1:key:"+vaultId,
+ *                  210_000 iterations) -> AES-GCM-256
+ *
+ * The pairing code never leaves the device. The server only stores
+ * `{version, iv, ciphertext}` for a hashed vault id.
+ */
+object BridgeCrypto {
+    const val BASE_URL = "https://streamora-bridge.dealhunt-gdh.workers.dev"
+    val COLLECTIONS = listOf(
+        "favorites", "progress", "history", "downloads", "settings",
+    )
+
+    private const val ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    private val forbiddenField = Regex(
+        "(password|passwd|username|credential|token|secret|stream_?url|m3u|xtream|server_?url|api_?key)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val streamUrl = Regex(
+        "^(https?|rtmp|rtsp)://.*\\.(m3u8?|ts|mp4|mkv)(\\?|$)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val timestampFormat: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+            .withZone(ZoneOffset.UTC)
+
+    val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+        // The reference state always carries every collection and
+        // every record's deleted flag; keep that exact wire shape.
+        encodeDefaults = true
+    }
+
+    fun generatePairingCode(random: SecureRandom = SecureRandom()): String {
+        val raw = buildString(12) {
+            repeat(12) { append(ALPHABET[random.nextInt(ALPHABET.length)]) }
+        }
+        return formatPairingCode(raw)
+    }
+
+    fun normalizeCode(code: String): String =
+        code.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }
+
+    fun formatPairingCode(code: String): String {
+        val normalized = normalizeCode(code)
+        return if (normalized.length == 12) {
+            "${normalized.substring(0, 4)}-" +
+                "${normalized.substring(4, 8)}-" +
+                normalized.substring(8, 12)
+        } else {
+            normalized
+        }
+    }
+
+    fun isValidPairingCode(code: String): Boolean =
+        normalizeCode(code).length == 12
+
+    fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    fun timestamp(epochMs: Long): String =
+        timestampFormat.format(Instant.ofEpochMilli(epochMs.coerceAtLeast(0L)))
+
+    fun timestampMs(value: String): Long = runCatching {
+        Instant.parse(value).toEpochMilli()
+    }.getOrDefault(0L)
+
+    data class Identity(
+        val vaultId: String,
+        val writeToken: String,
+        val key: SecretKeySpec,
+    )
+
+    fun deriveIdentity(code: String): Identity {
+        val normalized = normalizeCode(code)
+        require(normalized.length >= 12) { "pairing code too short" }
+        val vaultId = sha256Hex("streamora-bridge-v1:vault:$normalized")
+        val writeToken = sha256Hex("streamora-bridge-v1:write:$normalized")
+        val spec = PBEKeySpec(
+            normalized.toCharArray(),
+            "streamora-bridge-v1:key:$vaultId".toByteArray(Charsets.UTF_8),
+            210_000,
+            256,
+        )
+        val keyBytes = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return Identity(
+            vaultId = vaultId,
+            writeToken = writeToken,
+            key = SecretKeySpec(keyBytes, "AES"),
+        )
+    }
+
+    fun assertClean(value: JsonElement, path: String = "") {
+        when (value) {
+            is JsonObject -> value.forEach { (key, child) ->
+                require(!forbiddenField.containsMatchIn(key)) {
+                    "refusing to sync credential-shaped field: $path.$key"
+                }
+                assertClean(child, "$path.$key")
+            }
+            is JsonArray -> value.forEachIndexed { index, child ->
+                assertClean(child, "$path[$index]")
+            }
+            is JsonPrimitive -> {
+                if (value.isString) {
+                    require(!streamUrl.containsMatchIn(value.content)) {
+                        "refusing to sync stream URL at $path"
+                    }
+                }
+            }
+            JsonNull -> Unit
+        }
+    }
+
+    data class EncryptedState(val iv: String, val ciphertext: String)
+
+    fun encryptState(
+        identity: Identity,
+        state: BridgeState,
+        random: SecureRandom = SecureRandom(),
+    ): EncryptedState {
+        val stateJson = json.encodeToJsonElement(BridgeState.serializer(), state)
+        assertClean(stateJson)
+        val iv = ByteArray(12).also(random::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, identity.key, GCMParameterSpec(128, iv))
+        val plaintext = json.encodeToString(
+            buildJsonObject {
+                put("v", 1)
+                put("state", stateJson)
+            },
+        ).toByteArray(Charsets.UTF_8)
+        val ciphertext = cipher.doFinal(plaintext)
+        return EncryptedState(
+            iv = Base64.getEncoder().encodeToString(iv),
+            ciphertext = Base64.getEncoder().encodeToString(ciphertext),
+        )
+    }
+
+    fun decryptState(
+        identity: Identity,
+        ivBase64: String,
+        ciphertextBase64: String,
+    ): BridgeState {
+        val iv = Base64.getDecoder().decode(ivBase64)
+        val ciphertext = Base64.getDecoder().decode(ciphertextBase64)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, identity.key, GCMParameterSpec(128, iv))
+        val plaintext = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        val parsed = json.parseToJsonElement(plaintext).jsonObject
+        require(parsed["v"]?.jsonPrimitive?.content == "1") {
+            "unsupported bridge payload version"
+        }
+        val stateElement = parsed["state"] ?: error("bridge payload missing state")
+        assertClean(stateElement)
+        return json.decodeFromJsonElement(BridgeState.serializer(), stateElement)
+            .normalized()
+    }
+
+    /**
+     * Newest record wins; equal timestamps use the same deviceId
+     * tie-break as the reference client, so every platform converges
+     * to the same winner without a coordinator.
+     */
+    fun mergeStates(a: BridgeState, b: BridgeState): BridgeState {
+        fun mergeCollection(
+            left: Map<String, BridgeRecord>,
+            right: Map<String, BridgeRecord>,
+        ): Map<String, BridgeRecord> {
+            val out = LinkedHashMap<String, BridgeRecord>()
+            (left.keys + right.keys).sorted().forEach { id ->
+                val ra = left[id]
+                val rb = right[id]
+                out[id] = when {
+                    ra == null -> rb!!
+                    rb == null -> ra
+                    else -> {
+                        val ta = timestampMs(ra.updatedAt)
+                        val tb = timestampMs(rb.updatedAt)
+                        when {
+                            ta != tb -> if (ta > tb) ra else rb
+                            ra.updatedAt != rb.updatedAt ->
+                                if (ra.updatedAt > rb.updatedAt) ra else rb
+                            else -> if (ra.deviceId >= rb.deviceId) ra else rb
+                        }
+                    }
+                }
+            }
+            return out
+        }
+        return BridgeState(
+            favorites = mergeCollection(a.favorites, b.favorites),
+            progress = mergeCollection(a.progress, b.progress),
+            history = mergeCollection(a.history, b.history),
+            downloads = mergeCollection(a.downloads, b.downloads),
+            settings = mergeCollection(a.settings, b.settings),
+        )
+    }
+}
+
+@Serializable
+data class BridgeRecord(
+    val id: String,
+    val updatedAt: String,
+    val deviceId: String,
+    val deleted: Boolean = false,
+    val data: JsonObject = JsonObject(emptyMap()),
+)
+
+@Serializable
+data class BridgeState(
+    val favorites: Map<String, BridgeRecord> = emptyMap(),
+    val progress: Map<String, BridgeRecord> = emptyMap(),
+    val history: Map<String, BridgeRecord> = emptyMap(),
+    val downloads: Map<String, BridgeRecord> = emptyMap(),
+    val settings: Map<String, BridgeRecord> = emptyMap(),
+) {
+    fun collection(name: String): Map<String, BridgeRecord> = when (name) {
+        "favorites" -> favorites
+        "progress" -> progress
+        "history" -> history
+        "downloads" -> downloads
+        "settings" -> settings
+        else -> emptyMap()
+    }
+
+    fun withCollection(
+        name: String,
+        records: Map<String, BridgeRecord>,
+    ): BridgeState = when (name) {
+        "favorites" -> copy(favorites = records)
+        "progress" -> copy(progress = records)
+        "history" -> copy(history = records)
+        "downloads" -> copy(downloads = records)
+        "settings" -> copy(settings = records)
+        else -> this
+    }
+
+    /** Drop malformed records whose map key and embedded id disagree. */
+    fun normalized(): BridgeState {
+        fun clean(records: Map<String, BridgeRecord>) =
+            records.filter { (id, record) ->
+                id.isNotBlank() && record.id == id &&
+                    record.updatedAt.isNotBlank()
+            }
+        return BridgeState(
+            favorites = clean(favorites),
+            progress = clean(progress),
+            history = clean(history),
+            downloads = clean(downloads),
+            settings = clean(settings),
+        )
+    }
+
+    fun recordCount(): Int =
+        favorites.size + progress.size + history.size +
+            downloads.size + settings.size
+}
+
+/**
+ * Device-local Bridge state. The pairing code is stored only as
+ * Android-Keystore AES-GCM ciphertext ([pairingCodeEnc], via [Crypto]);
+ * [shadow] is the last merged encrypted-vault state, kept locally so
+ * deletions become tombstones and remote-only download metadata is
+ * never mistaken for a local deletion.
+ */
+@Serializable
+data class BridgeLocalState(
+    val enabled: Boolean = false,
+    val pairingCodeEnc: String = "",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val lastSyncedAtMs: Long = 0L,
+    val lastVersion: Long = 0L,
+    val status: String = "off",
+    val error: String = "",
+    val preferRemoteOnFirstSync: Boolean = false,
+    val shadow: BridgeState = BridgeState(),
+    /** Record ids represented by actual local rows after the last sync. */
+    val lastLocalIds: Map<String, List<String>> = emptyMap(),
+)
+
+data class BridgeSyncResult(
+    val state: BridgeState,
+    val version: Long,
+    val updatedAt: String,
+)
+
+class BridgeHttpException(val status: Int, message: String) :
+    IOException(message)
+
+/**
+ * Ciphertext-only vault transport. Calls are cancellable OkHttp calls:
+ * pressing Play cancels an in-flight sync instead of letting network
+ * work compete with playback.
+ */
+class BridgeClient(
+    private val baseUrl: String = BridgeCrypto.BASE_URL,
+    private val callFactory: Call.Factory = defaultClient,
+) {
+    suspend fun syncNow(
+        code: String,
+        localState: BridgeState,
+        maxRetries: Int = 4,
+    ): BridgeSyncResult {
+        val identity = BridgeCrypto.deriveIdentity(code)
+        val url = "${baseUrl.trimEnd('/')}/v1/vault/${identity.vaultId}"
+        var merged = localState.normalized()
+        for (attempt in 0..maxRetries) {
+            val get = execute(Request.Builder().url(url).get().build())
+            var version = 0L
+            when (get.status) {
+                200 -> {
+                    val remote = BridgeCrypto.json
+                        .parseToJsonElement(get.body).jsonObject
+                    version = remote["version"]?.jsonPrimitive?.content
+                        ?.toLongOrNull() ?: 0L
+                    val iv = remote["iv"]?.jsonPrimitive?.content
+                        ?: error("bridge pull missing iv")
+                    val ciphertext = remote["ciphertext"]?.jsonPrimitive?.content
+                        ?: error("bridge pull missing ciphertext")
+                    val remoteState = BridgeCrypto.decryptState(
+                        identity, iv, ciphertext,
+                    )
+                    merged = BridgeCrypto.mergeStates(merged, remoteState)
+                }
+                404 -> Unit
+                else -> throw BridgeHttpException(
+                    get.status, "bridge pull failed: HTTP ${get.status}",
+                )
+            }
+
+            val encrypted = BridgeCrypto.encryptState(identity, merged)
+            val payload = BridgeCrypto.json.encodeToString(
+                buildJsonObject {
+                    put("baseVersion", version)
+                    put("iv", encrypted.iv)
+                    put("ciphertext", encrypted.ciphertext)
+                },
+            )
+            val put = execute(
+                Request.Builder()
+                    .url(url)
+                    .header("x-bridge-write", identity.writeToken)
+                    .put(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .build(),
+            )
+            when {
+                put.status == 200 -> {
+                    val body = BridgeCrypto.json
+                        .parseToJsonElement(put.body).jsonObject
+                    return BridgeSyncResult(
+                        state = merged,
+                        version = body["version"]?.jsonPrimitive?.content
+                            ?.toLongOrNull() ?: (version + 1),
+                        updatedAt = body["updatedAt"]?.jsonPrimitive?.content
+                            .orEmpty(),
+                    )
+                }
+                put.status == 409 && attempt < maxRetries -> continue
+                else -> throw BridgeHttpException(
+                    put.status, "bridge push failed: HTTP ${put.status}",
+                )
+            }
+        }
+        error("bridge sync: too many conflicts")
+    }
+
+    private data class HttpResult(val status: Int, val body: String)
+
+    private suspend fun execute(request: Request): HttpResult =
+        suspendCancellableCoroutine { continuation ->
+            val call = callFactory.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        val body = runCatching {
+                            BoundedBody.readString(
+                                it.body, MAX_RESPONSE_BYTES,
+                            ).orEmpty()
+                        }.getOrElse { error ->
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(error)
+                            }
+                            return
+                        }
+                        if (continuation.isActive) {
+                            continuation.resume(HttpResult(it.code, body))
+                        }
+                    }
+                }
+            })
+        }
+
+    companion object {
+        private val JSON_MEDIA_TYPE =
+            "application/json; charset=utf-8".toMediaType()
+        private const val MAX_RESPONSE_BYTES = 3L * 1024 * 1024
+        private val defaultClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+}

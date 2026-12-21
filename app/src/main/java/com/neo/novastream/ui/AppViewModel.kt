@@ -21,6 +21,10 @@ import com.neo.novastream.data.BackupData
 import com.neo.novastream.data.BackupMerge
 import com.neo.novastream.data.BackupLimits
 import com.neo.novastream.data.BackupPreview
+import com.neo.novastream.data.BridgeClient
+import com.neo.novastream.data.BridgeCrypto
+import com.neo.novastream.data.BridgeLocalState
+import com.neo.novastream.data.BridgeSync
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.DeepLink
 import com.neo.novastream.data.DownloadStorage
@@ -206,6 +210,22 @@ data class ProgressState(
     val continueWatching: List<ContinueItem> = emptyList(),
 )
 
+/**
+ * Private Bridge settings state, split out of [UiState] so sync
+ * status ticks recompose only the Settings card. The pairing code
+ * is shown only there; it is never logged or exported.
+ */
+data class BridgeUiState(
+    val enabled: Boolean = false,
+    val pairingCode: String = "",
+    val lastSyncedAtMs: Long = 0L,
+    val status: String = "off",
+    val error: String = "",
+    val deviceName: String = "This phone",
+    val deviceNames: List<String> = emptyList(),
+    val syncing: Boolean = false,
+)
+
 data class UiState(
     val profiles: List<Profile> = emptyList(),
     val activeProfileId: String = "",
@@ -304,6 +324,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _progressState = MutableStateFlow(ProgressState())
     val progressState: StateFlow<ProgressState> =
         _progressState.asStateFlow()
+    private val _bridgeUiState = MutableStateFlow(BridgeUiState())
+    val bridgeUiState: StateFlow<BridgeUiState> =
+        _bridgeUiState.asStateFlow()
+
+    // ---- Private Bridge (opt-in encrypted sync) ----
+    private val bridgeClient = BridgeClient()
+    private var bridgeLocal: BridgeLocalState = BridgeLocalState()
+    private var bridgePairingCode: String = ""
+    private var bridgeReady = false
+    private var bridgeDownloadsReady = false
+    private var bridgeContinueReady = false
+    private var bridgeOpenSyncQueued = false
+    private var bridgeJob: Job? = null
+    private var bridgeScheduleJob: Job? = null
+    private var bridgePending = false
+    private var bridgeApplying = false
+    private var bridgeGeneration = 0
+    private var lastBridgeFingerprint: String = ""
 
     // Trailer/filmography caches have no UI readers: private
     // vars (searchIndex precedent), never state, so resolving a
@@ -754,6 +792,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         allViewers = allViewers + viewer
         val toSave = allViewers
         viewModelScope.launch { store.saveViewerProfiles(toSave) }
+        scheduleBridgeSync()
         switchViewer(viewer.id)
         return true
     }
@@ -794,6 +833,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(adultUnlocked = false) }
         }
         publishViewerState()
+        scheduleBridgeSync()
         return true
     }
 
@@ -847,6 +887,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveTasteSignals(taste)
         }
         publishViewerState()
+        scheduleBridgeSync()
         return true
     }
 
@@ -903,6 +944,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 cancelRefresh()
                 _state.update { it.copy(pendingAutoRefresh = true) }
             }
+            // Bridge sync never competes with playback: cancel an
+            // in-flight sync and resume it after player exit.
+            if (bridgeLocal.enabled) {
+                bridgePending = true
+                bridgeScheduleJob?.cancel()
+                bridgeJob?.cancel()
+            }
+        } else if (bridgePending) {
+            scheduleBridgeSync(delayMs = 1_200L, checkFingerprint = false)
         }
     }
 
@@ -1026,6 +1076,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 ensureViewerDefaults()
                 publishViewerState()
+                maybeQueueBridgeOpenSync()
                 tryApplyHomeSnapshot()
                 val active = q.a.firstOrNull { it.id == q.b }
                 if (active != null && active.id != loadedProfileId) {
@@ -1068,7 +1119,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.continueWatching.collect { list ->
                 allContinue = authoritativeContinue(list)
+                bridgeContinueReady = true
                 publishViewerState()
+                maybeQueueBridgeOpenSync()
             }
         }
         viewModelScope.launch {
@@ -1081,6 +1134,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 viewersReady = true
                 ensureViewerDefaults()
                 publishViewerState()
+                maybeQueueBridgeOpenSync()
                 tryApplyHomeSnapshot()
             }
         }
@@ -1092,12 +1146,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 rememberedViewers = map
                 activeViewersReady = true
                 publishViewerState()
+                maybeQueueBridgeOpenSync()
                 tryApplyHomeSnapshot()
             }
         }
         viewModelScope.launch {
             store.downloads.collect { list ->
+                val changed = bridgeDownloadsReady &&
+                    list != _downloadsState.value.downloads
                 _downloadsState.update { it.copy(downloads = list) }
+                bridgeDownloadsReady = true
+                maybeQueueBridgeOpenSync()
+                if (changed && !bridgeApplying) {
+                    scheduleBridgeSync(delayMs = 2_500L)
+                }
+            }
+        }
+        viewModelScope.launch {
+            store.bridgeState.collect { stored ->
+                if (bridgeReady && stored == bridgeLocal) return@collect
+                bridgeLocal = stored
+                bridgePairingCode = if (stored.pairingCodeEnc.isBlank()) {
+                    ""
+                } else {
+                    Crypto.decrypt(stored.pairingCodeEnc)
+                }
+                bridgeReady = true
+                if (bridgeLocal.deviceId.isBlank() ||
+                    bridgeLocal.deviceName.isBlank()
+                ) {
+                    bridgeLocal = bridgeLocal.copy(
+                        deviceId = bridgeLocal.deviceId.ifBlank {
+                            UUID.randomUUID().toString()
+                        },
+                        deviceName = bridgeLocal.deviceName.ifBlank {
+                            bridgeDeviceName()
+                        },
+                    )
+                    val toSave = bridgeLocal
+                    viewModelScope.launch { store.saveBridgeState(toSave) }
+                }
+                publishBridgeUi()
+                maybeQueueBridgeOpenSync()
             }
         }
         // v1.2.8: Heart favorites + My List merged into ONE list
@@ -1614,6 +1704,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val idx = current.indexOfFirst { it.id == toSave.id }
             if (idx >= 0) current[idx] = toSave else current.add(toSave)
             store.saveProfiles(current)
+            scheduleBridgeSync()
             if (makeActive || _state.value.activeProfileId.isBlank()) {
                 store.setActiveProfile(toSave.id)
             }
@@ -1736,6 +1827,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             publishViewerState()
+            scheduleBridgeSync()
             if (cleaned.lastLiveKey != st.lastLiveKey) {
                 store.setLastLiveKey(cleaned.lastLiveKey)
             }
@@ -5578,6 +5670,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val full = allFavorites
         viewModelScope.launch { store.saveFavorites(full) }
+        scheduleBridgeSync()
     }
 
     private fun updateWatched(transform: (List<FavItem>) -> List<FavItem>) {
@@ -5607,6 +5700,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _progressState.update { it.copy(history = next) }
         // Explicit mutation (remove/restore/clear): flush now.
         queueContinueHistoryPersist(immediate = true)
+        scheduleBridgeSync()
     }
 
     private fun updateContinue(
@@ -5626,6 +5720,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _progressState.update { it.copy(continueWatching = next) }
         // Explicit mutation (remove/restore/clear): flush now.
         queueContinueHistoryPersist(immediate = true)
+        scheduleBridgeSync()
     }
 
     private fun updateHiddenCategories(
@@ -5661,6 +5756,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (next == _downloadsState.value.downloads) return
         _downloadsState.update { it.copy(downloads = next) }
         viewModelScope.launch { store.saveDownloads(next) }
+        scheduleBridgeSync()
     }
 
     fun toggleFavorite(item: StreamItem) {
@@ -5729,6 +5825,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _progressState.update { it.copy(history = updated) }
             queueContinueHistoryPersist(immediate = true)
         }
+        scheduleBridgeSync()
     }
 
     fun saveContinue(request: PlayRequest, episodeId: String, positionMs: Long, durationMs: Long) {
@@ -5858,6 +5955,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Pending only while watching; runs after player exit.
+        scheduleBridgeSync()
     }
 
     fun removeContinue(item: ContinueItem) {
@@ -6549,6 +6648,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val viewersToSave = allViewers
+        scheduleBridgeSync()
         viewModelScope.launch {
             store.saveSettings(nextGlobal)
             if (viewer != null) store.saveViewerProfiles(viewersToSave)
@@ -6998,6 +7098,422 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 System.currentTimeMillis(),
             )
         }
+    }
+
+    // ---- Private Bridge (opt-in encrypted sync) ----
+
+    private fun bridgeDeviceName(): String {
+        val manufacturer = android.os.Build.MANUFACTURER.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        return listOf(manufacturer, model)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .joinToString(" ")
+            .ifBlank { "This phone" }
+    }
+
+    private fun publishBridgeUi(syncing: Boolean = bridgeJob?.isActive == true) {
+        val deviceNames = bridgeLocal.shadow.settings.values
+            .filter {
+                !it.deleted &&
+                    (it.data["kind"] as? kotlinx.serialization.json.JsonPrimitive)
+                        ?.content == "device"
+            }
+            .sortedByDescending {
+                BridgeCrypto.timestampMs(it.updatedAt)
+            }
+            .map {
+                (it.data["name"] as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.content.orEmpty().ifBlank { "Device" }
+            }
+            .distinct()
+        _bridgeUiState.value = BridgeUiState(
+            enabled = bridgeLocal.enabled,
+            pairingCode = BridgeCrypto.formatPairingCode(bridgePairingCode),
+            lastSyncedAtMs = bridgeLocal.lastSyncedAtMs,
+            status = bridgeLocal.status,
+            error = bridgeLocal.error,
+            deviceName = bridgeLocal.deviceName.ifBlank { "This phone" },
+            deviceNames = deviceNames,
+            syncing = syncing,
+        )
+    }
+
+    private fun bridgeSnapshot(): BridgeSync.Snapshot =
+        BridgeSync.Snapshot(
+            profiles = _state.value.profiles,
+            viewers = allViewers,
+            activeProfileId = _state.value.activeProfileId,
+            favorites = allFavorites,
+            history = allHistory,
+            continueWatching = allContinue,
+            downloads = _downloadsState.value.downloads,
+            globalSettings = globalSettings,
+            deviceId = bridgeLocal.deviceId.ifBlank {
+                UUID.randomUUID().toString().also {
+                    bridgeLocal = bridgeLocal.copy(deviceId = it)
+                }
+            },
+            deviceName = bridgeLocal.deviceName.ifBlank { bridgeDeviceName() },
+        )
+
+    private fun bridgeDataReady(): Boolean =
+        coreReady && viewersReady && activeViewersReady &&
+            bridgeDownloadsReady && bridgeContinueReady && bridgeReady
+
+    private fun maybeQueueBridgeOpenSync() {
+        if (bridgeOpenSyncQueued || !bridgeDataReady()) return
+        bridgeOpenSyncQueued = true
+        if (bridgeLocal.enabled && bridgePairingCode.isNotBlank()) {
+            scheduleBridgeSync(delayMs = 900L, checkFingerprint = false)
+        }
+    }
+
+    /**
+     * Sync on open and on local change, debounced. Never during
+     * playback: a change made while watching only marks the sync
+     * pending, and [setWatching] resumes it after player exit.
+     */
+    private fun scheduleBridgeSync(
+        delayMs: Long = 2_500L,
+        checkFingerprint: Boolean = true,
+    ) {
+        if (!bridgeLocal.enabled || bridgePairingCode.isBlank() ||
+            bridgeApplying
+        ) {
+            return
+        }
+        if (watchingNow) {
+            bridgePending = true
+            return
+        }
+        if (checkFingerprint && lastBridgeFingerprint.isNotBlank() &&
+            bridgeDataReady()
+        ) {
+            val fingerprint = BridgeSync.fingerprint(bridgeSnapshot())
+            if (fingerprint == lastBridgeFingerprint) return
+        }
+        bridgePending = true
+        bridgeScheduleJob?.cancel()
+        bridgeScheduleJob = viewModelScope.launch {
+            delay(delayMs)
+            if (bridgePending && !watchingNow) startBridgeSync()
+        }
+    }
+
+    fun syncBridgeNow() {
+        if (!bridgeLocal.enabled || bridgePairingCode.isBlank()) return
+        if (watchingNow) {
+            bridgePending = true
+            bridgeLocal = bridgeLocal.copy(status = "waiting")
+            publishBridgeUi()
+            return
+        }
+        bridgePending = true
+        startBridgeSync()
+    }
+
+    private fun startBridgeSync() {
+        if (bridgeJob?.isActive == true) {
+            bridgePending = true
+            return
+        }
+        if (!bridgeLocal.enabled || bridgePairingCode.isBlank() ||
+            !bridgeDataReady() || watchingNow
+        ) {
+            bridgePending = bridgeLocal.enabled &&
+                bridgePairingCode.isNotBlank()
+            return
+        }
+        bridgePending = false
+        val generation = bridgeGeneration
+        val code = bridgePairingCode
+        val localAtStart = bridgeLocal
+        val snapshotAtStart = bridgeSnapshot()
+        bridgeLocal = bridgeLocal.copy(status = "syncing", error = "")
+        publishBridgeUi(syncing = true)
+        bridgeJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val prepared = withContext(Dispatchers.Default) {
+                    BridgeSync.prepareLocal(
+                        snapshotAtStart, localAtStart,
+                        System.currentTimeMillis(),
+                    )
+                }
+                val result = bridgeClient.syncNow(code, prepared.state)
+                ensureActive()
+                if (generation != bridgeGeneration ||
+                    !bridgeLocal.enabled || code != bridgePairingCode
+                ) {
+                    return@launch
+                }
+                if (watchingNow) {
+                    bridgePending = true
+                    bridgeLocal = bridgeLocal.copy(status = "waiting")
+                    publishBridgeUi(syncing = false)
+                    return@launch
+                }
+                // Re-merge whatever changed locally while the network
+                // call ran, so applying the result can never undo a
+                // newer favorite/progress/settings edit.
+                val currentSnapshot = bridgeSnapshot()
+                val nowMs = System.currentTimeMillis()
+                val currentPrepared = withContext(Dispatchers.Default) {
+                    BridgeSync.prepareLocal(
+                        currentSnapshot, localAtStart, nowMs,
+                    )
+                }
+                val merged = BridgeSync.normalize(
+                    BridgeCrypto.mergeStates(
+                        result.state, currentPrepared.state,
+                    ),
+                    nowMs,
+                    currentSnapshot.deviceId,
+                )
+                val applied = withContext(Dispatchers.Default) {
+                    BridgeSync.applyMerged(currentSnapshot, merged, nowMs)
+                }
+                ensureActive()
+                if (generation != bridgeGeneration ||
+                    !bridgeLocal.enabled || code != bridgePairingCode ||
+                    watchingNow
+                ) {
+                    if (watchingNow && bridgeLocal.enabled) {
+                        bridgePending = true
+                    }
+                    return@launch
+                }
+                withContext(Dispatchers.Main) {
+                    applyBridgeApplied(applied)
+                }
+                bridgeLocal = bridgeLocal.copy(
+                    status = "synced",
+                    error = "",
+                    lastSyncedAtMs = nowMs,
+                    lastVersion = result.version,
+                    preferRemoteOnFirstSync = false,
+                    shadow = merged,
+                    lastLocalIds = applied.representedIds,
+                )
+                store.saveBridgeState(bridgeLocal)
+                lastBridgeFingerprint =
+                    BridgeSync.fingerprint(bridgeSnapshot())
+                publishBridgeUi(syncing = false)
+                // Normalization tombstones or edits made during the
+                // sync still need one more push to reach the vault.
+                if (merged != result.state ||
+                    currentPrepared.fingerprint != prepared.fingerprint
+                ) {
+                    bridgePending = true
+                }
+            } catch (e: CancellationException) {
+                if (bridgeLocal.enabled &&
+                    generation == bridgeGeneration
+                ) {
+                    bridgePending = true
+                    bridgeLocal = bridgeLocal.copy(
+                        status = if (watchingNow) "waiting" else "ready",
+                    )
+                    publishBridgeUi(syncing = false)
+                }
+                throw e
+            } catch (e: Exception) {
+                if (generation == bridgeGeneration) {
+                    val message = when (e) {
+                        is com.neo.novastream.data.BridgeHttpException ->
+                            "Bridge server error (HTTP ${e.status})"
+                        is javax.crypto.AEADBadTagException ->
+                            "Could not decrypt this vault — check the pairing code"
+                        is java.net.UnknownHostException,
+                        is java.net.SocketTimeoutException ->
+                            "No connection to the Bridge"
+                        else -> "Sync failed — tap Sync now to retry"
+                    }
+                    bridgeLocal = bridgeLocal.copy(
+                        status = "error", error = message,
+                    )
+                    runCatching { store.saveBridgeState(bridgeLocal) }
+                    publishBridgeUi(syncing = false)
+                    AppLog.w("bridge") {
+                        "sync failed: ${e.javaClass.simpleName}"
+                    }
+                }
+            } finally {
+                bridgeJob = null
+                if (bridgePending && bridgeLocal.enabled &&
+                    !watchingNow
+                ) {
+                    scheduleBridgeSync(
+                        delayMs = 1_200L, checkFingerprint = false,
+                    )
+                } else {
+                    publishBridgeUi(syncing = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun applyBridgeApplied(applied: BridgeSync.Applied) {
+        bridgeApplying = true
+        try {
+            allFavorites = applied.favorites
+            allHistory = applied.history
+            allContinue = applied.continueWatching
+            allViewers = applied.viewers
+            globalSettings = applied.globalSettings
+            invalidateContinueHistoryPersist(
+                applied.continueWatching, applied.history,
+            )
+            _downloadsState.update { it.copy(downloads = applied.downloads) }
+            publishViewerState()
+            store.saveFavorites(applied.favorites)
+            store.saveContinueAndHistory(
+                applied.continueWatching, applied.history,
+            )
+            store.saveDownloads(applied.downloads)
+            store.saveSettings(applied.globalSettings)
+            store.saveViewerProfiles(applied.viewers)
+        } finally {
+            bridgeApplying = false
+        }
+    }
+
+    private fun saveBridgeLocal() {
+        val toSave = bridgeLocal
+        viewModelScope.launch { store.saveBridgeState(toSave) }
+        publishBridgeUi()
+    }
+
+    fun setBridgeEnabled(enabled: Boolean) {
+        if (enabled && bridgePairingCode.isBlank()) {
+            generateBridgeCode()
+            return
+        }
+        bridgeGeneration++
+        if (!enabled) {
+            bridgePending = false
+            bridgeScheduleJob?.cancel()
+            bridgeJob?.cancel()
+        }
+        bridgeLocal = bridgeLocal.copy(
+            enabled = enabled,
+            status = if (enabled) "ready" else "off",
+            error = "",
+            deviceId = bridgeLocal.deviceId.ifBlank {
+                UUID.randomUUID().toString()
+            },
+            deviceName = bridgeLocal.deviceName.ifBlank {
+                bridgeDeviceName()
+            },
+        )
+        saveBridgeLocal()
+        if (enabled) {
+            scheduleBridgeSync(delayMs = 600L, checkFingerprint = false)
+        }
+    }
+
+    /** Create a fresh vault on this device; other devices join it. */
+    fun generateBridgeCode(): Boolean {
+        val code = BridgeCrypto.generatePairingCode()
+        val encrypted = Crypto.encrypt(code)
+        if (encrypted.isNullOrBlank()) {
+            bridgeLocal = bridgeLocal.copy(
+                status = "error",
+                error = "Could not store the pairing code safely",
+            )
+            publishBridgeUi()
+            return false
+        }
+        bridgeGeneration++
+        bridgeScheduleJob?.cancel()
+        bridgeJob?.cancel()
+        bridgePairingCode = code
+        lastBridgeFingerprint = ""
+        bridgeLocal = bridgeLocal.copy(
+            enabled = true,
+            pairingCodeEnc = encrypted,
+            deviceId = bridgeLocal.deviceId.ifBlank {
+                UUID.randomUUID().toString()
+            },
+            deviceName = bridgeLocal.deviceName.ifBlank {
+                bridgeDeviceName()
+            },
+            lastSyncedAtMs = 0L,
+            lastVersion = 0L,
+            status = "ready",
+            error = "",
+            preferRemoteOnFirstSync = false,
+            shadow = com.neo.novastream.data.BridgeState(),
+            lastLocalIds = emptyMap(),
+        )
+        saveBridgeLocal()
+        scheduleBridgeSync(delayMs = 600L, checkFingerprint = false)
+        return true
+    }
+
+    /** Join an existing vault; remote records win the first merge. */
+    fun joinBridge(codeInput: String): Boolean {
+        if (!BridgeCrypto.isValidPairingCode(codeInput)) return false
+        val code = BridgeCrypto.formatPairingCode(codeInput)
+        val encrypted = Crypto.encrypt(code)
+        if (encrypted.isNullOrBlank()) {
+            bridgeLocal = bridgeLocal.copy(
+                status = "error",
+                error = "Could not store the pairing code safely",
+            )
+            publishBridgeUi()
+            return false
+        }
+        bridgeGeneration++
+        bridgeScheduleJob?.cancel()
+        bridgeJob?.cancel()
+        bridgePairingCode = code
+        lastBridgeFingerprint = ""
+        bridgeLocal = bridgeLocal.copy(
+            enabled = true,
+            pairingCodeEnc = encrypted,
+            deviceId = bridgeLocal.deviceId.ifBlank {
+                UUID.randomUUID().toString()
+            },
+            deviceName = bridgeLocal.deviceName.ifBlank {
+                bridgeDeviceName()
+            },
+            lastSyncedAtMs = 0L,
+            lastVersion = 0L,
+            status = "ready",
+            error = "",
+            preferRemoteOnFirstSync = true,
+            shadow = com.neo.novastream.data.BridgeState(),
+            lastLocalIds = emptyMap(),
+        )
+        saveBridgeLocal()
+        scheduleBridgeSync(delayMs = 600L, checkFingerprint = false)
+        return true
+    }
+
+    /** Safe Bridge debug report (no credentials, URLs or pairing code). */
+    fun bridgeDebugExport(): String {
+        val st = _state.value
+        return BridgeSync.debugExport(
+            BridgeSync.DebugInput(
+                appVersion = installedVersion(),
+                androidSdk = android.os.Build.VERSION.SDK_INT,
+                deviceModel = "${android.os.Build.MANUFACTURER} " +
+                    android.os.Build.MODEL,
+                catalogCounts = st.visibleCounts,
+                catalogFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
+                catalogLoading = st.catalogLoading,
+                catalogUpdating = st.catalogUpdating,
+                pendingAutoRefresh = st.pendingAutoRefresh,
+                catalogRefreshPrompt = st.catalogRefreshPrompt,
+                autoRefresh = st.settings.autoRefresh,
+                catalogDiff = st.catalogDiff,
+                newEpisodeIds = st.newEpisodeIds,
+                snapshot = bridgeSnapshot(),
+                bridge = bridgeLocal,
+                nowMs = System.currentTimeMillis(),
+            ),
+        )
     }
 
     /** Shareable diagnostics (no credentials/URLs/titles). */
@@ -7583,6 +8099,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ReminderScheduler.rearmAll(
                     getApplication<Application>(), mergedReminders,
                 )
+                scheduleBridgeSync()
                 Result.success(merge.added)
             } catch (e: CancellationException) {
                 throw e
