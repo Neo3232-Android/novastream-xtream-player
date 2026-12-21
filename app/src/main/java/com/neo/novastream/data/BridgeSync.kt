@@ -943,6 +943,7 @@ object BridgeSync {
             favorites = favorites,
             history = history,
             continueWatching = continueWatching,
+            downloads = downloads,
             globalSettings = globalSettings,
             viewers = viewers,
             representedIds = represented.mapValues { it.value.distinct() },
