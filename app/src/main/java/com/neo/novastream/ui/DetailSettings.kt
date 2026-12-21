@@ -8303,9 +8303,9 @@ private fun SettingsGroupIcon(kind: String) {
                 }
                 "sync" -> {
                     // Option B Devices (approved preview): thin white
-                    // TV with pink play, white phone overlapping at the
-                    // lower right — same stroke/circle as the other
-                    // Settings group icons.
+                    // TV with pink play, slightly darker cyan phone
+                    // overlapping at the lower right — same
+                    // stroke/circle as the other Settings group icons.
                     drawRoundRect(
                         fg, Offset(w * 0.04f, h * 0.16f), Size(w * 0.72f, h * 0.56f),
                         androidx.compose.ui.geometry.CornerRadius(w * 0.10f), style = stroke,
@@ -8319,10 +8319,10 @@ private fun SettingsGroupIcon(kind: String) {
                     drawPath(tri, NovaColors.Magenta)
                     drawLine(fg, Offset(w * 0.28f, h * 0.84f), Offset(w * 0.52f, h * 0.84f), w * 0.075f, StrokeCap.Round)
                     drawRoundRect(
-                        fg, Offset(w * 0.62f, h * 0.42f), Size(w * 0.32f, h * 0.52f),
+                        Color(0xFF0FB6D9), Offset(w * 0.62f, h * 0.42f), Size(w * 0.32f, h * 0.52f),
                         androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = stroke,
                     )
-                    drawLine(fg, Offset(w * 0.74f, h * 0.86f), Offset(w * 0.82f, h * 0.86f), w * 0.06f, StrokeCap.Round)
+                    drawLine(Color(0xFF0FB6D9), Offset(w * 0.74f, h * 0.86f), Offset(w * 0.82f, h * 0.86f), w * 0.06f, StrokeCap.Round)
                 }
                 "extras" -> {
                     listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->
