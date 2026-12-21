@@ -7348,12 +7348,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation == bridgeGeneration) {
                     val message = when (e) {
                         is com.neo.novastream.data.BridgeHttpException ->
-                            "Bridge server error (HTTP ${e.status})"
+                            "Streamora Sync server error (HTTP ${e.status})"
                         is javax.crypto.AEADBadTagException ->
                             "Could not decrypt this vault — check the pairing code"
                         is java.net.UnknownHostException,
                         is java.net.SocketTimeoutException ->
-                            "No connection to the Bridge"
+                            "No connection to Streamora Sync"
                         else -> "Sync failed — tap Sync now to retry"
                     }
                     bridgeLocal = bridgeLocal.copy(

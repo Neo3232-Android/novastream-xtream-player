@@ -7410,7 +7410,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
 }
 
 /**
- * Sync & Bridge group (v1.2.190, expandable like every other
+ * Streamora Sync group (v1.2.190, expandable like every other
  * Settings group since v1.2.193): collapsed summary header,
  * expanded Nebula controls with vertical accent-gradient line,
  * gradient toggle, pairing-code box with Copy pill, Last synced
@@ -7433,16 +7433,16 @@ internal fun SyncBridgeCard(
     var showNewCode by remember { mutableStateOf(false) }
     val summary = when {
         bridge.syncing || bridge.status == "syncing" ->
-            "Syncing… • Favorites, Continue, resume"
+            "Syncing… • Favorites, Continue, resume every device"
         bridge.status == "error" ->
             "Sync problem • Tap to check"
         bridge.enabled && bridge.lastSyncedAtMs > 0L ->
             "On • Synced ${bridgeLastSyncedText(bridge).substringBefore(" ·").lowercase()}"
-        bridge.enabled -> "On • Favorites, Continue, resume"
-        else -> "Off • Favorites, Continue, resume everywhere"
+        bridge.enabled -> "On • Favorites, Continue, resume every device"
+        else -> "Off • Favorites, Continue, resume every device"
     }
     SettingsGroupCard(
-        title = "Sync & Bridge",
+        title = "Streamora Sync",
         subtitle = summary,
         icon = "sync",
         expanded = expanded,
@@ -7473,14 +7473,14 @@ internal fun SyncBridgeCard(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        "Bridge sync",
+                        "Streamora Sync",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "Favorites, Continue, resume everywhere",
+                        "Favorites, Continue, resume every device",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 13.sp, lineHeight = 17.sp,
                         ),
@@ -7496,7 +7496,7 @@ internal fun SyncBridgeCard(
             Spacer(Modifier.height(12.dp))
             Text(
                 "Encrypted on this phone before it leaves. " +
-                    "The bridge only ever stores scrambled data.",
+                    "Streamora Sync only ever stores scrambled data.",
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp, lineHeight = 20.sp,
                 ),
@@ -7616,7 +7616,7 @@ internal fun SyncBridgeCard(
                             if (vm.generateBridgeCode()) {
                                 NovaToast.makeText(
                                     context,
-                                    "Bridge on — copy the code to " +
+                                    "Streamora Sync on — copy the code to " +
                                         "your other device",
                                     NovaToast.LENGTH_LONG,
                                 ).show()
@@ -7672,7 +7672,7 @@ internal fun SyncBridgeCard(
             onDismissRequest = { showJoin = false },
             icon = Icons.Filled.Sync,
             title = "Join with code",
-            subtitle = "Sync & Bridge",
+            subtitle = "Streamora Sync",
             buttons = {
                 GlassButton(
                     text = "Cancel",
@@ -7688,7 +7688,7 @@ internal fun SyncBridgeCard(
                             showJoin = false
                             NovaToast.makeText(
                                 context,
-                                "Joining your Bridge…",
+                                "Joining Streamora Sync…",
                                 NovaToast.LENGTH_SHORT,
                             ).show()
                         } else {
@@ -7737,7 +7737,7 @@ internal fun SyncBridgeCard(
             onDismissRequest = { showNewCode = false },
             icon = Icons.Filled.Refresh,
             title = "Create a new code?",
-            subtitle = "Sync & Bridge",
+            subtitle = "Streamora Sync",
             danger = true,
             buttons = {
                 GlassButton(
@@ -7795,7 +7795,7 @@ private fun BridgeToggle(
             .pressBounce(interaction, 0.94f)
             .semantics {
                 role = Role.Switch
-                contentDescription = "Sync & Bridge"
+                contentDescription = "Streamora Sync"
             }
             .clickable(
                 interactionSource = interaction,
@@ -7928,7 +7928,7 @@ private fun bridgeDevicesText(bridge: BridgeUiState): String {
 private val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
     "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility",
     "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on background audio lock screen bluetooth notification cast chromecast brightness volume",
-    "sync" to "Sync & Bridge Favorites, Continue, resume everywhere sync bridge pairing code copy generate join encrypted favorites continue resume history settings devices debug export safe report",
+    "sync" to "Streamora Sync Favorites, Continue, resume every device sync bridge pairing code copy generate join encrypted favorites continue resume history settings devices debug export safe report",
     "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account",
     "downloads" to "Downloads & storage Folder • Wi-Fi only • schedule • speed download folder storage wifi wi-fi only schedule hours night speed limit kbps mbps pause resume share export orphan cleanup free space total metered data saver",
     "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language",
@@ -8302,30 +8302,27 @@ private fun SettingsGroupIcon(kind: String) {
                     drawPath(tri, NovaColors.Magenta)
                 }
                 "sync" -> {
-                    drawArc(
-                        NovaColors.Cyan, -35f, 235f, false,
-                        topLeft = Offset(w * 0.16f, h * 0.16f),
-                        size = Size(w * 0.68f, h * 0.68f), style = stroke,
+                    // Option B Devices (approved preview): thin white
+                    // TV with pink play, cyan phone overlapping at the
+                    // lower right — same stroke/circle as the other
+                    // Settings group icons.
+                    drawRoundRect(
+                        fg, Offset(w * 0.04f, h * 0.16f), Size(w * 0.72f, h * 0.56f),
+                        androidx.compose.ui.geometry.CornerRadius(w * 0.10f), style = stroke,
                     )
-                    drawArc(
-                        NovaColors.Magenta, 145f, 235f, false,
-                        topLeft = Offset(w * 0.16f, h * 0.16f),
-                        size = Size(w * 0.68f, h * 0.68f), style = stroke,
-                    )
-                    val topHead = Path().apply {
-                        moveTo(w * 0.82f, h * 0.10f)
-                        lineTo(w * 0.84f, h * 0.34f)
-                        lineTo(w * 0.62f, h * 0.24f)
+                    val tri = Path().apply {
+                        moveTo(w * 0.34f, h * 0.32f)
+                        lineTo(w * 0.34f, h * 0.56f)
+                        lineTo(w * 0.54f, h * 0.44f)
                         close()
                     }
-                    drawPath(topHead, NovaColors.Cyan)
-                    val bottomHead = Path().apply {
-                        moveTo(w * 0.18f, h * 0.90f)
-                        lineTo(w * 0.16f, h * 0.66f)
-                        lineTo(w * 0.38f, h * 0.76f)
-                        close()
-                    }
-                    drawPath(bottomHead, NovaColors.Magenta)
+                    drawPath(tri, NovaColors.Magenta)
+                    drawLine(fg, Offset(w * 0.28f, h * 0.84f), Offset(w * 0.52f, h * 0.84f), w * 0.075f, StrokeCap.Round)
+                    drawRoundRect(
+                        NovaColors.Cyan, Offset(w * 0.62f, h * 0.42f), Size(w * 0.32f, h * 0.52f),
+                        androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = stroke,
+                    )
+                    drawLine(NovaColors.Cyan, Offset(w * 0.74f, h * 0.86f), Offset(w * 0.82f, h * 0.86f), w * 0.06f, StrokeCap.Round)
                 }
                 "extras" -> {
                     listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->
