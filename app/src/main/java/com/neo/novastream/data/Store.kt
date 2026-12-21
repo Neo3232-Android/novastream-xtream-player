@@ -973,12 +973,18 @@ class Store(rawContext: Context) {
         File(context.filesDir, "catalog_${profileHash(profileId)}.json")
 
     suspend fun loadCatalogCache(profileId: String): Catalog? = withContext(Dispatchers.IO) {
-        // Room paging store first; any Room failure falls back to
-        // the file cache below (rollback builds keep working).
-        runCatching { catalogRoom.load(profileHash(profileId)) }
-            .getOrNull()?.let { return@withContext it.plainForm() }
+        // File cache FIRST (v1.2.210): stream-decoding it is the
+        // proven instant path. v1.2.207 loaded Room first, which
+        // reconstructs ~60k items from per-row JSON payloads in
+        // 1k-row pages before anything can paint — posters waited
+        // on database work. Room is now only the fallback when
+        // the file cache is missing/corrupt (rollback-safe).
         val file = cacheFile(profileId)
-        if (!file.exists() || file.length() > MAX_CACHE_BYTES) return@withContext null
+        if (!file.exists() || file.length() > MAX_CACHE_BYTES) {
+            return@withContext runCatching {
+                catalogRoom.load(profileHash(profileId))
+            }.getOrNull()?.plainForm()
+        }
         // LRU touch + trim other profiles (IO thread, cheap listing).
         runCatching { file.setLastModified(System.currentTimeMillis()) }
         trimCatalogCaches(keepName = file.name)
@@ -991,9 +997,10 @@ class Store(rawContext: Context) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Corrupt cache must never crash launch; caller falls
-            // back to a network load. Errors (OOM) propagate.
-            null
+            // Corrupt file cache: try Room before giving up to a
+            // network load. Errors (OOM) propagate.
+            runCatching { catalogRoom.load(profileHash(profileId)) }
+                .getOrNull()?.plainForm()
         }
     }
 
@@ -1036,8 +1043,19 @@ class Store(rawContext: Context) {
                     trimCatalogCaches(keepName = target.name)
                 }
                 if (shouldCommit()) {
-                    runCatching {
-                        catalogRoom.save(profileHash(profileId), catalog.storedForm())
+                    // Room mirror is background warmth, never poster
+                    // competition (v1.2.210): encoding/inserting
+                    // ~60k rows right after a refresh competed with
+                    // visible poster decode/scroll. The file cache
+                    // above is already committed, so Room waits
+                    // for scroll+poster idle and runs off this path.
+                    val stored = catalog.storedForm()
+                    val hash = profileHash(profileId)
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        BackgroundWorkGate.awaitIdle()
+                        if (shouldCommit()) {
+                            runCatching { catalogRoom.save(hash, stored) }
+                        }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {

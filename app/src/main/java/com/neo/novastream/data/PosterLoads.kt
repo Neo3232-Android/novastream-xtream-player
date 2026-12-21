@@ -123,32 +123,33 @@ object BackgroundWorkGate {
 }
 
 /**
- * Density-aware poster decode size (audit playback batch).
- * Fixed 300x450 under-decoded on high-density phones (blurry)
- * and over-decoded on low-density ones (memory/scroll cost).
- * Decode near display size: grid poster ~120dp wide, capped so
- * weak devices never decode hero-size bitmaps in a grid.
+ * Density-aware poster decode size, smoothness-first (v1.2.210).
+ * v1.2.200 raised GT 6-class grid decode to 420x630: ~2x the
+ * pixels of the proven 300x450, a new Coil memory-cache key for
+ * every poster, and slower first paint/scroll. Cap at the proven
+ * instant sizes; density only scales DOWN on low-density devices.
+ * Frame smoothness beats marginal sharpness (Mohammed).
  */
 object PosterDecodeSize {
     fun grid(density: Float, thumb: Boolean, fitLogo: Boolean, dataSaver: Boolean): Pair<Int, Int> {
         val d = density.coerceIn(1f, 4f)
         return when {
-            thumb -> (96f * d).toInt().coerceIn(192, 384) to (56f * d).toInt().coerceIn(112, 224)
-            fitLogo -> (110f * d).toInt().coerceIn(220, 440) to (69f * d).toInt().coerceIn(138, 276)
+            thumb -> (96f * d).toInt().coerceIn(192, 288) to (56f * d).toInt().coerceIn(112, 168)
+            fitLogo -> (110f * d).toInt().coerceIn(220, 320) to (69f * d).toInt().coerceIn(138, 200)
             dataSaver -> 180 to 270
-            else -> (120f * d).toInt().coerceIn(240, 420) to (180f * d).toInt().coerceIn(360, 630)
+            else -> (120f * d).toInt().coerceIn(240, 300) to (180f * d).toInt().coerceIn(360, 450)
         }
     }
 
     fun hero(density: Float, wide: Boolean): Pair<Int, Int> {
         val d = density.coerceIn(1f, 4f)
         return if (wide) {
-            (400f * d).toInt().coerceIn(800, 1280) to (225f * d).toInt().coerceIn(450, 720)
+            (400f * d).toInt().coerceIn(800, 1152) to (225f * d).toInt().coerceIn(450, 648)
         } else {
-            (200f * d).toInt().coerceIn(400, 720) to (300f * d).toInt().coerceIn(600, 1080)
+            (200f * d).toInt().coerceIn(400, 512) to (300f * d).toInt().coerceIn(600, 768)
         }
     }
 
     fun castPhoto(density: Float, sizeDp: Float): Int =
-        (sizeDp * density.coerceIn(1f, 4f)).toInt().coerceIn(160, 384)
+        (sizeDp * density.coerceIn(1f, 4f)).toInt().coerceIn(160, 320)
 }

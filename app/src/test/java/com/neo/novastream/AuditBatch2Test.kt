@@ -37,9 +37,10 @@ class AuditBatch2Test {
         val gt6 = PosterDecodeSize.grid(3.25f, false, false, false)
         val huge = PosterDecodeSize.grid(10f, false, false, false)
         assertTrue(gt6.first > low.first)
-        assertEquals(420, huge.first)
+        assertEquals(300, huge.first)
+        assertEquals(300 to 450, gt6)
         assertEquals(180 to 270, PosterDecodeSize.grid(3f, false, false, true))
-        assertTrue(PosterDecodeSize.hero(3f, true).first <= 1280)
-        assertTrue(PosterDecodeSize.castPhoto(3f, 72f) in 160..384)
+        assertTrue(PosterDecodeSize.hero(3f, true).first <= 1152)
+        assertTrue(PosterDecodeSize.castPhoto(3f, 72f) in 160..320)
     }
 }

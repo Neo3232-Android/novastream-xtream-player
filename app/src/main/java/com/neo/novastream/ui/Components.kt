@@ -2263,21 +2263,51 @@ fun PosterImage(
             effectiveUrl == probe?.backdrop)
     val reservedAspect = PosterAspects.byUrl[effectiveUrl]
         ?: if (wideFallback) 16f / 9f else 2f / 3f
+    // Smoothness-first fallback (v1.2.210): v1.2.198 composed
+    // full title art (icon + up to 4 text lines) under EVERY
+    // loading poster and kept the gradient under loaded art —
+    // per-card composition/layout/overdraw during scroll.
+    // Cached art paints with no fallback at all; uncached art
+    // shows only the cheap gradient first, title art after
+    // 450ms if still loading (blank/broken: immediately), and
+    // no gradient remains under a loaded poster.
+    val posterContext = LocalContext.current
+    var artLoaded by remember(effectiveUrl) {
+        mutableStateOf(
+            effectiveUrl.isNotBlank() && runCatching {
+                coil3.SingletonImageLoader.get(posterContext)
+                    .memoryCache?.get(
+                        coil3.memory.MemoryCache.Key(effectiveUrl),
+                    ) != null
+            }.getOrDefault(false),
+        )
+    }
+    var showTitleArt by remember(effectiveUrl) {
+        mutableStateOf(effectiveUrl.isBlank())
+    }
+    LaunchedEffect(effectiveUrl, artLoaded, serverFailed) {
+        if (!artLoaded && effectiveUrl.isNotBlank() && !showTitleArt) {
+            kotlinx.coroutines.delay(450)
+            if (!artLoaded) showTitleArt = true
+        }
+    }
     Box(
         modifier = modifier
             .then(
                 if (naturalAspect) Modifier.aspectRatio(reservedAspect)
                 else Modifier
             )
-            // Fill only behind monogram/loading art: a solid fill
-            // under every loaded poster is pure overdraw (v1.2.57).
-            .background(NovaColors.posterGradient(title.ifBlank { url })),
+            .then(
+                if (artLoaded) Modifier
+                else Modifier.background(
+                    NovaColors.posterGradient(title.ifBlank { url }),
+                )
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        // Title gradient art underneath until real art loads:
-        // blank/broken/slow provider art never empty dark card.
-        var artLoaded by remember(effectiveUrl) { mutableStateOf(false) }
-        if (!artLoaded) MonogramArt(title = title, type = type)
+        if (!artLoaded && (showTitleArt || effectiveUrl.isBlank())) {
+            MonogramArt(title = title, type = type)
+        }
         if (effectiveUrl.isNotBlank()) {
             val context = LocalContext.current
             val density = LocalDensity.current.density
@@ -2470,22 +2500,45 @@ fun WideArtImage(
             }
         )
     }
+    val heroContext = LocalContext.current
+    var heroLoaded by remember(current?.first) {
+        mutableStateOf(
+            current != null && runCatching {
+                coil3.SingletonImageLoader.get(heroContext)
+                    .memoryCache?.get(
+                        coil3.memory.MemoryCache.Key(current.first),
+                    ) != null
+            }.getOrDefault(false),
+        )
+    }
+    var showHeroTitleArt by remember(current?.first) {
+        mutableStateOf(current == null)
+    }
+    LaunchedEffect(current?.first, heroLoaded) {
+        if (!heroLoaded && current != null && !showHeroTitleArt) {
+            kotlinx.coroutines.delay(450)
+            if (!heroLoaded) showHeroTitleArt = true
+        }
+    }
     Box(
         modifier = modifier
             .aspectRatio(
                 if (stableWideAspect) 16f / 9f
                 else aspect.coerceIn(0.5f, 2.4f)
             )
-            // Gradient only behind monogram fallback: under real
-            // art it showed as a purple frame/halo around the
-            // detail poster and was pure overdraw (v1.2.58).
-            .background(
-                NovaColors.posterGradient(item.name.ifBlank { item.icon })
+            .then(
+                if (heroLoaded) Modifier
+                else Modifier.background(
+                    NovaColors.posterGradient(
+                        item.name.ifBlank { item.icon },
+                    ),
+                )
             ),
         contentAlignment = Alignment.Center,
     ) {
-        var heroLoaded by remember(current?.first) { mutableStateOf(false) }
-        if (!heroLoaded) MonogramArt(title = item.name, type = item.type)
+        if (!heroLoaded && (showHeroTitleArt || current == null)) {
+            MonogramArt(title = item.name, type = item.type)
+        }
         if (current != null) {
             val context = LocalContext.current
             // Decode at display size, not 1280x1280: detail poster is

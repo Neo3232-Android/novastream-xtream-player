@@ -12,12 +12,12 @@ package com.neo.novastream.data
 object MemoryScaling {
     fun imageDiskBytes(memoryClassMb: Int): Long = when {
         memoryClassMb in 1..191 -> 48L * 1024 * 1024
-        memoryClassMb in 192..383 -> 72L * 1024 * 1024
+        memoryClassMb in 192..255 -> 72L * 1024 * 1024
         else -> CacheBudget.IMAGE_DISK_BYTES
     }
     fun imageMemoryPercent(memoryClassMb: Int): Double = when {
         memoryClassMb in 1..191 -> 0.15
-        memoryClassMb in 192..383 -> 0.20
+        memoryClassMb in 192..255 -> 0.20
         else -> 0.25
     }
     fun bufferCapBytes(memoryClassMb: Int, requested: Int): Int = when {
