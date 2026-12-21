@@ -2920,7 +2920,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // the prompt, and one profile must not defer another.
         val profileId = _state.value.activeProfileId
         if (profileId.isNotBlank()) {
-            app.getSharedPreferences(
+            getApplication<Application>().getSharedPreferences(
                 "catalog_prompt", Context.MODE_PRIVATE,
             ).edit().putLong(
                 profileId, catalogRefreshPromptDeferredUntilMs,
@@ -2993,7 +2993,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             promptDeferred = System.currentTimeMillis() <
                 maxOf(
                     catalogRefreshPromptDeferredUntilMs,
-                    app.getSharedPreferences(
+                    getApplication<Application>().getSharedPreferences(
                         "catalog_prompt", Context.MODE_PRIVATE,
                     ).getLong(st.activeProfileId, 0L),
                 ),
