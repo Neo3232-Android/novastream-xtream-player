@@ -1,0 +1,1120 @@
+package com.neo.novastream.player
+
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.app.PendingIntent
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.graphics.drawable.Icon as AndroidIcon
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.util.Rational
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.neo.novastream.R
+import androidx.compose.ui.res.stringResource
+import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Category
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.EpgProgram
+import com.neo.novastream.data.PlayRequest
+import com.neo.novastream.data.EpisodeSegments
+import com.neo.novastream.data.ImdbRatings
+import com.neo.novastream.data.MediumLater
+import com.neo.novastream.data.PlaybackMediaCache
+import com.neo.novastream.data.PlaybackNet
+import com.neo.novastream.data.PlaybackTuning
+import com.neo.novastream.data.SkipSegments
+import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.SubtitleSearch
+import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.WatchTogetherSession
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import com.neo.novastream.ui.AnimationPrefs
+import com.neo.novastream.ui.RefreshRate
+import com.neo.novastream.ui.GlassCard
+import com.neo.novastream.ui.GlassIconButton
+import com.neo.novastream.ui.GradientButton
+import com.neo.novastream.ui.LiveBadge
+import com.neo.novastream.ui.NovaChip
+import com.neo.novastream.ui.NovaSlider
+import com.neo.novastream.ui.SubtitleStylePreview
+import com.neo.novastream.ui.subtitleComposeColor
+import com.neo.novastream.ui.NovaLogo
+import com.neo.novastream.ui.PosterImage
+import com.neo.novastream.ui.NovaColors
+import com.neo.novastream.ui.popEntrance
+import com.neo.novastream.ui.pressBounce
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import kotlinx.coroutines.delay
+
+/**
+ * Premium selectable row for player sheets (v1.2.95): glass
+ * surface, gradient check disc when selected. Replaces the
+ * plain TextButton lists (aspect/speed/tracks/sleep/EQ...).
+ */
+@Composable
+internal fun SheetOption(
+    label: String,
+    selected: Boolean = false,
+    subtitle: String = "",
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (selected) {
+                    NovaColors.InkHighest
+                } else {
+                    NovaColors.InkCardSoft
+                },
+            )
+            .border(
+                1.dp,
+                if (selected) {
+                    NovaColors.Magenta.copy(alpha = 0.65f)
+                } else {
+                    NovaColors.glassBorderSoft
+                },
+                RoundedCornerShape(18.dp),
+            )
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(
+                    if (enabled) {
+                        NovaColors.accentGradient
+                    } else {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.Gray.copy(alpha = 0.45f),
+                                Color.Gray.copy(alpha = 0.45f),
+                            )
+                        )
+                    }
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon, contentDescription = null,
+                    tint = if (enabled) {
+                        Color.White
+                    } else {
+                        Color.White.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                label,
+                fontWeight = if (selected) {
+                    FontWeight.ExtraBold
+                } else {
+                    FontWeight.SemiBold
+                },
+                // Disabled (unsupported track / busy) rows are
+                // visibly grey, never full-strength.
+                color = if (enabled) {
+                    NovaColors.TextPrimary
+                } else {
+                    NovaColors.TextSecondary.copy(alpha = 0.55f)
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NovaColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Check, contentDescription = "Selected",
+                    tint = Color.White, modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Label/value row for info sheets (stream info, diagnostics). */
+@Composable
+internal fun SheetInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(NovaColors.InkCardSoft)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = NovaColors.TextSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = NovaColors.TextPrimary,
+        )
+    }
+}
+
+/** Labelled glass group in the tidy More-options sheet. */
+@Composable
+internal fun MoreGroup(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = NovaColors.Cyan,
+        )
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout
+                .PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            Column { content() }
+        }
+    }
+}
+
+/** One fitted icon row: gradient icon disc, label, value right. */
+@Composable
+internal fun MoreRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(NovaColors.accentGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon, contentDescription = null,
+                tint = Color.White, modifier = Modifier.size(19.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (value.isNotBlank()) {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Connected-TV controls shared by DLNA + Chromecast:
+ *  a working seeker slider (drag/tap to jump anywhere on the
+ *  TV, v1.2.97 — before it was a dead progress line), one
+ *  fitted row of equal pills — −10s, play/pause, +10s —
+ *  labels never wrap (the old +10s broke into "+1 / 0s"),
+ *  styled volume, one Stop pill. */
+@Composable
+internal fun CastControls(
+    positionMs: Long,
+    durationMs: Long,
+    volume: Float,
+    isPlaying: Boolean,
+    seekBusy: Boolean,
+    onVolume: (Float) -> Unit,
+    onVolumeFinished: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit = {},
+    onStop: () -> Unit,
+    // Series only: episode navigation on the TV.
+    hasPrevEpisode: Boolean = false,
+    hasNextEpisode: Boolean = false,
+    onPrevEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
+    // Live TV only: channel switching on the TV.
+    channelNames: List<String> = emptyList(),
+    currentChannelIndex: Int = -1,
+    onPrevChannel: () -> Unit = {},
+    onNextChannel: () -> Unit = {},
+    onSelectChannel: (Int) -> Unit = {},
+) {
+    var showChannelList by remember { mutableStateOf(false) }
+    var castScrubbing by remember { mutableStateOf(false) }
+    var castScrubFraction by remember { mutableFloatStateOf(0f) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (durationMs > 0L) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                val fraction = (positionMs.toFloat() /
+                    durationMs.toFloat()).coerceIn(0f, 1f)
+                val shownMs = if (castScrubbing) {
+                    (castScrubFraction * durationMs).toLong()
+                } else positionMs
+                Slider(
+                    value = if (castScrubbing) {
+                        castScrubFraction
+                    } else fraction,
+                    onValueChange = { value ->
+                        castScrubbing = true
+                        castScrubFraction = value
+                    },
+                    onValueChangeFinished = {
+                        castScrubbing = false
+                        onSeekTo(
+                            (castScrubFraction * durationMs).toLong(),
+                        )
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = NovaColors.Cyan,
+                        activeTrackColor = NovaColors.Magenta,
+                        inactiveTrackColor = NovaColors.InkCardSoft,
+                    ),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    Text(
+                        Dlna.formatSeekTime(shownMs),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NovaColors.Cyan,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        Dlna.formatSeekTime(durationMs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CastPillButton(
+                label = "-10s",
+                icon = Icons.Filled.Replay10,
+                modifier = Modifier.weight(1f),
+                enabled = true,
+            ) { onSeekBy(-10_000L) }
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradient)
+                    .clickable { onTogglePlayPause() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (isPlaying) {
+                        Icons.Filled.Pause
+                    } else {
+                        Icons.Filled.PlayArrow
+                    },
+                    contentDescription = if (isPlaying) {
+                        "Pause on TV"
+                    } else {
+                        "Play on TV"
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            CastPillButton(
+                label = "+10s",
+                icon = Icons.Filled.Forward10,
+                modifier = Modifier.weight(1f),
+                enabled = true,
+            ) { onSeekBy(10_000L) }
+        }
+        if (seekBusy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = NovaColors.Cyan,
+                )
+                Text(
+                    "Seeking on TV…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NovaColors.TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        if (hasPrevEpisode || hasNextEpisode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CastPillButton(
+                    label = "Prev ep",
+                    icon = Icons.Filled.SkipPrevious,
+                    modifier = Modifier.weight(1f),
+                    enabled = hasPrevEpisode,
+                ) { onPrevEpisode() }
+                CastPillButton(
+                    label = "Next ep",
+                    icon = Icons.Filled.SkipNext,
+                    modifier = Modifier.weight(1f),
+                    enabled = hasNextEpisode,
+                ) { onNextEpisode() }
+            }
+        }
+        if (channelNames.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CastPillButton(
+                    label = "Prev ch",
+                    icon = Icons.Filled.KeyboardArrowDown,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onPrevChannel() }
+                CastPillButton(
+                    label = if (showChannelList) {
+                        "Hide list"
+                    } else {
+                        "Channels"
+                    },
+                    icon = Icons.Filled.List,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { showChannelList = !showChannelList }
+                CastPillButton(
+                    label = "Next ch",
+                    icon = Icons.Filled.KeyboardArrowUp,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onNextChannel() }
+            }
+            if (showChannelList) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(NovaColors.InkCardSoft)
+                        .border(
+                            1.dp,
+                            NovaColors.Violet.copy(alpha = 0.45f),
+                            RoundedCornerShape(18.dp),
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    channelNames.forEachIndexed { index, name ->
+                        val current = index == currentChannelIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (current) {
+                                        NovaColors.accentGradient
+                                    } else {
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                Color.Transparent,
+                                            ),
+                                        )
+                                    },
+                                )
+                                .clickable(enabled = !current) {
+                                    showChannelList = false
+                                    onSelectChannel(index)
+                                }
+                                .padding(
+                                    horizontal = 12.dp,
+                                    vertical = 10.dp,
+                                ),
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${index + 1}",
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (current) {
+                                    Color.White
+                                } else {
+                                    NovaColors.Cyan
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                name,
+                                fontWeight = if (current) {
+                                    FontWeight.ExtraBold
+                                } else {
+                                    FontWeight.SemiBold
+                                },
+                                color = if (current) {
+                                    Color.White
+                                } else {
+                                    NovaColors.TextPrimary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (current) {
+                                Text(
+                                    "On TV",
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.VolumeUp,
+                contentDescription = "TV volume",
+                tint = NovaColors.TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+            Slider(
+                value = volume.coerceIn(0f, 1f),
+                onValueChange = onVolume,
+                onValueChangeFinished = onVolumeFinished,
+                valueRange = 0f..1f,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = NovaColors.Cyan,
+                    activeTrackColor = NovaColors.Violet,
+                    inactiveTrackColor = NovaColors.InkCardSoft,
+                ),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .background(NovaColors.InkCardSoft)
+                .border(
+                    1.dp,
+                    NovaColors.Magenta.copy(alpha = 0.6f),
+                    RoundedCornerShape(50),
+                )
+                .clickable { onStop() }
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Stop · resume on phone",
+                fontWeight = FontWeight.Bold,
+                color = NovaColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CastPillButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(50))
+            .background(NovaColors.InkCardSoft)
+            .border(
+                1.dp,
+                NovaColors.Violet.copy(alpha = 0.55f),
+                RoundedCornerShape(50),
+            )
+            .clickable(enabled = enabled) { onClick() },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (enabled) {
+                NovaColors.Cyan
+            } else {
+                NovaColors.TextSecondary.copy(alpha = 0.4f)
+            },
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            fontWeight = FontWeight.ExtraBold,
+            color = if (enabled) {
+                NovaColors.TextPrimary
+            } else {
+                NovaColors.TextSecondary.copy(alpha = 0.4f)
+            },
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlayerSheet(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Premium Nebula sheet (v1.2.95): opaque ink surface,
+        // rounded top, gradient drag handle — every player menu
+        // shares this instead of plain Material grey.
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = NovaColors.InkRaised,
+        contentColor = NovaColors.TextPrimary,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 2.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .popEntrance(50L)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 10.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Box {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides NovaColors.TextPrimary,
+                    androidx.compose.material3.LocalTextStyle provides
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NovaColors.TextPrimary,
+                        ),
+                ) { title() }
+            }
+            Spacer(Modifier.height(10.dp))
+            text()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) { confirmButton() }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+/**
+ * Hero seek bar: thick gradient track with glow, buffered portion,
+ * large white-core thumb that springs up while scrubbing, drag anywhere,
+ * tap to seek with ripple, time-preview bubble, haptics, seek on release.
+ * Position ticks arrive ~4/sec; fill animates smoothly between them.
+ */
+@Composable
+internal fun NovaSeekBar(
+    compact: Boolean = false,
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    scrubbing: Boolean,
+    scrubValue: Float,
+    onScrubStart: (Float) -> Unit,
+    onScrub: (Float) -> Unit,
+    onScrubEnd: () -> Unit,
+    onTapSeek: (Float) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val playedFraction = CatalogQuery.seekFraction(positionMs, durationMs)
+    val bufferedFraction = CatalogQuery.seekFraction(bufferedMs, durationMs)
+    val animatedFraction by animateFloatAsState(
+        targetValue = playedFraction,
+        animationSpec = tween(durationMillis = 240),
+        label = "seekFill",
+    )
+    val displayFraction = if (scrubbing) scrubValue else animatedFraction
+    val thumbScale by animateFloatAsState(
+        targetValue = if (scrubbing) 1.35f else 1f,
+        animationSpec = AnimationPrefs.springSpec(),
+        label = "seekThumb",
+    )
+    var rippleFraction by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(rippleFraction) {
+        if (rippleFraction != null) {
+            delay(420)
+            rippleFraction = null
+        }
+    }
+    val tabular = TextStyle(fontFeatureSettings = "tnum")
+    Column {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compact) 38.dp else 52.dp)
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset ->
+                        val fraction = (offset.x / size.width.toFloat())
+                            .coerceIn(0f, 1f)
+                        rippleFraction = fraction
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onTapSeek(fraction)
+                    }
+                }
+                .pointerInput(durationMs) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onScrubStart(
+                                (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            )
+                        },
+                        onDragEnd = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onScrubEnd()
+                        },
+                        onDragCancel = { onScrubEnd() },
+                    ) { change, _ ->
+                        change.consume()
+                        onScrub(
+                            (change.position.x / size.width.toFloat())
+                                .coerceIn(0f, 1f)
+                        )
+                    }
+                },
+        ) {
+            val trackWidth = maxWidth
+            // Time-preview bubble above the thumb while scrubbing.
+            if (scrubbing) {
+                val previewMs = (scrubValue * durationMs).toLong()
+                val bubbleX = (trackWidth * scrubValue - 62.dp)
+                    .coerceIn(0.dp, (trackWidth - 124.dp).coerceAtLeast(0.dp))
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(bubbleX.roundToPx(), 0) }
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(
+                            1.dp, Color.White.copy(alpha = 0.25f),
+                            RoundedCornerShape(50),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        "${formatTime(previewMs)} / -${formatTime(durationMs - previewMs)}",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = tabular,
+                        maxLines = 1,
+                    )
+                }
+            }
+            // Track
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = 13.dp)
+                    .height(if (scrubbing) 12.dp else 9.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.18f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(bufferedFraction)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.38f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
+                        .height(12.dp)
+                        .shadow(
+                            12.dp, RoundedCornerShape(50), clip = false,
+                            ambientColor = NovaColors.Magenta,
+                            spotColor = NovaColors.Magenta,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient),
+                )
+            }
+            // Tap ripple
+            rippleFraction?.let { fraction ->
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (trackWidth * fraction - 22.dp).roundToPx(),
+                                8.dp.roundToPx(),
+                            )
+                        }
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f))
+                        .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape),
+                )
+            }
+            // Thumb: white core + gradient ring, springs up while scrubbing.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset {
+                        IntOffset(
+                            (trackWidth * displayFraction - 14.dp).roundToPx(),
+                            (-4).dp.roundToPx(),
+                        )
+                    }
+                    .size(28.dp)
+                    .scale(thumbScale)
+                    .shadow(
+                        14.dp, CircleShape, clip = false,
+                        ambientColor = NovaColors.Magenta,
+                        spotColor = NovaColors.Magenta,
+                    )
+                    .clip(CircleShape)
+                    .background(NovaColors.accentGradientDiagonal)
+                    .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val shownMs = if (scrubbing) (scrubValue * durationMs).toLong() else positionMs
+            Text(
+                formatTime(shownMs),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                style = tabular,
+            )
+            Text(
+                "-${formatTime((durationMs - shownMs).coerceAtLeast(0))}  ·  " +
+                    formatTime(durationMs),
+                color = Color.White.copy(alpha = 0.82f),
+                style = tabular,
+            )
+        }
+    }
+}
+
+/** Live-edge indicator: EPG programme progress when available. */
+@Composable
+internal fun LiveEdgeBar(nowProgram: EpgProgram?, nowSec: Long) {
+    val fraction = if (nowProgram != null) {
+        CatalogQuery.liveProgramFraction(nowSec, nowProgram.start, nowProgram.end)
+    } else 1f
+    val animated by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = tween(durationMillis = 400),
+        label = "liveEdge",
+    )
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LiveBadge()
+            Text(
+                nowProgram?.title ?: "Live edge",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (nowProgram != null) {
+                val fmt = remember {
+                    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                }
+                Text(
+                    "${fmt.format(java.util.Date(nowProgram.start * 1000))} – " +
+                        fmt.format(java.util.Date(nowProgram.end * 1000)),
+                    color = Color.White.copy(alpha = 0.82f),
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.18f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animated.coerceIn(0f, 1f))
+                    .height(9.dp)
+                    .shadow(
+                        10.dp, RoundedCornerShape(50), clip = false,
+                        ambientColor = NovaColors.LiveRed,
+                        spotColor = NovaColors.LiveRed,
+                    )
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(NovaColors.LiveRed, NovaColors.Magenta)
+                        )
+                    ),
+            )
+        }
+    }
+}
+
