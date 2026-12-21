@@ -324,26 +324,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _progressState = MutableStateFlow(ProgressState())
     val progressState: StateFlow<ProgressState> =
         _progressState.asStateFlow()
-    private val _bridgeUiState = MutableStateFlow(BridgeUiState())
-    val bridgeUiState: StateFlow<BridgeUiState> =
-        _bridgeUiState.asStateFlow()
-
     // ---- Private Bridge (opt-in encrypted sync) ----
-    private val bridgeClient = BridgeClient()
-    private var bridgeLocal: BridgeLocalState = BridgeLocalState()
-    private var bridgePairingCode: String = ""
-    private var bridgeReady = false
+    // Extracted to SyncViewModel (audit batch); this host supplies
+    // snapshots/readiness/persistence, behaviour unchanged.
+    private val sync = SyncViewModel(object : SyncViewModel.Host {
+        override val scope: kotlinx.coroutines.CoroutineScope
+            get() = viewModelScope
+        override fun snapshot(): BridgeSync.Snapshot = bridgeSnapshot()
+        override fun dataReady(): Boolean = bridgeDataReady()
+        override fun watching(): Boolean = watchingNow
+        override suspend fun applyApplied(applied: BridgeSync.Applied) =
+            applyBridgeApplied(applied)
+        override suspend fun saveLocal(state: BridgeLocalState) =
+            store.saveBridgeState(state)
+        override fun encryptCode(code: String): String? =
+            Crypto.encrypt(code)
+    })
+    val bridgeUiState: StateFlow<BridgeUiState> = sync.uiState
     private var bridgeDownloadsReady = false
     private var bridgeContinueReady = false
-    private var bridgeOpenSyncQueued = false
-    private var bridgeJob: Job? = null
-    private var bridgeScheduleJob: Job? = null
-    private var bridgePending = false
-    private var bridgeApplying = false
-    private var bridgeGeneration = 0
-    private var lastBridgeFingerprint: String = ""
-    private var cachedBridgeShadow: com.neo.novastream.data.BridgeState? = null
-    private var cachedBridgeDeviceNames: List<String> = emptyList()
+
+    fun setBridgeEnabled(enabled: Boolean) = sync.setEnabled(enabled)
+    fun generateBridgeCode(): Boolean = sync.generateCode()
+    fun joinBridge(codeInput: String): Boolean = sync.join(codeInput)
+    fun syncBridgeNow() = sync.syncNow()
 
     // Trailer/filmography caches have no UI readers: private
     // vars (searchIndex precedent), never state, so resolving a
@@ -383,7 +387,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
     /** Generation guard: stale loads never touch state/cache again. */
-    private val catalogLoadGuard = CatalogQuery.CatalogLoadGuard()
+    private val catalogVm = CatalogViewModel()
+    private val metadataVm = MetadataViewModel(keyOf = { detailKey(it) })
     private var catalogLoadProfileId: String = ""
     private var derivedJob: Job? = null
     // Batch C: catalog fingerprint at visit start, per profile.
@@ -794,7 +799,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         allViewers = allViewers + viewer
         val toSave = allViewers
         viewModelScope.launch { store.saveViewerProfiles(toSave) }
-        scheduleBridgeSync()
+        sync.schedule()
         switchViewer(viewer.id)
         return true
     }
@@ -835,7 +840,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(adultUnlocked = false) }
         }
         publishViewerState()
-        scheduleBridgeSync()
+        sync.schedule()
         return true
     }
 
@@ -889,7 +894,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveTasteSignals(taste)
         }
         publishViewerState()
-        scheduleBridgeSync()
+        sync.schedule()
         return true
     }
 
@@ -946,15 +951,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 cancelRefresh()
                 _state.update { it.copy(pendingAutoRefresh = true) }
             }
-            // Bridge sync never competes with playback: cancel an
-            // in-flight sync and resume it after player exit.
-            if (bridgeLocal.enabled) {
-                bridgePending = true
-                bridgeScheduleJob?.cancel()
-                bridgeJob?.cancel()
-            }
-        } else if (bridgePending) {
-            scheduleBridgeSync(delayMs = 1_200L, checkFingerprint = false)
+            // Bridge sync never competes with playback.
+            sync.onWatchingChanged(true)
+        } else {
+            sync.onWatchingChanged(false)
         }
     }
 
@@ -1078,7 +1078,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 ensureViewerDefaults()
                 publishViewerState()
-                maybeQueueBridgeOpenSync()
+                sync.maybeQueueOpen()
                 tryApplyHomeSnapshot()
                 val active = q.a.firstOrNull { it.id == q.b }
                 if (active != null && active.id != loadedProfileId) {
@@ -1103,7 +1103,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadCatalog(active)
                 } else if (active == null) {
                     loadedProfileId = ""
-                    catalogLoadGuard.invalidate()
+                    catalogVm.invalidate()
                     catalogJob?.cancel()
                     _catalogLoadState.update { it.copy(loadStep = "") }
                     _state.update {
@@ -1123,7 +1123,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 allContinue = authoritativeContinue(list)
                 bridgeContinueReady = true
                 publishViewerState()
-                maybeQueueBridgeOpenSync()
+                sync.maybeQueueOpen()
             }
         }
         viewModelScope.launch {
@@ -1136,7 +1136,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 viewersReady = true
                 ensureViewerDefaults()
                 publishViewerState()
-                maybeQueueBridgeOpenSync()
+                sync.maybeQueueOpen()
                 tryApplyHomeSnapshot()
             }
         }
@@ -1148,43 +1148,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 rememberedViewers = map
                 activeViewersReady = true
                 publishViewerState()
-                maybeQueueBridgeOpenSync()
+                sync.maybeQueueOpen()
                 tryApplyHomeSnapshot()
             }
         }
         viewModelScope.launch {
             store.downloads.collect { list ->
                 // Downloads are local-only: never trigger Bridge.
-                _downloadsState.update { it.copy(downloads = list) }
+                if (!bridgeDownloadsReady) {
+                    // Queue persistence: restore paused entries;
+                    // incomplete entries interrupted by process
+                    // death become paused/resumable, not failed.
+                    val activeIds = MediaDownloads.progress.value.keys
+                    val completedIds = list
+                        .filter { downloadFile(it) != null }
+                        .map { it.downloadId }.toSet()
+                    val restored = DownloadsViewModel
+                        .markInterruptedAsPaused(
+                            list, activeIds, completedIds,
+                        )
+                    MediaDownloads.restorePaused(
+                        DownloadsViewModel.restoredPausedIds(restored),
+                    )
+                    _downloadsState.update {
+                        it.copy(downloads = restored)
+                    }
+                    if (restored != list) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            store.saveDownloads(restored)
+                        }
+                    }
+                } else {
+                    _downloadsState.update { it.copy(downloads = list) }
+                }
                 bridgeDownloadsReady = true
             }
         }
         viewModelScope.launch {
             store.bridgeState.collect { stored ->
-                if (bridgeReady && stored == bridgeLocal) return@collect
-                bridgeLocal = stored
-                bridgePairingCode = if (stored.pairingCodeEnc.isBlank()) {
-                    ""
-                } else {
-                    Crypto.decrypt(stored.pairingCodeEnc)
-                }
-                bridgeReady = true
-                if (bridgeLocal.deviceId.isBlank() ||
-                    bridgeLocal.deviceName.isBlank()
-                ) {
-                    bridgeLocal = bridgeLocal.copy(
-                        deviceId = bridgeLocal.deviceId.ifBlank {
-                            UUID.randomUUID().toString()
-                        },
-                        deviceName = bridgeLocal.deviceName.ifBlank {
-                            bridgeDeviceName()
-                        },
-                    )
-                    val toSave = bridgeLocal
-                    viewModelScope.launch { store.saveBridgeState(toSave) }
-                }
-                publishBridgeUi()
-                maybeQueueBridgeOpenSync()
+                sync.onStored(
+                    stored,
+                    if (stored.pairingCodeEnc.isBlank()) {
+                        ""
+                    } else {
+                        Crypto.decrypt(stored.pairingCodeEnc)
+                    },
+                )
             }
         }
         // v1.2.8: Heart favorites + My List merged into ONE list
@@ -1701,7 +1710,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val idx = current.indexOfFirst { it.id == toSave.id }
             if (idx >= 0) current[idx] = toSave else current.add(toSave)
             store.saveProfiles(current)
-            scheduleBridgeSync()
+            sync.schedule()
             if (makeActive || _state.value.activeProfileId.isBlank()) {
                 store.setActiveProfile(toSave.id)
             }
@@ -1720,7 +1729,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // at commit time, so the deleted cache cannot resurrect, and
         // its handlers cannot republish the deleted catalog.
         if (id == catalogLoadProfileId || id == _state.value.activeProfileId) {
-            catalogLoadGuard.invalidate()
+            catalogVm.invalidate()
             catalogJob?.cancel()
         }
         if (_state.value.activeProfileId == id) {
@@ -1824,7 +1833,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             publishViewerState()
-            scheduleBridgeSync()
+            sync.schedule()
             if (cleaned.lastLiveKey != st.lastLiveKey) {
                 store.setLastLiveKey(cleaned.lastLiveKey)
             }
@@ -3039,7 +3048,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Invalidate first: the cancelled job's own handler, progress
         // callbacks and any pending cache commit become no-ops, so
         // they cannot clear a newer load's state or save over it.
-        catalogLoadGuard.invalidate()
+        catalogVm.invalidate()
         catalogJob?.cancel()
         _catalogLoadState.update { it.copy(loadStep = "") }
         _state.update {
@@ -3133,11 +3142,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 !gateAllowed(GateAction.AUTO_REFRESH)
             if (!gatedAuto) acknowledgeNewAtRefreshStart(profile)
         }
-        val generation = catalogLoadGuard.begin()
+        val generation = catalogVm.beginLoad()
         catalogLoadProfileId = profile.id
         catalogJob?.cancel()
         catalogJob = viewModelScope.launch {
-            fun isCurrent() = catalogLoadGuard.isCurrent(generation)
+            fun isCurrent() = catalogVm.isCurrent(generation)
             // Reuse the catalog already in memory for this profile instead
             // of stream-decoding a second ~60k-item copy from disk on every
             // refresh (that duplicate was part of the Series OOM spike).
@@ -4272,10 +4281,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // the oldest (scrolled-past) dropped. Episodes only — no
     // cast/similar work holding a slot. Press/open bypasses the
     // queue and shares the same in-flight fetch.
-    private val episodePrefetchQueue = ArrayDeque<StreamItem>()
-    private val episodePrefetchQueuedKeys = mutableSetOf<String>()
-    private var episodePrefetchWorkers = 0
-
     fun prefetchEpisodes(item: StreamItem) {
         if (item.type != ContentType.SERIES) return
         // Batch D: dwell prefetch is background work — metered
@@ -4283,33 +4288,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!gateAllowed(GateAction.PREFETCH)) return
         if (cachedSeriesDetail(item) != null) return
         val key = detailKey(item)
-        synchronized(episodePrefetchQueue) {
-            if (key in episodePrefetchQueuedKeys) return
-            if (synchronized(seriesDetailInFlight) {
-                    key in seriesDetailInFlight
-                }
-            ) return
-            while (episodePrefetchQueue.size >= 30) {
-                val dropped = episodePrefetchQueue.removeFirst()
-                episodePrefetchQueuedKeys.remove(detailKey(dropped))
-            }
-            episodePrefetchQueue.addLast(item)
-            episodePrefetchQueuedKeys += key
-            if (episodePrefetchWorkers < 2) {
-                episodePrefetchWorkers++
-                viewModelScope.launch { episodePrefetchWorker() }
-            }
+        val inFlight = synchronized(seriesDetailInFlight) {
+            key in seriesDetailInFlight
+        }
+        if (metadataVm.enqueue(item, inFlight)) {
+            viewModelScope.launch { episodePrefetchWorker() }
         }
     }
 
     private suspend fun episodePrefetchWorker() {
         while (true) {
-            val item = synchronized(episodePrefetchQueue) {
-                val next = episodePrefetchQueue.removeLastOrNull()
-                if (next == null) episodePrefetchWorkers--
-                else episodePrefetchQueuedKeys.remove(detailKey(next))
-                next
-            } ?: return
+            val item = metadataVm.poll() ?: return
             if (cachedSeriesDetail(item) != null) continue
             // Yield to scroll + posters (v1.2.135): dwell fetches
             // are background warmth, never a reason to miss a
@@ -5712,7 +5701,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val full = allFavorites
         viewModelScope.launch { store.saveFavorites(full) }
-        scheduleBridgeSync()
+        sync.schedule()
     }
 
     private fun updateWatched(transform: (List<FavItem>) -> List<FavItem>) {
@@ -5742,7 +5731,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _progressState.update { it.copy(history = next) }
         // Explicit mutation (remove/restore/clear): flush now.
         queueContinueHistoryPersist(immediate = true)
-        scheduleBridgeSync()
+        sync.schedule()
     }
 
     private fun updateContinue(
@@ -5762,7 +5751,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _progressState.update { it.copy(continueWatching = next) }
         // Explicit mutation (remove/restore/clear): flush now.
         queueContinueHistoryPersist(immediate = true)
-        scheduleBridgeSync()
+        sync.schedule()
     }
 
     private fun updateHiddenCategories(
@@ -5867,7 +5856,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _progressState.update { it.copy(history = updated) }
             queueContinueHistoryPersist(immediate = true)
         }
-        scheduleBridgeSync()
+        sync.schedule()
     }
 
     fun saveContinue(request: PlayRequest, episodeId: String, positionMs: Long, durationMs: Long) {
@@ -5998,7 +5987,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         // Pending only while watching; runs after player exit.
-        scheduleBridgeSync()
+        sync.schedule()
     }
 
     fun removeContinue(item: ContinueItem) {
@@ -6360,11 +6349,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Batch D download controls ----
 
     fun pauseDownload(entry: DownloadEntry) {
-        if (entry.downloadId < 0) MediaDownloads.pause(entry.downloadId)
+        if (entry.downloadId < 0) {
+            MediaDownloads.pause(entry.downloadId)
+            updateDownloads {
+                DownloadsViewModel.markPaused(it, entry.downloadId, true)
+            }
+        }
     }
 
     fun resumeDownload(entry: DownloadEntry) {
-        if (entry.downloadId < 0) MediaDownloads.resume(entry.downloadId)
+        if (entry.downloadId >= 0) return
+        updateDownloads {
+            DownloadsViewModel.markPaused(it, entry.downloadId, false)
+        }
+        if (MediaDownloads.isActive(entry.downloadId)) {
+            MediaDownloads.resume(entry.downloadId)
+        } else {
+            // Process-death restore: no live job, re-resolve from
+            // the catalog and continue the same .part file.
+            MediaDownloads.resume(entry.downloadId)
+            retryDownload(entry.copy(paused = false))
+        }
     }
 
 
@@ -6690,7 +6695,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val viewersToSave = allViewers
-        scheduleBridgeSync()
+        sync.schedule()
         viewModelScope.launch {
             store.saveSettings(nextGlobal)
             if (viewer != null) store.saveViewerProfiles(viewersToSave)
@@ -6807,7 +6812,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCache() {
         // Invalidate + cancel first so an in-flight load cannot
         // re-save the cache we are about to clear.
-        catalogLoadGuard.invalidate()
+        catalogVm.invalidate()
         catalogJob?.cancel()
         store.clearCatalogCaches()
         clearSearchIndex()
@@ -7144,59 +7149,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Private Bridge (opt-in encrypted sync) ----
 
-    private fun bridgeDeviceName(): String {
-        val manufacturer = android.os.Build.MANUFACTURER.orEmpty().trim()
-        val model = android.os.Build.MODEL.orEmpty().trim()
-        return listOf(manufacturer, model)
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-            .joinToString(" ")
-            .ifBlank { "This phone" }
-    }
-
-    private fun publishBridgeUi(syncing: Boolean = bridgeJob?.isActive == true) {
-        if (cachedBridgeShadow === bridgeLocal.shadow) {
-            val next = BridgeUiState(
-                enabled = bridgeLocal.enabled,
-                pairingCode = BridgeCrypto.formatPairingCode(bridgePairingCode),
-                lastSyncedAtMs = bridgeLocal.lastSyncedAtMs,
-                status = bridgeLocal.status,
-                error = bridgeLocal.error,
-                deviceName = bridgeLocal.deviceName.ifBlank { "This phone" },
-                deviceNames = cachedBridgeDeviceNames,
-                syncing = syncing,
-            )
-            if (_bridgeUiState.value != next) _bridgeUiState.value = next
-            return
-        }
-        val deviceNames = bridgeLocal.shadow.settings.values
-            .filter {
-                !it.deleted &&
-                    (it.data["kind"] as? kotlinx.serialization.json.JsonPrimitive)
-                        ?.content == "device"
-            }
-            .sortedByDescending {
-                BridgeCrypto.timestampMs(it.updatedAt)
-            }
-            .map {
-                (it.data["name"] as? kotlinx.serialization.json.JsonPrimitive)
-                    ?.content.orEmpty().ifBlank { "Device" }
-            }
-            .distinct()
-        cachedBridgeShadow = bridgeLocal.shadow
-        cachedBridgeDeviceNames = deviceNames
-        _bridgeUiState.value = BridgeUiState(
-            enabled = bridgeLocal.enabled,
-            pairingCode = BridgeCrypto.formatPairingCode(bridgePairingCode),
-            lastSyncedAtMs = bridgeLocal.lastSyncedAtMs,
-            status = bridgeLocal.status,
-            error = bridgeLocal.error,
-            deviceName = bridgeLocal.deviceName.ifBlank { "This phone" },
-            deviceNames = deviceNames,
-            syncing = syncing,
-        )
-    }
-
     private fun bridgeSnapshot(): BridgeSync.Snapshot {
         // Stable sync UUIDs: assign once, persist, rename-proof.
         val (profilesWithIds, viewersWithIds) = BridgeSync.ensureSyncIds(
@@ -7219,228 +7171,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             continueWatching = allContinue,
             downloads = emptyList(), // local-only, excluded from Bridge
             globalSettings = globalSettings,
-            deviceId = bridgeLocal.deviceId.ifBlank {
-                UUID.randomUUID().toString().also {
-                    bridgeLocal = bridgeLocal.copy(deviceId = it)
-                }
-            },
-            deviceName = bridgeLocal.deviceName.ifBlank { bridgeDeviceName() },
+            deviceId = sync.ensureDeviceId(),
+            deviceName = sync.local.deviceName.ifBlank { sync.deviceName() },
         )
     }
 
     private fun bridgeDataReady(): Boolean =
         coreReady && viewersReady && activeViewersReady &&
-            bridgeContinueReady && bridgeReady
-
-    private fun maybeQueueBridgeOpenSync() {
-        if (bridgeOpenSyncQueued || !bridgeDataReady()) return
-        bridgeOpenSyncQueued = true
-        if (bridgeLocal.enabled && bridgePairingCode.isNotBlank()) {
-            scheduleBridgeSync(delayMs = 900L, checkFingerprint = false)
-        }
-    }
-
-    /**
-     * Sync on open and on local change, debounced. Never during
-     * playback: a change made while watching only marks the sync
-     * pending, and [setWatching] resumes it after player exit.
-     */
-    private fun scheduleBridgeSync(
-        delayMs: Long = 2_500L,
-        checkFingerprint: Boolean = true,
-    ) {
-        if (!bridgeLocal.enabled || bridgePairingCode.isBlank() ||
-            bridgeApplying
-        ) {
-            return
-        }
-        if (watchingNow) {
-            bridgePending = true
-            return
-        }
-        bridgePending = true
-        bridgeScheduleJob?.cancel()
-        bridgeScheduleJob = viewModelScope.launch {
-            delay(delayMs)
-            if (!bridgePending || watchingNow) return@launch
-            // Fingerprint canonicalises favorites/history/settings;
-            // never do that synchronously on the caller (main)
-            // thread for every mutation (v1.2.192 smoothness).
-            if (checkFingerprint &&
-                lastBridgeFingerprint.isNotBlank() && bridgeDataReady()
-            ) {
-                val snapshot = bridgeSnapshot()
-                val fingerprint = withContext(Dispatchers.Default) {
-                    BridgeSync.fingerprint(snapshot)
-                }
-                if (fingerprint == lastBridgeFingerprint) {
-                    bridgePending = false
-                    return@launch
-                }
-            }
-            if (bridgePending && !watchingNow) startBridgeSync()
-        }
-    }
-
-    fun syncBridgeNow() {
-        if (!bridgeLocal.enabled || bridgePairingCode.isBlank()) return
-        if (watchingNow) {
-            bridgePending = true
-            bridgeLocal = bridgeLocal.copy(status = "waiting")
-            publishBridgeUi()
-            return
-        }
-        bridgePending = true
-        startBridgeSync()
-    }
-
-    private fun startBridgeSync() {
-        if (bridgeJob?.isActive == true) {
-            bridgePending = true
-            return
-        }
-        if (!bridgeLocal.enabled || bridgePairingCode.isBlank() ||
-            !bridgeDataReady() || watchingNow
-        ) {
-            bridgePending = bridgeLocal.enabled &&
-                bridgePairingCode.isNotBlank()
-            return
-        }
-        bridgePending = false
-        val generation = bridgeGeneration
-        val code = bridgePairingCode
-        val localAtStart = bridgeLocal
-        val snapshotAtStart = bridgeSnapshot()
-        bridgeLocal = bridgeLocal.copy(status = "syncing", error = "")
-        publishBridgeUi(syncing = true)
-        bridgeJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val prepared = withContext(Dispatchers.Default) {
-                    BridgeSync.prepareLocal(
-                        snapshotAtStart, localAtStart,
-                        System.currentTimeMillis(),
-                    )
-                }
-                val result = bridgeClient.syncNow(code, prepared.state)
-                ensureActive()
-                if (generation != bridgeGeneration ||
-                    !bridgeLocal.enabled || code != bridgePairingCode
-                ) {
-                    return@launch
-                }
-                if (watchingNow) {
-                    bridgePending = true
-                    bridgeLocal = bridgeLocal.copy(status = "waiting")
-                    publishBridgeUi(syncing = false)
-                    return@launch
-                }
-                // Re-merge whatever changed locally while the network
-                // call ran, so applying the result can never undo a
-                // newer favorite/progress/settings edit.
-                val currentSnapshot = bridgeSnapshot()
-                val nowMs = System.currentTimeMillis()
-                val currentPrepared = withContext(Dispatchers.Default) {
-                    BridgeSync.prepareLocal(
-                        currentSnapshot, localAtStart, nowMs,
-                    )
-                }
-                val merged = BridgeSync.normalize(
-                    BridgeCrypto.mergeStates(
-                        result.state, currentPrepared.state,
-                    ),
-                    nowMs,
-                    currentSnapshot.deviceId,
-                )
-                val applied = withContext(Dispatchers.Default) {
-                    BridgeSync.applyMerged(currentSnapshot, merged, nowMs)
-                }
-                ensureActive()
-                if (generation != bridgeGeneration ||
-                    !bridgeLocal.enabled || code != bridgePairingCode ||
-                    watchingNow
-                ) {
-                    if (watchingNow && bridgeLocal.enabled) {
-                        bridgePending = true
-                    }
-                    return@launch
-                }
-                withContext(Dispatchers.Main) {
-                    applyBridgeApplied(applied)
-                }
-                bridgeLocal = bridgeLocal.copy(
-                    status = "synced",
-                    error = "",
-                    lastSyncedAtMs = nowMs,
-                    lastVersion = result.version,
-                    preferRemoteOnFirstSync = false,
-                    shadow = merged,
-                    lastLocalIds = applied.representedIds,
-                )
-                store.saveBridgeState(bridgeLocal)
-                val appliedSnapshot = bridgeSnapshot()
-                lastBridgeFingerprint = withContext(Dispatchers.Default) {
-                    BridgeSync.fingerprint(appliedSnapshot)
-                }
-                publishBridgeUi(syncing = false)
-                // Normalization tombstones or edits made during the
-                // sync still need one more push to reach the vault.
-                if (BridgeSync.hasMeaningfulDifference(
-                        merged, result.state,
-                    ) ||
-                    currentPrepared.fingerprint != prepared.fingerprint
-                ) {
-                    bridgePending = true
-                }
-            } catch (e: CancellationException) {
-                if (bridgeLocal.enabled &&
-                    generation == bridgeGeneration
-                ) {
-                    bridgePending = true
-                    bridgeLocal = bridgeLocal.copy(
-                        status = if (watchingNow) "waiting" else "ready",
-                    )
-                    publishBridgeUi(syncing = false)
-                }
-                throw e
-            } catch (e: Exception) {
-                if (generation == bridgeGeneration) {
-                    val message = when (e) {
-                        is com.neo.novastream.data.BridgeHttpException ->
-                            "Streamora Sync server error (HTTP ${e.status})"
-                        is javax.crypto.AEADBadTagException ->
-                            "Could not decrypt this vault — check the pairing code"
-                        is java.net.UnknownHostException,
-                        is java.net.SocketTimeoutException ->
-                            "No connection to Streamora Sync"
-                        else -> "Sync failed — tap Sync now to retry"
-                    }
-                    bridgeLocal = bridgeLocal.copy(
-                        status = "error", error = message,
-                    )
-                    runCatching { store.saveBridgeState(bridgeLocal) }
-                    publishBridgeUi(syncing = false)
-                    AppLog.w("bridge") {
-                        "sync failed: ${e.javaClass.simpleName}"
-                    }
-                }
-            } finally {
-                bridgeJob = null
-                if (bridgePending && bridgeLocal.enabled &&
-                    !watchingNow
-                ) {
-                    // Fingerprint-checked: if nothing really
-                    // changed since the applied state, this stops
-                    // instead of syncing forever.
-                    scheduleBridgeSync(delayMs = 1_200L)
-                } else {
-                    publishBridgeUi(syncing = false)
-                }
-            }
-        }
-    }
+            bridgeContinueReady && sync.ready
 
     private suspend fun applyBridgeApplied(applied: BridgeSync.Applied) {
-        bridgeApplying = true
+        sync.applying = true
         try {
             allFavorites = applied.favorites
             allHistory = applied.history
@@ -7464,121 +7205,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveSettings(applied.globalSettings)
             store.saveViewerProfiles(applied.viewers)
         } finally {
-            bridgeApplying = false
+            sync.applying = false
         }
-    }
-
-    private fun saveBridgeLocal() {
-        val toSave = bridgeLocal
-        viewModelScope.launch { store.saveBridgeState(toSave) }
-        publishBridgeUi()
-    }
-
-    fun setBridgeEnabled(enabled: Boolean) {
-        if (enabled && bridgePairingCode.isBlank()) {
-            generateBridgeCode()
-            return
-        }
-        bridgeGeneration++
-        if (!enabled) {
-            bridgePending = false
-            bridgeScheduleJob?.cancel()
-            bridgeJob?.cancel()
-        }
-        bridgeLocal = bridgeLocal.copy(
-            enabled = enabled,
-            status = if (enabled) "ready" else "off",
-            error = "",
-            deviceId = bridgeLocal.deviceId.ifBlank {
-                UUID.randomUUID().toString()
-            },
-            deviceName = bridgeLocal.deviceName.ifBlank {
-                bridgeDeviceName()
-            },
-        )
-        saveBridgeLocal()
-        if (enabled) {
-            scheduleBridgeSync(delayMs = 600L, checkFingerprint = false)
-        }
-    }
-
-    /** Create a fresh vault on this device; other devices join it. */
-    fun generateBridgeCode(): Boolean {
-        val code = BridgeCrypto.generatePairingCode()
-        val encrypted = Crypto.encrypt(code)
-        if (encrypted.isNullOrBlank()) {
-            bridgeLocal = bridgeLocal.copy(
-                status = "error",
-                error = "Could not store the pairing code safely",
-            )
-            publishBridgeUi()
-            return false
-        }
-        bridgeGeneration++
-        bridgeScheduleJob?.cancel()
-        bridgeJob?.cancel()
-        bridgePairingCode = code
-        lastBridgeFingerprint = ""
-        bridgeLocal = bridgeLocal.copy(
-            enabled = true,
-            pairingCodeEnc = encrypted,
-            deviceId = bridgeLocal.deviceId.ifBlank {
-                UUID.randomUUID().toString()
-            },
-            deviceName = bridgeLocal.deviceName.ifBlank {
-                bridgeDeviceName()
-            },
-            lastSyncedAtMs = 0L,
-            lastVersion = 0L,
-            status = "ready",
-            error = "",
-            preferRemoteOnFirstSync = false,
-            shadow = com.neo.novastream.data.BridgeState(),
-            lastLocalIds = emptyMap(),
-        )
-        saveBridgeLocal()
-        scheduleBridgeSync(delayMs = 600L, checkFingerprint = false)
-        return true
-    }
-
-    /** Join an existing vault; remote records win the first merge. */
-    fun joinBridge(codeInput: String): Boolean {
-        if (!BridgeCrypto.isValidPairingCode(codeInput)) return false
-        val code = BridgeCrypto.formatPairingCode(codeInput)
-        val encrypted = Crypto.encrypt(code)
-        if (encrypted.isNullOrBlank()) {
-            bridgeLocal = bridgeLocal.copy(
-                status = "error",
-                error = "Could not store the pairing code safely",
-            )
-            publishBridgeUi()
-            return false
-        }
-        bridgeGeneration++
-        bridgeScheduleJob?.cancel()
-        bridgeJob?.cancel()
-        bridgePairingCode = code
-        lastBridgeFingerprint = ""
-        bridgeLocal = bridgeLocal.copy(
-            enabled = true,
-            pairingCodeEnc = encrypted,
-            deviceId = bridgeLocal.deviceId.ifBlank {
-                UUID.randomUUID().toString()
-            },
-            deviceName = bridgeLocal.deviceName.ifBlank {
-                bridgeDeviceName()
-            },
-            lastSyncedAtMs = 0L,
-            lastVersion = 0L,
-            status = "ready",
-            error = "",
-            preferRemoteOnFirstSync = true,
-            shadow = com.neo.novastream.data.BridgeState(),
-            lastLocalIds = emptyMap(),
-        )
-        saveBridgeLocal()
-        scheduleBridgeSync(delayMs = 600L, checkFingerprint = false)
-        return true
     }
 
     /** Safe Bridge debug report (no credentials, URLs or pairing code). */
@@ -7600,7 +7228,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 catalogDiff = st.catalogDiff,
                 newEpisodeIds = st.newEpisodeIds,
                 snapshot = bridgeSnapshot(),
-                bridge = bridgeLocal,
+                bridge = sync.local,
                 nowMs = System.currentTimeMillis(),
             ),
         )
@@ -8189,7 +7817,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ReminderScheduler.rearmAll(
                     getApplication<Application>(), mergedReminders,
                 )
-                scheduleBridgeSync()
+                sync.schedule()
                 Result.success(merge.added)
             } catch (e: CancellationException) {
                 throw e

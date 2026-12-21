@@ -333,6 +333,9 @@ data class DownloadEntry(
     /** Finished size in bytes when known (0 = unknown); lets the
      *  Downloads total paint without querying SAF per row. */
     val sizeBytes: Long = 0L,
+    /** Persisted pause/queue state: survives process death.
+     *  Paused/interrupted entries resume the same .part file. */
+    val paused: Boolean = false,
 )
 
 @Serializable

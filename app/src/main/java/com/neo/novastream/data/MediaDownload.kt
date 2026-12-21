@@ -120,6 +120,20 @@ object MediaDownloads {
         _pausedIds.update { it - id }
     }
 
+    /** Restore persisted paused queue after process death. */
+    fun restorePaused(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        _pausedIds.update { it + ids }
+        _progress.update { current ->
+            current + ids.associateWith { id ->
+                (current[id] ?: MediaDownloadProgress()).copy(
+                    state = "paused",
+                    message = "Paused — tap Resume to continue.",
+                )
+            }
+        }
+    }
+
     internal fun clearPaused(id: Long) {
         _pausedIds.update { it - id }
     }
