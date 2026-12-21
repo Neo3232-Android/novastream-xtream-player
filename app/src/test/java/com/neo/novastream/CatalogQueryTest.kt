@@ -314,14 +314,18 @@ class CatalogQueryTest {
     }
 
     @Test
-    fun `refresh action never interrupts playback`() {
+    fun `refresh action prompts browsing never interrupts playback`() {
         val a = CatalogQuery.RefreshAction.LOADING_SCREEN
-        val d = CatalogQuery.RefreshAction.DEFER_UNTIL_NEXT_OPEN
+        val p = CatalogQuery.RefreshAction.PROMPT
+        val d = CatalogQuery.RefreshAction.DEFER_UNTIL_PLAYER_EXIT
+        val l = CatalogQuery.RefreshAction.DEFER_UNTIL_LATER
         val n = CatalogQuery.RefreshAction.NONE
+        // Due while playing: defer, never prompt/refresh.
         assertEquals(d, CatalogQuery.refreshAction(due = true, watching = true, manual = false, atLaunch = false))
-        // Due while browsing mid-session also defers to next open:
-        // no loading bar while using the app (v1.2.188).
-        assertEquals(d, CatalogQuery.refreshAction(due = true, watching = false, manual = false, atLaunch = false))
+        // Due while browsing: prompt Refresh now / Later.
+        assertEquals(p, CatalogQuery.refreshAction(due = true, watching = false, manual = false, atLaunch = false))
+        // Later cooldown: no re-prompt yet.
+        assertEquals(l, CatalogQuery.refreshAction(due = true, watching = false, manual = false, atLaunch = false, promptDeferred = true))
         assertEquals(a, CatalogQuery.refreshAction(due = true, watching = false, manual = false, atLaunch = true))
         assertEquals(a, CatalogQuery.refreshAction(due = false, watching = false, manual = true, atLaunch = false))
         assertEquals(n, CatalogQuery.refreshAction(due = false, watching = false, manual = false, atLaunch = true))

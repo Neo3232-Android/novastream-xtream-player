@@ -4052,7 +4052,7 @@ fun PlayerScreen(
                                 .width(6.dp)
                                 .height((130f * fill.coerceIn(0f, 1f)).dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(NovaColors.accentGradient),
+                                .background(NovaColors.accentGradientVertical),
                         )
                     }
                     Spacer(Modifier.height(10.dp))

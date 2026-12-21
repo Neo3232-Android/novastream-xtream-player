@@ -816,9 +816,16 @@ fun NovaApp(vm: AppViewModel) {
         }.collect { ScrollGate.scrolling = it }
     }
 
-    // v1.2.188: no periodic auto-refresh due-check while open.
-    // Catalog auto-refresh runs only on app open when due, or
-    // on manual refresh — never a loading bar mid-session.
+    // v1.2.188: periodic due-check while open only prompts
+    // Refresh now / Later while browsing; it never starts an
+    // auto refresh or loading bar, and never prompts playing.
+    LaunchedEffect(state.ready) {
+        if (!state.ready) return@LaunchedEffect
+        while (true) {
+            delay(60_000)
+            vm.checkAutoRefresh(watching = playRequest != null)
+        }
+    }
     LaunchedEffect(playRequest) {
         vm.setWatching(playRequest != null)
         if (playRequest == null) vm.onPlayerExited()
@@ -1249,6 +1256,89 @@ fun NovaApp(vm: AppViewModel) {
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                 )
+                            }
+                        }
+                        if (state.catalogRefreshPrompt &&
+                            playRequest == null &&
+                            detailItem == null && actorPerson == null &&
+                            overlay == null && !state.catalogUpdating
+                        ) {
+                            // Prompt B (approved): compact card,
+                            // vertical accent line, Later /
+                            // Refresh now above the bottom panel.
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .zIndex(11f)
+                                    .padding(
+                                        start = 24.dp, end = 24.dp,
+                                        bottom = if (wide) 24.dp else 104.dp,
+                                    )
+                                    .fillMaxWidth(0.82f)
+                                    .shadow(16.dp, RoundedCornerShape(20.dp))
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xF21B1035),
+                                                Color(0xF22A1245),
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp,
+                                        NovaColors.Magenta.copy(alpha = 0.45f),
+                                        RoundedCornerShape(20.dp),
+                                    )
+                                    .padding(16.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(
+                                                NovaColors.accentGradientVertical
+                                            ),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            "Catalog update available",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            "Refresh to see the newest titles.",
+                                            color = Color.White.copy(alpha = 0.75f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    GlassButton(
+                                        text = "Later",
+                                        onClick = { vm.deferCatalogRefreshPrompt() },
+                                        modifier = Modifier.weight(0.85f),
+                                        small = true,
+                                    )
+                                    GradientButton(
+                                        text = "Refresh now",
+                                        onClick = { vm.refreshCatalogFromPrompt() },
+                                        modifier = Modifier.weight(1.4f),
+                                        minHeight = 48.dp,
+                                    )
+                                }
                             }
                         }
                         UpdateDialogHost(vm = vm)

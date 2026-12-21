@@ -263,6 +263,8 @@ data class UiState(
     val showLoadingScreen: Boolean = false,
     val catalogUpdating: Boolean = false,
     val pendingAutoRefresh: Boolean = false,
+    /** Due-refresh prompt B while browsing; never while playing. */
+    val catalogRefreshPrompt: Boolean = false,
     /** Catalog title index for instant filmography matching, off-main. */
     val titleIndex: CatalogQuery.TitleIndex? = null,
     // ---- Batch C discovery ----
@@ -885,6 +887,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // moment Play is pressed) + the warm loop's
         // shouldContinue check stops it within one read.
         if (watching) {
+            if (_state.value.catalogRefreshPrompt) {
+                _state.update { it.copy(catalogRefreshPrompt = false) }
+            }
             cancelTrailerPreloads()
             // A catalog refresh already running keeps pulling
             // sequential Live/Movies/Series JSON against the
@@ -952,9 +957,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         RatingPrefetch.gateOpen = {
             !watchingNow && gateAllowed(GateAction.PREFETCH)
         }
-        // v1.2.188: a deferred auto-refresh never fires
-        // mid-session (network change included); it runs on the
-        // next app open when due, or on manual refresh.
+        // v1.2.188: a deferred auto-refresh never fires by
+        // itself mid-session; while browsing it prompts
+        // Refresh now / Later, never while playing.
         val listener: (NetSnapshot) -> Unit = { }
         networkListener = listener
         NetworkMonitor.addListener(listener)
@@ -2812,43 +2817,100 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Manual refresh — always available; auto-refresh interval is in Settings. */
     fun refreshCatalog() {
         val profile = _state.value.activeProfile ?: return
+        catalogRefreshPromptDeferredUntilMs = 0L
+        _state.update {
+            it.copy(catalogRefreshPrompt = false, pendingAutoRefresh = false)
+        }
         loadCatalog(profile, manualRefresh = true)
     }
 
+    /** Later on the due prompt: defer re-prompting for an hour. */
+    fun deferCatalogRefreshPrompt() {
+        catalogRefreshPromptDeferredUntilMs =
+            System.currentTimeMillis() + 60L * 60 * 1000
+        _state.update { it.copy(catalogRefreshPrompt = false) }
+    }
+
+    /** Refresh now on the due prompt: a normal manual refresh. */
+    fun refreshCatalogFromPrompt() = refreshCatalog()
+
+    private var catalogRefreshPromptDeferredUntilMs: Long = 0L
+
     /**
-     * Mid-session due-check (v1.2.188): never starts a refresh
-     * while browsing or watching, so no loading bar appears
-     * during use. A due refresh is only marked pending; the
-     * next app open fetches it (launch loadCatalog due-check),
-     * or Mohammed taps manual refresh.
+     * Mid-session due-check (v1.2.188): never starts an auto
+     * refresh or loading bar by itself. Due while browsing ->
+     * prompt B (Refresh now / Later); due while playing ->
+     * pending only, prompt after player exit; Later defers
+     * the prompt for an hour. Data-saver gate keeps it pending
+     * without prompting on metered data.
      */
     fun checkAutoRefresh(watching: Boolean) {
         watchingNow = watching
         if (watching) cancelTrailerPreloads()
         val st = _state.value
-        if (st.activeProfile == null) return
+        if (st.activeProfile == null || st.catalog == null) return
         if (st.catalogLoading || st.showLoadingScreen) return
         val due = CatalogQuery.shouldFetchCatalog(
-            hasCache = st.catalog != null,
+            hasCache = true,
             manualRefresh = false,
             profileEdited = false,
             autoRefreshOption = st.settings.autoRefresh,
-            cacheFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
+            cacheFetchedAtMs = st.catalog.fetchedAt,
         )
-        if (CatalogQuery.refreshAction(
-                due, watching, manual = false, atLaunch = false,
-            ) == CatalogQuery.RefreshAction.DEFER_UNTIL_NEXT_OPEN
-        ) {
-            _state.update { it.copy(pendingAutoRefresh = true) }
+        if (!due) {
+            if (st.catalogRefreshPrompt || st.pendingAutoRefresh) {
+                _state.update {
+                    it.copy(
+                        catalogRefreshPrompt = false,
+                        pendingAutoRefresh = false,
+                    )
+                }
+            }
+            return
+        }
+        val action = CatalogQuery.refreshAction(
+            due = true,
+            watching = watching,
+            manual = false,
+            atLaunch = false,
+            promptDeferred = System.currentTimeMillis() <
+                catalogRefreshPromptDeferredUntilMs,
+        )
+        when (action) {
+            CatalogQuery.RefreshAction.PROMPT ->
+                if (gateAllowed(GateAction.AUTO_REFRESH)) {
+                    _state.update {
+                        it.copy(
+                            pendingAutoRefresh = true,
+                            catalogRefreshPrompt = true,
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            pendingAutoRefresh = true,
+                            catalogRefreshPrompt = false,
+                        )
+                    }
+                }
+            CatalogQuery.RefreshAction.DEFER_UNTIL_PLAYER_EXIT,
+            CatalogQuery.RefreshAction.DEFER_UNTIL_LATER ->
+                _state.update {
+                    it.copy(
+                        pendingAutoRefresh = true,
+                        catalogRefreshPrompt = false,
+                    )
+                }
+            else -> Unit
         }
     }
 
     fun onPlayerExited() {
         watchingNow = false
         flushContinuePersist()
-        // v1.2.188: pending auto-refresh stays pending until
-        // next app open / manual refresh; player exit must not
-        // start a loading bar over browsing.
+        // Due while playing prompts now that Mohammed is back
+        // to browsing (unless Later deferred it).
+        checkAutoRefresh(watching = false)
     }
 
     fun cancelRefresh() {

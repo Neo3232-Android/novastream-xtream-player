@@ -2211,25 +2211,32 @@ object CatalogQuery {
         return next == null || nowMs >= next
     }
 
-    enum class RefreshAction { NONE, LOADING_SCREEN, DEFER_UNTIL_NEXT_OPEN }
+    enum class RefreshAction {
+        NONE, LOADING_SCREEN, PROMPT, DEFER_UNTIL_PLAYER_EXIT,
+        DEFER_UNTIL_LATER,
+    }
 
     /**
-     * What to do when a refresh is (or isn't) due:
-     * manual -> loading screen; due at launch -> loading screen;
-     * due mid-session (browsing or watching) -> defer until the
-     * next app open, so no loading bar ever appears while
-     * Mohammed is using the app (v1.2.188).
+     * What to do when a refresh is (or isn't) due (v1.2.188):
+     * manual / due at launch -> loading screen; due while
+     * browsing -> prompt Refresh now / Later (never an auto
+     * loading bar mid-session); due while watching -> defer
+     * until player exit, then prompt while browsing; Later
+     * defers the prompt until its cooldown passes.
      */
     fun refreshAction(
         due: Boolean,
         watching: Boolean,
         manual: Boolean,
         atLaunch: Boolean,
+        promptDeferred: Boolean = false,
     ): RefreshAction = when {
         manual -> RefreshAction.LOADING_SCREEN
         !due -> RefreshAction.NONE
         atLaunch -> RefreshAction.LOADING_SCREEN
-        else -> RefreshAction.DEFER_UNTIL_NEXT_OPEN
+        watching -> RefreshAction.DEFER_UNTIL_PLAYER_EXIT
+        promptDeferred -> RefreshAction.DEFER_UNTIL_LATER
+        else -> RefreshAction.PROMPT
     }
 
     // ---- External filmography title matching (pure, unit-tested) ----
