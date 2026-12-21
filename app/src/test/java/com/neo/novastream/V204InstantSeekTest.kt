@@ -30,13 +30,20 @@ class V204InstantSeekTest {
     }
 
     @Test fun structuralGuards() {
-        val player = File(
-            "src/main/java/com/neo/novastream/player/PlayerScreen.kt"
-        ).readText()
+        // Structural split (v1.2.211): seek core stays in
+        // PlayerScreen.kt; Watch Together / Skip Intro exact seeks
+        // and the center toggle live in the extracted sections.
+        val playerDir = File("src/main/java/com/neo/novastream/player")
+        val player = listOf(
+            "PlayerScreen.kt",
+            "PlayerWatchTogetherSync.kt",
+            "PlayerOverlayPrompts.kt",
+            "PlayerControlsOverlay.kt",
+        ).joinToString("\n") { File(playerDir, it).readText() }
         assertTrue(player.contains("prioritizeTimeOverSize()"))
         assertTrue(player.contains("delay(120L)"))
         assertTrue(player.contains("toleranceMs = 0L"))
         // Center toggle: buffering tap is play intent again.
-        assertTrue(player.contains("} else if (player.isPlaying) {"))
+        assertTrue(player.contains("} else if (refs.player.isPlaying) {"))
     }
 }

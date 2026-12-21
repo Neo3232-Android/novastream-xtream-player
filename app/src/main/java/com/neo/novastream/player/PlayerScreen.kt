@@ -293,11 +293,12 @@ fun PlayerScreen(
     // exactly like the audio-delay processor below. At 0 no delay
     // wrapper is installed; MediaCodec remains first and FFmpeg
     // is only the unsupported-audio fallback.
-    var subtitleDelayMs by remember(request.url) {
+    val subtitleDelayMsState = remember(request.url) {
         mutableLongStateOf(
             PlaybackRecovery.clampSubtitleDelay(session.subtitleDelayMs)
         )
     }
+    var subtitleDelayMs by subtitleDelayMsState
     var useSubtitleDelayRenderer by remember(request.url) {
         mutableStateOf(subtitleDelayMs != 0L)
     }
@@ -331,9 +332,10 @@ fun PlayerScreen(
     }
     val delayKeyEarly = "audio_delay_" + request.type + "_" +
         request.itemId.ifBlank { request.title }
-    var useDelayProcessor by remember(request.url) {
+    val useDelayProcessorState = remember(request.url) {
         mutableStateOf(delayPrefsEarly.getLong(delayKeyEarly, 0L) != 0L)
     }
+    var useDelayProcessor by useDelayProcessorState
     // FFmpeg fallback safety valve: a decoder-init/decode error
     // rebuilds once with extension renderers OFF at the same
     // position instead of looping recovery on a broken codec.
@@ -345,7 +347,8 @@ fun PlayerScreen(
     }
     // Position to restore when the player rebuilds (delay toggled
     // on/off, or automatic fallback after an audio-chain error).
-    var rebuildResumeMs by remember(request.url) { mutableLongStateOf(-1L) }
+    val rebuildResumeMsState = remember(request.url) { mutableLongStateOf(-1L) }
+    var rebuildResumeMs by rebuildResumeMsState
     // Host-scoped when hosted for the same reason as the
     // subtitle holder: the audio sink captured this instance.
     // Per-title delay is written in LaunchedEffect(request.url).
@@ -549,69 +552,109 @@ fun PlayerScreen(
             ?: createPlayer()
     }
 
-    var isPlaying by remember { mutableStateOf(false) }
-    var isBuffering by remember { mutableStateOf(true) }
-    var errorText by remember { mutableStateOf<String?>(null) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
-    var showControls by remember { mutableStateOf(true) }
+    val isPlayingState = remember { mutableStateOf(false) }
+    var isPlaying by isPlayingState
+    val isBufferingState = remember { mutableStateOf(true) }
+    var isBuffering by isBufferingState
+    val errorTextState = remember { mutableStateOf<String?>(null) }
+    var errorText by errorTextState
+    val positionMsState = remember { mutableLongStateOf(0L) }
+    var positionMs by positionMsState
+    val durationMsState = remember { mutableLongStateOf(0L) }
+    var durationMs by durationMsState
+    val showControlsState = remember { mutableStateOf(true) }
+    var showControls by showControlsState
     // v1.2.102: when controls last appeared. The center play/pause
     // button sits exactly where a tap-to-show/hide-controls lands,
     // and AnimatedVisibility keeps it hit-testable while fading
     // out — so a middle tap meant to toggle controls randomly
     // paused playback. Transport clicks are ignored for a short
     // window after controls appear and whenever they are hiding.
-    var controlsShownAtMs by remember { mutableLongStateOf(0L) }
+    val controlsShownAtMsState = remember { mutableLongStateOf(0L) }
+    var controlsShownAtMs by controlsShownAtMsState
     fun transportClickAllowed(): Boolean =
         showControls &&
             android.os.SystemClock.uptimeMillis() - controlsShownAtMs > 450L
-    var locked by remember { mutableStateOf(false) }
-    var inPip by remember { mutableStateOf(false) }
-    var resizeMode by remember { mutableIntStateOf(session.resizeMode) }
+    val lockedState = remember { mutableStateOf(false) }
+    var locked by lockedState
+    val inPipState = remember { mutableStateOf(false) }
+    var inPip by inPipState
+    val resizeModeState = remember { mutableIntStateOf(session.resizeMode) }
+    var resizeMode by resizeModeState
     // Held so Screenshot can capture the video surface alone (v1.2.99).
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    var speed by remember { mutableFloatStateOf(session.speed) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
-    var showAudioDialog by remember { mutableStateOf(false) }
-    var showSubtitleDialog by remember { mutableStateOf(false) }
-    var showInfoDialog by remember { mutableStateOf(false) }
-    var tracks by remember { mutableStateOf<Tracks?>(null) }
-    var gestureHint by remember { mutableStateOf<String?>(null) }
+    val speedState = remember { mutableFloatStateOf(session.speed) }
+    var speed by speedState
+    val showSpeedDialogState = remember { mutableStateOf(false) }
+    var showSpeedDialog by showSpeedDialogState
+    val showAudioDialogState = remember { mutableStateOf(false) }
+    var showAudioDialog by showAudioDialogState
+    val showSubtitleDialogState = remember { mutableStateOf(false) }
+    var showSubtitleDialog by showSubtitleDialogState
+    val showInfoDialogState = remember { mutableStateOf(false) }
+    var showInfoDialog by showInfoDialogState
+    val tracksState = remember { mutableStateOf<Tracks?>(null) }
+    var tracks by tracksState
+    val gestureHintState = remember { mutableStateOf<String?>(null) }
+    var gestureHint by gestureHintState
     // Swipe brightness/volume indicator (v1.2.10): dedicated state so
     // drag events never restart a hint timer or flicker a center pill.
-    var swipeKind by remember { mutableStateOf<String?>(null) } // "brightness"|"volume"
-    var swipeFraction by remember { mutableFloatStateOf(0f) }
-    var swipeActive by remember { mutableStateOf(false) }
+    val swipeKindState = remember { mutableStateOf<String?>(null) } // "brightness"|"volume"
+    var swipeKind by swipeKindState
+    val swipeFractionState = remember { mutableFloatStateOf(0f) }
+    var swipeFraction by swipeFractionState
+    val swipeActiveState = remember { mutableStateOf(false) }
+    var swipeActive by swipeActiveState
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    var showMoreDialog by remember { mutableStateOf(false) }
-    var showKeypad by remember { mutableStateOf(false) }
-    var showSleepDialog by remember { mutableStateOf(false) }
-    var showEqDialog by remember { mutableStateOf(false) }
-    var sleepEndsAt by remember { mutableLongStateOf(0L) }
-    var statsOn by remember { mutableStateOf(settings.statsOverlay) }
-    var autoNextCountdown by remember { mutableIntStateOf(-1) }
-    var eqPreset by remember { mutableStateOf(settings.eqPreset) }
-    var dialogueBoost by remember {
+    val showMoreDialogState = remember { mutableStateOf(false) }
+    var showMoreDialog by showMoreDialogState
+    val showKeypadState = remember { mutableStateOf(false) }
+    var showKeypad by showKeypadState
+    val showSleepDialogState = remember { mutableStateOf(false) }
+    var showSleepDialog by showSleepDialogState
+    val showEqDialogState = remember { mutableStateOf(false) }
+    var showEqDialog by showEqDialogState
+    val sleepEndsAtState = remember { mutableLongStateOf(0L) }
+    var sleepEndsAt by sleepEndsAtState
+    val statsOnState = remember { mutableStateOf(settings.statsOverlay) }
+    var statsOn by statsOnState
+    val autoNextCountdownState = remember { mutableIntStateOf(-1) }
+    var autoNextCountdown by autoNextCountdownState
+    val eqPresetState = remember { mutableStateOf(settings.eqPreset) }
+    var eqPreset by eqPresetState
+    val dialogueBoostState = remember {
         mutableStateOf(settings.dialogueBoost)
     }
+    var dialogueBoost by dialogueBoostState
     var loudness by remember {
         mutableStateOf<android.media.audiofx.LoudnessEnhancer?>(null)
     }
-    var sleepAtEpisodeEnd by remember { mutableStateOf(false) }
-    var showQualityDialog by remember { mutableStateOf(false) }
-    var pinchZoom by remember { mutableFloatStateOf(1f) }
-    var pinchPanX by remember { mutableFloatStateOf(0f) }
-    var pinchPanY by remember { mutableFloatStateOf(0f) }
+    val sleepAtEpisodeEndState = remember { mutableStateOf(false) }
+    var sleepAtEpisodeEnd by sleepAtEpisodeEndState
+    val showQualityDialogState = remember { mutableStateOf(false) }
+    var showQualityDialog by showQualityDialogState
+    val pinchZoomState = remember { mutableFloatStateOf(1f) }
+    var pinchZoom by pinchZoomState
+    val pinchPanXState = remember { mutableFloatStateOf(0f) }
+    var pinchPanX by pinchPanXState
+    val pinchPanYState = remember { mutableFloatStateOf(0f) }
+    var pinchPanY by pinchPanYState
     val sleepAtEndState = rememberUpdatedState(sleepAtEpisodeEnd)
-    var equalizer by remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
-    var scrubbing by remember { mutableStateOf(false) }
-    var scrubValue by remember { mutableFloatStateOf(0f) }
-    var bufferedMs by remember { mutableLongStateOf(0L) }
-    var playbackEnded by remember { mutableStateOf(false) }
+    val equalizerState = remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
+    var equalizer by equalizerState
+    val scrubbingState = remember { mutableStateOf(false) }
+    var scrubbing by scrubbingState
+    val scrubValueState = remember { mutableFloatStateOf(0f) }
+    var scrubValue by scrubValueState
+    val bufferedMsState = remember { mutableLongStateOf(0L) }
+    var bufferedMs by bufferedMsState
+    val playbackEndedState = remember { mutableStateOf(false) }
+    var playbackEnded by playbackEndedState
     // Aspect-ratio toast (tap cycles Fit/Fill/Zoom, no list).
-    var aspectToast by remember {
+    val aspectToastState = remember {
         mutableStateOf<Pair<String, String>?>(null)
     }
+    var aspectToast by aspectToastState
     // v1.2.63 batch state
     val playerScope = rememberCoroutineScope()
     val delayPrefs = remember {
@@ -619,59 +662,72 @@ fun PlayerScreen(
     }
     val delayKey = "audio_delay_" + request.type + "_" +
         request.itemId.ifBlank { request.title }
-    var audioDelayMs by remember(request.url) {
+    val audioDelayMsState = remember(request.url) {
         mutableLongStateOf(delayPrefs.getLong(delayKey, 0L))
     }
+    var audioDelayMs by audioDelayMsState
     // Synchronous per-title delay write: host-scoped processor/
     // holder must hold THIS title's values before any effect
     // prepares/flushes the reused player.
     audioDelayProcessor.delayMs = audioDelayMs
     subtitleDelayHolder.delayMs = subtitleDelayMs
-    var showAudioDelayDialog by remember { mutableStateOf(false) }
-    var subtitleSizeSp by remember {
+    val showAudioDelayDialogState = remember { mutableStateOf(false) }
+    var showAudioDelayDialog by showAudioDelayDialogState
+    val subtitleSizeSpState = remember {
         mutableIntStateOf(
             if (session.subtitleSizeSp > 0) session.subtitleSizeSp
             else settings.subtitleSizeSp
         )
     }
+    var subtitleSizeSp by subtitleSizeSpState
     // Subtitle look, editable in-player with a live preview
     // (v1.2.156). Local state drives the overlay + embedded
     // CaptionStyle instantly; every change persists to settings
     // (per-viewer) so Settings and the next title match.
-    var subtitleColorName by remember {
+    val subtitleColorNameState = remember {
         mutableStateOf(settings.subtitleColor)
     }
-    var subtitleBackgroundOn by remember {
+    var subtitleColorName by subtitleColorNameState
+    val subtitleBackgroundOnState = remember {
         mutableStateOf(settings.subtitleBackground)
     }
-    var subtitleBoldOn by remember {
+    var subtitleBackgroundOn by subtitleBackgroundOnState
+    val subtitleBoldOnState = remember {
         mutableStateOf(settings.subtitleBold)
     }
-    var subtitleOutlineOn by remember {
+    var subtitleBoldOn by subtitleBoldOnState
+    val subtitleOutlineOnState = remember {
         mutableStateOf(settings.subtitleOutline)
     }
+    var subtitleOutlineOn by subtitleOutlineOnState
     fun persistSubtitleStyle() {
         onPersistSubtitleStyle(
             subtitleSizeSp, subtitleColorName, subtitleBackgroundOn,
             subtitleBoldOn, subtitleOutlineOn,
         )
     }
-    var showSubtitleSearch by remember { mutableStateOf(false) }
-    var subtitleLanguage by remember {
+    val showSubtitleSearchState = remember { mutableStateOf(false) }
+    var showSubtitleSearch by showSubtitleSearchState
+    val subtitleLanguageState = remember {
         mutableStateOf(
             session.subtitleLanguage.ifBlank {
                 settings.preferredSubtitleLanguage.ifBlank { "ar" }
             }
         )
     }
-    var subtitleResults by remember {
+    var subtitleLanguage by subtitleLanguageState
+    val subtitleResultsState = remember {
         mutableStateOf<List<SubtitleSearch.Result>>(emptyList())
     }
-    var subtitleStatus by remember { mutableStateOf("") }
-    var subtitleBusy by remember { mutableStateOf(false) }
-    var showWatchTogether by remember {
+    var subtitleResults by subtitleResultsState
+    val subtitleStatusState = remember { mutableStateOf("") }
+    var subtitleStatus by subtitleStatusState
+    val subtitleBusyState = remember { mutableStateOf(false) }
+    var subtitleBusy by subtitleBusyState
+    val showWatchTogetherState = remember {
         mutableStateOf(request.openWatchTogether)
     }
+    var showWatchTogether by showWatchTogetherState
     // Auto-recovery (Batch A): URL actually playing. A live
     // channel that only works in the other format starts in the
     // remembered format for THIS channel (per-channel memory),
@@ -688,7 +744,7 @@ fun PlayerScreen(
             ""
         }
     }
-    var activePlaybackUrl by remember(request.url) {
+    val activePlaybackUrlState = remember(request.url) {
         val remembered = PlaybackRecovery.rememberedFormat(
             formatPrefs.getString("channel_formats", "").orEmpty(),
             channelFormatKey,
@@ -701,22 +757,29 @@ fun PlayerScreen(
             }
         )
     }
+    var activePlaybackUrl by activePlaybackUrlState
     // Bounded recovery incident state; resets after 30s of
     // stable playing or on manual Retry. Never loops forever.
-    var recoveryAttempt by remember(request.url) { mutableIntStateOf(0) }
+    val recoveryAttemptState = remember(request.url) { mutableIntStateOf(0) }
+    var recoveryAttempt by recoveryAttemptState
     var hasPlayedThisTitle by remember(request.url) { mutableStateOf(false) }
     // Local playback deliberately stopped for a download /
     // external-player handoff (max-1 connection). Play resumes.
-    var localStoppedForHandoff by remember(request.url) {
+    val localStoppedForHandoffState = remember(request.url) {
         mutableStateOf(false)
     }
-    var handoffResumeMs by remember(request.url) { mutableLongStateOf(0L) }
+    var localStoppedForHandoff by localStoppedForHandoffState
+    val handoffResumeMsState = remember(request.url) { mutableLongStateOf(0L) }
+    var handoffResumeMs by handoffResumeMsState
     // Stats v2 counters (only written while stats/info visible).
-    var droppedFramesTotal by remember(request.url) { mutableIntStateOf(0) }
-    var bandwidthKbps by remember(request.url) { mutableIntStateOf(0) }
+    val droppedFramesTotalState = remember(request.url) { mutableIntStateOf(0) }
+    var droppedFramesTotal by droppedFramesTotalState
+    val bandwidthKbpsState = remember(request.url) { mutableIntStateOf(0) }
+    var bandwidthKbps by bandwidthKbpsState
     // Applied external/online subtitle, kept across recovery
     // reloads and player rebuilds (audio/subtitle delay).
-    var appliedSubtitleUri by remember(request.url) { mutableStateOf("") }
+    val appliedSubtitleUriState = remember(request.url) { mutableStateOf("") }
+    var appliedSubtitleUri by appliedSubtitleUriState
     var appliedSubtitleMime by remember(request.url) { mutableStateOf("") }
     var appliedSubtitleLanguage by remember(request.url) {
         mutableStateOf("")
@@ -725,12 +788,14 @@ fun PlayerScreen(
     // Searched/local subtitles are overlay cues, not ExoPlayer
     // tracks, so without this row the chosen subtitle vanished
     // from the selector the moment it was picked (v1.2.156).
-    var appliedSubtitleLabel by remember(request.url) {
+    val appliedSubtitleLabelState = remember(request.url) {
         mutableStateOf("")
     }
-    var appliedSubtitleSource by remember(request.url) {
+    var appliedSubtitleLabel by appliedSubtitleLabelState
+    val appliedSubtitleSourceState = remember(request.url) {
         mutableStateOf("")
     }
+    var appliedSubtitleSource by appliedSubtitleSourceState
     var subtitleAutoAttempted by remember(request.url) {
         mutableStateOf(false)
     }
@@ -742,16 +807,18 @@ fun PlayerScreen(
     var externalCues by remember(request.url) {
         mutableStateOf<List<ExternalSubtitles.Cue>>(emptyList())
     }
-    var externalCueText by remember(request.url) {
+    val externalCueTextState = remember(request.url) {
         mutableStateOf("")
     }
+    var externalCueText by externalCueTextState
     // Retained-but-inactive external subtitle: switching to Off or
     // an embedded track keeps the downloaded subtitle in the
     // selector (unselected); tapping it reactivates instantly
     // from retained cues — no re-download, no stream reload.
-    var externalActive by remember(request.url) {
+    val externalActiveState = remember(request.url) {
         mutableStateOf(false)
     }
+    var externalActive by externalActiveState
     // Seek generation: every user seek/load restarts the
     // stall watchdog, so time spent buffering BEFORE the
     // seek can never declare the post-seek load stalled.
@@ -769,7 +836,8 @@ fun PlayerScreen(
     // True while this title is playing on the TV: Continue
     // Watching must persist the CAST position, never the paused
     // phone player's stale spot.
-    var castActive by remember(request.url) { mutableStateOf(false) }
+    val castActiveState = remember(request.url) { mutableStateOf(false) }
+    var castActive by castActiveState
     // Cast generation gate (structural phase): identity this
     // screen would claim, the token it currently owns (if
     // any), and mismatch flags when a DIFFERENT title's cast
@@ -784,44 +852,64 @@ fun PlayerScreen(
             request.title,
         ).joinToString("|")
     }
-    var castToken by remember(request.url) {
+    val castTokenState = remember(request.url) {
         mutableStateOf<CastGate.Token?>(null)
     }
-    var castTitleMismatch by remember(request.url) {
+    var castToken by castTokenState
+    val castTitleMismatchState = remember(request.url) {
         mutableStateOf(false)
     }
-    var dlnaTitleMismatch by remember(request.url) {
+    var castTitleMismatch by castTitleMismatchState
+    val dlnaTitleMismatchState = remember(request.url) {
         mutableStateOf(false)
     }
-    var showCastDialog by remember { mutableStateOf(false) }
-    var castStatus by remember { mutableStateOf("") }
-    var castVolume by remember { mutableFloatStateOf(0.5f) }
-    var castPlaying by remember { mutableStateOf(true) }
-    var dlnaDevices by remember { mutableStateOf<List<Dlna.Device>>(emptyList()) }
-    var dlnaDevice by remember { mutableStateOf<Dlna.Device?>(null) }
+    var dlnaTitleMismatch by dlnaTitleMismatchState
+    val showCastDialogState = remember { mutableStateOf(false) }
+    var showCastDialog by showCastDialogState
+    val castStatusState = remember { mutableStateOf("") }
+    var castStatus by castStatusState
+    val castVolumeState = remember { mutableFloatStateOf(0.5f) }
+    var castVolume by castVolumeState
+    val castPlayingState = remember { mutableStateOf(true) }
+    var castPlaying by castPlayingState
+    val dlnaDevicesState = remember { mutableStateOf<List<Dlna.Device>>(emptyList()) }
+    var dlnaDevices by dlnaDevicesState
+    val dlnaDeviceState = remember { mutableStateOf<Dlna.Device?>(null) }
+    var dlnaDevice by dlnaDeviceState
     // Last polled TV position/duration while DLNA casting: the
     // local player is paused at the pre-cast spot, so Continue
     // Watching must persist the TV's progress (audit v1.2.83 —
     // the 5s ticker kept re-saving the paused local position and
     // no DLNA progress was ever recorded).
-    var dlnaPositionMs by remember { mutableLongStateOf(0L) }
-    var dlnaDurationMs by remember { mutableLongStateOf(0L) }
+    val dlnaPositionMsState = remember { mutableLongStateOf(0L) }
+    var dlnaPositionMs by dlnaPositionMsState
+    val dlnaDurationMsState = remember { mutableLongStateOf(0L) }
+    var dlnaDurationMs by dlnaDurationMsState
     // Play/pause intent of the outgoing player, for rebuilds.
     var lastPlayWhenReady by remember(request.url) {
         mutableStateOf<Boolean?>(null)
     }
-    var dlnaStatus by remember { mutableStateOf("") }
-    var dlnaDiagnostics by remember { mutableStateOf("") }
-    var dlnaBusy by remember { mutableStateOf(false) }
-    var dlnaVolume by remember { mutableFloatStateOf(30f) }
-    var dlnaPlaying by remember { mutableStateOf(true) }
-    var dlnaSeekBusy by remember { mutableStateOf(false) }
+    val dlnaStatusState = remember { mutableStateOf("") }
+    var dlnaStatus by dlnaStatusState
+    val dlnaDiagnosticsState = remember { mutableStateOf("") }
+    var dlnaDiagnostics by dlnaDiagnosticsState
+    val dlnaBusyState = remember { mutableStateOf(false) }
+    var dlnaBusy by dlnaBusyState
+    val dlnaVolumeState = remember { mutableFloatStateOf(30f) }
+    var dlnaVolume by dlnaVolumeState
+    val dlnaPlayingState = remember { mutableStateOf(true) }
+    var dlnaPlaying by dlnaPlayingState
+    val dlnaSeekBusyState = remember { mutableStateOf(false) }
+    var dlnaSeekBusy by dlnaSeekBusyState
     var dlnaSeekTargetMs by remember { mutableLongStateOf(-1L) }
-    var showDlnaDiagnostics by remember { mutableStateOf(false) }
-    var lastSubtitleUrl by remember { mutableStateOf("") }
-    var lastSubtitleLanguage by remember {
+    val showDlnaDiagnosticsState = remember { mutableStateOf(false) }
+    var showDlnaDiagnostics by showDlnaDiagnosticsState
+    val lastSubtitleUrlState = remember { mutableStateOf("") }
+    var lastSubtitleUrl by lastSubtitleUrlState
+    val lastSubtitleLanguageState = remember {
         mutableStateOf(session.subtitleLanguage)
     }
+    var lastSubtitleLanguage by lastSubtitleLanguageState
     var sessionTracksApplied by remember(request.url) { mutableStateOf(false) }
     var audioUnsupportedHintShown by remember(request.url) {
         mutableStateOf(false)
@@ -907,15 +995,19 @@ fun PlayerScreen(
         } == true
 
     val wtSession by WatchTogetherSession.state.collectAsStateWithLifecycle()
-    var epgPrograms by remember(request.itemId) {
+    val epgProgramsState = remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }
+    var epgPrograms by epgProgramsState
     // ---- Batch B: channel drawer + catch-up browser ----
-    var showChannelDrawer by remember { mutableStateOf(false) }
-    var catchupChannel by remember { mutableStateOf<StreamItem?>(null) }
-    var catchupPrograms by remember {
+    val showChannelDrawerState = remember { mutableStateOf(false) }
+    var showChannelDrawer by showChannelDrawerState
+    val catchupChannelState = remember { mutableStateOf<StreamItem?>(null) }
+    var catchupChannel by catchupChannelState
+    val catchupProgramsState = remember {
         mutableStateOf<List<EpgProgram>?>(null)
     }
+    var catchupPrograms by catchupProgramsState
     // Current channel as a catalog item (drawer highlight,
     // Start Over / catch-up for the channel being watched).
     val currentLiveItem = remember(
@@ -1014,9 +1106,10 @@ fun PlayerScreen(
     }
 
     // Intro/credits timestamps for this episode (null = no data, no button).
-    var skipSegments by remember(request.url) {
+    val skipSegmentsState = remember(request.url) {
         mutableStateOf<EpisodeSegments?>(null)
     }
+    var skipSegments by skipSegmentsState
 
     LaunchedEffect(request.url) {
         // Per-title delay values into the host-scoped
@@ -3115,238 +3208,9 @@ fun PlayerScreen(
         }
     }
 
-    // ---- Watch Together sync (v1.2.63) ----
-    // Host-authoritative, scheduled resume, pause-on-buffer, hard
-    // seek only on >0.5s drift. NO playback-speed correction.
-    val wtIdentity = remember(request.url, durationMs) {
-        val episode = request.episodes.getOrNull(request.episodeIndex)
-        val baseTitle = request.seriesName.ifBlank {
-            request.title.substringBefore(" —")
-        }
-        WatchTogether.Identity(
-            title = baseTitle,
-            canonicalTitle = SubtitleSearch.cleanTitle(baseTitle),
-            year = CatalogQuery.yearOf(
-                StreamItem(
-                    id = request.itemId, name = baseTitle,
-                    type = request.type,
-                    releaseDate = request.seriesReleaseDate,
-                )
-            ),
-            type = request.type.name,
-            season = episode?.season,
-            episode = episode?.episodeNum,
-            runtimeSecs = (durationMs / 1000L).coerceAtLeast(0L),
-            aliases = listOf(request.title, baseTitle).distinct(),
-        )
-    }
-    var wtSeq by remember { mutableLongStateOf(0L) }
-    fun wtBroadcastState(scheduledResume: Boolean = false) {
-        if (!WatchTogetherSession.active || !wtSession.isHost) return
-        val now = System.currentTimeMillis()
-        // Epoch-based seq: monotonic across episode/player recreation.
-        wtSeq = maxOf(wtSeq + 1, now)
-        WatchTogetherSession.send(
-            WatchTogether.Message(
-                kind = "state",
-                memberId = WatchTogetherSession.memberId,
-                memberName = "Host",
-                isHost = true,
-                identity = wtIdentity,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
-                playing = player.isPlaying || scheduledResume,
-                executeAtHostMs = if (scheduledResume) now + 1_500L else now,
-                scheduledPauseAtHostMs =
-                    wtSession.scheduledPauseAtLocalMs,
-                sentAtHostMs = now,
-                seq = wtSeq,
-            )
-        )
-    }
-    // Host: periodic state + immediate state on play/pause.
-    LaunchedEffect(wtSession.code, wtSession.isHost, wtSession.connected) {
-        if (!WatchTogetherSession.active || !wtSession.isHost) {
-            return@LaunchedEffect
-        }
-        while (true) {
-            wtBroadcastState()
-            delay(2_000)
-        }
-    }
-    LaunchedEffect(isPlaying) {
-        if (WatchTogetherSession.active && wtSession.isHost) {
-            wtBroadcastState(scheduledResume = isPlaying)
-        }
-    }
-    // Guest: apply host state, auto-switching title/episode when
-    // the host moves (resolved from this device's own catalog /
-    // account; ambiguous matches never switch silently).
-    var wtAppliedSeq by remember { mutableLongStateOf(-1L) }
-    var wtSwitchAttempted by remember {
-        mutableStateOf<Set<String>>(emptySet())
-    }
-    LaunchedEffect(wtSession.lastHostState?.seq) {
-        val host = wtSession.lastHostState ?: return@LaunchedEffect
-        if (!WatchTogetherSession.active || wtSession.isHost) {
-            return@LaunchedEffect
-        }
-        if (host.seq == wtAppliedSeq) return@LaunchedEffect
-        wtAppliedSeq = host.seq
-        val nowLocal = System.currentTimeMillis()
-        // Shared-clock offset estimate from host send time.
-        val offsetMs = host.sentAtHostMs - nowLocal
-        val executeLocalMs = host.executeAtHostMs - offsetMs
-        val waitMs = (executeLocalMs - nowLocal).coerceIn(0L, 5_000L)
-        // Host position projected to now, so transit lag does not
-        // eat the ~0.5s drift budget. No speed correction, ever.
-        val hostPositionNow = WatchTogether.projectedHostPosition(
-            hostPositionMs = host.positionMs,
-            hostPlaying = host.playing,
-            executeAtLocalMs = executeLocalMs,
-            nowLocalMs = nowLocal,
-        )
-        when (
-            WatchTogether.guestSwitchDecision(
-                guest = wtIdentity,
-                host = host.identity,
-                attemptedIdentityKeys = wtSwitchAttempted,
-            )
-        ) {
-            WatchTogether.GuestSwitch.SWITCH -> {
-                val identity = host.identity ?: return@LaunchedEffect
-                val key = WatchTogether.identityKey(identity)
-                wtSwitchAttempted = wtSwitchAttempted + key
-                gestureHint = "Host moved — switching to match…"
-                player.pause()
-                val switched = runCatching {
-                    onWatchTogetherSwitch(
-                        identity, request, hostPositionNow,
-                    )
-                }.getOrNull()
-                // Host may have moved again while resolving: only
-                // switch if this identity is still the latest.
-                val latest = WatchTogetherSession.state.value
-                    .lastHostState?.identity
-                if (switched != null && latest != null &&
-                    WatchTogether.identityKey(latest) == key &&
-                    switched.url.isNotBlank() &&
-                    switched.url != activePlaybackUrl
-                ) {
-                    onPlayRequest(switched)
-                } else if (switched == null) {
-                    gestureHint = "Host moved to another title/episode " +
-                        "that couldn't be matched safely in your catalog"
-                }
-                return@LaunchedEffect
-            }
-            WatchTogether.GuestSwitch.ALREADY_TRIED ->
-                return@LaunchedEffect
-            WatchTogether.GuestSwitch.NONE -> Unit
-        }
-        when (
-            WatchTogether.syncDecision(
-                guestPositionMs = player.currentPosition,
-                guestPlaying = player.isPlaying,
-                hostPositionMs = hostPositionNow,
-                hostPlaying = host.playing,
-            )
-        ) {
-            WatchTogether.SyncAction.PAUSE -> player.pause()
-            WatchTogether.SyncAction.HARD_SEEK -> {
-                exactPhoneSeekTo(hostPositionNow, toleranceMs = 0L)
-            }
-            WatchTogether.SyncAction.SCHEDULED_RESUME -> {
-                // Pre-buffer paused at the future host position, then
-                // start together at the scheduled moment.
-                player.pause()
-                exactPhoneSeekTo(
-                    WatchTogether.scheduledSeekTarget(
-                        hostPositionNow, waitMs,
-                    ),
-                    toleranceMs = 0L,
-                )
-                if (waitMs > 0) delay(waitMs)
-                player.play()
-            }
-            WatchTogether.SyncAction.NONE -> Unit
-        }
-    }
-    // Buffering: guest tells room; host pauses room, then scheduled
-    // resume for everyone when the guest is ready again.
-    var wtWasBuffering by remember { mutableStateOf(false) }
-    LaunchedEffect(isBuffering, wtSession.code) {
-        if (!WatchTogetherSession.active || wtSession.isHost) {
-            return@LaunchedEffect
-        }
-        if (isBuffering && !wtWasBuffering) {
-            wtWasBuffering = true
-            WatchTogetherSession.send(
-                WatchTogether.Message(
-                    kind = "buffering",
-                    memberId = WatchTogetherSession.memberId,
-                    memberName = "Guest",
-                    sentAtHostMs = System.currentTimeMillis(),
-                )
-            )
-        } else if (!isBuffering && wtWasBuffering) {
-            wtWasBuffering = false
-            WatchTogetherSession.send(
-                WatchTogether.Message(
-                    kind = "ready",
-                    memberId = WatchTogetherSession.memberId,
-                    memberName = "Guest",
-                    sentAtHostMs = System.currentTimeMillis(),
-                )
-            )
-        }
-    }
-    // Scheduled room pause (Room options): host sets it, the
-    // schedule rides every host state, and BOTH sides pause
-    // locally at the agreed moment -- no waiting for a state
-    // round-trip, so the pause lands together. Host then
-    // clears it and broadcasts the paused state; guests also
-    // follow that state, so an old client still pauses.
-    LaunchedEffect(wtSession.scheduledPauseAtLocalMs) {
-        val atMs = wtSession.scheduledPauseAtLocalMs
-        if (!WatchTogetherSession.active) return@LaunchedEffect
-        // Set AND cancel both go out immediately, not on the
-        // next 2s periodic state.
-        if (wtSession.isHost) wtBroadcastState()
-        if (atMs <= 0L) return@LaunchedEffect
-        val waitMs = atMs - System.currentTimeMillis()
-        if (waitMs > 0) delay(waitMs)
-        // Still the same schedule (not cancelled/replaced)?
-        if (WatchTogetherSession.state.value
-                .scheduledPauseAtLocalMs != atMs
-        ) {
-            return@LaunchedEffect
-        }
-        if (player.isPlaying) player.pause()
-        gestureHint = "Watch Together: scheduled pause"
-        if (wtSession.isHost) {
-            WatchTogetherSession.setScheduledPause(0L)
-            wtBroadcastState()
-        }
-    }
-    var wtHostPausedForBuffer by remember { mutableStateOf(false) }
-    LaunchedEffect(wtSession.roomPausedForBuffering) {
-        if (!WatchTogetherSession.active || !wtSession.isHost) {
-            return@LaunchedEffect
-        }
-        if (wtSession.roomPausedForBuffering && player.isPlaying) {
-            wtHostPausedForBuffer = true
-            player.pause()
-            gestureHint = "Watch Together: paused, a member is buffering"
-            wtBroadcastState()
-        } else if (!wtSession.roomPausedForBuffering &&
-            wtHostPausedForBuffer
-        ) {
-            wtHostPausedForBuffer = false
-            wtBroadcastState(scheduledResume = true)
-            delay(1_500)
-            player.play()
-        }
-    }
+    // Watch Together sync host: PlayerWatchTogetherSync(refs)
+    // is composed below, right before the player Box (same
+    // effect order relative to every other effect).
 
     val audioManager = remember {
         context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
@@ -3508,6 +3372,163 @@ fun PlayerScreen(
         }
     }
 
+    val refs = PlayerRefs(
+        subtitleDelayMsState = subtitleDelayMsState,
+        useDelayProcessorState = useDelayProcessorState,
+        rebuildResumeMsState = rebuildResumeMsState,
+        isPlayingState = isPlayingState,
+        isBufferingState = isBufferingState,
+        errorTextState = errorTextState,
+        positionMsState = positionMsState,
+        durationMsState = durationMsState,
+        showControlsState = showControlsState,
+        controlsShownAtMsState = controlsShownAtMsState,
+        lockedState = lockedState,
+        inPipState = inPipState,
+        resizeModeState = resizeModeState,
+        speedState = speedState,
+        showSpeedDialogState = showSpeedDialogState,
+        showAudioDialogState = showAudioDialogState,
+        showSubtitleDialogState = showSubtitleDialogState,
+        showInfoDialogState = showInfoDialogState,
+        tracksState = tracksState,
+        gestureHintState = gestureHintState,
+        swipeKindState = swipeKindState,
+        swipeFractionState = swipeFractionState,
+        swipeActiveState = swipeActiveState,
+        showMoreDialogState = showMoreDialogState,
+        showKeypadState = showKeypadState,
+        showSleepDialogState = showSleepDialogState,
+        showEqDialogState = showEqDialogState,
+        sleepEndsAtState = sleepEndsAtState,
+        statsOnState = statsOnState,
+        autoNextCountdownState = autoNextCountdownState,
+        eqPresetState = eqPresetState,
+        dialogueBoostState = dialogueBoostState,
+        sleepAtEpisodeEndState = sleepAtEpisodeEndState,
+        showQualityDialogState = showQualityDialogState,
+        pinchZoomState = pinchZoomState,
+        pinchPanXState = pinchPanXState,
+        pinchPanYState = pinchPanYState,
+        equalizerState = equalizerState,
+        scrubbingState = scrubbingState,
+        scrubValueState = scrubValueState,
+        bufferedMsState = bufferedMsState,
+        playbackEndedState = playbackEndedState,
+        aspectToastState = aspectToastState,
+        audioDelayMsState = audioDelayMsState,
+        showAudioDelayDialogState = showAudioDelayDialogState,
+        subtitleSizeSpState = subtitleSizeSpState,
+        subtitleColorNameState = subtitleColorNameState,
+        subtitleBackgroundOnState = subtitleBackgroundOnState,
+        subtitleBoldOnState = subtitleBoldOnState,
+        subtitleOutlineOnState = subtitleOutlineOnState,
+        showSubtitleSearchState = showSubtitleSearchState,
+        subtitleLanguageState = subtitleLanguageState,
+        subtitleResultsState = subtitleResultsState,
+        subtitleStatusState = subtitleStatusState,
+        subtitleBusyState = subtitleBusyState,
+        showWatchTogetherState = showWatchTogetherState,
+        activePlaybackUrlState = activePlaybackUrlState,
+        recoveryAttemptState = recoveryAttemptState,
+        localStoppedForHandoffState = localStoppedForHandoffState,
+        handoffResumeMsState = handoffResumeMsState,
+        droppedFramesTotalState = droppedFramesTotalState,
+        bandwidthKbpsState = bandwidthKbpsState,
+        appliedSubtitleUriState = appliedSubtitleUriState,
+        appliedSubtitleLabelState = appliedSubtitleLabelState,
+        appliedSubtitleSourceState = appliedSubtitleSourceState,
+        externalCueTextState = externalCueTextState,
+        externalActiveState = externalActiveState,
+        castActiveState = castActiveState,
+        castTokenState = castTokenState,
+        castTitleMismatchState = castTitleMismatchState,
+        dlnaTitleMismatchState = dlnaTitleMismatchState,
+        showCastDialogState = showCastDialogState,
+        castStatusState = castStatusState,
+        castVolumeState = castVolumeState,
+        castPlayingState = castPlayingState,
+        dlnaDevicesState = dlnaDevicesState,
+        dlnaDeviceState = dlnaDeviceState,
+        dlnaPositionMsState = dlnaPositionMsState,
+        dlnaDurationMsState = dlnaDurationMsState,
+        dlnaStatusState = dlnaStatusState,
+        dlnaDiagnosticsState = dlnaDiagnosticsState,
+        dlnaBusyState = dlnaBusyState,
+        dlnaVolumeState = dlnaVolumeState,
+        dlnaPlayingState = dlnaPlayingState,
+        dlnaSeekBusyState = dlnaSeekBusyState,
+        showDlnaDiagnosticsState = showDlnaDiagnosticsState,
+        lastSubtitleUrlState = lastSubtitleUrlState,
+        lastSubtitleLanguageState = lastSubtitleLanguageState,
+        epgProgramsState = epgProgramsState,
+        showChannelDrawerState = showChannelDrawerState,
+        catchupChannelState = catchupChannelState,
+        catchupProgramsState = catchupProgramsState,
+        skipSegmentsState = skipSegmentsState,
+        context = context,
+        activity = activity,
+        session = session,
+        player = player,
+        haptics = haptics,
+        playerScope = playerScope,
+        delayPrefs = delayPrefs,
+        delayKey = delayKey,
+        audioDelayProcessor = audioDelayProcessor,
+        wtSession = wtSession,
+        currentLiveItem = currentLiveItem,
+        saveContinueState = saveContinueState,
+        isLive = isLive,
+        exitPlayer = exitPlayer,
+        audioManager = audioManager,
+        subtitleLauncher = subtitleLauncher,
+        request = request,
+        settings = settings,
+        liveChannels = liveChannels,
+        liveCategories = liveCategories,
+        favoriteLiveIds = favoriteLiveIds,
+        recentLiveIds = recentLiveIds,
+        onPlayRequest = onPlayRequest,
+        onLastChannel = onLastChannel,
+        onDownload = onDownload,
+        onFetchEpg = onFetchEpg,
+        onWatchTogetherSwitch = onWatchTogetherSwitch,
+        onSelectChannel = onSelectChannel,
+        onToggleFavoriteChannel = onToggleFavoriteChannel,
+        onCatchupProgram = onCatchupProgram,
+        onStartOver = onStartOver,
+        onGoLive = onGoLive,
+        onToggleBackgroundAudio = onToggleBackgroundAudio,
+        onToggleDlnaArabicSubtitles = onToggleDlnaArabicSubtitles,
+        onPersistAudio = onPersistAudio,
+        saveSessionFn = { saveSession(it) },
+        transportClickAllowedFn = { transportClickAllowed() },
+        persistSubtitleStyleFn = { persistSubtitleStyle() },
+        claimCastFn = { owner, mismatch -> claimCast(owner, mismatch) },
+        markPendingCastNavFn = { markPendingCastNav() },
+        navEpisodeFn = { navEpisode(it) },
+        navZapFn = { navZap(it) },
+        navZapIndexFn = { navZapIndex(it) },
+        releaseCastFn = { releaseCast(it) },
+        castGateHeldFn = { castGateHeld() },
+        dlnaArabicSrtBytesFn = { dlnaArabicSrtBytes() },
+        requestDlnaSeekFn = { requestDlnaSeek(it) },
+        requestDlnaSeekByFn = { requestDlnaSeekBy(it) },
+        toggleDlnaPlayPauseFn = { toggleDlnaPlayPause() },
+        toggleCastPlayPauseFn = { toggleCastPlayPause() },
+        transportSeekByFn = { transportSeekBy(it) },
+        transportSeekToFn = { transportSeekTo(it) },
+        exactPhoneSeekToFn = { targetMs, toleranceMs -> exactPhoneSeekTo(targetMs, toleranceMs) },
+        loadPlaybackUrlFn = { url, resumeMs, hint -> loadPlaybackUrl(url, resumeMs, hint) },
+        recoveryResumeMsFn = { recoveryResumeMs() },
+        stopLocalForHandoffFn = { stopLocalForHandoff(it) },
+        applyOnlineSubtitleFn = { applyOnlineSubtitle(it) },
+        setSubtitleDelayFn = { setSubtitleDelay(it) },
+        currentPersistProgressFn = { currentPersistProgress() },
+        takeScreenshotFn = { takeScreenshot() },
+    )
+    PlayerWatchTogetherSync(refs)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -3583,3809 +3604,56 @@ fun PlayerScreen(
                 },
         )
 
-        // Gesture layer
-        if (!inPip) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(locked) {
-                        detectTapGestures(
-                            onTap = {
-                                if (!locked) {
-                                    showControls = !showControls
-                                    if (showControls) {
-                                        controlsShownAtMs =
-                                            android.os.SystemClock.uptimeMillis()
-                                    }
-                                }
-                            },
-                            onDoubleTap = { offset ->
-                                if (locked || isLive) return@detectTapGestures
-                                // Middle dead-zone: double-tapping the
-                                // center (where play/pause lives) only
-                                // shows controls, never seeks/pauses.
-                                if (offset.x > size.width * 0.35f &&
-                                    offset.x < size.width * 0.65f
-                                ) {
-                                    showControls = true
-                                    controlsShownAtMs =
-                                        android.os.SystemClock.uptimeMillis()
-                                    return@detectTapGestures
-                                }
-                                val onTv = dlnaDevice != null || castActive
-                                if (offset.x < size.width / 2) {
-                                    transportSeekBy(-10_000L)
-                                    gestureHint =
-                                        if (onTv) "-10s on TV" else "-10s"
-                                } else {
-                                    transportSeekBy(10_000L)
-                                    gestureHint =
-                                        if (onTv) "+10s on TV" else "+10s"
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(locked) {
-                        var leftSide = true
-                        var accumulated = 0f
-                        var activated = false
-                        var volumeFloat = 0f
-                        var lastHapticStep = -1
-                        detectVerticalDragGestures(
-                            onDragStart = { offset ->
-                                leftSide = offset.x < size.width / 2
-                                accumulated = 0f
-                                activated = false
-                                lastHapticStep = -1
-                                val max = audioManager.getStreamMaxVolume(
-                                    AudioManager.STREAM_MUSIC
-                                ).coerceAtLeast(1)
-                                volumeFloat = audioManager.getStreamVolume(
-                                    AudioManager.STREAM_MUSIC
-                                ).toFloat() / max
-                            },
-                            onDragEnd = { swipeActive = false },
-                            onDragCancel = { swipeActive = false },
-                            onVerticalDrag = { change, dragAmount ->
-                                if (locked) return@detectVerticalDragGestures
-                                accumulated += dragAmount
-                                // Dead-zone: taps/small movements and
-                                // seek gestures never trigger it.
-                                if (!activated &&
-                                    kotlin.math.abs(accumulated) < 28f
-                                ) {
-                                    return@detectVerticalDragGestures
-                                }
-                                if (!activated) {
-                                    activated = true
-                                    swipeActive = true
-                                    swipeKind = if (leftSide) "brightness"
-                                        else "volume"
-                                }
-                                change.consume()
-                                val fraction = -dragAmount /
-                                    size.height.toFloat()
-                                val nextFraction: Float
-                                if (leftSide) {
-                                    val window = activity?.window
-                                        ?: return@detectVerticalDragGestures
-                                    val attrs = window.attributes
-                                    val current =
-                                        if (attrs.screenBrightness < 0) 0.5f
-                                        else attrs.screenBrightness
-                                    val next = (current + fraction)
-                                        .coerceIn(0.01f, 1f)
-                                    attrs.screenBrightness = next
-                                    window.attributes = attrs
-                                    nextFraction = next
-                                } else {
-                                    // Continuous accumulator: no
-                                    // truncation jumps between steps.
-                                    volumeFloat = (volumeFloat + fraction * 1.6f)
-                                        .coerceIn(0f, 1f)
-                                    val max = audioManager
-                                        .getStreamMaxVolume(
-                                            AudioManager.STREAM_MUSIC
-                                        ).coerceAtLeast(1)
-                                    val next = (volumeFloat * max)
-                                        .toInt().coerceIn(0, max)
-                                    if (next != audioManager.getStreamVolume(
-                                            AudioManager.STREAM_MUSIC
-                                        )
-                                    ) {
-                                        audioManager.setStreamVolume(
-                                            AudioManager.STREAM_MUSIC, next, 0
-                                        )
-                                    }
-                                    nextFraction = volumeFloat
-                                }
-                                swipeFraction = nextFraction
-                                val step = (nextFraction * 10).toInt()
-                                if (step != lastHapticStep) {
-                                    lastHapticStep = step
-                                    haptics.performHapticFeedback(
-                                        androidx.compose.ui.hapticfeedback
-                                            .HapticFeedbackType.TextHandleMove
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    // Extra gestures (opt-in, Settings → Playback):
-                    // long-press 2x, horizontal swipe-seek, pinch
-                    // zoom. Off = today's gestures exactly.
-                    .then(
-                        if (!settings.extraPlayerGestures) Modifier
-                        else Modifier
-                            .pointerInput(locked, isLive) {
-                                var previousSpeed = 1f
-                                var longPressed = false
-                                detectTapGestures(
-                                    onPress = {
-                                        longPressed = false
-                                        try {
-                                            tryAwaitRelease()
-                                        } finally {
-                                            if (longPressed) {
-                                                player.setPlaybackSpeed(
-                                                    MediumLater
-                                                        .longPressSpeed(
-                                                            false,
-                                                            previousSpeed,
-                                                        )
-                                                )
-                                                speed = previousSpeed
-                                                gestureHint = null
-                                            }
-                                        }
-                                    },
-                                    onLongPress = {
-                                        if (!locked && !isLive) {
-                                            longPressed = true
-                                            previousSpeed = speed
-                                            player.setPlaybackSpeed(
-                                                MediumLater.longPressSpeed(
-                                                    true, previousSpeed,
-                                                )
-                                            )
-                                            gestureHint = "2x"
-                                            haptics.performHapticFeedback(
-                                                HapticFeedbackType.LongPress
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                            .pointerInput(locked, isLive) {
-                                var totalDrag = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { totalDrag = 0f },
-                                    onDragEnd = {
-                                        if (!locked && !isLive) {
-                                            val delta =
-                                                MediumLater.swipeSeekDeltaMs(
-                                                    totalDrag,
-                                                    size.width.toFloat(),
-                                                )
-                                            if (delta != 0L) {
-                                                transportSeekBy(delta)
-                                                gestureHint =
-                                                    (if (delta > 0) "+"
-                                                    else "") +
-                                                        "${delta / 1000}s"
-                                            }
-                                        }
-                                        totalDrag = 0f
-                                    },
-                                    onDragCancel = { totalDrag = 0f },
-                                    onHorizontalDrag = { change, drag ->
-                                        if (!locked && !isLive) {
-                                            totalDrag += drag
-                                            change.consume()
-                                            val delta =
-                                                MediumLater.swipeSeekDeltaMs(
-                                                    totalDrag,
-                                                    size.width.toFloat(),
-                                                )
-                                            gestureHint =
-                                                (if (delta >= 0) "+"
-                                                else "") +
-                                                    "${delta / 1000}s"
-                                        }
-                                    },
-                                )
-                            }
-                            .pointerInput(locked) {
-                                // Pinch zoom: two pointers only, so
-                                // single-finger tap/drag gestures
-                                // above are never consumed by it.
-                                awaitPointerEventScope {
-                                    var lastDistance = 0f
-                                    var lastCentroid =
-                                        androidx.compose.ui.geometry
-                                            .Offset.Zero
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val pressed = event.changes
-                                            .filter { it.pressed }
-                                        if (locked ||
-                                            pressed.size < 2
-                                        ) {
-                                            lastDistance = 0f
-                                            continue
-                                        }
-                                        val a = pressed[0].position
-                                        val b = pressed[1].position
-                                        val distance = (a - b)
-                                            .getDistance()
-                                        val centroid = (a + b) / 2f
-                                        if (lastDistance > 0f &&
-                                            distance > 0f
-                                        ) {
-                                            pinchZoom =
-                                                MediumLater.pinchZoom(
-                                                    pinchZoom,
-                                                    distance /
-                                                        lastDistance,
-                                                )
-                                            pinchPanX =
-                                                MediumLater.pinchPan(
-                                                    pinchPanX,
-                                                    centroid.x -
-                                                        lastCentroid.x,
-                                                    size.width.toFloat(),
-                                                    pinchZoom,
-                                                )
-                                            pinchPanY =
-                                                MediumLater.pinchPan(
-                                                    pinchPanY,
-                                                    centroid.y -
-                                                        lastCentroid.y,
-                                                    size.height.toFloat(),
-                                                    pinchZoom,
-                                                )
-                                            if (pinchZoom <= 1f) {
-                                                pinchPanX = 0f
-                                                pinchPanY = 0f
-                                            }
-                                            pressed.forEach {
-                                                it.consume()
-                                            }
-                                        }
-                                        lastDistance = distance
-                                        lastCentroid = centroid
-                                    }
-                                }
-                            }
-                    )
-            )
-        }
+        PlayerGestureLayer(refs)
 
-        // Searched/local subtitle overlay (no stream reload).
-        // Same size/colour/background choices as embedded
-        // subtitles; sits above the gesture layer, below
-        // controls, and never intercepts touches.
-        if (externalActive && externalCueText.isNotBlank() && !inPip) {
-            val cueColor = subtitleComposeColor(subtitleColorName)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(
-                        start = 24.dp, end = 24.dp,
-                        bottom = if (showControls) 118.dp else 40.dp,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    externalCueText,
-                    color = cueColor,
-                    fontSize = subtitleSizeSp.sp,
-                    fontWeight = if (subtitleBoldOn) {
-                        FontWeight.Bold
-                    } else {
-                        FontWeight.Normal
-                    },
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        shadow = if (subtitleOutlineOn) {
-                            androidx.compose.ui.graphics.Shadow(
-                                color = Color.Black,
-                                offset = androidx.compose.ui.geometry
-                                    .Offset(1.5f, 1.5f),
-                                blurRadius = 3f,
-                            )
-                        } else {
-                            null
-                        },
-                    ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (subtitleBackgroundOn) {
-                                Color.Black.copy(alpha = 0.63f)
-                            } else {
-                                Color.Transparent
-                            }
-                        )
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
+        PlayerSubtitleOverlay(refs)
 
-        if (isBuffering && errorText == null && !inPip) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(72.dp),
-                    color = NovaColors.Magenta,
-                    trackColor = Color.White.copy(alpha = 0.15f),
-                    strokeWidth = 4.dp,
-                )
-                NovaLogo(size = 34.dp)
-            }
-        }
+        PlayerBufferingIndicator(refs)
 
-        // Premium swipe indicator: vertical glass pill on the swiped
-        // side, spring-smoothed fill, icon + percent, clean fade.
-        if (swipeKind != null && !inPip) {
-            val targetAlpha = if (swipeActive) 1f else 0f
-            val alpha by animateFloatAsState(
-                targetAlpha, tween(if (swipeActive) 120 else 450),
-                label = "swipeAlpha",
-            )
-            val fill by animateFloatAsState(
-                swipeFraction,
-                androidx.compose.animation.core.spring(
-                    dampingRatio = 0.85f, stiffness = 420f,
-                ),
-                label = "swipeFill",
-            )
-            LaunchedEffect(swipeActive, swipeKind) {
-                if (!swipeActive) {
-                    delay(500)
-                    swipeKind = null
-                }
-            }
-            if (alpha > 0.01f) {
-                Column(
-                    modifier = Modifier
-                        .align(
-                            if (swipeKind == "brightness")
-                                Alignment.CenterStart
-                            else Alignment.CenterEnd
-                        )
-                        .padding(horizontal = 22.dp)
-                        .graphicsLayer { this.alpha = alpha }
-                        .width(52.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .border(
-                            1.dp, Color.White.copy(alpha = 0.2f),
-                            RoundedCornerShape(26.dp),
-                        )
-                        .padding(vertical = 14.dp),
-                    horizontalAlignment =
-                        androidx.compose.ui.Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        if (swipeKind == "brightness")
-                            Icons.Filled.BrightnessHigh
-                        else Icons.Filled.VolumeUp,
-                        contentDescription = null, tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(6.dp)
-                            .height(130.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(6.dp)
-                                .height((130f * fill.coerceIn(0f, 1f)).dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(NovaColors.accentGradientVertical),
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "${(swipeFraction * 100).toInt()}%",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
+        PlayerSwipeIndicator(refs)
 
-        gestureHint?.let { hint ->
-            // Seek badge lives on its own side (approved):
-            // -10 left, +10 right, premium gradient rim, no
-            // ripple and never over the center buffering ring.
-            val seekBack = hint.startsWith("-10s")
-            val seekForward = hint.startsWith("+10s")
-            Surface(
-                modifier = Modifier
-                    .align(
-                        when {
-                            seekBack -> Alignment.CenterStart
-                            seekForward -> Alignment.CenterEnd
-                            else -> Alignment.Center
-                        }
-                    )
-                    .padding(
-                        start = if (seekBack) 28.dp else 0.dp,
-                        end = if (seekForward) 28.dp else 0.dp,
-                    ),
-                shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.72f),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (seekBack || seekForward)
-                        NovaColors.accentGradient
-                    else androidx.compose.ui.graphics.SolidColor(
-                        Color.White.copy(alpha = 0.2f)
-                    ),
-                ),
-                shadowElevation = if (seekBack || seekForward) 12.dp else 0.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (seekBack || seekForward) {
-                        Icon(
-                            if (seekBack) Icons.Filled.Replay10
-                            else Icons.Filled.Forward10,
-                            null, tint = Color.White,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    } else if (hint.startsWith("Brightness")) {
-                        Icon(Icons.Filled.BrightnessHigh, null, tint = Color.White)
-                        Spacer(Modifier.width(8.dp))
-                    } else if (hint.startsWith("Volume")) {
-                        Icon(Icons.Filled.VolumeUp, null, tint = Color.White)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        PlayerGestureHint(refs)
 
-        // Stylish aspect-ratio toast: gradient-rimmed glass pill
-        // naming the mode the tap just changed to (Fit/Fill/Zoom).
-        AnimatedVisibility(
-            visible = aspectToast != null && !inPip,
-            enter = fadeIn(tween(180)) + scaleIn(
-                tween(260, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
-                initialScale = 0.88f,
-            ),
-            exit = fadeOut(tween(160)) + scaleOut(
-                tween(160), targetScale = 0.94f,
-            ),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 92.dp),
-        ) {
-            val toast = aspectToast
-            if (toast != null) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(
-                            1.dp, NovaColors.accentGradient,
-                            RoundedCornerShape(50),
-                        )
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(NovaColors.accentGradient),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.AspectRatio,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            "Aspect ratio · ${toast.first}",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            toast.second,
-                            color = Color.White.copy(alpha = 0.78f),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-        }
+        PlayerAspectToast(refs)
 
-        if (statsOn && !inPip) {
-            val vf = player.videoFormat
-            val af = player.audioFormat
-            val snapshot = PlaybackStats.Snapshot(
-                stateLabel = when {
-                    errorText != null -> "Error"
-                    localStoppedForHandoff -> "Stopped"
-                    isBuffering -> "Buffering"
-                    isPlaying -> "Playing"
-                    else -> "Paused"
-                },
-                formatLabel = PlaybackStats.formatLabel(
-                    activePlaybackUrl, request.ext,
-                ),
-                serverLabel = PlaybackStats.serverLabel(
-                    activePlaybackUrl, request.url,
-                ),
-                videoWidth = vf?.width ?: 0,
-                videoHeight = vf?.height ?: 0,
-                frameRate = vf?.frameRate ?: 0f,
-                videoBitrateKbps = (vf?.bitrate ?: 0) / 1000,
-                videoCodec = PlaybackRecovery.friendlyCodec(
-                    vf?.codecs ?: vf?.sampleMimeType
-                ),
-                audioCodec = PlaybackRecovery.friendlyCodec(
-                    af?.codecs ?: af?.sampleMimeType
-                ),
-                audioSampleRate = af?.sampleRate ?: 0,
-                audioChannels = af?.channelCount ?: 0,
-                audioBitrateKbps = (af?.bitrate ?: 0) / 1000,
-                bufferedAheadMs = (bufferedMs - positionMs)
-                    .coerceAtLeast(0L),
-                bufferedPercent = player.bufferedPercentage,
-                bandwidthKbps = bandwidthKbps,
-                droppedFrames = droppedFramesTotal,
-                speed = speed,
-                channelNumber = request.channelNumber,
-                recoveryAttempts = recoveryAttempt,
-            )
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 64.dp, start = 12.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Black.copy(alpha = 0.62f),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp, Color.White.copy(alpha = 0.18f),
-                ),
-            ) {
-                Text(
-                    PlaybackStats.overlayLines(snapshot)
-                        .joinToString("\n"),
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-        }
+        PlayerStatsOverlay(refs)
 
-        // Skip Intro / Next Episode (timestamp databases): shown even
-        // when controls are hidden, only inside the actual segment.
-        // Re-validated against the real duration; no data = no button.
-        val activeSegments = if (settings.skipSegmentsEnabled && !inPip && !locked) {
-            skipSegments?.let { SkipSegments.validate(it, durationMs) }
-        } else null
-        val introSeg = activeSegments?.intro
-        val creditsSeg = activeSegments?.credits
-        val hasNextEpisode = request.episodeIndex in 0 until request.episodes.lastIndex
-        val segmentLandscape =
-            LocalConfiguration.current.screenWidthDp >
-                LocalConfiguration.current.screenHeightDp
-        when {
-            introSeg?.endMs != null &&
-                positionMs >= introSeg.startMs && positionMs < introSeg.endMs -> {
-                TextButton(
-                    onClick = {
-                        exactPhoneSeekTo(introSeg.endMs, toleranceMs = 0L)
-                        positionMs = introSeg.endMs
-                        gestureHint = "Intro skipped"
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 16.dp,
-                            bottom = CatalogQuery
-                                .playerSkipIntroBottomDp(segmentLandscape).dp,
-                        )
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .border(
-                            1.dp, Color.White.copy(alpha = 0.45f),
-                            RoundedCornerShape(50),
-                        ),
-                ) {
-                    Text(
-                        "Skip Intro",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            creditsSeg != null && hasNextEpisode &&
-                positionMs >= creditsSeg.startMs && !playbackEnded -> {
-                TextButton(
-                    onClick = { navEpisode(1) },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 16.dp,
-                            bottom = CatalogQuery
-                                .playerSkipIntroBottomDp(segmentLandscape).dp,
-                        )
-                        .clip(RoundedCornerShape(50))
-                        .background(NovaColors.accentGradientDiagonal)
-                        .border(
-                            1.dp, Color.White.copy(alpha = 0.45f),
-                            RoundedCornerShape(50),
-                        ),
-                ) {
-                    Text(
-                        "Next Episode",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
+        PlayerSkipSegmentsOverlay(refs)
 
-        if (autoNextCountdown >= 0 && !inPip) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 96.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.78f),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp, Color.White.copy(alpha = 0.2f),
-                ),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        stringResource(R.string.player_next_episode_in, autoNextCountdown),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row {
-                        TextButton(onClick = { autoNextCountdown = -1 }) {
-                            Text("Cancel")
-                        }
-                        TextButton(onClick = {
-                            autoNextCountdown = -1
-                            navEpisode(1)
-                        }) { Text(stringResource(R.string.play_now)) }
-                    }
-                }
-            }
-        }
+        PlayerAutoNextOverlay(refs)
 
-        errorText?.let { msg ->
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(msg, color = Color.White)
-                Spacer(Modifier.height(12.dp))
-                Row {
-                    TextButton(onClick = {
-                        // Manual retry earns a fresh bounded
-                        // recovery budget on the current URL.
-                        recoveryAttempt = 0
-                        loadPlaybackUrl(
-                            activePlaybackUrl, recoveryResumeMs(),
-                        )
-                    }) { Text("Retry") }
-                    TextButton(onClick = exitPlayer) { Text(stringResource(R.string.back)) }
-                }
-            }
-        }
+        PlayerErrorOverlay(refs)
 
-        if (locked && !inPip) {
-            GlassIconButton(
-                icon = Icons.Filled.Lock,
-                contentDescription = "Unlock controls",
-                onClick = { locked = false; showControls = true },
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .padding(12.dp),
-                size = 52.dp,
-                iconSize = 24.dp,
-            )
-        }
+        PlayerLockedOverlay(refs)
 
-        val nowSec = System.currentTimeMillis() / 1000
-        val nowProgram = epgPrograms.firstOrNull { it.start <= nowSec && nowSec < it.end }
-        val nextProgram = epgPrograms.firstOrNull { it.start > nowSec }
-
-        // Premium one-shot controls choreography (Mohammed:
-        // really cool fade in/out, NO constant animation). The
-        // old whole-overlay scale+slide moved every control as
-        // one block and the center row ALSO replayed the card
-        // bouncyEntrance, so it felt busy and distorted. Now
-        // each zone settles in with a short stagger — top drops
-        // in, center fades with a soft scale, side controls
-        // glide from the edge, bottom rises — then everything
-        // is perfectly still. Exit is faster and reverses, so
-        // hiding feels instant. Transform/alpha only: no layout
-        // size animation, no neighbour movement, Animation v2
-        // elsewhere untouched. Reduce-motion/data-saver (bouncy
-        // off) gets a calm fade only.
-        // Rotation settling (v1.2.156): for ~0.5s after the
-        // orientation flips, controls use a calm fade only. The
-        // staggered slide/scale transforms were being clipped
-        // mid-rotation (center row cut in half for a second)
-        // while window bounds/insets caught up with the new
-        // orientation. Normal show/hide keeps the premium
-        // choreography exactly as before.
-        val configLandscape = LocalConfiguration.current
-            .let { it.screenWidthDp > it.screenHeightDp }
-        var lastConfigLandscape by remember {
-            mutableStateOf(configLandscape)
-        }
-        var rotationSettling by remember { mutableStateOf(false) }
-        LaunchedEffect(configLandscape) {
-            if (configLandscape != lastConfigLandscape) {
-                lastConfigLandscape = configLandscape
-                rotationSettling = true
-                delay(500)
-                rotationSettling = false
-            }
-        }
-        // Controls animate with graphicsLayer alpha/translation
-        // ONLY -- no AnimatedVisibility, no slide transition.
-        // Same premium stagger: top drops, center fades, side
-        // glides, bottom rises, then perfectly still; exit
-        // faster. Rotation or reduce-motion: calm fade only.
-        // NOTE (v1.2.160): removing AnimatedVisibility was NOT
-        // the half-cut center row fix -- the real clip was
-        // Modifier.offset after the center row's alpha layer;
-        // see playerCenterControls. Do not reintroduce an
-        // offset outside/after any zone's alpha layer.
-        val controlsTarget = showControls && !locked && !inPip
-        val controlsProgress by animateFloatAsState(
-            targetValue = if (controlsTarget) 1f else 0f,
-            animationSpec = tween(
-                if (controlsTarget) 340 else 170,
-                easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
-            ),
-            label = "controlsProgress",
-        )
-        val controlsPremium = AnimationPrefs.bouncy &&
-            !rotationSettling
-        fun zone(delay: Float): Float =
-            ((controlsProgress - delay) / (1f - delay))
-                .coerceIn(0f, 1f)
-        val topZone = zone(0f)
-        val centerZone = zone(0.13f)
-        val sideZone = zone(0.16f)
-        val bottomZone = zone(0.2f)
-        if (controlsTarget || controlsProgress > 0.01f) {
-          BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val landscape = maxWidth > maxHeight
-            // Top bar: cinematic scrim + glass controls
-            Column(
-                modifier = Modifier
-                    .graphicsLayer {
-                        alpha = topZone
-                        translationY = if (controlsPremium) {
-                            -(1f - topZone) * 28f
-                        } else {
-                            0f
-                        }
-                    }
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.78f),
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Transparent,
-                            )
-                        )
-                    )
-                    // Clear of punch-hole camera / cutout + status bar in
-                    // portrait and landscape (immersive hides the bars,
-                    // but the cutout inset remains).
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.union(WindowInsets.statusBars)
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlassIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = exitPlayer,
-                        size = 46.dp,
-                        iconSize = 22.dp,
-                    )
-                    if (request.icon.isNotBlank() || isLive) {
-                        Spacer(Modifier.width(10.dp))
-                        PosterImage(
-                            url = request.icon,
-                            type = request.type,
-                            title = request.title,
-                            fitLogo = isLive,
-                            modifier = Modifier
-                                .size(width = 52.dp, height = 38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(
-                                    1.dp, Color.White.copy(alpha = 0.22f),
-                                    RoundedCornerShape(10.dp),
-                                ),
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            request.title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val subtitle = when {
-                            nowProgram != null -> buildString {
-                                append("Now: ${nowProgram.title}")
-                                nextProgram?.let { append("  ·  Next: ${it.title}") }
-                            }
-                            request.channelNumber > 0 -> "Channel ${request.channelNumber}"
-                            request.isCatchup -> "Catch-up"
-                            else -> ""
-                        }
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                subtitle,
-                                color = Color.White.copy(alpha = 0.82f),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (isLive) {
-                        LiveBadge()
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    CastButton()
-                    Spacer(Modifier.width(8.dp))
-                    GlassIconButton(
-                        icon = Icons.Filled.Groups,
-                        contentDescription = "Watch Together",
-                        onClick = { showWatchTogether = true },
-                        size = 46.dp,
-                        iconSize = 22.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    GlassIconButton(
-                        icon = Icons.Filled.PictureInPictureAlt,
-                        contentDescription = "Picture in picture",
-                        onClick = {
-                            // Manual PiP: always available while player is open.
-                            if (CatalogQuery.shouldManualPip(PlayerHolder.playerActive)) {
-                                val builder = PictureInPictureParams.Builder()
-                                    .setAspectRatio(pipAspectRatio(player))
-                                    .setActions(
-                                        pipRemoteActions(
-                                            context, isPlaying, isLive,
-                                        )
-                                    )
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    builder.setAutoEnterEnabled(false)
-                                }
-                                runCatching {
-                                    activity?.enterPictureInPictureMode(builder.build())
-                                }
-                            }
-                        },
-                        size = 46.dp,
-                        iconSize = 22.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    GlassIconButton(
-                        icon = Icons.Filled.LockOpen,
-                        contentDescription = "Lock controls",
-                        onClick = { locked = true; showControls = false },
-                        size = 46.dp,
-                        iconSize = 22.dp,
-                    )
-                }
-            }
-
-            // Center controls. Landscape shift + fade go
-            // through playerCenterControls: NEVER put
-            // Modifier.offset after an alpha graphicsLayer
-            // here -- that clipped the top half of this row
-            // during every fade (see that function).
-            Row(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .playerCenterControls(landscape, centerZone),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (request.episodes.isNotEmpty()) {
-                    GlassIconButton(
-                        icon = Icons.Filled.SkipPrevious,
-                        contentDescription = "Previous episode",
-                        onClick = { navEpisode(-1) },
-                        size = if (landscape) 42.dp else 48.dp,
-                        iconSize = 28.dp,
-                    )
-                }
-                if (!isLive) {
-                    GlassIconButton(
-                        icon = Icons.Filled.Replay10,
-                        contentDescription = "Back 10 seconds",
-                        onClick = {
-                            if (transportClickAllowed()) {
-                                transportSeekBy(-10_000L)
-                            }
-                        },
-                        size = if (landscape) 46.dp else 54.dp,
-                        iconSize = 32.dp,
-                    )
-                }
-                val playInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .size(CatalogQuery.playerPlayButtonDp(landscape).dp)
-                        .pressBounce(playInteraction, 0.9f)
-                        .shadow(
-                            22.dp, CircleShape, clip = false,
-                            ambientColor = NovaColors.Magenta,
-                            spotColor = NovaColors.Magenta,
-                        )
-                        .clip(CircleShape)
-                        .background(NovaColors.accentGradientDiagonal)
-                        .border(2.dp, NovaColors.accentGradient, CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                        .clickable(interactionSource = playInteraction, indication = null) {
-                            if (!transportClickAllowed()) {
-                                // Tap that showed/hid controls landing
-                                // on the fading center button: ignore.
-                            } else if (castGateHeld() &&
-                                dlnaDevice == null && !castActive
-                            ) {
-                                gestureHint = "Sending to TV…"
-                            } else if (dlnaDevice != null) {
-                                toggleDlnaPlayPause()
-                            } else if (castActive) {
-                                toggleCastPlayPause()
-                            } else if (localStoppedForHandoff) {
-                                loadPlaybackUrl(
-                                    activePlaybackUrl, handoffResumeMs,
-                                )
-                            } else if (player.isPlaying) {
-                                player.pause()
-                            } else {
-                                // Buffering tap = play intent;
-                                // playWhenReady here paused a
-                                // buffering title (v1.2.197).
-                                player.play()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val playPop = animateFloatAsState(
-                        targetValue = if (isPlaying) 1f else 1.28f,
-                        animationSpec = AnimationPrefs.popSpec(),
-                        label = "playIconPop",
-                    )
-                    Icon(
-                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(if (landscape) 40.dp else 48.dp)
-                            .graphicsLayer {
-                                scaleX = playPop.value
-                                scaleY = playPop.value
-                                rotationZ = (playPop.value - 1f) *
-                                    (1.28f - playPop.value) * 220f
-                            },
-                    )
-                }
-                if (!isLive) {
-                    GlassIconButton(
-                        icon = Icons.Filled.Forward10,
-                        contentDescription = "Forward 10 seconds",
-                        onClick = {
-                            if (transportClickAllowed()) {
-                                transportSeekBy(10_000L)
-                            }
-                        },
-                        size = if (landscape) 46.dp else 54.dp,
-                        iconSize = 32.dp,
-                    )
-                }
-                if (request.episodes.isNotEmpty()) {
-                    GlassIconButton(
-                        icon = Icons.Filled.SkipNext,
-                        contentDescription = "Next episode",
-                        onClick = { navEpisode(1) },
-                        size = if (landscape) 42.dp else 48.dp,
-                        iconSize = 28.dp,
-                    )
-                }
-            }
-
-            // Channel zap (live) + channel drawer (Batch B)
-            if (request.liveSiblings.size > 1 ||
-                liveChannels.size > 1
-            ) {
-                Column(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            alpha = sideZone
-                            translationX = if (controlsPremium) {
-                                (1f - sideZone) * 36f
-                            } else {
-                                0f
-                            }
-                        }
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 8.dp),
-                ) {
-                    GlassIconButton(
-                        icon = Icons.Filled.KeyboardArrowUp,
-                        contentDescription = "Next channel",
-                        onClick = { navZap(1) },
-                        size = 48.dp,
-                        iconSize = 26.dp,
-                    )
-                    if (liveChannels.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        GlassIconButton(
-                            icon = Icons.Filled.List,
-                            contentDescription = "Channel list",
-                            onClick = { showChannelDrawer = true },
-                            size = 48.dp,
-                            iconSize = 26.dp,
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    GlassIconButton(
-                        icon = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Previous channel",
-                        onClick = { navZap(-1) },
-                        size = 48.dp,
-                        iconSize = 26.dp,
-                    )
-                }
-            }
-
-            // Legacy fixed-seconds skip, only when timestamp segments are
-            // off (with them on, no data for an episode means no button).
-            if (!settings.skipSegmentsEnabled && !isLive &&
-                positionMs < 180_000 && durationMs > 0
-            ) {
-                TextButton(
-                    onClick = {
-                        transportSeekBy(
-                            settings.skipIntroSeconds * 1000L,
-                        )
-                        gestureHint = "Skipped ${settings.skipIntroSeconds}s"
-                    },
-                    modifier = Modifier
-                        .graphicsLayer {
-                            alpha = sideZone
-                            translationX = if (controlsPremium) {
-                                (1f - sideZone) * 36f
-                            } else {
-                                0f
-                            }
-                        }
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 16.dp,
-                            bottom = CatalogQuery.playerSkipIntroBottomDp(landscape).dp,
-                        )
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .border(
-                            1.dp, Color.White.copy(alpha = 0.25f),
-                            RoundedCornerShape(50),
-                        ),
-                ) {
-                    Text(
-                        "Skip intro +${settings.skipIntroSeconds}s",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-
-            // Bottom glass control bar with hero seek bar
-            Column(
-                modifier = Modifier
-                    .graphicsLayer {
-                        alpha = bottomZone
-                        translationY = if (controlsPremium) {
-                            (1f - bottomZone) * 28f
-                        } else {
-                            0f
-                        }
-                    }
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.Black.copy(alpha = 0.82f),
-                            )
-                        )
-                    )
-                    .padding(horizontal = 14.dp, vertical = if (landscape) 6.dp else 12.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color.Black.copy(alpha = 0.48f))
-                        .border(
-                            1.dp, Color.White.copy(alpha = 0.16f),
-                            RoundedCornerShape(28.dp),
-                        )
-                        .padding(horizontal = 16.dp, vertical = if (landscape) 4.dp else 10.dp),
-                ) {
-                    if (isLive) {
-                        LiveEdgeBar(nowProgram = nowProgram, nowSec = nowSec)
-                    } else if (durationMs > 0) {
-                        if (request.isCatchup) {
-                            Text(
-                                "Catch-up · behind live",
-                                color = NovaColors.LiveRed,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                        NovaSeekBar(
-                            compact = landscape,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            bufferedMs = bufferedMs,
-                            scrubbing = scrubbing,
-                            scrubValue = scrubValue,
-                            onScrubStart = { fraction ->
-                                scrubbing = true
-                                scrubValue = fraction
-                            },
-                            onScrub = { fraction -> scrubValue = fraction },
-                            onScrubEnd = {
-                                val target =
-                                    (scrubValue * durationMs).toLong()
-                                transportSeekTo(target)
-                                scrubbing = false
-                            },
-                            onTapSeek = { fraction ->
-                                val target =
-                                    (fraction * durationMs).toLong()
-                                transportSeekTo(target)
-                            },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { showSpeedDialog = true }) {
-                            Icon(Icons.Filled.Speed, contentDescription = "Playback speed", tint = Color.White)
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "${speed}x",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    // Tap cycles Fit -> Fill -> Zoom
-                                    // (no list); stylish toast below
-                                    // says what it changed to.
-                                    val next = CatalogQuery
-                                        .nextAspectMode(resizeMode)
-                                    resizeMode = next
-                                    pinchZoom = 1f
-                                    pinchPanX = 0f
-                                    pinchPanY = 0f
-                                    saveSession {
-                                        it.copy(resizeMode = next)
-                                    }
-                                    aspectToast = CatalogQuery
-                                        .aspectModeLabel(next)
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    Icons.Filled.AspectRatio,
-                                    "Aspect ratio: " +
-                                        CatalogQuery
-                                            .aspectModeLabel(resizeMode)
-                                            .first +
-                                        ". Tap to change",
-                                    tint = Color.White,
-                                )
-                            }
-                            IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    Icons.Filled.Audiotrack, "Audio tracks",
-                                    tint = Color.White,
-                                )
-                            }
-                            IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    Icons.Filled.Subtitles, "Subtitles",
-                                    tint = Color.White,
-                                )
-                            }
-                            IconButton(onClick = { showMoreDialog = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    Icons.Filled.MoreVert, stringResource(R.string.player_more_options),
-                                    tint = Color.White,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-          }
-        }
+        PlayerControlsOverlay(refs)
     }
 
-    if (showSpeedDialog) {
-        PlayerSheet(
-            onDismissRequest = { showSpeedDialog = false },
-            title = { Text(stringResource(R.string.player_playback_speed)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(
-                        listOf(0.5f, 0.75f, 1f),
-                        listOf(1.25f, 1.5f, 2f),
-                    ).forEach { row ->
-                        Row(
-                            horizontalArrangement =
-                                Arrangement.spacedBy(8.dp),
-                        ) {
-                            row.forEach { s ->
-                                NovaChip(
-                                    label = if (s == 1f) {
-                                        "Normal"
-                                    } else {
-                                        "${s}x"
-                                    },
-                                    selected = s == speed,
-                                    modifier = Modifier.weight(1f),
-                                    fillWidth = true,
-                                ) {
-                                    speed = s
-                                    saveSession { it.copy(speed = s) }
-                                    player.setPlaybackSpeed(s)
-                                    showSpeedDialog = false
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSpeedDialog = false }) { Text(stringResource(R.string.action_close)) }
-            },
-        )
-    }
+    PlayerSpeedDialog(refs)
 
-    if (showAudioDialog || showSubtitleDialog) {
-        val trackType = if (showAudioDialog) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
-        val groups = tracks?.groups?.filter { it.type == trackType } ?: emptyList()
-        PlayerSheet(
-            onDismissRequest = { showAudioDialog = false; showSubtitleDialog = false },
-            title = { Text(stringResource(if (showAudioDialog) R.string.player_audio_track else R.string.player_subtitles)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!showAudioDialog) {
-                        SheetOption(
-                            label = stringResource(
-                                R.string.player_subtitles_off,
-                            ),
-                            icon = Icons.Filled.ClosedCaption,
-                            selected = session.subtitlesOff &&
-                                !externalActive,
-                        ) {
-                            player.trackSelectionParameters = player.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                .build()
-                            // Keep the downloaded subtitle in
-                            // the selector for instant re-use.
-                            externalActive = false
-                            externalCueText = ""
-                            saveSession {
-                                it.copy(
-                                    subtitlesOff = true,
-                                    autoApplySubtitles = false,
-                                )
-                            }
-                            showSubtitleDialog = false
-                        }
-                    }
-                    if (!showAudioDialog &&
-                        appliedSubtitleUri.isNotBlank()
-                    ) {
-                        // The chosen searched/local subtitle stays
-                        // in the selector, marked selected — it is
-                        // overlay cues, not a stream track, so it
-                        // used to disappear from here once picked.
-                        SheetOption(
-                            label = appliedSubtitleLabel.ifBlank {
-                                "Downloaded subtitle"
-                            },
-                            subtitle = listOf(
-                                appliedSubtitleSource,
-                                if (externalActive) {
-                                    "Selected · now showing"
-                                } else {
-                                    "Tap to show again"
-                                },
-                            ).filter { it.isNotBlank() }
-                                .joinToString(" · "),
-                            icon = Icons.Filled.ClosedCaption,
-                            selected = externalActive,
-                        ) {
-                            if (!externalActive) {
-                                externalActive = true
-                                player.trackSelectionParameters =
-                                    player.trackSelectionParameters
-                                        .buildUpon()
-                                        .setTrackTypeDisabled(
-                                            C.TRACK_TYPE_TEXT, true,
-                                        )
-                                        .build()
-                                saveSession {
-                                    it.copy(
-                                        subtitlesOff = false,
-                                        autoApplySubtitles =
-                                            appliedSubtitleSource ==
-                                                "Online subtitle",
-                                    )
-                                }
-                            }
-                            // Keep the sheet open so the look
-                            // controls below can be adjusted
-                            // against the live preview.
-                        }
-                    }
-                    if (groups.isEmpty() &&
-                        (showAudioDialog ||
-                            appliedSubtitleUri.isBlank())
-                    ) {
-                        Text(
-                            "No ${if (showAudioDialog) "audio" else "subtitle"} tracks in this stream.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NovaColors.TextSecondary,
-                        )
-                    }
-                    groups.forEach { group ->
-                        for (i in 0 until group.length) {
-                            val format = group.getTrackFormat(i)
-                            val supported = group.isTrackSupported(i)
-                            val languageDisplay = format.language
-                                ?.takeIf {
-                                    it.isNotBlank() &&
-                                        !it.equals("und", true)
-                                }
-                                ?.let { code ->
-                                    java.util.Locale
-                                        .forLanguageTag(code)
-                                        .getDisplayLanguage(
-                                            java.util.Locale.ENGLISH
-                                        )
-                                        .replaceFirstChar {
-                                            it.uppercase()
-                                        }
-                                }
-                                .orEmpty()
-                            val label = PlaybackRecovery.trackLabel(
-                                label = format.label,
-                                languageDisplay = languageDisplay,
-                                languageCode = format.language,
-                                codecs = format.codecs
-                                    ?: format.sampleMimeType,
-                                channelCount = if (showAudioDialog) {
-                                    format.channelCount
-                                } else {
-                                    0
-                                },
-                                bitrate = format.bitrate,
-                                index = i,
-                            )
-                            SheetOption(
-                                label = label,
-                                subtitle = if (!supported) {
-                                    "Unsupported on this device"
-                                } else if (
-                                    format.selectionFlags and
-                                    C.SELECTION_FLAG_FORCED != 0
-                                ) {
-                                    "Forced"
-                                } else {
-                                    ""
-                                },
-                                selected = group.isTrackSelected(i) &&
-                                    (showAudioDialog || !externalActive),
-                                // Unsupported tracks render grey
-                                // and cannot be selected — picking
-                                // one used to silence the title.
-                                enabled = supported,
-                                icon = if (showAudioDialog) {
-                                    Icons.Filled.Audiotrack
-                                } else {
-                                    Icons.Filled.ClosedCaption
-                                },
-                            ) {
-                                player.trackSelectionParameters = player.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(trackType, false)
-                                    .setOverrideForType(
-                                        TrackSelectionOverride(group.mediaTrackGroup, i)
-                                    )
-                                    .build()
-                                // Remember by language for the next
-                                // episode (index order may differ).
-                                val chosenLanguage = format.language.orEmpty()
-                                if (!showAudioDialog) {
-                                    // Embedded choice replaces any
-                                    // online auto-apply intent; the
-                                    // downloaded subtitle stays in
-                                    // the selector for instant reuse.
-                                    externalActive = false
-                                    externalCueText = ""
-                                }
-                                saveSession {
-                                    if (showAudioDialog) {
-                                        if (chosenLanguage.isNotBlank()) {
-                                            it.copy(
-                                                audioTrackLanguage = chosenLanguage,
-                                            )
-                                        } else {
-                                            it
-                                        }
-                                    } else {
-                                        it.copy(
-                                            subtitleTrackLanguage =
-                                                chosenLanguage.ifBlank {
-                                                    it.subtitleTrackLanguage
-                                                },
-                                            subtitlesOff = false,
-                                            autoApplySubtitles = false,
-                                        )
-                                    }
-                                }
-                                showAudioDialog = false
-                                showSubtitleDialog = false
-                            }
-                        }
-                    }
-                    if (!showAudioDialog) {
-                        // Subtitle look editor with LIVE preview
-                        // (v1.2.156): every change re-renders the
-                        // preview stage instantly and applies to
-                        // the real subtitle (overlay + embedded)
-                        // at the same time. Persisted per viewer.
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Subtitle look",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        SubtitleStylePreview(
-                            sizeSp = subtitleSizeSp,
-                            colorName = subtitleColorName,
-                            background = subtitleBackgroundOn,
-                            bold = subtitleBoldOn,
-                            outline = subtitleOutlineOn,
-                            previewText = externalCueText,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement =
-                                Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                "Size ${subtitleSizeSp}sp",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            NovaSlider(
-                                value = subtitleSizeSp.toFloat(),
-                                onValueChange = { v ->
-                                    subtitleSizeSp = v.toInt()
-                                        .coerceIn(12, 32)
-                                },
-                                onValueChangeFinished = {
-                                    saveSession {
-                                        it.copy(
-                                            subtitleSizeSp =
-                                                subtitleSizeSp,
-                                        )
-                                    }
-                                    persistSubtitleStyle()
-                                },
-                                valueRange = 12f..32f,
-                                steps = 19,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AppSettings.SUBTITLE_COLORS.forEach { color ->
-                                NovaChip(
-                                    label = color,
-                                    selected = subtitleColorName == color,
-                                    modifier = Modifier.weight(1f),
-                                    fillWidth = true,
-                                ) {
-                                    subtitleColorName = color
-                                    persistSubtitleStyle()
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            NovaChip(
-                                label = "Background",
-                                selected = subtitleBackgroundOn,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                subtitleBackgroundOn =
-                                    !subtitleBackgroundOn
-                                persistSubtitleStyle()
-                            }
-                            NovaChip(
-                                label = "Bold",
-                                selected = subtitleBoldOn,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                subtitleBoldOn = !subtitleBoldOn
-                                persistSubtitleStyle()
-                            }
-                            NovaChip(
-                                label = "Outline",
-                                selected = subtitleOutlineOn,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                subtitleOutlineOn = !subtitleOutlineOn
-                                persistSubtitleStyle()
-                            }
-                        }
-                        Text(
-                            "Delay: " +
-                                PlaybackRecovery.subtitleDelayLabel(
-                                    subtitleDelayMs
-                                ) +
-                                if (subtitleDelayMs > 0) {
-                                    " (later)"
-                                } else if (subtitleDelayMs < 0) {
-                                    " (earlier)"
-                                } else {
-                                    ""
-                                },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NovaChip(
-                                label = "Delay -", selected = false,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                setSubtitleDelay(subtitleDelayMs - 250L)
-                            }
-                            NovaChip(
-                                label = "Delay +", selected = false,
-                                modifier = Modifier.weight(1f),
-                                fillWidth = true,
-                            ) {
-                                setSubtitleDelay(subtitleDelayMs + 250L)
-                            }
-                            if (subtitleDelayMs != 0L) {
-                                NovaChip(
-                                    label = "Reset", selected = false,
-                                    modifier = Modifier.weight(1f),
-                                    fillWidth = true,
-                                ) { setSubtitleDelay(0L) }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAudioDialog = false; showSubtitleDialog = false
-                }) { Text(stringResource(R.string.action_close)) }
-            },
-        )
-    }
+    PlayerTrackDialog(refs)
 
-    if (showInfoDialog) {
-        val vf = player.videoFormat
-        val af = player.audioFormat
-        PlayerSheet(
-            onDismissRequest = { showInfoDialog = false },
-            title = { Text(stringResource(R.string.stream_info)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetInfoRow("Title", request.title)
-                    SheetInfoRow(
-                        "State",
-                        when {
-                            errorText != null -> "Error"
-                            localStoppedForHandoff -> "Stopped"
-                            isBuffering -> "Buffering"
-                            isPlaying -> "Playing"
-                            else -> "Paused"
-                        },
-                    )
-                    SheetInfoRow(
-                        "Format",
-                        PlaybackStats.formatLabel(
-                            activePlaybackUrl, request.ext,
-                        ) + " · " + PlaybackStats.serverLabel(
-                            activePlaybackUrl, request.url,
-                        ),
-                    )
-                    if (vf != null) {
-                        SheetInfoRow(
-                            "Video",
-                            "${vf.width}×${vf.height}" +
-                                (if (vf.frameRate > 0) {
-                                    " @ ${vf.frameRate} fps"
-                                } else {
-                                    ""
-                                }),
-                        )
-                        PlaybackRecovery.friendlyCodec(
-                            vf.codecs ?: vf.sampleMimeType
-                        ).takeIf { it.isNotBlank() }?.let {
-                            SheetInfoRow("Video codec", it)
-                        }
-                        if (vf.bitrate > 0) {
-                            SheetInfoRow(
-                                "Video bitrate",
-                                PlaybackStats.formatKbps(vf.bitrate / 1000),
-                            )
-                        }
-                    } else {
-                        SheetInfoRow("Video", "Not available yet")
-                    }
-                    if (af != null) {
-                        SheetInfoRow(
-                            "Audio",
-                            listOf(
-                                PlaybackRecovery.friendlyCodec(
-                                    af.codecs ?: af.sampleMimeType
-                                ),
-                                PlaybackRecovery.channelLayout(
-                                    af.channelCount
-                                ),
-                                if (af.sampleRate > 0) {
-                                    "${af.sampleRate} Hz"
-                                } else {
-                                    ""
-                                },
-                            ).filter { it.isNotBlank() }
-                                .joinToString(" · "),
-                        )
-                        if (af.bitrate > 0) {
-                            SheetInfoRow(
-                                "Audio bitrate",
-                                PlaybackStats.formatKbps(af.bitrate / 1000),
-                            )
-                        }
-                    }
-                    SheetInfoRow(
-                        "Buffer ahead",
-                        PlaybackStats.formatSeconds(
-                            (bufferedMs - positionMs).coerceAtLeast(0L)
-                        ) + " (${player.bufferedPercentage}%)",
-                    )
-                    if (bandwidthKbps > 0) {
-                        SheetInfoRow(
-                            "Network (est.)",
-                            "~" + PlaybackStats.formatKbps(bandwidthKbps),
-                        )
-                    }
-                    if (droppedFramesTotal > 0) {
-                        SheetInfoRow(
-                            "Dropped frames", "$droppedFramesTotal",
-                        )
-                    }
-                    if (recoveryAttempt > 0) {
-                        SheetInfoRow(
-                            "Auto-recovery",
-                            "$recoveryAttempt attempt(s) this incident",
-                        )
-                    }
-                    SheetInfoRow("Speed", "${speed}x")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInfoDialog = false }) { Text(stringResource(R.string.action_close)) }
-            },
-        )
-    }
+    PlayerInfoDialog(refs)
 
-    if (showMoreDialog) {
-        // Tidy grouped More sheet (v1.2.94): icon rows in
-        // labelled glass groups, values on the right — was a
-        // flat busy list of text buttons.
-        PlayerSheet(
-            onDismissRequest = { showMoreDialog = false },
-            title = {
-                Column {
-                    Text(
-                        stringResource(R.string.player_more_options),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text(
-                        request.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (request.type == ContentType.LIVE) {
-                        MoreGroup("Live TV") {
-                            if (liveChannels.isNotEmpty()) {
-                                MoreRow(
-                                    Icons.Filled.List,
-                                    "Channel list",
-                                    "Logos · now/next · search",
-                                ) {
-                                    showMoreDialog = false
-                                    showChannelDrawer = true
-                                }
-                            }
-                            currentLiveItem?.let { channel ->
-                                if (channel.archiveDurationDays > 0) {
-                                    MoreRow(
-                                        Icons.Filled.History,
-                                        "Catch-up",
-                                        "${channel.archiveDurationDays} days archive",
-                                    ) {
-                                        showMoreDialog = false
-                                        catchupChannel = channel
-                                    }
-                                    MoreRow(
-                                        Icons.Filled.Replay,
-                                        "Start Over",
-                                        "Watch from the beginning",
-                                    ) {
-                                        showMoreDialog = false
-                                        if (!onStartOver(
-                                                channel, epgPrograms,
-                                            )
-                                        ) {
-                                            gestureHint =
-                                                "Start Over isn't available on this channel"
-                                        }
-                                    }
-                                }
-                            }
-                            if (request.isCatchup) {
-                                MoreRow(
-                                    Icons.Filled.LiveTv, "Go Live",
-                                    "Back to the live edge",
-                                ) {
-                                    showMoreDialog = false
-                                    if (!onGoLive()) {
-                                        gestureHint =
-                                            "Couldn't go live — channel not in the catalog"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    MoreGroup("TV & sharing") {
-                        MoreRow(
-                            Icons.Filled.Cast, "Cast to TV",
-                            "Samsung DLNA · Chromecast",
-                        ) {
-                            showMoreDialog = false
-                            showCastDialog = true
-                        }
-                        MoreRow(
-                            Icons.Filled.Groups, "Watch Together",
-                            if (WatchTogetherSession.active) {
-                                "Room ${wtSession.code}"
-                            } else "Watch with friends",
-                        ) {
-                            showMoreDialog = false
-                            showWatchTogether = true
-                        }
-                        MoreRow(
-                            Icons.Filled.OpenInNew, "External player",
-                            "Open in another app",
-                        ) {
-                            showMoreDialog = false
-                            // Max-1: release the single
-                            // connection before the other app
-                            // opens the stream, or both fail.
-                            if (stopLocalForHandoff("the external player")) {
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(
-                                        Uri.parse(activePlaybackUrl), "video/*",
-                                    )
-                                    addFlags(
-                                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                    )
-                                }
-                                runCatching {
-                                    context.startActivity(intent)
-                                }.onFailure {
-                                    // No external player: resume
-                                    // here instead of a dead stop.
-                                    loadPlaybackUrl(
-                                        activePlaybackUrl, handoffResumeMs,
-                                    )
-                                    gestureHint =
-                                        "No external player found — " +
-                                            "resumed here"
-                                }
-                            }
-                        }
-                    }
-                    if (!isLive) {
-                        MoreGroup("Subtitles") {
-                            MoreRow(
-                                Icons.Filled.Search,
-                                "Search subtitles online", "Arabic & more",
-                            ) {
-                                showMoreDialog = false
-                                showSubtitleSearch = true
-                            }
-                            MoreRow(
-                                Icons.Filled.ClosedCaption,
-                                "Load subtitle file", ".srt · .vtt · .ass",
-                            ) {
-                                showMoreDialog = false
-                                runCatching {
-                                    subtitleLauncher.launch(arrayOf("*/*"))
-                                }
-                            }
-                        }
-                    }
-                    MoreGroup("Playback") {
-                        MoreRow(
-                            Icons.Filled.Info, "Quality",
-                            player.videoFormat?.let { vf ->
-                                MediumLater.qualityLabel(
-                                    vf.width, vf.height, vf.bitrate,
-                                    vf.frameRate,
-                                )
-                            } ?: "Auto",
-                        ) {
-                            showMoreDialog = false
-                            showQualityDialog = true
-                        }
-                        MoreRow(
-                            Icons.Filled.Bedtime, "Sleep timer",
-                            if (sleepAtEpisodeEnd) {
-                                "End of episode"
-                            } else if (sleepEndsAt > 0) {
-                                val mins = ((sleepEndsAt -
-                                    System.currentTimeMillis()) / 60_000)
-                                    .coerceAtLeast(0)
-                                "${mins}m left"
-                            } else "Off",
-                        ) {
-                            showMoreDialog = false
-                            showSleepDialog = true
-                        }
-                        MoreRow(
-                            Icons.Filled.GraphicEq, "Equalizer", eqPreset,
-                        ) {
-                            showMoreDialog = false
-                            showEqDialog = true
-                        }
-                        MoreRow(
-                            Icons.Filled.Audiotrack, "Audio delay",
-                            AudioDelayProcessor.label(audioDelayMs),
-                        ) {
-                            showMoreDialog = false
-                            showAudioDelayDialog = true
-                        }
-                        MoreRow(
-                            Icons.Filled.PhotoCamera, "Screenshot",
-                            "Save to gallery",
-                        ) {
-                            showMoreDialog = false
-                            showControls = false
-                            takeScreenshot()
-                        }
-                        MoreRow(
-                            Icons.Filled.Info, "Stats overlay",
-                            if (statsOn) "On" else "Off",
-                        ) {
-                            statsOn = !statsOn
-                            showMoreDialog = false
-                        }
-                        MoreRow(
-                            Icons.Filled.Headphones,
-                            "Background audio",
-                            if (settings.backgroundAudio) {
-                                "On · lock-screen controls"
-                            } else {
-                                "Off"
-                            },
-                        ) {
-                            onToggleBackgroundAudio(
-                                !settings.backgroundAudio
-                            )
-                            gestureHint = if (
-                                !settings.backgroundAudio
-                            ) {
-                                "Background audio on — minimize or lock and keep listening"
-                            } else {
-                                "Background audio off"
-                            }
-                        }
-                        if (!isLive) {
-                            MoreRow(
-                                Icons.Filled.Subtitles,
-                                "Arabic subtitles on Samsung TV",
-                                if (settings.dlnaArabicSubtitles) {
-                                    "On · sent when casting"
-                                } else {
-                                    "Off"
-                                },
-                            ) {
-                                onToggleDlnaArabicSubtitles(
-                                    !settings.dlnaArabicSubtitles
-                                )
-                                gestureHint = if (
-                                    !settings.dlnaArabicSubtitles
-                                ) {
-                                    "Arabic TV subtitles on — cast a movie or episode"
-                                } else {
-                                    "Arabic TV subtitles off"
-                                }
-                            }
-                        }
-                    }
-                    MoreGroup("Title") {
-                        MoreRow(
-                            Icons.Filled.Info, "Stream info",
-                            "Format · tracks · bitrate",
-                        ) {
-                            showMoreDialog = false
-                            showInfoDialog = true
-                        }
-                        if (!isLive) {
-                            MoreRow(
-                                Icons.Filled.Download, "Download",
-                                "Watch offline",
-                            ) {
-                                showMoreDialog = false
-                                // Max-1: downloading while
-                                // streaming burns two connections
-                                // and kills both. Stop local
-                                // first (Play resumes here).
-                                if (!stopLocalForHandoff("the download")) {
-                                    return@MoreRow
-                                }
-                                onDownload(
-                                    request.copy(
-                                        url = activePlaybackUrl,
-                                        fallbackUrl =
-                                            PlaybackRecovery.backupTarget(
-                                                activePlaybackUrl,
-                                                request.url,
-                                                request.fallbackUrl,
-                                            ) ?: "",
-                                    )
-                                )
-                            }
-                        }
-                        if (request.liveSiblings.size > 1) {
-                            MoreRow(
-                                Icons.Filled.Dialpad,
-                                "Go to channel number", "",
-                            ) {
-                                showMoreDialog = false
-                                showKeypad = true
-                            }
-                            MoreRow(
-                                Icons.Filled.History, "Last channel", "",
-                            ) {
-                                showMoreDialog = false
-                                markPendingCastNav()
-                                onLastChannel()
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMoreDialog = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
+    PlayerMoreSheet(refs)
 
-    // Channel drawer (Batch B): slides over the live player;
-    // selecting replaces the current request (max-1 safe).
-    AnimatedVisibility(
-        visible = showChannelDrawer,
-        enter = fadeIn(AnimationPrefs.springSpec()) +
-            slideInHorizontally(AnimationPrefs.springSpec()) { -it },
-        exit = fadeOut(AnimationPrefs.springSpec()) +
-            slideOutHorizontally(AnimationPrefs.springSpec()) { -it },
-    ) {
-        ChannelDrawerPanel(
-            channels = liveChannels,
-            categories = liveCategories,
-            currentChannelId = request.itemId,
-            favoriteIds = favoriteLiveIds,
-            recentIds = recentLiveIds,
-            onFetchEpg = onFetchEpg,
-            onSelect = { channel ->
-                showChannelDrawer = false
-                if (channel.id != request.itemId ||
-                    request.isCatchup
-                ) {
-                    markPendingCastNav()
-                    onSelectChannel(channel)
-                }
-            },
-            onToggleFavorite = onToggleFavoriteChannel,
-            onCatchup = { channel ->
-                showChannelDrawer = false
-                catchupChannel = channel
-            },
-            onDismiss = { showChannelDrawer = false },
-        )
-    }
+    PlayerChannelDrawerAndCatchup(refs)
 
-    // Catch-up browser (Batch B).
-    catchupChannel?.let { channel ->
-        CatchupSheet(
-            channel = channel,
-            programs = catchupPrograms,
-            isCurrentCatchup = request.isCatchup &&
-                request.itemId == channel.id,
-            onPlayProgram = { program ->
-                markPendingCastNav()
-                if (onCatchupProgram(channel, program)) {
-                    catchupChannel = null
-                } else {
-                    gestureHint =
-                        "That programme isn't available in catch-up"
-                }
-            },
-            onStartOver = {
-                if (onStartOver(
-                        channel, catchupPrograms.orEmpty(),
-                    )
-                ) {
-                    catchupChannel = null
-                } else {
-                    gestureHint =
-                        "Start Over isn't available on this channel"
-                }
-            },
-            onGoLive = {
-                if (onGoLive()) {
-                    catchupChannel = null
-                } else {
-                    gestureHint =
-                        "Couldn't go live — channel not in the catalog"
-                }
-            },
-            onDismiss = { catchupChannel = null },
-        )
-    }
+    PlayerAudioDelayDialog(refs)
 
-    if (showAudioDelayDialog) {
-        PlayerSheet(
-            onDismissRequest = { showAudioDelayDialog = false },
-            title = { Text("Audio delay / lip-sync") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(NovaColors.InkCardSoft)
-                            .border(
-                                1.dp, NovaColors.glassBorderSoft,
-                                RoundedCornerShape(18.dp),
-                            )
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            AudioDelayProcessor.label(audioDelayMs),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = NovaColors.TextPrimary,
-                        )
-                    }
-                    Text(
-                        "Positive = audio later, negative = audio earlier. " +
-                            "Saved for this title. Applies to decoded audio; " +
-                            "HDMI passthrough bypasses it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.TextSecondary,
-                    )
-                    Slider(
-                        value = audioDelayMs.toFloat(),
-                        onValueChange = {
-                            audioDelayMs = AudioDelayProcessor.clamp(
-                                (it / 50f).toLong() * 50L
-                            )
-                        },
-                        valueRange = -2000f..2000f,
-                        steps = 79,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NovaChip(
-                            label = "-50 ms", selected = false,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) {
-                            audioDelayMs = AudioDelayProcessor.clamp(
-                                audioDelayMs - 50L
-                            )
-                        }
-                        NovaChip(
-                            label = "Reset",
-                            selected = audioDelayMs == 0L,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) { audioDelayMs = 0L }
-                        NovaChip(
-                            label = "+50 ms", selected = false,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) {
-                            audioDelayMs = AudioDelayProcessor.clamp(
-                                audioDelayMs + 50L
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    audioDelayProcessor.delayMs = audioDelayMs
-                    delayPrefs.edit().putLong(delayKey, audioDelayMs).apply()
-                    if ((audioDelayMs != 0L) != useDelayProcessor) {
-                        // Crossing zero rebuilds the player with/without
-                        // the processor, resuming at this position.
-                        rebuildResumeMs = runCatching {
-                            player.currentPosition
-                        }.getOrDefault(0L).coerceAtLeast(0L)
-                        useDelayProcessor = audioDelayMs != 0L
-                    } else {
-                        // Flush so the processor re-applies its
-                        // silence/drop immediately — live included
-                        // (structural phase: live delay used to
-                        // wait for the next zap/seek). Live seeks
-                        // to the live edge; VOD to its own spot.
-                        if (isLive) {
-                            player.seekToDefaultPosition()
-                        } else {
-                            player.seekTo(player.currentPosition)
-                        }
-                    }
-                    gestureHint = "Audio delay " +
-                        AudioDelayProcessor.label(audioDelayMs)
-                    showAudioDelayDialog = false
-                }) { Text(stringResource(R.string.apply)) }
-            },
-        )
-    }
+    PlayerSubtitleSearchDialog(refs)
 
-    if (showSubtitleSearch) {
-        PlayerSheet(
-            onDismissRequest = { showSubtitleSearch = false },
-            title = { Text(stringResource(R.string.search_subtitles_online)) },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .height(460.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        "Free search via TheSubtitleDB, no account. " +
-                            "Tap a result to download and apply it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.TextSecondary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SubtitleSearch.LANGUAGES.chunked(4)
-                        .forEach { row ->
-                            Row(
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(6.dp),
-                            ) {
-                                row.forEach { (code, name) ->
-                                    NovaChip(
-                                        label = name,
-                                        selected =
-                                            subtitleLanguage == code,
-                                        modifier = Modifier.weight(1f),
-                                        fillWidth = true,
-                                    ) {
-                                        subtitleLanguage = code
-                                        saveSession {
-                                            it.copy(
-                                                subtitleLanguage = code,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    Text(
-                        "Subtitle size: ${subtitleSizeSp}sp · " +
-                            "delay: " +
-                            PlaybackRecovery.subtitleDelayLabel(
-                                subtitleDelayMs
-                            ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NovaChip(
-                            label = "Size -", selected = false,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) {
-                            subtitleSizeSp = (subtitleSizeSp - 2).coerceAtLeast(12)
-                            saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
-                        }
-                        NovaChip(
-                            label = "Size +", selected = false,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) {
-                            subtitleSizeSp = (subtitleSizeSp + 2).coerceAtMost(32)
-                            saveSession { it.copy(subtitleSizeSp = subtitleSizeSp) }
-                        }
-                        NovaChip(
-                            label = "Delay -", selected = false,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) {
-                            setSubtitleDelay(subtitleDelayMs - 250L)
-                        }
-                        NovaChip(
-                            label = "Delay +", selected = false,
-                            modifier = Modifier.weight(1f),
-                            fillWidth = true,
-                        ) {
-                            setSubtitleDelay(subtitleDelayMs + 250L)
-                        }
-                    }
-                    GradientButton(
-                        text = if (subtitleBusy) {
-                            "Searching…"
-                        } else {
-                            "Search subtitles"
-                        },
-                        icon = Icons.Filled.Search,
-                        enabled = !subtitleBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            subtitleBusy = true
-                            subtitleStatus = "Searching…"
-                            subtitleResults = emptyList()
-                            playerScope.launch {
-                                runCatching {
-                                    val episode = request.episodes
-                                        .getOrNull(request.episodeIndex)
-                                    val item = StreamItem(
-                                        id = request.seriesId.ifBlank {
-                                            request.itemId
-                                        },
-                                        name = request.seriesName.ifBlank {
-                                            request.title.substringBefore(" —")
-                                        },
-                                        icon = request.icon,
-                                        type = request.type,
-                                        releaseDate = request.seriesReleaseDate,
-                                    )
-                                    val imdbId = runCatching {
-                                        ImdbRatings.ensureImdbId(item)
-                                    }.getOrNull()
-                                    SubtitleSearch.search(
-                                        title = item.name,
-                                        language = subtitleLanguage,
-                                        imdbId = imdbId,
-                                        season = episode?.season,
-                                        episode = episode?.episodeNum,
-                                    )
-                                }.onSuccess { results ->
-                                    subtitleResults = results
-                                    subtitleStatus = if (results.isEmpty()) {
-                                        "No subtitles found for this title/language."
-                                    } else {
-                                        "${results.size} subtitles found"
-                                    }
-                                }.onFailure { error ->
-                                    subtitleStatus =
-                                        "Search failed: ${error.message ?: "network"}"
-                                }
-                                subtitleBusy = false
-                            }
-                        },
-                    )
-                    if (subtitleStatus.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            subtitleStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NovaColors.TextSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    subtitleResults.forEach { result ->
-                        val isApplied = externalActive &&
-                            appliedSubtitleUri.isNotBlank() &&
-                                result.downloadUrl == lastSubtitleUrl
-                        val isRetained = !externalActive &&
-                            appliedSubtitleUri.isNotBlank() &&
-                            result.downloadUrl == lastSubtitleUrl
-                        SheetOption(
-                            label = result.label,
-                            subtitle = when {
-                                isApplied -> "Selected · now showing"
-                                isRetained ->
-                                    "Downloaded · tap to show again"
-                                else -> ""
-                            },
-                            icon = Icons.Filled.ClosedCaption,
-                            selected = isApplied,
-                            enabled = !subtitleBusy,
-                        ) {
-                            subtitleBusy = true
-                            subtitleStatus = "Downloading…"
-                            playerScope.launch {
-                                val applied = applyOnlineSubtitle(result)
-                                if (applied) {
-                                    gestureHint = "Subtitle applied"
-                                    showSubtitleSearch = false
-                                } else {
-                                    subtitleStatus =
-                                        "Download failed — check " +
-                                            "your connection and retry"
-                                }
-                                subtitleBusy = false
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSubtitleSearch = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
+    PlayerCastDialog(refs)
 
-    if (showCastDialog) {
-        // Simple cast sheet (v1.2.96): when connected, ONLY the
-        // TV + controls; device search and Chromecast appear only
-        // before connecting. Diagnostics collapsed behind Details.
-        // The v1.2.95 sheet showed everything at once — busy.
-        LaunchedEffect(showCastDialog) {
-            if (dlnaDevices.isEmpty() && dlnaDevice == null && !dlnaBusy) {
-                dlnaBusy = true
-                dlnaStatus = "Searching for TVs…"
-                runCatching { Dlna.discover(context) }
-                    .onSuccess { devices ->
-                        dlnaDevices = devices
-                        dlnaStatus = if (devices.isEmpty()) {
-                            "No TV found — same Wi-Fi as the TV?"
-                        } else ""
-                    }
-                    .onFailure {
-                        dlnaStatus = "Search failed — tap Find TVs."
-                    }
-                dlnaBusy = false
-            }
-        }
-        PlayerSheet(
-            onDismissRequest = { showCastDialog = false },
-            title = {
-                Column {
-                    Text(
-                        "Cast to TV",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text(
-                        request.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val connected = dlnaDevice
-                    if (connected != null) {
-                        // ---- Connected: TV + controls only ----
-                        GlassCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                verticalArrangement =
-                                    Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment =
-                                        Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                NovaColors.accentGradient,
-                                            ),
-                                        contentAlignment =
-                                            Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Cast,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            connected.name,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                            overflow =
-                                                TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            if (dlnaPlaying) {
-                                                "Playing on TV · you can " +
-                                                    "minimize the app"
-                                            } else {
-                                                "Paused on TV"
-                                            },
-                                            style = MaterialTheme
-                                                .typography.bodySmall,
-                                            color =
-                                                NovaColors.TextSecondary,
-                                            maxLines = 1,
-                                            overflow =
-                                                TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                CastControls(
-                                    positionMs = dlnaPositionMs,
-                                    durationMs = dlnaDurationMs,
-                                    volume = dlnaVolume / 100f,
-                                    isPlaying = dlnaPlaying,
-                                    seekBusy = dlnaSeekBusy,
-                                    onVolume = { dlnaVolume = it * 100f },
-                                    onVolumeFinished = {
-                                        playerScope.launch {
-                                            runCatching {
-                                                Dlna.setVolume(
-                                                    connected,
-                                                    dlnaVolume.toInt(),
-                                                )
-                                            }.onFailure {
-                                                dlnaStatus =
-                                                    "Volume not supported " +
-                                                        "by this TV"
-                                            }
-                                        }
-                                    },
-                                    onTogglePlayPause = {
-                                        toggleDlnaPlayPause()
-                                    },
-                                    onSeekBy = { delta ->
-                                        requestDlnaSeekBy(delta)
-                                    },
-                                    onSeekTo = { target ->
-                                        requestDlnaSeek(target)
-                                    },
-                                    hasPrevEpisode =
-                                        request.type ==
-                                            ContentType.SERIES &&
-                                            request.episodeIndex > 0,
-                                    hasNextEpisode =
-                                        request.type ==
-                                            ContentType.SERIES &&
-                                            request.episodeIndex in
-                                            0 until
-                                            request.episodes
-                                                .lastIndex,
-                                    onPrevEpisode = {
-                                        showCastDialog = false
-                                        navEpisode(-1)
-                                    },
-                                    onNextEpisode = {
-                                        showCastDialog = false
-                                        navEpisode(1)
-                                    },
-                                    channelNames = if (isLive) {
-                                        request.liveSiblings
-                                            .map { it.name }
-                                    } else {
-                                        emptyList()
-                                    },
-                                    currentChannelIndex =
-                                        request.liveSiblings
-                                            .indexOfFirst {
-                                                it.id == request.itemId
-                                            },
-                                    onPrevChannel = {
-                                        showCastDialog = false
-                                        navZap(-1)
-                                    },
-                                    onNextChannel = {
-                                        showCastDialog = false
-                                        navZap(1)
-                                    },
-                                    onSelectChannel = { index ->
-                                        showCastDialog = false
-                                        navZapIndex(index + 1)
-                                    },
-                                    onStop = {
-                                        val stopToken = castToken
-                                        val stopMismatch =
-                                            dlnaTitleMismatch
-                                        if (stopToken == null ||
-                                            CastGate.isCurrent(stopToken)
-                                        ) {
-                                            DlnaRelay.markCastStopping()
-                                        }
-                                        playerScope.launch {
-                                            val (pos, dur) = runCatching {
-                                                Dlna.effectivePositionInfo(
-                                                    connected,
-                                                )
-                                            }.getOrDefault(
-                                                DlnaRelay.lastPositionMs to
-                                                    DlnaRelay.lastDurationMs,
-                                            )
-                                            if (stopToken != null &&
-                                                !CastGate.isCurrent(
-                                                    stopToken,
-                                                )
-                                            ) {
-                                                // Stale stop: a newer
-                                                // cast owns the TV.
-                                                return@launch
-                                            }
-                                            runCatching {
-                                                Dlna.stop(connected)
-                                            }
-                                            releaseCast(stopToken)
-                                            // Clear the UI owner
-                                            // first so the progress
-                                            // poll cannot also try
-                                            // to resume the phone.
-                                            dlnaDevice = null
-                                            dlnaTitleMismatch = false
-                                            DlnaRelay.stop(
-                                                preserveEnded = true,
-                                            )
-                                            DlnaCastService.stop(context)
-                                            if (!stopMismatch &&
-                                                !isLive && pos > 0
-                                            ) {
-                                                saveContinueState.value(
-                                                    pos,
-                                                    dur.coerceAtLeast(
-                                                        durationMs,
-                                                    ),
-                                                )
-                                            }
-                                            val ownPos = if (
-                                                stopMismatch
-                                            ) {
-                                                request.resumePositionMs
-                                            } else {
-                                                pos
-                                            }
-                                            player.prepare()
-                                            if (!isLive && ownPos > 0) {
-                                                exactPhoneSeekTo(ownPos)
-                                            }
-                                            player.play()
-                                            dlnaPositionMs = 0L
-                                            dlnaDurationMs = 0L
-                                            dlnaStatus =
-                                                "Back on your phone"
-                                        }
-                                    },
-                                )
-                                if (dlnaStatus.isNotBlank()) {
-                                    Text(
-                                        dlnaStatus,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.TextSecondary,
-                                    )
-                                }
-                                // Battery exemption: without it
-                                // Android/ColorOS can freeze the
-                                // relay in the background and the
-                                // TV loses its stream. One tap,
-                                // only shown while not exempt.
-                                val batteryExempt = remember(
-                                    showCastDialog,
-                                ) {
-                                    runCatching {
-                                        context.getSystemService(
-                                            PowerManager::class.java,
-                                        )?.isIgnoringBatteryOptimizations(
-                                            context.packageName,
-                                        ) == true
-                                    }.getOrDefault(true)
-                                }
-                                if (!batteryExempt) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(
-                                                RoundedCornerShape(16.dp),
-                                            )
-                                            .background(
-                                                NovaColors.InkCardSoft,
-                                            )
-                                            .border(
-                                                1.dp,
-                                                NovaColors.Cyan
-                                                    .copy(alpha = 0.5f),
-                                                RoundedCornerShape(16.dp),
-                                            )
-                                            .clickable {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(
-                                                            Settings
-                                                                .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                                            Uri.parse(
-                                                                "package:" +
-                                                                    context
-                                                                        .packageName,
-                                                            ),
-                                                        ),
-                                                    )
-                                                }
-                                            }
-                                            .padding(
-                                                horizontal = 14.dp,
-                                                vertical = 12.dp,
-                                            ),
-                                        verticalAlignment =
-                                            Alignment.CenterVertically,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    NovaColors
-                                                        .accentGradient,
-                                                ),
-                                            contentAlignment =
-                                                Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Bolt,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier =
-                                                    Modifier.size(22.dp),
-                                            )
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                "Keep cast stable " +
-                                                    "in background",
-                                                fontWeight =
-                                                    FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                            )
-                                            Text(
-                                                "Allow Streamora to " +
-                                                    "ignore battery " +
-                                                    "limits while casting",
-                                                style = MaterialTheme
-                                                    .typography.bodySmall,
-                                                color = NovaColors
-                                                    .TextSecondary,
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(
-                                                    RoundedCornerShape(50),
-                                                )
-                                                .background(
-                                                    NovaColors
-                                                        .accentGradient,
-                                                )
-                                                .padding(
-                                                    horizontal = 16.dp,
-                                                    vertical = 8.dp,
-                                                ),
-                                            contentAlignment =
-                                                Alignment.Center,
-                                        ) {
-                                            Text(
-                                                "Allow",
-                                                color = Color.White,
-                                                fontWeight =
-                                                    FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // ---- Not connected: pick a TV ----
-                        GlassCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                verticalArrangement =
-                                    Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    "Samsung TV · DLNA",
-                                    style = MaterialTheme.typography
-                                        .titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                                Dlna.formatWarning(
-                                    request.url, request.ext,
-                                )?.let {
-                                    Text(
-                                        it,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.Gold,
-                                    )
-                                }
-                                dlnaDevices.forEach { device ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(
-                                                NovaColors.InkCardSoft,
-                                            )
-                                            .border(
-                                                1.dp,
-                                                NovaColors.Magenta
-                                                    .copy(alpha = 0.55f),
-                                                RoundedCornerShape(18.dp),
-                                            )
-                                            .clickable(
-                                                enabled = !dlnaBusy &&
-                                                    castToken == null,
-                                            ) {
-                                                dlnaBusy = true
-                                                dlnaStatus =
-                                                    "Sending to " +
-                                                        "${device.name}…"
-                                                // Exact resume spot:
-                                                // live TV position if
-                                                // this title was
-                                                // already casting,
-                                                // else the player's
-                                                // spot, else the
-                                                // saved resume point
-                                                // (casting before the
-                                                // player is ready
-                                                // used to send 0 and
-                                                // restart the title).
-                                                val startPos = maxOf(
-                                                    player.currentPosition
-                                                        .coerceAtLeast(0L),
-                                                    positionMs,
-                                                    if (
-                                                        DlnaRelay
-                                                            .castTitle ==
-                                                            request.title
-                                                    ) {
-                                                        DlnaRelay
-                                                            .lastPositionMs
-                                                    } else 0L,
-                                                ).takeIf { it > 0L }
-                                                    ?: request
-                                                        .resumePositionMs
-                                                val castClaim =
-                                                    claimCast(
-                                                        CastOwnership
-                                                            .Owner.DLNA,
-                                                    )
-                                                // One cast owner:
-                                                // Chromecast stops
-                                                // before DLNA starts.
-                                                if (CastOwnership
-                                                        .mustStopOther(
-                                                            CastOwnership
-                                                                .Owner
-                                                                .DLNA,
-                                                            dlnaDevice !=
-                                                                null,
-                                                            castActive,
-                                                        )
-                                                ) {
-                                                    CastSupport
-                                                        .disconnect(
-                                                            context,
-                                                        )
-                                                    castActive = false
-                                                }
-                                                // Free the server
-                                                // connection BEFORE the
-                                                // TV fetches (max-1).
-                                                player.pause()
-                                                player.stop()
-                                                val relay = DlnaRelay.start(
-                                                    context = context,
-                                                    upstreamUrl =
-                                                        activePlaybackUrl,
-                                                    ext = request.ext,
-                                                    userAgent = settings
-                                                        .effectiveUserAgent(),
-                                                    headers =
-                                                        request.httpHeaders,
-                                                    isLive = isLive,
-                                                )
-                                                // Foreground service
-                                                // owns the cast from
-                                                // here: minimizing the
-                                                // app can't kill it.
-                                                DlnaRelay.attachCast(
-                                                    device, request.title,
-                                                    durationMs,
-                                                    ext = request.ext,
-                                                    posterUrl =
-                                                        request.icon,
-                                                    isLive = isLive,
-                                                )
-                                                DlnaRelay.progressSaver =
-                                                    { pos, dur ->
-                                                        saveContinueState
-                                                            .value(pos, dur)
-                                                    }
-                                                DlnaCastService.start(
-                                                    context, device.name,
-                                                    request.title,
-                                                )
-                                                dlnaDiagnostics = ""
-                                                playerScope.launch {
-                                                    // Arabic sidecar
-                                                    // (opt-in): resolve
-                                                    // before the TV
-                                                    // fetches; failure
-                                                    // casts without it.
-                                                    val srtBytes =
-                                                        dlnaArabicSrtBytes()
-                                                    if (!CastGate
-                                                            .isCurrent(
-                                                                castClaim,
-                                                            )
-                                                    ) {
-                                                        dlnaBusy = false
-                                                        return@launch
-                                                    }
-                                                    DlnaRelay.setSubtitle(
-                                                        srtBytes
-                                                    )
-                                                    val subtitleNote = when {
-                                                        srtBytes != null ->
-                                                            "Arabic subtitles sent to TV — turn subtitles on with the TV remote if needed"
-                                                        settings.dlnaArabicSubtitles &&
-                                                            !isLive ->
-                                                            "Casting without Arabic subtitles — none found"
-                                                        else -> ""
-                                                    }
-                                                    runCatching {
-                                                        Dlna.playOn(
-                                                            device = device,
-                                                            url =
-                                                                activePlaybackUrl,
-                                                            relayUrl = relay
-                                                                ?.url
-                                                                .orEmpty(),
-                                                            ext = request.ext,
-                                                            title =
-                                                                request.title,
-                                                            posterUrl =
-                                                                request.icon,
-                                                            startMs = startPos,
-                                                            isLive = isLive,
-                                                            durationMs =
-                                                                durationMs,
-                                                            subtitleUrl =
-                                                                DlnaRelay
-                                                                    .subtitleUrl(),
-                                                        )
-                                                    }.onSuccess { resumed ->
-                                                        if (!CastGate
-                                                                .isCurrent(
-                                                                    castClaim,
-                                                                )
-                                                        ) {
-                                                            dlnaBusy =
-                                                                false
-                                                            return@launch
-                                                        }
-                                                        DlnaRelay
-                                                            .markCastLive()
-                                                        dlnaDiagnostics =
-                                                            DlnaRelay
-                                                                .diagnostics()
-                                                        dlnaDevice = device
-                                                        dlnaPlaying = true
-                                                        dlnaPositionMs =
-                                                            startPos
-                                                        DlnaRelay
-                                                            .lastPositionMs =
-                                                            startPos
-                                                        if (durationMs > 0L) {
-                                                            dlnaDurationMs =
-                                                                durationMs
-                                                            DlnaRelay
-                                                                .lastDurationMs =
-                                                                durationMs
-                                                        }
-                                                        dlnaStatus =
-                                                            if (resumed) {
-                                                                subtitleNote
-                                                            } else {
-                                                                "Started over " +
-                                                                    "on TV" +
-                                                                    if (subtitleNote.isNotBlank()) {
-                                                                        " • $subtitleNote"
-                                                                    } else {
-                                                                        ""
-                                                                    }
-                                                            }
-                                                    }.onFailure { error ->
-                                                        if (!CastGate
-                                                                .isCurrent(
-                                                                    castClaim,
-                                                                )
-                                                        ) {
-                                                            dlnaBusy =
-                                                                false
-                                                            return@launch
-                                                        }
-                                                        releaseCast(
-                                                            castClaim,
-                                                        )
-                                                        dlnaDiagnostics =
-                                                            DlnaRelay
-                                                                .diagnostics()
-                                                        DlnaRelay.stop()
-                                                        DlnaCastService
-                                                            .stop(context)
-                                                        dlnaStatus =
-                                                            error.message
-                                                                ?: "TV " +
-                                                                "rejected " +
-                                                                "the stream"
-                                                        player.prepare()
-                                                        if (startPos > 0) {
-                                                            exactPhoneSeekTo(
-                                                                startPos,
-                                                            )
-                                                        }
-                                                        player.play()
-                                                    }
-                                                    dlnaBusy = false
-                                                }
-                                            }
-                                            .padding(
-                                                horizontal = 16.dp,
-                                                vertical = 14.dp,
-                                            ),
-                                        verticalAlignment =
-                                            Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Cast,
-                                            contentDescription = null,
-                                            tint = NovaColors.Cyan,
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(
-                                            device.name,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow =
-                                                TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            "Tap to play",
-                                            style = MaterialTheme
-                                                .typography.bodySmall,
-                                            color = NovaColors.Cyan,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment =
-                                        Alignment.CenterVertically,
-                                    horizontalArrangement =
-                                        Arrangement.spacedBy(10.dp),
-                                ) {
-                                    if (dlnaBusy) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = NovaColors.Cyan,
-                                        )
-                                    }
-                                    TextButton(
-                                        enabled = !dlnaBusy,
-                                        onClick = {
-                                            dlnaBusy = true
-                                            dlnaStatus =
-                                                "Searching for TVs…"
-                                            playerScope.launch {
-                                                runCatching {
-                                                    Dlna.discover(context)
-                                                }.onSuccess { devices ->
-                                                    dlnaDevices = devices
-                                                    dlnaStatus =
-                                                        if (
-                                                            devices.isEmpty()
-                                                        ) {
-                                                            "No TV found — " +
-                                                                "same Wi-Fi?"
-                                                        } else ""
-                                                }.onFailure {
-                                                    dlnaStatus =
-                                                        "Search failed — " +
-                                                            "retry."
-                                                }
-                                                dlnaBusy = false
-                                            }
-                                        },
-                                    ) {
-                                        Text(
-                                            if (dlnaDevices.isEmpty()) {
-                                                "Find TVs"
-                                            } else "Search again",
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    }
-                                    if (dlnaStatus.isNotBlank()) {
-                                        Text(
-                                            dlnaStatus,
-                                            style = MaterialTheme
-                                                .typography.bodySmall,
-                                            color =
-                                                NovaColors.TextSecondary,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        // ---- Chromecast (compact) ----
-                        GlassCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                verticalArrangement =
-                                    Arrangement.spacedBy(6.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment =
-                                        Alignment.CenterVertically,
-                                    horizontalArrangement =
-                                        Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            "Chromecast",
-                                            style = MaterialTheme
-                                                .typography.titleMedium,
-                                            fontWeight =
-                                                FontWeight.ExtraBold,
-                                        )
-                                        Text(
-                                            "For Chromecast and Google TV.",
-                                            style = MaterialTheme
-                                                .typography.bodySmall,
-                                            color =
-                                                NovaColors.TextSecondary,
-                                        )
-                                    }
-                                    CastButton()
-                                    TextButton(
-                                        enabled = !dlnaBusy &&
-                                            castToken == null,
-                                        onClick = {
-                                        val session = CastSupport
-                                            .currentSession(context)
-                                        if (session == null) {
-                                            castStatus =
-                                                "Tap the Cast icon and " +
-                                                    "choose a device first."
-                                        } else {
-                                            // One cast owner: DLNA
-                                            // stops before Chromecast
-                                            // starts (max-1 too).
-                                            if (CastOwnership
-                                                    .mustStopOther(
-                                                        CastOwnership
-                                                            .Owner
-                                                            .CHROMECAST,
-                                                        dlnaDevice != null,
-                                                        castActive,
-                                                    )
-                                            ) {
-                                                DlnaRelay.stop(
-                                                    preserveEnded = true,
-                                                )
-                                                DlnaCastService
-                                                    .stop(context)
-                                                dlnaDevice = null
-                                            }
-                                            val castClaim = claimCast(
-                                                CastOwnership.Owner
-                                                    .CHROMECAST,
-                                            )
-                                            val castStartMs =
-                                                player.currentPosition
-                                            player.pause(); player.stop()
-                                            CastSupport.load(
-                                                session = session,
-                                                url = activePlaybackUrl,
-                                                title = request.title,
-                                                posterUrl = request.icon,
-                                                ext = request.ext,
-                                                isLive = isLive,
-                                                startMs = castStartMs,
-                                                subtitleUrl =
-                                                    lastSubtitleUrl,
-                                                subtitleLanguage =
-                                                    lastSubtitleLanguage,
-                                            ) { ok, message ->
-                                                if (!CastGate.isCurrent(
-                                                        castClaim,
-                                                    )
-                                                ) {
-                                                    return@load
-                                                }
-                                                castActive = ok
-                                                castStatus = message
-                                                if (!ok) {
-                                                    releaseCast(
-                                                        castClaim,
-                                                    )
-                                                    player.prepare()
-                                                    if (!isLive &&
-                                                        castStartMs > 0
-                                                    ) {
-                                                        exactPhoneSeekTo(
-                                                            castStartMs,
-                                                        )
-                                                    }
-                                                    player.play()
-                                                }
-                                            }
-                                            castStatus = "Sending to " +
-                                                CastSupport
-                                                    .deviceName(session)
-                                                    .ifBlank { "TV" } + "…"
-                                        }
-                                    }) {
-                                        Text(
-                                            "Send",
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    }
-                                }
-                                CastSupport.formatWarning(
-                                    request.url, request.ext,
-                                )?.let {
-                                    Text(
-                                        it,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.Gold,
-                                    )
-                                }
-                                if (castStatus.isNotBlank()) {
-                                    Text(
-                                        castStatus,
-                                        style = MaterialTheme.typography
-                                            .bodySmall,
-                                        color = NovaColors.TextSecondary,
-                                    )
-                                }
-                                if (castActive) {
-                                    CastControls(
-                                        positionMs = positionMs,
-                                        durationMs = durationMs,
-                                        volume = castVolume,
-                                        isPlaying = castPlaying,
-                                        seekBusy = false,
-                                        onVolume = { value ->
-                                            castVolume = value
-                                            CastSupport
-                                                .currentSession(context)
-                                                ?.let {
-                                                    CastSupport.setVolume(
-                                                        it,
-                                                        value.toDouble(),
-                                                    )
-                                                }
-                                        },
-                                        onVolumeFinished = {},
-                                        onTogglePlayPause = {
-                                            castPlaying = !castPlaying
-                                            CastSupport
-                                                .currentSession(context)
-                                                ?.let {
-                                                    if (castPlaying) {
-                                                        CastSupport.play(it)
-                                                    } else {
-                                                        CastSupport.pause(it)
-                                                    }
-                                                }
-                                        },
-                                        onSeekBy = { delta ->
-                                            CastSupport
-                                                .currentSession(context)
-                                                ?.let { session ->
-                                                    CastSupport.seek(
-                                                        session,
-                                                        (CastSupport
-                                                            .positionMs(
-                                                                session,
-                                                            ) + delta)
-                                                            .coerceAtLeast(
-                                                                0L,
-                                                            ),
-                                                    )
-                                                }
-                                        },
-                                        onSeekTo = { target ->
-                                            CastSupport
-                                                .currentSession(context)
-                                                ?.let { session ->
-                                                    CastSupport.seek(
-                                                        session, target,
-                                                    )
-                                                }
-                                        },
-                                        onStop = {
-                                            val stopToken = castToken
-                                            val stopMismatch =
-                                                castTitleMismatch
-                                            if (stopToken != null &&
-                                                !CastGate.isCurrent(
-                                                    stopToken,
-                                                )
-                                            ) {
-                                                castActive = false
-                                            } else {
-                                                val session = CastSupport
-                                                    .currentSession(
-                                                        context,
-                                                    )
-                                                val pos = session?.let {
-                                                    CastSupport
-                                                        .positionMs(it)
-                                                } ?: 0L
-                                                session?.let {
-                                                    CastSupport.stop(it)
-                                                }
-                                                releaseCast(stopToken)
-                                                castTitleMismatch = false
-                                                if (!stopMismatch &&
-                                                    !isLive && pos > 0
-                                                ) {
-                                                    saveContinueState
-                                                        .value(
-                                                            pos, durationMs,
-                                                        )
-                                                }
-                                                val ownPos = if (
-                                                    stopMismatch
-                                                ) {
-                                                    request
-                                                        .resumePositionMs
-                                                } else {
-                                                    pos
-                                                }
-                                                player.prepare()
-                                                if (!isLive &&
-                                                    ownPos > 0
-                                                ) {
-                                                    exactPhoneSeekTo(ownPos)
-                                                }
-                                                player.play()
-                                                castActive = false
-                                                castStatus =
-                                                    "Back on your phone"
-                                            }
-                                        },
-                                    )
-                                    Row(
-                                        horizontalArrangement =
-                                            Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        if (
-                                            request.episodes.isNotEmpty() &&
-                                            request.episodeIndex in
-                                            0 until
-                                            request.episodes.lastIndex
-                                        ) {
-                                            TextButton(onClick = {
-                                                showCastDialog = false
-                                                navEpisode(1)
-                                            }) {
-                                                Text(stringResource(R.string.cast_next_episode))
-                                            }
-                                        }
-                                        TextButton(onClick = {
-                                            val stopToken = castToken
-                                            val stopMismatch =
-                                                castTitleMismatch
-                                            if (stopToken == null ||
-                                                CastGate.isCurrent(
-                                                    stopToken,
-                                                )
-                                            ) {
-                                                val (pos, dur) =
-                                                    currentPersistProgress()
-                                                if (!stopMismatch &&
-                                                    !isLive && pos > 0
-                                                ) {
-                                                    saveContinueState
-                                                        .value(pos, dur)
-                                                }
-                                                releaseCast(stopToken)
-                                                castTitleMismatch = false
-                                                CastSupport
-                                                    .disconnect(context)
-                                                val ownPos = if (
-                                                    stopMismatch
-                                                ) {
-                                                    request
-                                                        .resumePositionMs
-                                                } else {
-                                                    pos
-                                                }
-                                                player.prepare()
-                                                if (!isLive &&
-                                                    ownPos > 0
-                                                ) {
-                                                    exactPhoneSeekTo(ownPos)
-                                                }
-                                                player.play()
-                                            }
-                                            castActive = false
-                                            castStatus = "Disconnected"
-                                        }) { Text(stringResource(R.string.disconnect)) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // ---- Diagnostics, collapsed by default ----
-                    if (dlnaDiagnostics.isNotBlank()) {
-                        Column {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        showDlnaDiagnostics =
-                                            !showDlnaDiagnostics
-                                    }
-                                    .padding(
-                                        horizontal = 8.dp, vertical = 6.dp,
-                                    ),
-                                verticalAlignment =
-                                    Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "Details",
-                                    style = MaterialTheme.typography
-                                        .labelMedium,
-                                    color = NovaColors.TextSecondary,
-                                )
-                                Icon(
-                                    if (showDlnaDiagnostics) {
-                                        Icons.Filled.KeyboardArrowUp
-                                    } else {
-                                        Icons.Filled.KeyboardArrowDown
-                                    },
-                                    contentDescription = null,
-                                    tint = NovaColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            if (showDlnaDiagnostics) {
-                                Text(
-                                    dlnaDiagnostics,
-                                    style = MaterialTheme.typography
-                                        .bodySmall,
-                                    color = NovaColors.TextSecondary,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(NovaColors.InkCardSoft)
-                                        .padding(12.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCastDialog = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
+    PlayerWatchTogetherSheetHost(refs)
 
-    if (showWatchTogether) {
-        WatchTogetherSheet(
-            onDismiss = { showWatchTogether = false },
-            onRoomCreated = { code -> gestureHint = "Room $code created" },
-        )
-    }
+    PlayerKeypadDialog(refs)
 
-    if (showKeypad) {
-        var entered by remember { mutableStateOf("") }
-        PlayerSheet(
-            onDismissRequest = { showKeypad = false },
-            title = { Text(stringResource(R.string.channel_number)) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        entered.ifBlank { "—" },
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text(
-                        "1 – ${request.liveSiblings.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    listOf(
-                        listOf("1", "2", "3"),
-                        listOf("4", "5", "6"),
-                        listOf("7", "8", "9"),
-                        listOf("⌫", "0", "Go"),
-                    ).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { key ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 76.dp, height = 56.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(
-                                            if (key == "Go") {
-                                                NovaColors.accentGradient
-                                            } else {
-                                                androidx.compose.ui.graphics
-                                                    .Brush.verticalGradient(
-                                                        listOf(
-                                                            NovaColors
-                                                                .InkHighest,
-                                                            NovaColors
-                                                                .InkCardSoft,
-                                                        ),
-                                                    )
-                                            },
-                                        )
-                                        .border(
-                                            1.dp,
-                                            NovaColors.glassBorderSoft,
-                                            RoundedCornerShape(18.dp),
-                                        )
-                                        .clickable {
-                                        when (key) {
-                                            "⌫" -> entered = entered.dropLast(1)
-                                            "Go" -> {
-                                                entered.toIntOrNull()?.let { number ->
-                                                    if (number in 1..request.liveSiblings.size) {
-                                                        showKeypad = false
-                                                        navZapIndex(number)
-                                                    }
-                                                }
-                                            }
-                                            else -> if (entered.length < 6) entered += key
-                                        }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        key,
-                                        style = MaterialTheme.typography
-                                            .titleLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = NovaColors.TextPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showKeypad = false }) { Text("Cancel") }
-            },
-        )
-    }
+    PlayerQualityDialog(refs)
 
-    if (showQualityDialog) {
-        val videoGroups = tracks?.groups?.filter {
-            it.type == C.TRACK_TYPE_VIDEO
-        } ?: emptyList()
-        PlayerSheet(
-            onDismissRequest = { showQualityDialog = false },
-            title = { Text(stringResource(R.string.quality)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetOption(
-                        label = "Auto",
-                        subtitle = "Best quality the stream offers",
-                        icon = Icons.Filled.Info,
-                    ) {
-                        player.trackSelectionParameters =
-                            player.trackSelectionParameters.buildUpon()
-                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                                .build()
-                        gestureHint = "Quality: Auto"
-                        showQualityDialog = false
-                    }
-                    if (videoGroups.isEmpty() ||
-                        videoGroups.all { it.length <= 1 }
-                    ) {
-                        Text(
-                            "This stream has a single quality " +
-                                "rendition, so there is nothing " +
-                                "to switch between.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NovaColors.TextSecondary,
-                        )
-                    }
-                    videoGroups.forEach { group ->
-                        for (i in 0 until group.length) {
-                            val format = group.getTrackFormat(i)
-                            SheetOption(
-                                label = MediumLater.qualityLabel(
-                                    format.width, format.height,
-                                    format.bitrate, format.frameRate,
-                                ),
-                                subtitle = format.codecs.orEmpty(),
-                                selected = group.isTrackSelected(i),
-                                icon = Icons.Filled.Info,
-                            ) {
-                                player.trackSelectionParameters =
-                                    player.trackSelectionParameters
-                                        .buildUpon()
-                                        .setOverrideForType(
-                                            TrackSelectionOverride(
-                                                group.mediaTrackGroup, i,
-                                            )
-                                        )
-                                        .build()
-                                gestureHint = "Quality: " +
-                                    MediumLater.qualityLabel(
-                                        format.width, format.height,
-                                        format.bitrate,
-                                        format.frameRate,
-                                    )
-                                showQualityDialog = false
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
+    PlayerSleepDialog(refs)
 
-    if (showSleepDialog) {
-        PlayerSheet(
-            onDismissRequest = { showSleepDialog = false },
-            title = { Text(stringResource(R.string.sleep_timer)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!isLive) {
-                        SheetOption(
-                            label = "End of this episode",
-                            subtitle = "Pause when it finishes; " +
-                                "no auto-next",
-                            selected = sleepAtEpisodeEnd,
-                            icon = Icons.Filled.Bedtime,
-                        ) {
-                            sleepAtEpisodeEnd = true
-                            sleepEndsAt = 0
-                            gestureHint = "Sleep at end of episode"
-                            showSleepDialog = false
-                        }
-                    }
-                    listOf(15, 30, 45, 60, 90).forEach { mins ->
-                        SheetOption(
-                            label = "$mins minutes",
-                            icon = Icons.Filled.Bedtime,
-                        ) {
-                            sleepAtEpisodeEnd = false
-                            sleepEndsAt = System.currentTimeMillis() + mins * 60_000L
-                            gestureHint = "Sleep in ${mins}m"
-                            showSleepDialog = false
-                        }
-                    }
-                    if (sleepEndsAt > 0 || sleepAtEpisodeEnd) {
-                        SheetOption(label = "Turn off timer") {
-                            sleepEndsAt = 0
-                            sleepAtEpisodeEnd = false
-                            showSleepDialog = false
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSleepDialog = false }) { Text(stringResource(R.string.action_close)) }
-            },
-        )
-    }
-
-    if (showEqDialog) {
-        val presets = remember {
-            runCatching {
-                val probe = android.media.audiofx.Equalizer(0, player.audioSessionId)
-                val names = (0 until probe.numberOfPresets).map {
-                    probe.getPresetName(it.toShort())
-                }
-                probe.release()
-                names
-            }.getOrDefault(emptyList())
-        }
-        PlayerSheet(
-            onDismissRequest = { showEqDialog = false },
-            title = { Text(stringResource(R.string.equalizer)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Sound preset, remembered for every title. " +
-                            "Current: $eqPreset",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.TextSecondary,
-                    )
-                    SheetOption(
-                        label = "Off",
-                        subtitle = "Original sound",
-                        selected = eqPreset == "Off",
-                        icon = Icons.Filled.GraphicEq,
-                    ) {
-                        runCatching { equalizer?.enabled = false }
-                        eqPreset = "Off"
-                        onPersistAudio("Off", dialogueBoost)
-                        showEqDialog = false
-                    }
-                    SheetOption(
-                        label = "Dialogue boost",
-                        subtitle = "Louder, clearer voices " +
-                            "(remembered)",
-                        selected = dialogueBoost,
-                        icon = Icons.Filled.VolumeUp,
-                    ) {
-                        dialogueBoost = !dialogueBoost
-                        onPersistAudio(eqPreset, dialogueBoost)
-                    }
-                    if (presets.isEmpty()) {
-                        Text(
-                            "No equalizer presets on this device.",
-                            color = NovaColors.TextSecondary,
-                        )
-                    }
-                    presets.forEachIndexed { index, name ->
-                        SheetOption(
-                            label = name,
-                            selected = eqPreset == name,
-                            icon = Icons.Filled.GraphicEq,
-                        ) {
-                            runCatching {
-                                if (equalizer == null) {
-                                    equalizer = android.media.audiofx.Equalizer(
-                                        0, player.audioSessionId,
-                                    )
-                                }
-                                equalizer?.usePreset(index.toShort())
-                                equalizer?.enabled = true
-                                eqPreset = name
-                                onPersistAudio(name, dialogueBoost)
-                            }.onFailure {
-                                gestureHint = "Equalizer unavailable"
-                            }
-                            showEqDialog = false
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showEqDialog = false }) { Text(stringResource(R.string.action_close)) }
-            },
-        )
-    }
+    PlayerEqDialog(refs)
 }
 
 
