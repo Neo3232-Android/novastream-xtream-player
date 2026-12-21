@@ -186,7 +186,7 @@ class StructuralPlayerHostCastGateTest {
                 "TrackSelectionParameters.DEFAULT.buildUpon()",
             ),
         )
-        assertTrue(player.contains("player.setPlaybackSpeed(speed)"))
+        assertTrue(player.contains("player.setPlaybackSpeed(if (isLive) 1f else speed)"))
         assertTrue(player.contains("player.volume = 1f"))
         assertTrue(player.contains("if (playerHost == null)"))
         assertTrue(player.contains("CastGate.isCurrent(token)"))
