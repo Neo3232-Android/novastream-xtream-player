@@ -4276,7 +4276,7 @@ fun PlayerScreen(
                         TextButton(onClick = {
                             autoNextCountdown = -1
                             navEpisode(1)
-                        }) { Text("Play now") }
+                        }) { Text(stringResource(R.string.play_now)) }
                     }
                 }
             }
@@ -4300,7 +4300,7 @@ fun PlayerScreen(
                             activePlaybackUrl, recoveryResumeMs(),
                         )
                     }) { Text("Retry") }
-                    TextButton(onClick = exitPlayer) { Text("Back") }
+                    TextButton(onClick = exitPlayer) { Text(stringResource(R.string.back)) }
                 }
             }
         }
@@ -5245,7 +5245,7 @@ fun PlayerScreen(
         val af = player.audioFormat
         PlayerSheet(
             onDismissRequest = { showInfoDialog = false },
-            title = { Text("Stream info") },
+            title = { Text(stringResource(R.string.stream_info)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetInfoRow("Title", request.title)
@@ -5821,7 +5821,7 @@ fun PlayerScreen(
                     gestureHint = "Audio delay " +
                         AudioDelayProcessor.label(audioDelayMs)
                     showAudioDelayDialog = false
-                }) { Text("Apply") }
+                }) { Text(stringResource(R.string.apply)) }
             },
         )
     }
@@ -5829,7 +5829,7 @@ fun PlayerScreen(
     if (showSubtitleSearch) {
         PlayerSheet(
             onDismissRequest = { showSubtitleSearch = false },
-            title = { Text("Search subtitles online") },
+            title = { Text(stringResource(R.string.search_subtitles_online)) },
             text = {
                 Column(
                     modifier = Modifier
@@ -6991,7 +6991,7 @@ fun PlayerScreen(
                                                 showCastDialog = false
                                                 navEpisode(1)
                                             }) {
-                                                Text("Cast next episode")
+                                                Text(stringResource(R.string.cast_next_episode))
                                             }
                                         }
                                         TextButton(onClick = {
@@ -7033,7 +7033,7 @@ fun PlayerScreen(
                                             }
                                             castActive = false
                                             castStatus = "Disconnected"
-                                        }) { Text("Disconnect") }
+                                        }) { Text(stringResource(R.string.disconnect)) }
                                     }
                                 }
                             }
@@ -7108,7 +7108,7 @@ fun PlayerScreen(
         var entered by remember { mutableStateOf("") }
         PlayerSheet(
             onDismissRequest = { showKeypad = false },
-            title = { Text("Channel number") },
+            title = { Text(stringResource(R.string.channel_number)) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -7194,7 +7194,7 @@ fun PlayerScreen(
         } ?: emptyList()
         PlayerSheet(
             onDismissRequest = { showQualityDialog = false },
-            title = { Text("Quality") },
+            title = { Text(stringResource(R.string.quality)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetOption(
@@ -7265,7 +7265,7 @@ fun PlayerScreen(
     if (showSleepDialog) {
         PlayerSheet(
             onDismissRequest = { showSleepDialog = false },
-            title = { Text("Sleep timer") },
+            title = { Text(stringResource(R.string.sleep_timer)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!isLive) {
@@ -7321,7 +7321,7 @@ fun PlayerScreen(
         }
         PlayerSheet(
             onDismissRequest = { showEqDialog = false },
-            title = { Text("Equalizer") },
+            title = { Text(stringResource(R.string.equalizer)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

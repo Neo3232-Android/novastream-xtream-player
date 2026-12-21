@@ -952,7 +952,7 @@ fun NovaOptionRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Filled.Check, contentDescription = "Selected",
+                    Icons.Filled.Check, contentDescription = stringResource(R.string.a11y_selected),
                     tint = Color.White, modifier = Modifier.size(16.dp),
                 )
             }
@@ -2750,7 +2750,22 @@ fun ItemGridCard(
                 }
             )
             .semantics {
-                contentDescription = item.name
+                contentDescription = buildString {
+                    append(item.name)
+                    append(", ")
+                    append(
+                        when (item.type) {
+                            ContentType.LIVE -> "Live channel"
+                            ContentType.VOD -> "Movie"
+                            ContentType.SERIES -> "Series"
+                        },
+                    )
+                    if (badgeLabel != null) {
+                        append(", "); append(badgeLabel)
+                    }
+                    if (watched) append(", Watched")
+                    if (isFavorite) append(", Favorite")
+                }
                 role = Role.Button
                 if (onRemove != null) {
                     onLongClick(label = removeLabel) {

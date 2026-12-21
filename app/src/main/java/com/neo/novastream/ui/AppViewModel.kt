@@ -7685,7 +7685,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }.take(100)
                 val mergedSettings = backup.settings.copy(
                     gridColumns = backup.settings.gridColumns.coerceIn(2, 6),
-                    fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.3f),
+                    fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.6f),
                     skipIntroSeconds =
                         backup.settings.skipIntroSeconds.coerceIn(10, 180),
                     subtitleSizeSp =

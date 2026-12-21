@@ -568,7 +568,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 color = NovaColors.Violet.copy(alpha = 0.22f),
             )
             ExtrasSectionHeader("Language")
-            Text("App language", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.app_language), style = MaterialTheme.typography.bodyLarge)
             Text(
                 "Core screens follow this; some labels stay English.",
                 style = MaterialTheme.typography.bodySmall,
@@ -622,7 +622,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     )
                 }
             }
-            Text("Accent highlights", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.accent_highlights), style = MaterialTheme.typography.bodyLarge)
             Text(
                 stringResource(R.string.settings_accent_subtitle),
                 style = MaterialTheme.typography.bodySmall,
@@ -726,7 +726,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                     ) { vm.updateSettings { it.copy(refreshRate = option) } }
                 }
             }
-            Text("Surface style", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.surface_style), style = MaterialTheme.typography.bodyLarge)
             Text(
                 stringResource(R.string.settings_theme_pack_subtitle),
                 style = MaterialTheme.typography.bodySmall,
@@ -767,7 +767,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 onValueChangeFinished = {
                     vm.updateSettings { it.copy(fontScale = fontScaleLocal) }
                 },
-                valueRange = 0.85f..1.3f,
+                valueRange = 0.85f..1.6f,
             )
             var gridLocal by remember(settings.gridColumns) {
                 mutableFloatStateOf(settings.gridColumns.toFloat())
@@ -846,7 +846,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = NovaColors.TextTertiary,
             )
-            Text("User agent", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.user_agent), style = MaterialTheme.typography.bodyLarge)
             FadeEdgeChipRow {
                 AppSettings.UA_PRESETS.forEach { preset ->
                     NovaChip(label = preset, selected = settings.userAgentPreset == preset, onClick = { vm.updateSettings { it.copy(userAgentPreset = preset) } })
@@ -856,7 +856,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 OutlinedTextField(
                     value = customUa,
                     onValueChange = { customUa = it },
-                    label = { Text("Custom user agent") },
+                    label = { Text(stringResource(R.string.custom_user_agent)) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
                     colors = novaFieldColors(),
@@ -1786,7 +1786,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 },
             )
         }
-            Text("Parental control", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.parental_control), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
         Column(
             modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2291,7 +2291,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             OutlinedTextField(
                 value = confirmPassphrase,
                 onValueChange = { confirmPassphrase = it },
-                label = { Text("Repeat passphrase") },
+                label = { Text(stringResource(R.string.repeat_passphrase)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 shape = RoundedCornerShape(18.dp),
@@ -2352,7 +2352,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             OutlinedTextField(
                 value = passphrase,
                 onValueChange = { passphrase = it },
-                label = { Text("Passphrase") },
+                label = { Text(stringResource(R.string.passphrase)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 shape = RoundedCornerShape(18.dp),

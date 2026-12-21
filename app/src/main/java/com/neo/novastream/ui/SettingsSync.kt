@@ -488,7 +488,7 @@ internal fun SyncBridgeCard(
                     codeInput = it.uppercase().take(16)
                     joinError = ""
                 },
-                label = { Text("Pairing code") },
+                label = { Text(stringResource(R.string.pairing_code)) },
                 placeholder = { Text("XXXX-XXXX-XXXX") },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),

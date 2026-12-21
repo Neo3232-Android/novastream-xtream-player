@@ -840,7 +840,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(
             colorScheme = effectiveScheme,
-            typography = remember(settings.fontScale) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.3f)) },
+            typography = remember(settings.fontScale) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.6f)) },
             shapes = NovaShapes,
         ) {
             // Surface sets LocalContentColor from the scheme. Without it,

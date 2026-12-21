@@ -3227,7 +3227,7 @@ private fun SurpriseDialog(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Type", style = MaterialTheme.typography.bodyLarge,
+            Text(stringResource(R.string.type), style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaChip("Any", type == null) { type = null }
@@ -3238,7 +3238,7 @@ private fun SurpriseDialog(
                     type = ContentType.SERIES
                 }
             }
-            Text("Genre", style = MaterialTheme.typography.bodyLarge,
+            Text(stringResource(R.string.genre), style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3254,7 +3254,7 @@ private fun SurpriseDialog(
                     ) { genre = option }
                 }
             }
-            Text("Minimum rating", style = MaterialTheme.typography.bodyLarge,
+            Text(stringResource(R.string.minimum_rating), style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0.0, 6.0, 7.0, 8.0).forEach { rating ->
@@ -3264,7 +3264,7 @@ private fun SurpriseDialog(
                     ) { minRating = rating }
                 }
             }
-            Text("Runtime", style = MaterialTheme.typography.bodyLarge,
+            Text(stringResource(R.string.runtime), style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0 to "Any", 60 to "≤1h", 120 to "≤2h").forEach {
@@ -3358,7 +3358,7 @@ private fun WatchTogetherJoinDialog(
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it.uppercase() },
-                        label = { Text("Room code") },
+                        label = { Text(stringResource(R.string.room_code)) },
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
                         colors = novaFieldColors(),
@@ -5942,7 +5942,7 @@ private fun SearchYearRatingDialog(
                         draftYear = it.filter { c -> c.isDigit() }.take(4)
                     },
                     label = { Text("Year (optional)") },
-                    placeholder = { Text("Any year") },
+                    placeholder = { Text(stringResource(R.string.any_year)) },
                     singleLine = true,
                     keyboardOptions =
                         androidx.compose.foundation.text.KeyboardOptions(
@@ -6063,7 +6063,7 @@ fun PinDialog(
                             confirm = it.filter { c -> c.isDigit() }.take(4)
                             mismatch = false
                         },
-                        label = { Text("Confirm PIN") },
+                        label = { Text(stringResource(R.string.confirm_pin)) },
                         singleLine = true,
                         modifier = Modifier.padding(top = 8.dp),
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),

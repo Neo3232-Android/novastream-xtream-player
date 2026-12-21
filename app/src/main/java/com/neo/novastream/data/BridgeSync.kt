@@ -325,7 +325,7 @@ object BridgeSync {
             homeHiddenRows = current.homeHiddenRows,
             homeRowOrder = current.homeRowOrder,
             followedActors = current.followedActors,
-            fontScale = decoded.fontScale.coerceIn(0.85f, 1.3f),
+            fontScale = decoded.fontScale.coerceIn(0.85f, 1.6f),
             skipIntroSeconds = decoded.skipIntroSeconds.coerceIn(10, 180),
             downloadScheduleStartHour =
                 decoded.downloadScheduleStartHour.coerceIn(0, 23),
