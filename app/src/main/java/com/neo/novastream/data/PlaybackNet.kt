@@ -17,24 +17,25 @@ data class BufferTuning(
     val bufferForPlaybackMs: Int,
     val bufferForPlaybackAfterRebufferMs: Int,
     val backBufferMs: Int,
+    val targetBufferBytes: Int,
 )
 
 object PlaybackTuning {
     fun forProfile(profile: BufferProfile): BufferTuning = when (profile) {
         // Fast first frame, modest ceiling, short seek-back cache.
         BufferProfile.LOW ->
-            BufferTuning(8_000, 30_000, 350, 900, 15_000)
+            BufferTuning(8_000, 30_000, 350, 900, 15_000, 64 * 1024 * 1024)
         // Default: start on ~0.5s of media instead of waiting for
         // a full second, recover on 1.6s after a stall, then keep
         // buffering up to 90s ahead so brief network dips do not
         // stall playback. 30s back buffer makes -10s / seek-back
         // instant instead of refetching from the server.
         BufferProfile.DEFAULT ->
-            BufferTuning(20_000, 90_000, 500, 1_600, 30_000)
+            BufferTuning(20_000, 90_000, 500, 1_600, 30_000, 128 * 1024 * 1024)
         // High: still starts fast, buffers deepest for unstable
         // servers, and retains more behind the playhead.
         BufferProfile.HIGH ->
-            BufferTuning(30_000, 180_000, 750, 2_400, 45_000)
+            BufferTuning(30_000, 180_000, 750, 2_400, 45_000, 192 * 1024 * 1024)
     }
 
     /**

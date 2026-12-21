@@ -315,7 +315,12 @@ fun Modifier.cardMotion(
     }
     val press = remember { Animatable(1f) }
     var pressSettled by remember { mutableStateOf(true) }
+    var pressFirst by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
+        // Mount is not a press: skipping the first run removes
+        // two recompositions + a layer per entering card.
+        // Animation v2 values/visuals are unchanged.
+        if (pressFirst) { pressFirst = false; return@LaunchedEffect }
         pressSettled = false
         press.animateTo(
             if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
@@ -347,7 +352,9 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
     val pressed by interaction.collectIsPressedAsState()
     val scale = remember { Animatable(1f) }
     var settled by remember { mutableStateOf(true) }
+    var firstPress by remember { mutableStateOf(true) }
     LaunchedEffect(pressed) {
+        if (firstPress) { firstPress = false; return@LaunchedEffect }
         settled = false
         scale.animateTo(
             if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
@@ -375,12 +382,15 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
     // One Animatable (v1.2.57): tilt derives from pop progress.
     val scale = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
+    var popping by remember { mutableStateOf(false) }
     LaunchedEffect(isFavorite) {
         if (first) {
             first = false
         } else if (AnimationPrefs.bouncy) {
+            popping = true
             scale.snapTo(0.18f)
             scale.animateTo(1f, AnimationPrefs.popSpec())
+            popping = false
         }
     }
     Icon(
@@ -391,11 +401,11 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
             onDark -> Color.White
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = modifier.graphicsLayer {
+        modifier = if (popping) modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
             rotationZ = (scale.value - 1f) * 29f
-        },
+        } else modifier,
     )
 }
 
@@ -1950,12 +1960,15 @@ fun NovaChip(
     // Selected pop: chip springs up when it becomes the chosen one.
     val pop = remember { Animatable(1f) }
     var chipFirst by remember { mutableStateOf(true) }
+    var chipPopping by remember { mutableStateOf(false) }
     LaunchedEffect(selected) {
         if (chipFirst) {
             chipFirst = false
         } else if (selected && AnimationPrefs.bouncy) {
+            chipPopping = true
             pop.snapTo(0.62f)
             pop.animateTo(1f, AnimationPrefs.popSpec())
+            chipPopping = false
         }
     }
     // Fitting (screenshots 2026-12-14): short labels ("Dark",
@@ -1966,12 +1979,12 @@ fun NovaChip(
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .graphicsLayer {
+            .then(if (chipPopping) Modifier.graphicsLayer {
                 scaleX = pop.value
                 scaleY = pop.value
                 translationY = (1f - pop.value) * 42f
                 rotationZ = (pop.value - 1f) * 24f
-            }
+            } else Modifier)
             .pressBounce(interaction, 0.92f)
             .semantics {
                 role = Role.Tab
@@ -2194,7 +2207,7 @@ fun PosterImage(
         LaunchedEffect(title) { ChannelLogos.resolve(title) }
     }
     val resolvedLogo = if (isLive && title.isNotBlank()) {
-        ChannelLogos.logoFor(title)
+        remember(title) { ChannelLogos.logoFor(title) }
     } else ""
     val fallbackProbe = if (fallbackArt && !isLive &&
         title.isNotBlank()
@@ -2214,7 +2227,7 @@ fun PosterImage(
         com.neo.novastream.data.BackdropArt.artFor(probe!!)
     } else com.neo.novastream.data.BackdropArt.Art()
     if (fallbackNeeded &&
-        com.neo.novastream.data.BackdropArt.needsResolve(probe!!)
+        com.neo.novastream.data.BackdropArt.needsResolve(probe!!, fetchedArt)
     ) {
         LaunchedEffect(probe, serverFailed) {
             // Posters win: metadata fallback waits for scrolling

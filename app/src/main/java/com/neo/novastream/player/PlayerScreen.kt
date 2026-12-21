@@ -413,6 +413,7 @@ fun PlayerScreen(
     // can install its renderer at construction (Batch A).
     val sessionScope = PlayerSession.scopeKey(
         request.seriesId, request.itemId, request.title,
+        request.type.name,
     )
     val session = remember(request.url) { PlayerSession.forScope(sessionScope) }
     fun saveSession(transform: (PlayerSessionState) -> PlayerSessionState) {
@@ -470,6 +471,9 @@ fun PlayerScreen(
     var useFfmpegFallback by remember(request.url) {
         mutableStateOf(true)
     }
+    var decoderErrorCount by remember(request.url) {
+        mutableStateOf(0)
+    }
     // Position to restore when the player rebuilds (delay toggled
     // on/off, or automatic fallback after an audio-chain error).
     var rebuildResumeMs by remember(request.url) { mutableLongStateOf(-1L) }
@@ -523,7 +527,10 @@ fun PlayerScreen(
                 tuning.bufferForPlaybackMs,
                 tuning.bufferForPlaybackAfterRebufferMs,
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            // Byte cap governs: time-only buffering could hold
+            // ~600MB on a 40Mbps title and pressure long play.
+            .setTargetBufferBytes(tuning.targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
             // Retain behind the playhead so -10s/seek-back does
             // not refetch and rebuffer on a slow server.
             .setBackBuffer(tuning.backBufferMs, true)
@@ -644,12 +651,11 @@ fun PlayerScreen(
                 DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
             )
             .apply {
-                if (settings.backgroundAudio) {
-                    // Opt-in only (Batch B): audio focus (calls /
-                    // other apps pause or duck), pause when
-                    // headphones/Bluetooth disconnect, and a
-                    // network wake lock so locked-screen audio
-                    // does not stall. Off = stock construction.
+                // Always: calls/other apps must not overlap,
+                // headphone unplug must not blast the speaker,
+                // and long/PiP playback needs network wake.
+                // Background-audio setting only adds its service.
+                run {
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(C.USAGE_MEDIA)
@@ -1410,7 +1416,7 @@ fun PlayerScreen(
      * seeking outside it restarts the stall clock so the new
      * load gets its own full patience.
      */
-    fun phoneSeekTo(targetMs: Long) {
+    fun phoneSeekTo(targetMs: Long, exact: Boolean = false) {
         val target = targetMs.coerceAtLeast(0L)
         pendingSeekJob?.cancel()
         pendingSeekJob = null
@@ -1425,11 +1431,14 @@ fun PlayerScreen(
                 .getOrDefault(positionMs)
             val buffered = runCatching { player.bufferedPosition }
                 .getOrDefault(0L)
+            val backBufferMs = PlaybackTuning
+                .forProfile(settings.bufferProfile).backBufferMs
             val inBuffer = target in
-                (current - 30_000L)..buffered
-            val tolerance = PlaybackRecovery.seekToleranceMs(
-                kotlin.math.abs(target - current), inBuffer,
-            )
+                (current - backBufferMs)..buffered
+            val tolerance = if (exact) 0L else
+                PlaybackRecovery.seekToleranceMs(
+                    kotlin.math.abs(target - current), inBuffer,
+                )
             runCatching {
                 player.setSeekParameters(
                     if (tolerance == 0L) {
@@ -1453,19 +1462,9 @@ fun PlayerScreen(
      * promise. Transport seeks keep the sync tolerance.
      */
     fun exactPhoneSeekTo(targetMs: Long) {
-        if (!isLive) {
-            runCatching {
-                player.setSeekParameters(SeekParameters.EXACT)
-            }
-        }
-        phoneSeekTo(targetMs)
-        if (!isLive) {
-            runCatching {
-                player.setSeekParameters(
-                    SeekParameters(2_000_000L, 2_000_000L)
-                )
-            }
-        }
+        // Exact must reach phoneSeekTo itself; setting EXACT
+        // first was overwritten by its tolerance calculation.
+        phoneSeekTo(targetMs, exact = true)
     }
 
     /** Route a relative seek to whoever owns playback. */
@@ -1495,7 +1494,12 @@ fun PlayerScreen(
                 val buffered = runCatching {
                     player.bufferedPosition
                 }.getOrDefault(0L)
-                if (target <= buffered) {
+                val backBufferMs = PlaybackTuning
+                    .forProfile(settings.bufferProfile).backBufferMs
+                val currentPos = runCatching {
+                    player.currentPosition
+                }.getOrDefault(positionMs)
+                if (target in (currentPos - backBufferMs)..buffered) {
                     phoneSeekTo(target)
                 } else {
                     pendingSeekTargetMs = target
@@ -1674,7 +1678,8 @@ fun PlayerScreen(
             // User may have paused, handed off, or started
             // casting during the backoff — never fight them.
             if (localStoppedForHandoff || dlnaDevice != null ||
-                castActive || castGateHeld()
+                castActive || castGateHeld() ||
+                !player.playWhenReady
             ) {
                 return@launch
             }
@@ -2030,6 +2035,24 @@ fun PlayerScreen(
 
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_ENDED &&
+                    PlaybackRecovery.endedDecision(
+                        isLive = request.type == ContentType.LIVE,
+                        isCatchup = request.isCatchup,
+                        positionMs = runCatching {
+                            player.currentPosition
+                        }.getOrDefault(0L),
+                        durationMs = runCatching {
+                            player.duration
+                        }.getOrDefault(0L),
+                    ) == PlaybackRecovery.EndedDecision.RECOVER &&
+                    attemptRecovery("ended")
+                ) {
+                    // Live EOF / truncated VOD: recover, never
+                    // auto-next as if the title finished.
+                    isBuffering = true
+                    return
+                }
                 if (state == Player.STATE_ENDED) {
                     playbackEnded = true
                     isPlaying = false
@@ -2118,6 +2141,27 @@ fun PlayerScreen(
                 // renderers OFF (MediaCodec only) at the same
                 // spot. Network errors never take this path, so
                 // normal recovery/buffering is untouched.
+                if (useFfmpegFallback && decoderErrorCount == 0 &&
+                    error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                        PlaybackException.ERROR_CODE_DECODING_FAILED,
+                        PlaybackException
+                            .ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                        PlaybackException
+                            .ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    )
+                ) {
+                    decoderErrorCount += 1
+                    if (attemptRecovery("decoder")) return
+                    rebuildResumeMs =
+                        runCatching { player.currentPosition }
+                            .getOrDefault(0L).takeIf { it > 0L } ?: -1L
+                    useFfmpegFallback = false
+                    errorText = null
+                    isBuffering = true
+                    return
+                }
                 if (useFfmpegFallback && error.errorCode in setOf(
                         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                         PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
@@ -2128,6 +2172,7 @@ fun PlayerScreen(
                             .ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                     )
                 ) {
+                    // Second decoder error: now flip FFmpeg off.
                     rebuildResumeMs =
                         runCatching { player.currentPosition }
                             .getOrDefault(0L).takeIf { it > 0L } ?: -1L
@@ -2351,7 +2396,7 @@ fun PlayerScreen(
         // player the previous title's 1.5x must not leak into
         // a title whose session speed is 1x. Volume likewise
         // (sleep-timer fade may have left it lowered).
-        player.setPlaybackSpeed(speed)
+        player.setPlaybackSpeed(if (isLive) 1f else speed)
         player.volume = 1f
         // Rebuild position (audit v1.2.83): explicit capture wins
         // once and is consumed; a buffer/UA/headers rebuild resumes
@@ -2449,8 +2494,10 @@ fun PlayerScreen(
                     if (!bgAudioState.value &&
                         castOwnerState.value ==
                         CastOwnership.Owner.PHONE &&
-                        player.isPlaying
+                        player.playWhenReady
                     ) {
+                        // Buffering/recovery has isPlaying=false
+                        // but would start audio in background.
                         pausedForBackground = true
                         player.pause()
                     }
@@ -4640,7 +4687,7 @@ fun PlayerScreen(
                                 loadPlaybackUrl(
                                     activePlaybackUrl, handoffResumeMs,
                                 )
-                            } else if (player.isPlaying) {
+                            } else if (player.playWhenReady) {
                                 player.pause()
                             } else {
                                 player.play()

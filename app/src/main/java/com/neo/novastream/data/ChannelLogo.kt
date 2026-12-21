@@ -230,11 +230,15 @@ object ChannelLogos {
      * "Bein Sport 1 (Y) FHD" -> "bein sports 1". Strips bracket tags,
      * quality/provider tokens, normalizes beIN/Sport variants.
      */
+    private val bracketTagRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
+    private val beInRegex = Regex("""(?i)\bbe\s*in\b""")
+    private val sportRegex = Regex("""(?i)\bsport\b""")
+
     fun normalizeChannelName(raw: String): String {
         var text = raw
-            .replace(Regex("""[\[\(][^\]\)]*[\]\)]"""), " ")
-            .replace(Regex("""(?i)\bbe\s*in\b"""), "bein")
-            .replace(Regex("""(?i)\bsport\b"""), "sports")
+            .replace(bracketTagRegex, " ")
+            .replace(beInRegex, "bein")
+            .replace(sportRegex, "sports")
         val tokens = CatalogQuery.personKey(text)
             .split(' ')
             .filter { it.isNotBlank() && it !in channelTagTokens }

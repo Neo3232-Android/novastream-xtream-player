@@ -144,8 +144,25 @@ object PlaybackRecovery {
         previousPositionMs: Long,
         positionMs: Long,
     ): Boolean =
-        bufferedMs != previousBufferedMs ||
+        // A decrease is a sliding live window / reset, not new
+        // playable data; counting it delayed stall recovery.
+        bufferedMs > previousBufferedMs ||
             positionMs > previousPositionMs + 50L
+
+    enum class EndedDecision { RECOVER, COMPLETE }
+
+    /** Live EOF and truncated VOD are failures, not completion. */
+    fun endedDecision(
+        isLive: Boolean,
+        isCatchup: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+    ): EndedDecision = when {
+        isLive && !isCatchup -> EndedDecision.RECOVER
+        durationMs > 0L && positionMs < durationMs - 20_000L ->
+            EndedDecision.RECOVER
+        else -> EndedDecision.COMPLETE
+    }
 
     /**
      * Keyframe tolerance for a user seek. Inside the buffer

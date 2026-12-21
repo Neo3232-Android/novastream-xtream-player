@@ -822,7 +822,7 @@ fun NovaApp(vm: AppViewModel) {
     LaunchedEffect(state.ready) {
         if (!state.ready) return@LaunchedEffect
         while (true) {
-            delay(60_000)
+            delay(15_000)
             vm.checkAutoRefresh(watching = playRequest != null)
         }
     }
@@ -1259,6 +1259,10 @@ fun NovaApp(vm: AppViewModel) {
                             }
                         }
                         if (state.catalogRefreshPrompt &&
+                            currentSection in setOf(
+                                Section.HOME, Section.VOD,
+                                Section.SERIES, Section.SEARCH,
+                            ) &&
                             playRequest == null &&
                             detailItem == null && actorPerson == null &&
                             overlay == null && !state.catalogUpdating

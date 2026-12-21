@@ -2384,11 +2384,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // building, or cleared NEW badges stay painted
                 // while Mohammed scrolls the refreshed grid.
                 // One off-main pass; everything else stays gated.
-                if (!catalogRefresh) {
-                    awaitBackgroundIdle()
-                    buildSmartIfNeeded()
-                    awaitBackgroundIdle()
-                }
+                // Badge pass runs immediately on every publish:
+                // gating it behind scroll idle repainted cleared
+                // NEW/NEW EP while scrolling a fresh launch.
+                // Smart rows still build after diff publishes.
                 baselineJob?.join()
                 val visitBaseline = synchronized(visitBaselines) {
                     visitBaselines[profileId]
@@ -2540,6 +2539,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                         ?.browsedSinceLastCatalogRefresh
                                         == true)),
                 )
+                cachedStampBaselineScope = stampScope
+                cachedStampBaseline = mergedBaseline
                 val encodedBaseline =
                     Discovery.encodeSeriesStampBaseline(
                         mergedBaseline,
@@ -2576,10 +2577,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(versionsByItemKey = versions)
                     }
                 }
-                if (catalogRefresh) {
-                    awaitBackgroundIdle()
-                    buildSmartIfNeeded()
-                }
+                awaitBackgroundIdle()
+                buildSmartIfNeeded()
                 // Rating prefetch plan (posters win via gate).
                 awaitBackgroundIdle()
                 if (gateAllowed(GateAction.PREFETCH)) {
@@ -2917,6 +2916,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deferCatalogRefreshPrompt() {
         catalogRefreshPromptDeferredUntilMs =
             System.currentTimeMillis() + 60L * 60 * 1000
+        // Persist per profile: process death must not revive
+        // the prompt, and one profile must not defer another.
+        val profileId = _state.value.activeProfileId
+        if (profileId.isNotBlank()) {
+            app.getSharedPreferences(
+                "catalog_prompt", Context.MODE_PRIVATE,
+            ).edit().putLong(
+                profileId, catalogRefreshPromptDeferredUntilMs,
+            ).apply()
+        }
         _state.update { it.copy(catalogRefreshPrompt = false) }
     }
 
@@ -2982,7 +2991,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             manual = false,
             atLaunch = false,
             promptDeferred = System.currentTimeMillis() <
-                catalogRefreshPromptDeferredUntilMs,
+                maxOf(
+                    catalogRefreshPromptDeferredUntilMs,
+                    app.getSharedPreferences(
+                        "catalog_prompt", Context.MODE_PRIVATE,
+                    ).getLong(st.activeProfileId, 0L),
+                ),
         )
         when (action) {
             CatalogQuery.RefreshAction.PROMPT ->
@@ -3061,12 +3075,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val scope = seriesStampScope(
             profile.id, catalog.viaBackupServer,
         )
-        val proof = scope in browsedSinceRefreshScopes ||
-            lastCatalogBrowsedScope == scope
+        // Consumable proof only: lastCatalogBrowsedScope is a
+        // timestamp record, not permanent permission to clear
+        // unseen NEW on every later refresh.
+        val proof = scope in browsedSinceRefreshScopes
         if (!proof) return
         browsedSinceRefreshScopes.remove(scope)
+        if (lastCatalogBrowsedScope == scope) {
+            lastCatalogBrowsedScope = null
+        }
         val ack = Discovery.acknowledgeKnownNewAtRefreshStart(
             catalog, st.catalogDiff,
+            baseline = cachedStampBaseline
+                ?.takeIf { cachedStampBaselineScope == scope },
         )
         if (ack.acknowledged.isEmpty()) return
         refreshTapAckProfileId = profile.id
@@ -3978,6 +3999,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var lastCatalogBrowsedCatalogFetchedAt: Long = 0L
     private val browsedSinceRefreshScopes =
         java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var cachedStampBaselineScope: String? = null
+    @Volatile private var cachedStampBaseline:
+        Discovery.SeriesStampBaseline? = null
     /** Refresh-tap NEW acknowledgement (v1.2.178): key -> stamp
      *  at tap. Session suppression survives derivedJob
      *  cancellation/republish and primary<->backup scope change;
@@ -4040,12 +4064,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val profileId = _state.value.activeProfileId
         if (profileId.isBlank()) return
         val scope = seriesStampScope(profileId, catalog.viaBackupServer)
+        // Suppress synchronously so open/back never repaints
+        // NEW EP while persistence runs; quality copies expand
+        // asynchronously below.
+        val openedKey = com.neo.novastream.data.Taste.itemKey(item)
+        _state.update { state ->
+            state.copy(
+                catalogDiff = state.catalogDiff.copy(
+                    newEpisodeSeriesKeys = state.catalogDiff
+                        .newEpisodeSeriesKeys - openedKey,
+                    suppressedBadgeKeys = state.catalogDiff
+                        .suppressedBadgeKeys + openedKey,
+                ),
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val all = store.seriesStampBaselines.first()
                 val baseline = Discovery.decodeSeriesStampBaseline(
                     all[scope],
-                ) ?: return@launch
+                ) ?: Discovery.updateSeriesStampBaseline(
+                    null, catalog,
+                ).baseline
                 val (updated, clearedKeys) = Discovery
                     .acknowledgeNewEpisodePoster(baseline, item)
                 if (updated != baseline) {
@@ -4054,7 +4094,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             .encodeSeriesStampBaseline(updated)),
                     )
                 }
+                cachedStampBaselineScope = scope
+                cachedStampBaseline = updated
                 withContext(Dispatchers.Main) {
+                    if (_state.value.activeProfileId != profileId) {
+                        return@withContext
+                    }
                     _state.update { state ->
                         state.copy(
                             catalogDiff = state.catalogDiff.copy(

@@ -130,9 +130,16 @@ object BackdropArt {
     fun needsResolve(
         item: StreamItem,
         today: Long = System.currentTimeMillis() / 86_400_000L,
+    ): Boolean = needsResolve(item, artFor(item), today)
+
+    /** Same check with art the caller already resolved, so a
+     *  poster card does not scan the cache twice per recompose. */
+    fun needsResolve(
+        item: StreamItem,
+        art: Art,
+        today: Long = System.currentTimeMillis() / 86_400_000L,
     ): Boolean {
         if (item.type == ContentType.LIVE) return false
-        val art = artFor(item)
         if (art.poster.isNotBlank() || art.backdrop.isNotBlank()) {
             return false
         }

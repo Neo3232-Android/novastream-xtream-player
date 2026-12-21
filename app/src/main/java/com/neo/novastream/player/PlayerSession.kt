@@ -69,7 +69,10 @@ object PlayerSession {
     }
 
     /** Scope key for a play request: series identity wins. */
-    fun scopeKey(seriesId: String, itemId: String, title: String): String =
+    fun scopeKey(
+        seriesId: String, itemId: String, title: String,
+        type: String = "",
+    ): String = type + "|" +
         seriesId.ifBlank { itemId }.ifBlank { title }
 
     /**
