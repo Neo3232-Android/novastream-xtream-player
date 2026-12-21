@@ -5414,26 +5414,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 checked = settings.bouncyAnimations,
                 onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
             )
-            Text("Scrolling animation", style = MaterialTheme.typography.bodyLarge)
-            FadeEdgeChipRow {
-                AnimationPrefs.scrollOptions.forEach { option ->
-                    NovaChip(option, settings.scrollAnimation == option) {
-                        vm.updateSettings {
-                            it.copy(scrollAnimation = option, bouncyAnimations = true, reduceMotion = option == "Off" && it.reduceMotion)
-                        }
-                    }
-                }
-            }
-            Text("Tapping animation", style = MaterialTheme.typography.bodyLarge)
-            FadeEdgeChipRow {
-                AnimationPrefs.tapOptions.forEach { option ->
-                    NovaChip(option, settings.tapAnimation == option) {
-                        vm.updateSettings {
-                            it.copy(tapAnimation = option, bouncyAnimations = true, reduceMotion = option == "Off" && it.reduceMotion)
-                        }
-                    }
-                }
-            }
             SettingsSwitch(
                 title = "Reduce motion",
                 subtitle = "Calmer animation everywhere",

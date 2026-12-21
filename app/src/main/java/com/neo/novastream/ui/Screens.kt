@@ -3550,10 +3550,9 @@ fun BrowseScreen(
     var versionsFor by remember { mutableStateOf<StreamItem?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
-    // Scrolling styles animate cards as they enter while
-    // scrolling on every visit; ScrollEntranceGate keeps already
-    // seen cards instant on revisit (v1.2.180 smoothness) without
-    // suppressing entrances for newly scrolled-to cards.
+    // Animation v2 plays as cards enter while scrolling;
+    // ScrollEntranceGate keeps already seen cards instant on
+    // revisit so tab switches and scroll-back stay smooth.
     val animateCardEntrance = true
 
     // v1.2.46: browse header/search/category/count are the first

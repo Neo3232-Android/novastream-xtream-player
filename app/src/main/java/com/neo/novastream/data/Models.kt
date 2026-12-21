@@ -343,8 +343,6 @@ data class AppSettings(
     val autoPip: Boolean = true,
     val keepScreenOn: Boolean = true,
     val bouncyAnimations: Boolean = true,
-    val scrollAnimation: String = "Animation v2",
-    val tapAnimation: String = "Animation v2",
     val parentalEnabled: Boolean = false,
     /** Salted PBKDF2 hash of the parental PIN (never the PIN itself).
      *  Legacy unsalted SHA-256 values are upgraded on first success. */

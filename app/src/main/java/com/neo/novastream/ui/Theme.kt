@@ -58,16 +58,6 @@ object DesignPrefs {
 /** Global animation preference, mirrored from settings (read by components). */
 object AnimationPrefs {
     var bouncy: Boolean by mutableStateOf(true)
-    var scrollStyle: String by mutableStateOf("Animation v2")
-    var tapStyle: String by mutableStateOf("Animation v2")
-    val scrollOptions = listOf(
-        "Animation v2", "Silk Glide", "Cascade",
-        "Parallax Depth", "Tilt Flow", "Off",
-    )
-    val tapOptions = listOf(
-        "Animation v2", "Glow Press", "Scale Bounce",
-        "Zoom Open", "Ripple Ring", "Off",
-    )
 
     fun <T> springSpec() = if (bouncy) {
         spring<T>(
@@ -113,97 +103,17 @@ object AnimationPrefs {
 }
 
 /**
- * Scrolling style strength (v1.2.184). Mohammed found the four
- * non-default styles far too subtle beside Animation v2, so each
- * now travels/scales/tilts at a comparable, clearly visible amount
- * while keeping its own character. Transform + alpha only.
- * Animation v2 values are byte-for-byte the approved default.
- */
-data class ScrollMotionSpec(
-    val durationMs: Int,
-    val delayMs: Long,
-    val risePx: Float,
-    val driftXPx: Float,
-    val startScaleX: Float,
-    val startScaleY: Float,
-    val rotationXDeg: Float,
-    val rotationYDeg: Float,
-    val rotationZDeg: Float,
-    val startAlpha: Float,
-    val springDamping: Float = 0f,
-    val springStiffness: Float = 0f,
-)
-
-fun scrollMotionSpec(style: String, index: Int): ScrollMotionSpec {
-    val i = index.coerceAtLeast(0)
-    val side = if (i % 2 == 0) -1f else 1f
-    val column = i % 3
-    val firstScreenDelay = if (i in 1..8) i * 28L else 0L
-    return when (style) {
-        "Silk Glide" -> ScrollMotionSpec(
-            durationMs = 780, delayMs = firstScreenDelay,
-            risePx = 220f, driftXPx = side * 42f,
-            startScaleX = 0.82f, startScaleY = 0.82f,
-            rotationXDeg = 8f, rotationYDeg = side * 7f,
-            rotationZDeg = side * 3f, startAlpha = 0f,
-        )
-        "Cascade" -> ScrollMotionSpec(
-            durationMs = 840, delayMs = column * 95L,
-            risePx = 300f, driftXPx = (column - 1) * 96f,
-            startScaleX = 0.76f, startScaleY = 0.76f,
-            rotationXDeg = 12f, rotationYDeg = (column - 1) * 10f,
-            rotationZDeg = (column - 1) * 5f, startAlpha = 0f,
-        )
-        "Parallax Depth" -> ScrollMotionSpec(
-            durationMs = 880, delayMs = firstScreenDelay,
-            risePx = 185f, driftXPx = side * 64f,
-            startScaleX = 1.20f, startScaleY = 1.20f,
-            rotationXDeg = 18f, rotationYDeg = side * 12f,
-            rotationZDeg = side * 2f, startAlpha = 0f,
-        )
-        "Tilt Flow" -> ScrollMotionSpec(
-            durationMs = 0, delayMs = firstScreenDelay,
-            risePx = 250f, driftXPx = side * 58f,
-            startScaleX = 0.74f, startScaleY = 0.74f,
-            rotationXDeg = 30f, rotationYDeg = -side * 28f,
-            rotationZDeg = -8f, startAlpha = 1f,
-            springDamping = 0.48f, springStiffness = 170f,
-        )
-        "Off" -> ScrollMotionSpec(
-            durationMs = 0, delayMs = 0L, risePx = 0f, driftXPx = 0f,
-            startScaleX = 1f, startScaleY = 1f, rotationXDeg = 0f,
-            rotationYDeg = 0f, rotationZDeg = 0f, startAlpha = 1f,
-        )
-        else -> ScrollMotionSpec(
-            durationMs = 0,
-            delayMs = if (i in 1..8) i * 22L else 0L,
-            risePx = 190f, driftXPx = side * 72f,
-            startScaleX = 0.68f, startScaleY = 0.78f,
-            rotationXDeg = 16f, rotationYDeg = -side * 14f,
-            rotationZDeg = -8f, startAlpha = 1f,
-            springDamping = 0.42f, springStiffness = 240f,
-        )
-    }
-}
-
-/**
- * Scroll-entrance gate (v1.2.183): a card animates the first time
- * it is composed for the CURRENT scrolling style, then paints
- * instantly on revisit (v1.2.180 smoothness). Keying by style means
- * picking a new style in Settings replays entrances as cards are
- * composed while scrolling — v1.2.182 instead suppressed every
- * entrance after the first visit to Movies/Series, so the chosen
- * scrolling style never played while actually scrolling.
+ * Card entrance gate: Animation v2 plays the first time a card is
+ * composed, including while scrolling; revisits paint instantly so
+ * tab switches and scroll-back stay smooth.
  */
 object ScrollEntranceGate {
     private val seen = LinkedHashSet<String>()
     @Synchronized
-    fun claim(itemKey: String, style: String): Boolean {
-        if (style == "Off") return false
-        val key = "$style|$itemKey"
-        if (key in seen) return false
+    fun claim(itemKey: String): Boolean {
+        if (itemKey in seen) return false
         if (seen.size > 4000) seen.clear()
-        seen.add(key)
+        seen.add(itemKey)
         return true
     }
     @Synchronized fun resetForTest() = seen.clear()
@@ -810,14 +720,8 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // Reduce motion (opt-in, default off): calms bouncy/ambient
     // animation through the same gate as Data saver. Animation v2
     // itself is untouched — with the toggle off nothing changes.
-    // Data saver limits data/poster work; it must not silently
-    // override an animation style Mohammed explicitly picked.
     AnimationPrefs.bouncy = settings.bouncyAnimations &&
-        !settings.reduceMotion
-    AnimationPrefs.scrollStyle =
-        if (AnimationPrefs.bouncy) settings.scrollAnimation else "Off"
-    AnimationPrefs.tapStyle =
-        if (AnimationPrefs.bouncy) settings.tapAnimation else "Off"
+        !settings.dataSaver && !settings.reduceMotion
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
     DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"

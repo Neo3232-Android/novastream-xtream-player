@@ -142,27 +142,22 @@ import java.util.Locale
  */
 @Composable
 fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
-    val style = AnimationPrefs.scrollStyle
-    val progress = remember(style) { Animatable(0f) }
-    var finished by remember(style) { mutableStateOf(false) }
-    LaunchedEffect(style) {
-        if (AnimationPrefs.bouncy && AnimationPrefs.scrollStyle != "Off") {
+    val progress = remember { Animatable(0f) }
+    var finished by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (AnimationPrefs.bouncy) {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
             // mid-fling: waiting out the delay at progress 0 left it
             // visibly stuck offset, then it snapped in (v1.2.110).
             // stagger=false starts the same bounce immediately.
-            val spec = scrollMotionSpec(style, index)
-            if (stagger) kotlinx.coroutines.delay(spec.delayMs)
+            if (stagger && index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,
-                if (spec.durationMs > 0) {
-                    tween(spec.durationMs, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-                } else {
-                    androidx.compose.animation.core.spring(
-                        spec.springDamping, spec.springStiffness,
-                    )
-                },
+                androidx.compose.animation.core.spring(
+                    dampingRatio = 0.42f,
+                    stiffness = 240f,
+                ),
             )
         } else {
             progress.snapTo(1f)
@@ -179,16 +174,13 @@ fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
         // are draw-phase only; no alpha (offscreen layer per card).
         val t = progress.value
         val rest = 1f - t
-        val spec = scrollMotionSpec(style, index)
-        alpha = (spec.startAlpha + (1f - spec.startAlpha) * t)
-            .coerceIn(0f, 1f)
-        translationY = rest * spec.risePx
-        translationX = rest * spec.driftXPx
-        scaleX = 1f - rest * (1f - spec.startScaleX)
-        scaleY = 1f - rest * (1f - spec.startScaleY)
-        rotationX = rest * spec.rotationXDeg
-        rotationY = rest * spec.rotationYDeg
-        rotationZ = rest * spec.rotationZDeg
+        translationY = rest * 190f
+        translationX = rest * if (index % 2 == 0) -72f else 72f
+        scaleX = 1f - rest * 0.32f
+        scaleY = 1f - rest * 0.22f
+        rotationZ = rest * -8f
+        rotationX = rest * 16f
+        rotationY = rest * if (index % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -279,34 +271,24 @@ fun Modifier.cardMotion(
     pressedScale: Float = 0.94f,
     animateEntrance: Boolean = true,
 ): Modifier {
-    val style = AnimationPrefs.scrollStyle
     val itemKey = "${item.type}_${item.id}"
-    // First composition for this style animates (including cards
-    // entering while scrolling); revisits paint instantly. A style
-    // change re-claims, so the new style is visible immediately.
-    val shouldAnimate = remember(style, itemKey, animateEntrance) {
+    val shouldAnimate = remember(itemKey, animateEntrance) {
         animateEntrance && AnimationPrefs.bouncy &&
-            ScrollEntranceGate.claim(itemKey, style)
+            ScrollEntranceGate.claim(itemKey)
     }
-    val progress = remember(style, itemKey) {
+    val progress = remember(itemKey) {
         Animatable(if (shouldAnimate) 0f else 1f)
     }
-    var entranceDone by remember(style, itemKey) {
-        mutableStateOf(!shouldAnimate)
-    }
-    LaunchedEffect(style, itemKey) {
+    var entranceDone by remember(itemKey) { mutableStateOf(!shouldAnimate) }
+    LaunchedEffect(itemKey) {
         if (shouldAnimate) {
-            val spec = scrollMotionSpec(style, index)
-            kotlinx.coroutines.delay(spec.delayMs)
+            if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,
-                if (spec.durationMs > 0) {
-                    tween(spec.durationMs, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-                } else {
-                    androidx.compose.animation.core.spring(
-                        spec.springDamping, spec.springStiffness,
-                    )
-                },
+                androidx.compose.animation.core.spring(
+                    dampingRatio = 0.42f,
+                    stiffness = 240f,
+                ),
             )
         } else {
             progress.snapTo(1f)
@@ -343,67 +325,24 @@ fun Modifier.cardMotion(
     LaunchedEffect(pressed) {
         pressSettled = false
         press.animateTo(
-            when {
-                !pressed || !AnimationPrefs.bouncy ||
-                    AnimationPrefs.tapStyle == "Off" -> 1f
-                AnimationPrefs.tapStyle == "Glow Press" -> 0.97f
-                AnimationPrefs.tapStyle == "Scale Bounce" -> 0.90f
-                AnimationPrefs.tapStyle == "Zoom Open" -> 1.06f
-                AnimationPrefs.tapStyle == "Ripple Ring" -> 0.98f
-                else -> pressedScale
-            },
-            if (AnimationPrefs.tapStyle == "Scale Bounce") {
-                androidx.compose.animation.core.spring(0.34f, 460f)
-            } else AnimationPrefs.pressSpec(),
+            if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
+            AnimationPrefs.pressSpec(),
         )
         pressSettled = true
     }
     // Perf: drop the hardware layer at rest (bounce identical).
     if (entranceDone && pressSettled && !pressed) return this
-    return this.drawBehind {
-        if (AnimationPrefs.tapStyle == "Ripple Ring" && press.value < 1f) {
-            val p = ((1f - press.value) / 0.02f).coerceIn(0f, 1f)
-            drawCircle(
-                color = Color(0xFF22D3EE).copy(alpha = 0.55f * (1f - p * 0.4f)),
-                radius = size.minDimension * (0.18f + 0.42f * p),
-                center = center,
-                style = Stroke(width = 3f),
-            )
-            drawCircle(
-                color = Color(0xFFEC4899).copy(alpha = 0.35f),
-                radius = size.minDimension * (0.10f + 0.28f * p),
-                center = center,
-                style = Stroke(width = 2f),
-            )
-        }
-    }.graphicsLayer {
+    return this.graphicsLayer {
         val t = progress.value
         val rest = 1f - t
         val s = press.value
-        var baseScaleX = 1f; var baseScaleY = 1f
-        val spec = scrollMotionSpec(style, index)
-        alpha = (spec.startAlpha + (1f - spec.startAlpha) * t)
-            .coerceIn(0f, 1f)
-        translationY = rest * spec.risePx
-        translationX = rest * spec.driftXPx
-        baseScaleX = 1f - rest * (1f - spec.startScaleX)
-        baseScaleY = 1f - rest * (1f - spec.startScaleY)
-        rotationX = rest * spec.rotationXDeg
-        rotationY = rest * spec.rotationYDeg
-        rotationZ = rest * spec.rotationZDeg
-        if (AnimationPrefs.tapStyle == "Animation v2") {
-            translationY += (1f - s) * 26f
-            scaleX = baseScaleX * (1f + (1f - s) * 0.85f)
-            scaleY = baseScaleY * s
-            rotationZ += (1f - s) * -2.5f
-            rotationX += (1f - s) * 12f
-        } else {
-            scaleX = baseScaleX * s; scaleY = baseScaleY * s
-        }
-        if (AnimationPrefs.tapStyle == "Glow Press" && s < 1f) {
-            shadowElevation = (1f - s) * 900f
-            spotShadowColor = Color(0xFFEC4899); ambientShadowColor = Color(0xFF22D3EE)
-        }
+        translationY = rest * 190f + (1f - s) * 26f
+        translationX = rest * if (index % 2 == 0) -72f else 72f
+        scaleX = (1f - rest * 0.32f) * (1f + (1f - s) * 0.85f)
+        scaleY = (1f - rest * 0.22f) * s
+        rotationZ = rest * -8f + (1f - s) * -2.5f
+        rotationX = rest * 16f + (1f - s) * 12f
+        rotationY = rest * if (index % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
@@ -418,15 +357,7 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
     LaunchedEffect(pressed) {
         settled = false
         scale.animateTo(
-            when {
-                !pressed || !AnimationPrefs.bouncy ||
-                    AnimationPrefs.tapStyle == "Off" -> 1f
-                AnimationPrefs.tapStyle == "Glow Press" -> 0.97f
-                AnimationPrefs.tapStyle == "Scale Bounce" -> 0.90f
-                AnimationPrefs.tapStyle == "Zoom Open" -> 1.06f
-                AnimationPrefs.tapStyle == "Ripple Ring" -> 0.98f
-                else -> pressedScale
-            },
+            if (pressed && AnimationPrefs.bouncy) pressedScale else 1f,
             AnimationPrefs.pressSpec(),
         )
         settled = true
@@ -436,15 +367,11 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
         // Squash-and-stretch: pressed = shorter + wider, release
         // overshoots taller + narrower, then settles. Draw-phase only.
         val s = scale.value
-        if (AnimationPrefs.tapStyle == "Animation v2") {
-            scaleY = s; scaleX = 1f + (1f - s) * 0.9f
-            translationY = (1f - s) * 26f
-            rotationX = (1f - s) * 14f; rotationZ = (1f - s) * -2.2f
-        } else { scaleX = s; scaleY = s }
-        if (AnimationPrefs.tapStyle == "Glow Press" && s < 1f) {
-            shadowElevation = (1f - s) * 900f
-            spotShadowColor = Color(0xFFEC4899); ambientShadowColor = Color(0xFF22D3EE)
-        }
+        scaleY = s
+        scaleX = 1f + (1f - s) * 0.9f
+        translationY = (1f - s) * 26f
+        rotationX = (1f - s) * 14f
+        rotationZ = (1f - s) * -2.2f
         cameraDistance = 16f * density
     }
 }
@@ -2856,8 +2783,8 @@ fun ItemGridCard(
                     if (watched) WatchedBadge()
                 }
                 if (versionsCount > 1) {
-                    // Versions pill (approved A): anchored to the
-                    // poster's bottom-start corner, 8dp inset.
+                    // Versions pill (approved A): anchored tight to
+                    // the poster's bottom-start corner.
                     // v1.2.181: the visual pill must sit at the
                     // BOTTOM of its 48dp touch box — centring it
                     // lifted it ~20dp into mid-poster, which is
