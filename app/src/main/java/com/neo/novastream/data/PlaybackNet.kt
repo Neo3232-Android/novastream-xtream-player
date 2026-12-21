@@ -21,7 +21,8 @@ data class BufferTuning(
 )
 
 object PlaybackTuning {
-    fun forProfile(profile: BufferProfile): BufferTuning = when (profile) {
+    @Volatile var memoryClassMb: Int = 0
+    fun forProfile(profile: BufferProfile): BufferTuning { val base = when (profile) {
         // Fast first frame, modest ceiling, short seek-back cache.
         BufferProfile.LOW ->
             BufferTuning(8_000, 30_000, 350, 900, 15_000, 64 * 1024 * 1024)
@@ -36,6 +37,8 @@ object PlaybackTuning {
         // servers, and retains more behind the playhead.
         BufferProfile.HIGH ->
             BufferTuning(30_000, 180_000, 750, 2_400, 45_000, 192 * 1024 * 1024)
+    }
+        return base.copy(targetBufferBytes = MemoryScaling.bufferCapBytes(memoryClassMb, base.targetBufferBytes))
     }
 
     /**

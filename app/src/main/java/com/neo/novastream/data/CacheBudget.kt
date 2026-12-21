@@ -9,6 +9,24 @@ package com.neo.novastream.data
  * The active profile's catalog is never trimmed, even if a single
  * huge catalog exceeds its share — instant launch beats the cap.
  */
+object MemoryScaling {
+    fun imageDiskBytes(memoryClassMb: Int): Long = when {
+        memoryClassMb in 1..191 -> 48L * 1024 * 1024
+        memoryClassMb in 192..383 -> 72L * 1024 * 1024
+        else -> CacheBudget.IMAGE_DISK_BYTES
+    }
+    fun imageMemoryPercent(memoryClassMb: Int): Double = when {
+        memoryClassMb in 1..191 -> 0.15
+        memoryClassMb in 192..383 -> 0.20
+        else -> 0.25
+    }
+    fun bufferCapBytes(memoryClassMb: Int, requested: Int): Int = when {
+        memoryClassMb in 1..191 -> minOf(requested, 48 * 1024 * 1024)
+        memoryClassMb in 192..383 -> minOf(requested, 96 * 1024 * 1024)
+        else -> requested
+    }
+}
+
 object CacheBudget {
     const val IMAGE_DISK_BYTES = 100L * 1024 * 1024
     const val CATALOG_TOTAL_BYTES = 50L * 1024 * 1024

@@ -106,7 +106,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -1030,7 +1030,7 @@ fun PlayerScreen(
             it != CastOwnership.Owner.PHONE
         } == true
 
-    val wtSession by WatchTogetherSession.state.collectAsState()
+    val wtSession by WatchTogetherSession.state.collectAsStateWithLifecycle()
     var epgPrograms by remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }

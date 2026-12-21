@@ -117,10 +117,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -651,8 +652,13 @@ class SearchUiState {
 @androidx.media3.common.util.UnstableApi
 @Composable
 fun NovaApp(vm: AppViewModel) {
-    val state by vm.state.collectAsState()
-    var section by remember { mutableStateOf<Section?>(null) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    var savedSection by rememberSaveable { mutableStateOf("") }
+    var section by remember {
+        mutableStateOf(Section.entries.firstOrNull { it.name == savedSection })
+    }
+    LaunchedEffect(section) { savedSection = section?.name.orEmpty() }
+    var savedDetailKey by rememberSaveable { mutableStateOf("") }
     var downloadsType by remember { mutableStateOf<ContentType?>(null) }
     var detailItem by remember { mutableStateOf<StreamItem?>(null) }
     var detailSiblings by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
@@ -678,7 +684,7 @@ fun NovaApp(vm: AppViewModel) {
     var showViewers by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide"
     var actorPerson by remember { mutableStateOf<CastMember?>(null) }
-    var searchGenre by remember { mutableStateOf("") }
+    var searchGenre by rememberSaveable { mutableStateOf("") }
     var appUnlocked by remember { mutableStateOf(false) }
     var kidsUnlocked by remember { mutableStateOf(false) }
     LaunchedEffect(state.settings.kidsMode) {
@@ -836,7 +842,7 @@ fun NovaApp(vm: AppViewModel) {
     // catalog resolves it (and only if still visible under
     // parental/hidden rules). App-lock/kids gates still win:
     // the link waits behind them like any other navigation.
-    val deepLink by vm.deepLink.collectAsState()
+    val deepLink by vm.deepLink.collectAsStateWithLifecycle()
     LaunchedEffect(deepLink, state.ready, state.catalog) {
         val link = deepLink ?: return@LaunchedEffect
         if (!state.ready) return@LaunchedEffect
@@ -917,6 +923,24 @@ fun NovaApp(vm: AppViewModel) {
         }
     }
 
+    LaunchedEffect(detailItem) {
+        savedDetailKey = detailItem?.let { "${it.type.name}|${it.id}" }.orEmpty()
+    }
+    LaunchedEffect(state.ready, state.catalog) {
+        if (state.ready && detailItem == null && savedDetailKey.isNotBlank()) {
+            val parts = savedDetailKey.split("|", limit = 2)
+            val catalog = state.catalog
+            if (parts.size == 2 && catalog != null) {
+                val pool = when (parts[0]) {
+                    "LIVE" -> catalog.live
+                    "SERIES" -> catalog.series
+                    else -> catalog.vod
+                }
+                detailItem = pool.firstOrNull { it.id == parts[1] }
+                if (detailItem == null) savedDetailKey = ""
+            }
+        }
+    }
     ShimmerClockHost()
     androidx.compose.runtime.DisposableEffect(vm) {
         val handler: (StreamItem, Boolean) -> Unit = { item, pressed ->
@@ -1548,7 +1572,7 @@ fun browseBadgeLabel(state: UiState, item: StreamItem): String? =
  */
 @Composable
 private fun DownloadsCountText(vm: AppViewModel, state: UiState, cacheMb: Long) {
-    val downloadsState by vm.downloadsState.collectAsState()
+    val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
     Text(
         "${Visibility.visibleDownloads(downloadsState.downloads, state.activeProfileId, state.itemIndex, adultHidden(state), hiddenKeys(state)).size} saved · catalog cache ${cacheMb} MB",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1571,7 +1595,7 @@ fun HomeScreen(
 ) {
     val profile = state.activeProfile
     // Hot progress slice collected at Home/LiveNow leaves only.
-    val progress by vm.progressState.collectAsState()
+    val progress by vm.progressState.collectAsStateWithLifecycle()
     var selectedGroupId by remember(
         state.activeProfileId, state.activeViewerId,
     ) {
@@ -3282,7 +3306,7 @@ private fun WatchTogetherJoinDialog(
     var joined by remember { mutableStateOf(false) }
     var resolving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    val session by WatchTogetherSession.state.collectAsState()
+    val session by WatchTogetherSession.state.collectAsStateWithLifecycle()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val identity = session.hostIdentity
     val candidates by produceState<List<WatchTogether.Candidate>>(
@@ -3851,7 +3875,7 @@ fun BrowseScreen(
         val categoryNames = remember(allCategories) {
             allCategories.associate { it.id to it.name }
         }
-        val downloadsState by vm.downloadsState.collectAsState()
+        val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
         val downloadedKeys = remember(
             downloadsState.downloads, state.activeProfileId,
             filters.downloadedOnly, type,
@@ -6086,7 +6110,7 @@ fun UpdateAwareFloatingGlassNav(
     current: Section,
     onSelect: (Section) -> Unit,
 ) {
-    val update by vm.updateState.collectAsState()
+    val update by vm.updateState.collectAsStateWithLifecycle()
     FloatingGlassNav(
         current = current,
         onSelect = onSelect,
@@ -6100,7 +6124,7 @@ fun UpdateAwareGlassRail(
     current: Section,
     onSelect: (Section) -> Unit,
 ) {
-    val update by vm.updateState.collectAsState()
+    val update by vm.updateState.collectAsStateWithLifecycle()
     GlassRail(
         current = current,
         onSelect = onSelect,
@@ -6110,7 +6134,7 @@ fun UpdateAwareGlassRail(
 
 @Composable
 fun UpdateDialogHost(vm: AppViewModel) {
-    val update by vm.updateState.collectAsState()
+    val update by vm.updateState.collectAsStateWithLifecycle()
     if (update.showUpdateDialog && update.availableUpdates.isNotEmpty()) {
         UpdateDialog(vm = vm, state = update)
     }
@@ -6637,7 +6661,7 @@ private fun LiveNowRow(
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onPlay: (PlayRequest) -> Unit,
 ) {
-    val progress by vm.progressState.collectAsState()
+    val progress by vm.progressState.collectAsStateWithLifecycle()
     val channels = remember(
         state.favorites, progress.history, state.itemIndex, state.activeProfileId,
         state.settings.parentalEnabled, state.adultUnlocked,

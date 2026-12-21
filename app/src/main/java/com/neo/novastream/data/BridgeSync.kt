@@ -70,18 +70,7 @@ object BridgeSync {
     // syncs in viewer records, so the global record must neither
     // carry its photo URLs/pinned profile ids nor overwrite it
     // with stripped defaults on apply.
-    private val excludedGlobalSettings = setOf(
-        "parentalEnabled", "parentalPinHash", "parentalPinFailCount",
-        "parentalPinLockUntilMs", "kidsMode", "appLockEnabled",
-        "appLockPinHash", "appLockPinFailCount", "appLockPinLockUntilMs",
-        "downloadFolderUri", "downloadFolderName", "userAgentCustom",
-        "accent", "gridColumns", "startSection", "autoNextEpisode",
-        "subtitleSizeSp", "subtitleColor", "subtitleBackground",
-        "subtitleBold", "subtitleOutline", "preferredAudioLanguage",
-        "preferredSubtitleLanguage", "myListSort", "myListFilter",
-        "myListPinnedKeys", "homeHiddenRows", "homeRowOrder",
-        "followedActors",
-    )
+    private val excludedGlobalSettings = SettingsRegistry.excludedFromGlobalSync
 
     // ------------------------------------------------------------ scopes
 
@@ -1152,6 +1141,7 @@ object BridgeSync {
                     }
                 }))
             })
+            put("diagnostics", Diagnostics.snapshotText())
             put("settingsSummary", buildJsonObject {
                 val s = snapshot.globalSettings
                 put("designTheme", s.designTheme)

@@ -10,6 +10,9 @@ import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.neo.novastream.data.AppLog
 import com.neo.novastream.data.CacheBudget
+import com.neo.novastream.data.Diagnostics
+import com.neo.novastream.data.MemoryScaling
+import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.DeepLink
 import com.neo.novastream.player.CastSupport
@@ -111,7 +114,7 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    .maxSizePercent(context, MemoryScaling.imageMemoryPercent(memoryClassMb(context)))
                     .build()
             }
             .diskCache {
@@ -120,17 +123,25 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                     // ~150 MB combined cache budget (v1.2.50): 100 MB
                     // image disk (Coil LRU) + 50 MB catalogs. Memory
                     // cache stays 25% so posters remain instant.
-                    .maxSizeBytes(CacheBudget.IMAGE_DISK_BYTES)
+                    .maxSizeBytes(MemoryScaling.imageDiskBytes(memoryClassMb(context)))
                     .build()
             }
             .build()
     }
 
 
+    private fun memoryClassMb(context: android.content.Context): Int =
+        runCatching {
+            val am = context.getSystemService(android.app.ActivityManager::class.java)
+            if (am.isLowRamDevice) minOf(am.memoryClass, 192) else am.largeMemoryClass
+        }.getOrDefault(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Gated logging: debug builds only, URLs redacted.
         AppLog.init(this)
+        Diagnostics.init(this)
+        PlaybackTuning.memoryClassMb = memoryClassMb(this)
         // Launcher shortcut / notification deep link (Batch D).
         vm.onDeepLink(DeepLink.fromIntent(intent))
         // Defensive: edge-to-edge must never take the app down at startup.

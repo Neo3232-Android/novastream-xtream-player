@@ -1,0 +1,64 @@
+name: CodeQL (manual)
+
+# Manual only, deliberately. This repo is flipped public for CI builds
+# and private again immediately after, and CodeQL code scanning on a
+# private repo requires GitHub Advanced Security; a push/PR/schedule
+# trigger would therefore fail or race the visibility flip. Run this
+# by hand while the repo is public (or after enabling GHAS), and only
+# then consider adding push/pull_request/schedule triggers.
+#
+# The build is the debug variant on purpose: extraction needs a real
+# compile, never the stable signing key, and debug builds are always
+# signed with the default debug key (see app/build.gradle.kts).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (Java/Kotlin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android platform 37
+        run: |
+          SDKMANAGER="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort | tail -1)"
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;37.0.0" || "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle (wrapper)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: manual
+
+      - name: Build debug variant for extraction
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:java-kotlin"

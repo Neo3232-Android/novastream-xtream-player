@@ -45,7 +45,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +81,7 @@ fun WatchTogetherSheet(
     onDismiss: () -> Unit,
     onRoomCreated: (String) -> Unit,
 ) {
-    val session by WatchTogetherSession.state.collectAsState()
+    val session by WatchTogetherSession.state.collectAsStateWithLifecycle()
     var joinCode by remember { mutableStateOf("") }
     var chatText by remember { mutableStateOf("") }
     var copied by remember(session.code) { mutableStateOf(false) }

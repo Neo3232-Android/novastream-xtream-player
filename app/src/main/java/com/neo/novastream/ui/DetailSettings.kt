@@ -109,7 +109,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -913,8 +913,8 @@ fun ItemDetailScreen(
     // Memoized derivations (v1.2.52): recomputing cast/director
     // merges on every recomposition fed detail scroll jank.
     // Hot metadata slice collected at this leaf only.
-    val metadata by vm.metadataState.collectAsState()
-    val progress by vm.progressState.collectAsState()
+    val metadata by vm.metadataState.collectAsStateWithLifecycle()
+    val progress by vm.progressState.collectAsStateWithLifecycle()
     val tmdbCast = metadata.tmdbCast["${detail.type}_${detail.id}"].orEmpty()
     val castMembers = remember(detail.castMembers, detail.cast, tmdbCast) {
         TmdbCast.mergeCast(
@@ -3433,6 +3433,13 @@ private fun ProfileEditorDialog(
                         shape = RoundedCornerShape(18.dp),
                         colors = novaFieldColors(),
                     )
+                    if (server.trim().startsWith("http://", ignoreCase = true)) {
+                        Text(
+                            "HTTP server: login details travel unencrypted. Use HTTPS if your provider offers it.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
@@ -4161,8 +4168,8 @@ private fun DownloadedEpisodeCard(
 fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? = null, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
     // Hot downloads slice collected at this leaf only.
-    val downloadsState by vm.downloadsState.collectAsState()
-    val progressState by vm.progressState.collectAsState()
+    val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
+    val progressState by vm.progressState.collectAsStateWithLifecycle()
     // downloadId -> (status, progress%, speedText)
     var statuses by remember {
         mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
@@ -5084,8 +5091,8 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
     // Hot downloads/progress slices: only Settings (summary
     // refresh, clear-row counts) and the Downloads screen
     // collect them, never the root.
-    val downloadsState by vm.downloadsState.collectAsState()
-    val progress by vm.progressState.collectAsState()
+    val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
+    val progress by vm.progressState.collectAsStateWithLifecycle()
     var showPinSetup by remember { mutableStateOf(false) }
     var showViewers by remember { mutableStateOf(false) }
     var showPinDisable by remember { mutableStateOf(false) }
@@ -7426,7 +7433,7 @@ internal fun SyncBridgeCard(
 ) {
     // Collect here, not in SettingsScreen: Bridge status ticks must
     // recompose only this card, never the whole Settings list.
-    val bridge by vm.bridgeUiState.collectAsState()
+    val bridge by vm.bridgeUiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showJoin by remember { mutableStateOf(false) }
@@ -8493,7 +8500,7 @@ private fun SettingsSwitch(
 fun UpdateSettingsRow(vm: AppViewModel) {
     // Update is About's primary action (v1.2.161): full-width
     // gradient button, status as one quiet line under it.
-    val update by vm.updateState.collectAsState()
+    val update by vm.updateState.collectAsStateWithLifecycle()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GradientButton(
             text = when {

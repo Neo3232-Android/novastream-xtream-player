@@ -52,7 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -121,7 +121,7 @@ fun ActorScreen(
     val catalog = state.catalog
     val hideAdult = adultHidden(state)
     // Hot metadata slice collected at this leaf only.
-    val metadata by vm.metadataState.collectAsState()
+    val metadata by vm.metadataState.collectAsStateWithLifecycle()
     // Instant inverted-index lookup (fuzzy for misspellings); the old
     // per-tap scan of ~48k titles with regex normalization is gone.
     val titles by produceState<List<StreamItem>?>(

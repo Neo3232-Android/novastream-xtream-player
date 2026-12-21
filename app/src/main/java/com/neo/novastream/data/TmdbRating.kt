@@ -163,15 +163,16 @@ object TmdbRatings {
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun getJson(url: String): JsonObject? {
+        if (!ProviderBackoff.canRequest("tmdb-addon")) return null
         val request = Request.Builder().url(url).header("User-Agent", UA).build()
         return runCatching {
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.let { body ->
+                if (!response.isSuccessful) { ProviderBackoff.recordFailure("tmdb-addon"); null }
+                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.also { ProviderBackoff.recordSuccess("tmdb-addon") }?.let { body ->
                     JsonUtil.json.parseToJsonElement(body) as? JsonObject
                 }
             }
-        }.getOrNull()
+        }.onFailure { ProviderBackoff.recordFailure("tmdb-addon") }.getOrNull()
     }
 
     private fun fetchRating(item: StreamItem): Pair<Double, List<String>>? {

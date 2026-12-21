@@ -5,6 +5,24 @@ plugins {
     alias(libs.plugins.androidx.baselineprofile)
 }
 
+// ONE stable signing key for every shipped APK. CI decodes it from
+// GitHub Actions secrets (STREAMORA_KEYSTORE_BASE64 etc.) and passes
+// the path/passwords via environment variables. Without this, each
+// CI runner generated a fresh debug keystore and Android refused
+// updates as "package appears to be invalid" (signature mismatch).
+// Only the release build type may use this key: debug and the
+// generation-only nonMinifiedRelease variant always use the default
+// debug key, even when these variables are present in the
+// environment, so a debug/instrumented/baseline-profile APK can
+// never be mistaken for (or installed as) a production build.
+val streamoraKeystorePath: String? = System.getenv("STREAMORA_KEYSTORE_PATH")
+val streamoraKeystorePassword: String? = System.getenv("STREAMORA_KEYSTORE_PASSWORD")
+val streamoraKeyAlias: String = System.getenv("STREAMORA_KEY_ALIAS") ?: "streamora"
+val streamoraKeyPassword: String? = System.getenv("STREAMORA_KEY_PASSWORD")
+val streamoraKeystoreFile = streamoraKeystorePath
+    ?.takeIf { it.isNotBlank() }
+    ?.let { file(it) }
+
 android {
     namespace = "com.neo.novastream"
     compileSdk = 37
@@ -14,8 +32,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 202
-        versionName = "1.2.198"
+        versionCode = 203
+        versionName = "1.2.199"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
@@ -25,21 +43,13 @@ android {
         }
     }
 
-    // ONE stable signing key for every shipped APK. CI decodes it from
-    // GitHub Actions secrets (STREAMORA_KEYSTORE_BASE64 etc.) and passes
-    // the path/passwords via environment variables. Without this, each
-    // CI runner generated a fresh debug keystore and Android refused
-    // updates as "package appears to be invalid" (signature mismatch).
-    // Local builds without the env vars fall back to the default debug
-    // key; never ship those.
     signingConfigs {
         create("streamora") {
-            val keystorePath = System.getenv("STREAMORA_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("STREAMORA_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("STREAMORA_KEY_ALIAS") ?: "streamora"
-                keyPassword = System.getenv("STREAMORA_KEY_PASSWORD")
+            if (streamoraKeystoreFile != null) {
+                storeFile = streamoraKeystoreFile
+                storePassword = streamoraKeystorePassword
+                keyAlias = streamoraKeyAlias
+                keyPassword = streamoraKeyPassword
             }
         }
     }
@@ -53,7 +63,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
-            if (!System.getenv("STREAMORA_KEYSTORE_PATH").isNullOrBlank()) {
+            // No silent fallback: without the keystore env vars this
+            // stays unsigned and the task-graph guard below fails any
+            // release packaging task before it can produce an APK.
+            if (streamoraKeystoreFile != null) {
                 signingConfig = signingConfigs.getByName("streamora")
             }
             proguardFiles(
@@ -71,12 +84,17 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = false
+            // initWith(release) would inherit the production signing
+            // config; this generation-only variant must never carry
+            // the production key. Debug key only, like debug.
+            signingConfig = signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false
-            if (!System.getenv("STREAMORA_KEYSTORE_PATH").isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("streamora")
-            }
+            // Always the default debug key, even when the production
+            // keystore env vars are present: debug/instrumented APKs
+            // must never be signed with the production key.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -100,6 +118,54 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+// Release packaging fails closed without the stable signing keystore,
+// in CI and locally alike: an unsigned or debug-signed "release" APK
+// must never be produced by accident (it cannot update over the
+// shipped app and must never reach the updater). The check runs when
+// the task graph is ready, before any task executes, and only for
+// tasks that actually package/install the release variant, so local
+// debug builds (assembleDebug), unit tests, lint (including
+// lintRelease/testReleaseUnitTest on pull requests without secrets),
+// and Baseline Profile generation (nonMinifiedRelease, debug-signed)
+// all keep working without the keystore.
+val appProject = project
+gradle.taskGraph.whenReady {
+    val releasePackagingTasks = setOf(
+        "assembleRelease",
+        "bundleRelease",
+        "packageRelease",
+        "installRelease",
+        "signReleaseBundle",
+    )
+    val requested = allTasks.filter {
+        it.project == appProject && it.name in releasePackagingTasks
+    }
+    if (requested.isNotEmpty()) {
+        val missing = mutableListOf<String>()
+        if (streamoraKeystoreFile == null) {
+            missing += "STREAMORA_KEYSTORE_PATH (not set)"
+        } else if (!streamoraKeystoreFile.isFile) {
+            missing += "STREAMORA_KEYSTORE_PATH (file not found: ${streamoraKeystoreFile.path})"
+        }
+        if (streamoraKeystorePassword.isNullOrBlank()) {
+            missing += "STREAMORA_KEYSTORE_PASSWORD"
+        }
+        if (streamoraKeyPassword.isNullOrBlank()) {
+            missing += "STREAMORA_KEY_PASSWORD"
+        }
+        if (missing.isNotEmpty()) {
+            throw org.gradle.api.GradleException(
+                "Refusing to package a release build without the stable " +
+                    "Streamora signing keystore; missing/invalid: " +
+                    missing.joinToString(", ") +
+                    ". Set the STREAMORA_KEYSTORE_* environment variables " +
+                    "(CI decodes them from secrets), or build the debug " +
+                    "variant instead (assembleDebug needs no keystore)."
+            )
         }
     }
 }
@@ -129,6 +195,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.biometric)
 

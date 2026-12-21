@@ -33,7 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +60,7 @@ import java.util.Locale
  */
 @Composable
 fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
-    val load by vm.catalogLoadState.collectAsState()
+    val load by vm.catalogLoadState.collectAsStateWithLifecycle()
     val lively = AnimationPrefs.bouncy && !state.settings.dataSaver
     val transition = rememberInfiniteTransition(label = "loadingAmbient")
     val pulse by transition.animateFloat(

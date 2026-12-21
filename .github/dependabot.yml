@@ -1,0 +1,54 @@
+# Dependency update PRs. These arrive as pull requests, so they get
+# the PR gate in android.yml (lockfiles + debug/release unit tests and
+# lint) and never see the signing secrets. Weekly with a low open-PR
+# limit to protect Actions minutes; patch updates are grouped so one
+# PR covers routine bumps instead of one CI run per dependency.
+version: 2
+updates:
+  # Gradle dependencies, including the version catalog
+  # (gradle/libs.versions.toml). Minor/major bumps (AGP, Kotlin,
+  # Media3, Compose) stay as individual PRs so a breaking bump can be
+  # reviewed and bisected on its own; remember to regenerate and
+  # commit the Gradle lockfiles with any accepted bump or the
+  # lockfile drift check will fail the PR.
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      gradle-patches:
+        patterns:
+          - "*"
+        update-types:
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  # Watch Together relay (Cloudflare Worker).
+  - package-ecosystem: npm
+    directory: /watch-together-relay/cloudflare
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch

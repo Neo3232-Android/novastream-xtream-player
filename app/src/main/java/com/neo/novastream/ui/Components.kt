@@ -1,5 +1,6 @@
 package com.neo.novastream.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -305,11 +306,7 @@ fun Modifier.cardMotion(
             // fetches for cards merely passing by, competing with
             // poster decode mid-fling. Wait for a still screen;
             // fast-scroll cards dispose before this ever fires.
-            var stillMs = 0L
-            while (stillMs < 500L) {
-                kotlinx.coroutines.delay(100)
-                stillMs = if (ScrollGate.scrolling) 0L else stillMs + 100L
-            }
+            ScrollGate.awaitSettled(500L)
             DetailPrefetcher.handler?.invoke(item, false)
         }
     }
@@ -658,12 +655,21 @@ fun NovaToastHost(modifier: Modifier = Modifier) {
  * NovaApp via snapshotFlow — boolean flips only, no per-frame work.
  */
 object ScrollGate {
+    val settledFlow = kotlinx.coroutines.flow.MutableStateFlow(true)
+    suspend fun awaitSettled(stillMs: Long = 500L) {
+        while (true) {
+            settledFlow.first { it }
+            kotlinx.coroutines.delay(stillMs)
+            if (!scrolling) return
+        }
+    }
     private var state by mutableStateOf(false)
     var scrolling: Boolean
         get() = state
         set(value) {
             if (state != value) {
                 state = value
+                settledFlow.value = !value
                 com.neo.novastream.data.BackgroundWorkGate
                     .onScrollingChanged(value)
             }

@@ -40,7 +40,9 @@ object AppLog {
     }
 
     inline fun w(tag: String, message: () -> String) {
-        if (enabled) Log.w(tag, redact(message()))
+        val text = redact(message())
+        Diagnostics.record("W", tag, text)
+        if (enabled) Log.w(tag, text)
     }
 
     /** Strip URLs and user:pass@ authorities from any message. */
