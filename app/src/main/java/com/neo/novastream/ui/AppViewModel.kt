@@ -5756,7 +5756,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (next == _downloadsState.value.downloads) return
         _downloadsState.update { it.copy(downloads = next) }
         viewModelScope.launch { store.saveDownloads(next) }
-        scheduleBridgeSync()
+        // Downloads are local-only; never trigger Bridge sync.
     }
 
     fun toggleFavorite(item: StreamItem) {

@@ -30,7 +30,8 @@ import java.net.URI
  * records are scoped by a hash of profile type+name and viewer
  * name+maturity. On apply, rows are remapped to the matching local
  * profile/viewer (falling back to the active profile/default viewer),
- * preserving local-only fields such as directUrl and download files.
+ * preserving local-only fields such as directUrl. Downloads are
+ * entirely local and never enter Bridge sync (v1.2.191).
  */
 object BridgeSync {
 
@@ -216,9 +217,6 @@ object BridgeSync {
     private fun progressId(pScope: String, vScope: String, row: ContinueItem) =
         "prog:$pScope:$vScope:${row.key}"
 
-    private fun downloadId(pScope: String, row: DownloadEntry) =
-        "dl:$pScope:${row.type.name}:${row.itemId}:${row.episodeId}:" +
-            "${row.season}:${row.episodeNum}:${titleHash(row.title)}"
 
     // ------------------------------------------------------------ settings
 
@@ -489,47 +487,6 @@ object BridgeSync {
             mark("progress", id)
         }
 
-        // Download metadata only. Remote-only records stay preserved
-        // in the shadow; they are not represented by a local file.
-        val downloads = preserved("downloads")
-        snapshot.downloads.forEach { row ->
-            val (pScope, profile) = profileScopeFor(snapshot, row.profileId)
-            val id = downloadId(pScope, row)
-            val previous = shadow.downloads[id]
-            val presentOn = (
-                previous?.data?.stringList("presentOnDeviceIds").orEmpty() +
-                    snapshot.deviceId
-                ).distinct().take(20)
-            val data = buildJsonObject {
-                put("profileScope", pScope)
-                put("profileName", profile?.name.orEmpty())
-                put("profileType", profile?.type?.name.orEmpty())
-                put("title", row.title)
-                put("fileName", row.fileName)
-                put("createdAt", row.createdAt)
-                put("poster", sanitizeArtUrl(row.poster))
-                put("itemId", row.itemId)
-                put("type", row.type.name)
-                put("resumePositionMs", row.resumePositionMs)
-                put("categoryId", row.categoryId)
-                put("isAdult", row.isAdult)
-                put("episodeId", row.episodeId)
-                put("season", row.season)
-                put("episodeNum", row.episodeNum)
-                put("sizeBytes", row.sizeBytes)
-                put("presentOnDeviceIds", JsonArray(presentOn.map(::JsonPrimitive)))
-            }
-            downloads[id] = record(
-                id,
-                localTimestamp(
-                    previous, data, row.createdAt, nowMs,
-                    local.preferRemoteOnFirstSync,
-                ),
-                snapshot.deviceId, data,
-            )
-            mark("downloads", id)
-        }
-
         // Settings + devices (devices live in settings so reference
         // clients preserve them instead of dropping an unknown
         // collection).
@@ -595,7 +552,6 @@ object BridgeSync {
             "favorites" to favorites,
             "progress" to progress,
             "history" to history,
-            "downloads" to downloads,
             "settings" to settings,
         )
         collections.forEach { (collection, records) ->
@@ -619,7 +575,6 @@ object BridgeSync {
                 favorites = favorites,
                 progress = progress,
                 history = history,
-                downloads = downloads,
                 settings = settings,
             ),
             nowMs,
@@ -687,13 +642,9 @@ object BridgeSync {
                 "${scopeOf(record)}|row|${record.id}"
             }
         }
-        val downloads = cap(state.downloads, 100) {
-            it.data.str("profileScope")
-        }
         return state.copy(
             history = history,
             progress = progress,
-            downloads = downloads,
         ).normalized()
     }
 
@@ -739,20 +690,6 @@ object BridgeSync {
                     put("positionMs", row.positionMs)
                     put("durationMs", row.durationMs)
                     put("updatedAt", row.updatedAt)
-                }
-            }.sortedBy { it.toString() }))
-            put("downloads", JsonArray(snapshot.downloads.map { row ->
-                buildJsonObject {
-                    put("profileId", row.profileId)
-                    put("title", row.title)
-                    put("itemId", row.itemId)
-                    put("type", row.type.name)
-                    put("episodeId", row.episodeId)
-                    put("season", row.season)
-                    put("episodeNum", row.episodeNum)
-                    put("resumePositionMs", row.resumePositionMs)
-                    put("sizeBytes", row.sizeBytes)
-                    put("createdAt", row.createdAt)
                 }
             }.sortedBy { it.toString() }))
             put("globalSettings", safeGlobalSettings(snapshot.globalSettings))
@@ -957,38 +894,8 @@ object BridgeSync {
             }
         }
 
-        // Downloads: metadata merges into matching local files only.
-        // A remote-only record never invents a local download entry
-        // (there is no file behind it on this device).
-        val downloads = snapshot.downloads.map { entry ->
-            val (pScope, _) = profileScopeFor(snapshot, entry.profileId)
-            val id = downloadId(pScope, entry)
-            mark("downloads", id)
-            val record = merged.downloads[id]
-            if (record == null || record.deleted) {
-                entry
-            } else {
-                val data = record.data
-                entry.copy(
-                    title = data.str("title").ifBlank { entry.title },
-                    poster = sanitizeArtUrl(data.str("poster"))
-                        .ifBlank { entry.poster },
-                    itemId = data.str("itemId").ifBlank { entry.itemId },
-                    type = contentType(data.str("type")),
-                    resumePositionMs = data.long("resumePositionMs"),
-                    categoryId = data.str("categoryId"),
-                    isAdult = data.bool("isAdult"),
-                    episodeId = data.str("episodeId"),
-                    season = data.int("season"),
-                    episodeNum = data.int("episodeNum"),
-                    sizeBytes = data.long("sizeBytes")
-                        .takeIf { it > 0 } ?: entry.sizeBytes,
-                    createdAt = data.long("createdAt")
-                        .takeIf { it > 0 } ?: entry.createdAt,
-                    // downloadId/fileName/storageUri stay local.
-                )
-            }
-        }
+        // Downloads stay entirely local and untouched by Bridge.
+        val downloads = snapshot.downloads
 
         var globalSettings = snapshot.globalSettings
         merged.settings["global"]?.takeIf { !it.deleted }?.let { record ->
@@ -1036,7 +943,6 @@ object BridgeSync {
             favorites = favorites,
             history = history,
             continueWatching = continueWatching,
-            downloads = downloads,
             globalSettings = globalSettings,
             viewers = viewers,
             representedIds = represented.mapValues { it.value.distinct() },
@@ -1089,7 +995,7 @@ object BridgeSync {
 
     /**
      * Safe debug report: catalog counts, NEW/NEW EP reasons, resume,
-     * downloads, refresh and badge state, Bridge record counts.
+     * refresh and badge state, Bridge record counts.
      * No credentials, no URLs, no pairing code, no profile ids.
      */
     fun debugExport(input: DebugInput): String {
@@ -1204,22 +1110,6 @@ object BridgeSync {
                         row.finished?.let { put("finished", it) }
                         put("positionMs", row.positionMs)
                         put("durationMs", row.durationMs)
-                    }
-                }))
-            })
-            put("downloads", buildJsonObject {
-                put("count", snapshot.downloads.size)
-                put("rows", JsonArray(snapshot.downloads.take(200).map { row ->
-                    buildJsonObject {
-                        put("title", row.title)
-                        put("type", row.type.name)
-                        put("itemId", row.itemId)
-                        put("episodeId", row.episodeId)
-                        put("season", row.season)
-                        put("episodeNum", row.episodeNum)
-                        put("resumePositionMs", row.resumePositionMs)
-                        put("sizeBytes", row.sizeBytes)
-                        put("createdAtMs", row.createdAt)
                     }
                 }))
             })

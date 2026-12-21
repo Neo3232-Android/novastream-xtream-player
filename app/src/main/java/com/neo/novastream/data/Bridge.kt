@@ -37,7 +37,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Private Streamora Bridge client (v1.2.190).
+ * Private Streamora Bridge client (v1.2.190, downloads removed v1.2.191).
  *
  * This is the Android port of `streamora-bridge/client/bridge-client.mjs`.
  * The derivation strings, PBKDF2 parameters, payload envelope and record
@@ -55,7 +55,7 @@ import kotlin.coroutines.resumeWithException
 object BridgeCrypto {
     const val BASE_URL = "https://streamora-bridge.dealhunt-gdh.workers.dev"
     val COLLECTIONS = listOf(
-        "favorites", "progress", "history", "downloads", "settings",
+        "favorites", "progress", "history", "settings",
     )
 
     private const val ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -248,7 +248,6 @@ object BridgeCrypto {
             favorites = mergeCollection(a.favorites, b.favorites),
             progress = mergeCollection(a.progress, b.progress),
             history = mergeCollection(a.history, b.history),
-            downloads = mergeCollection(a.downloads, b.downloads),
             settings = mergeCollection(a.settings, b.settings),
         )
     }
@@ -268,14 +267,12 @@ data class BridgeState(
     val favorites: Map<String, BridgeRecord> = emptyMap(),
     val progress: Map<String, BridgeRecord> = emptyMap(),
     val history: Map<String, BridgeRecord> = emptyMap(),
-    val downloads: Map<String, BridgeRecord> = emptyMap(),
     val settings: Map<String, BridgeRecord> = emptyMap(),
 ) {
     fun collection(name: String): Map<String, BridgeRecord> = when (name) {
         "favorites" -> favorites
         "progress" -> progress
         "history" -> history
-        "downloads" -> downloads
         "settings" -> settings
         else -> emptyMap()
     }
@@ -287,7 +284,6 @@ data class BridgeState(
         "favorites" -> copy(favorites = records)
         "progress" -> copy(progress = records)
         "history" -> copy(history = records)
-        "downloads" -> copy(downloads = records)
         "settings" -> copy(settings = records)
         else -> this
     }
@@ -303,22 +299,20 @@ data class BridgeState(
             favorites = clean(favorites),
             progress = clean(progress),
             history = clean(history),
-            downloads = clean(downloads),
             settings = clean(settings),
         )
     }
 
     fun recordCount(): Int =
         favorites.size + progress.size + history.size +
-            downloads.size + settings.size
+            settings.size
 }
 
 /**
  * Device-local Bridge state. The pairing code is stored only as
  * Android-Keystore AES-GCM ciphertext ([pairingCodeEnc], via [Crypto]);
  * [shadow] is the last merged encrypted-vault state, kept locally so
- * deletions become tombstones and remote-only download metadata is
- * never mistaken for a local deletion.
+ * deletions become tombstones.
  */
 @Serializable
 data class BridgeLocalState(

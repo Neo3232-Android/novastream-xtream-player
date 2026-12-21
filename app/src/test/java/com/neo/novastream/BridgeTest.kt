@@ -243,14 +243,15 @@ class BridgeTest {
             "https://img.example.com/bb.jpg",
             (fav.data["icon"] as JsonPrimitive).content,
         )
-        assertEquals(1, prepared.state.downloads.size)
+        assertFalse("downloads" in wire)
+        assertFalse("bb-s2e5.mkv" in wire)
         assertTrue(prepared.state.settings.containsKey("global"))
         assertTrue(prepared.state.settings.keys.any { it.startsWith("viewer:") })
         assertTrue(prepared.state.settings.keys.any { it.startsWith("device:") })
     }
 
     @Test
-    fun applyRemoteRowsAndDownloadMetadataOnly() {
+    fun applyRemoteRowsAndLeavesLocalDownloadsUntouched() {
         val remoteContinue = ContinueItem(
             profileId = "other-profile", key = "SERIES_42_e5",
             title = "Breaking Bad", icon = "https://img.example.com/bb.jpg",
@@ -315,13 +316,10 @@ class BridgeTest {
         assertEquals("Aurora", applied.globalSettings.themePack)
         assertEquals("cyan", applied.viewers.single().settings.accent)
         assertEquals("local-pin", applied.globalSettings.parentalPinHash)
-        // Metadata merged into the local file; local identity kept.
-        assertEquals(1, applied.downloads.size)
-        assertEquals(77L, applied.downloads.single().downloadId)
-        assertEquals("content://local/keep", applied.downloads.single().storageUri)
-        assertEquals(2_000_000L, applied.downloads.single().resumePositionMs)
+        // Downloads are local-only and byte-for-byte untouched.
+        assertEquals(listOf(localDownload), applied.downloads)
 
-        // Remote-only download metadata invents no local entry.
+        // Remote state invents no local download entry.
         val noLocalFile = BridgeSync.applyMerged(snapshot(), remote, now)
         assertTrue(noLocalFile.downloads.isEmpty())
         assertTrue(noLocalFile.representedIds["downloads"].isNullOrEmpty())
