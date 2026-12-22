@@ -191,6 +191,11 @@ import androidx.compose.material.icons.filled.Groups
 import com.neo.novastream.player.PlayerHost
 import com.neo.novastream.player.PlayerScreen
 
+private val ContinueEpisodeRegex = Regex("""S(\d+) E(\d+)""")
+private val ContinueScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
+)
+
 enum class Section(
     @androidx.annotation.StringRes val labelRes: Int,
     val icon: ImageVector,
@@ -2485,8 +2490,7 @@ fun HomeScreen(
                                 .substringBefore(" — ").trim()
                                 .ifBlank { item.title }
                             val episodeLabel = remember(item.title) {
-                                Regex("""S(\d+) E(\d+)""")
-                                    .find(item.title)
+                                ContinueEpisodeRegex.find(item.title)
                                     ?.let { "S${it.groupValues[1]} E${it.groupValues[2]}" }
                             }
                             val fraction = if (item.durationMs > 0) {
@@ -2533,16 +2537,7 @@ fun HomeScreen(
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
                                             .height(64.dp)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        Color.Transparent,
-                                                        Color.Black.copy(
-                                                            alpha = 0.55f,
-                                                        ),
-                                                    ),
-                                                ),
-                                            ),
+                                            .background(ContinueScrimBrush),
                                     )
                                     DismissXButton(
                                         contentDescription =
@@ -4450,9 +4445,25 @@ fun BrowseScreen(
         // Fallback window only (v1.2.217): while Room paging
         // renders, take(visibleCount) was an O(N) copy on
         // every append for a list nobody painted.
+        // subList view, no O(visible) copy per +150 expansion
+        // mid-fling (v1.2.218); keys unchanged.
         val windowed = remember(sorted, visibleCount, pagingReady) {
             if (pagingReady) emptyList()
-            else sorted.take(visibleCount)
+            else sorted.subList(
+                0, minOf(visibleCount, sorted.size),
+            )
+        }
+        // Snapshot list remembered by count (v1.2.218): reading
+        // itemSnapshotList in the grid DSL copied it on every
+        // Browse recomposition during scroll.
+        val pagingSnapshot = remember(
+            pagingReady, pagingItems.itemCount,
+        ) {
+            if (pagingReady) {
+                pagingItems.itemSnapshotList.items
+            } else {
+                emptyList()
+            }
         }
         // Keep the fallback window covering wherever paging has
         // scrolled to, so a mid-scroll Room error swapping back
@@ -4608,33 +4619,25 @@ fun BrowseScreen(
             // Balanced masonry: natural-aspect full posters, consistent
             // card width + title block, heights intentionally varied.
             val staggeredState = scroll.staggeredState
+            // One collector (v1.2.218): fallback window
+            // expansion + paging append hint shared the same
+            // per-frame layoutInfo read in two snapshotFlows.
             LaunchedEffect(staggeredState, sorted.size) {
                 snapshotFlow {
-                    (staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
-                        visibleCount - 60
-                }.collect { nearEnd ->
-                    if (nearEnd && !pagingReadyState.value &&
-                        visibleCount < sorted.size) {
-                        visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
-                    }
-                }
-            }
-            // Paging append hint for the staggered grid: its
-            // list items() never accesses pagingItems[index],
-            // so hint the next page when scrolling near the
-            // loaded end (v1.2.216).
-            LaunchedEffect(
-                staggeredState, pagingReady, pagingItems.itemCount,
-            ) {
-                if (pagingReady && pagingItems.itemCount > 0) {
-                    snapshotFlow {
-                        (staggeredState.layoutInfo
-                            .visibleItemsInfo.lastOrNull()?.index ?: 0) >=
-                            pagingItems.itemCount - 60
-                    }.collect { nearEnd ->
-                        if (nearEnd) {
+                    staggeredState.layoutInfo
+                        .visibleItemsInfo.lastOrNull()?.index ?: 0
+                }.collect { lastVisible ->
+                    if (pagingReadyState.value) {
+                        if (pagingItems.itemCount > 0 &&
+                            lastVisible >= pagingItems.itemCount - 60
+                        ) {
                             pagingItems[pagingItems.itemCount - 1]
                         }
+                    } else if (lastVisible >= visibleCount - 60 &&
+                        visibleCount < sorted.size
+                    ) {
+                        visibleCount =
+                            (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
             }
@@ -4667,7 +4670,7 @@ fun BrowseScreen(
                 // source-selected, identical keys either way.
                 staggeredItems(
                     if (pagingReady) {
-                        pagingItems.itemSnapshotList.items
+                        pagingSnapshot
                     } else {
                         windowed
                     },

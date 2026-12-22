@@ -325,8 +325,9 @@ fun Modifier.cardMotion(
     // so while scrolling not every poster visibly bounced.
     // Spring values/design are identical; every card entering
     // the viewport now bounces once, in view.
-    var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(placed) {
+    var placed by remember(motionKey) { mutableStateOf(false) }
+    val parityIndex = remember(motionKey) { index }
+    LaunchedEffect(placed, motionKey) {
         if (!placed) return@LaunchedEffect
         if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
@@ -388,15 +389,41 @@ fun Modifier.cardMotion(
         val rest = 1f - t
         val s = press.value
         translationY = rest * 190f + (1f - s) * 26f
-        translationX = rest * if (index % 2 == 0) -72f else 72f
+        translationX = rest * if (parityIndex % 2 == 0) -72f else 72f
         scaleX = (1f - rest * 0.32f) * (1f + (1f - s) * 0.85f)
         scaleY = (1f - rest * 0.22f) * s
         rotationZ = rest * -8f + (1f - s) * -2.5f
         rotationX = rest * 16f + (1f - s) * 12f
-        rotationY = rest * if (index % 2 == 0) 14f else -14f
+        rotationY = rest * if (parityIndex % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
+}
+
+/**
+ * Motion-state isolation (v1.2.218): cardMotion state flips
+ * (placed/entranceDone/pressSettled) were read in the card
+ * body scope, so every entering card recomposed its whole
+ * subtree twice during a fling. This wrapper owns those
+ * reads; the card content lambda is remembered by the
+ * compiler when its captures are stable, so it skips.
+ * Same Animation v2 spring/transforms/design.
+ */
+@Composable
+fun CardMotionBox(
+    index: Int,
+    interaction: MutableInteractionSource,
+    item: StreamItem,
+    pressedScale: Float = 0.94f,
+    animateEntrance: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier.cardMotion(
+            index, interaction, item, pressedScale, animateEntrance,
+        ),
+    ) { content() }
 }
 
 /**
@@ -1907,12 +1934,16 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     // Low-vote guard: > 9.5 averages are a handful of votes (Fight
     // for My Way 2026 showed TMDB 10.0 from 1 vote); exactly 9.5
     // is real (Breaking Bad) and shows (v1.2.119).
-    val imdb = imdbRaw?.takeUnless { it.startsWith("!") }
-        ?.substringBefore('|')?.toDoubleOrNull()
-        ?.takeIf { TmdbRatings.plausible(it) }
-    val tmdb = tmdbRaw?.takeUnless { it.startsWith("!") }
-        ?.substringBefore('|')?.toDoubleOrNull()
-        ?.takeIf { TmdbRatings.plausible(it) }
+    val imdb = remember(imdbRaw) {
+        imdbRaw?.takeUnless { it.startsWith("!") }
+            ?.substringBefore('|')?.toDoubleOrNull()
+            ?.takeIf { TmdbRatings.plausible(it) }
+    }
+    val tmdb = remember(tmdbRaw) {
+        tmdbRaw?.takeUnless { it.startsWith("!") }
+            ?.substringBefore('|')?.toDoubleOrNull()
+            ?.takeIf { TmdbRatings.plausible(it) }
+    }
     // Only cards with no cached answer get a resolve effect;
     // known hits/misses compose with zero effects.
     // Also resolve when the TMDB hit is old-format (rating only,
@@ -1960,7 +1991,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.width(3.dp))
             Text(
-                "%.1f".format(java.util.Locale.US, imdb),
+                remember(imdb) { "%.1f".format(java.util.Locale.US, imdb) },
                 color = Color.Black,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
@@ -1987,7 +2018,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.width(3.dp))
             Text(
-                "%.1f".format(java.util.Locale.US, tmdb),
+                remember(tmdb) { "%.1f".format(java.util.Locale.US, tmdb) },
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
@@ -2398,8 +2429,16 @@ fun PosterImage(
     // grid visit) paints immediately with no network. Only a
     // visible card whose server poster is blank/dead and whose
     // cache has no usable art/fresh miss schedules a resolve.
+    // Remembered (v1.2.218): artFor scans year variants for
+    // year-less titles; recomputing it on every recompose of
+    // a blank-poster card was main-thread scroll work. Size
+    // key re-runs it when a new art entry lands.
     val fetchedArt = if (fallbackNeeded) {
-        com.neo.novastream.data.BackdropArt.artFor(probe!!)
+        val artCacheSize =
+            com.neo.novastream.data.BackdropArt.resolved.size
+        remember(probe, artCacheSize) {
+            com.neo.novastream.data.BackdropArt.artFor(probe!!)
+        }
     } else com.neo.novastream.data.BackdropArt.Art()
     if (fallbackNeeded &&
         com.neo.novastream.data.BackdropArt.needsResolve(probe!!, fetchedArt)
@@ -2430,8 +2469,15 @@ fun PosterImage(
         effectiveUrl != fetchedArt.poster &&
         (effectiveUrl == fetchedArt.backdrop ||
             effectiveUrl == probe?.backdrop)
-    val reservedAspect = PosterAspects.byUrl[effectiveUrl]
-        ?: if (wideFallback) 16f / 9f else 2f / 3f
+    // Locked for this composition (v1.2.218): applying the
+    // loaded aspect on a later recompose changed masonry
+    // item height mid-scroll and re-balanced lanes (small
+    // stutter). First-frame aspect wins; poster stays full
+    // Fit, never cropped. Corrections apply on re-entry.
+    val reservedAspect = remember(effectiveUrl, wideFallback) {
+        PosterAspects.byUrl[effectiveUrl]
+            ?: if (wideFallback) 16f / 9f else 2f / 3f
+    }
     // Smoothness-first fallback (v1.2.210): v1.2.198 composed
     // full title art (icon + up to 4 text lines) under EVERY
     // loading poster and kept the gradient under loaded art —
@@ -2921,6 +2967,7 @@ object DetailPrefetcher {
 // ------------------------------------------------------------ item cards
 
 private val CardShape20 = RoundedCornerShape(20.dp)
+private val PillShape = RoundedCornerShape(50)
 
 /**
  * Shared card dismiss (X) button (v1.2.64): one consistent look for
@@ -3011,9 +3058,13 @@ fun ItemGridCard(
     val displayName = remember(item.name, isLive) {
         if (isLive) cleanLiveChannelName(item.name) else item.name
     }
-    Box(
+    CardMotionBox(
+        index = index,
+        interaction = interaction,
+        item = item,
+        pressedScale = 0.94f,
+        animateEntrance = animateEntrance,
         modifier = modifier
-            .cardMotion(index, interaction, item, 0.94f, animateEntrance)
             .clip(shape)
             .then(
                 when {
@@ -3142,7 +3193,7 @@ fun ItemGridCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(PillShape)
                                 .background(Color.Black.copy(alpha = 0.55f))
                                 .border(
                                     1.dp,
@@ -3322,10 +3373,16 @@ fun ItemListRow(
     val displayName = remember(item.name, isLive) {
         if (isLive) cleanLiveChannelName(item.name) else item.name
     }
+    CardMotionBox(
+        index = index,
+        interaction = interaction,
+        item = item,
+        pressedScale = 0.98f,
+        animateEntrance = animateEntrance,
+        modifier = modifier.fillMaxWidth(),
+    ) {
     GlassCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .cardMotion(index, interaction, item, 0.98f, animateEntrance),
+        modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),
@@ -3442,6 +3499,7 @@ fun ItemListRow(
                 }
             }
         }
+    }
     }
 }
 
