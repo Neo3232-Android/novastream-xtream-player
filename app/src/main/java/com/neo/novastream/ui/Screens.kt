@@ -2991,7 +2991,6 @@ fun HomeScreen(
                     }
                 }
         }
-                }
                 // Distinct personalized rows, same exact card/header.
                 personalizedRows.forEach { (rowTitle, rowItems) ->
                     if (rowItems.isNotEmpty()) {
@@ -3042,6 +3041,7 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
                 }
                 "recentAdded" -> {
         // Recently Added + Top Rated (precomputed off-main)
