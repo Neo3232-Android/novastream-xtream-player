@@ -80,7 +80,7 @@ class BaselineProfileGenerator {
             flingDown()
             flingDown()
             repeat(5) { flingUp() }
-            waitForText("Baseline Movie 0001")
+            waitForTextScrolling("Baseline Movie 0001")
             tapText("Baseline Movie 0001")
             waitForText("Baseline Movie 0001")
             // Player entry: seeded local direct URL, entry and
@@ -98,7 +98,7 @@ class BaselineProfileGenerator {
             flingDown()
             flingDown()
             repeat(5) { flingUp() }
-            waitForText("Baseline Series 0001")
+            waitForTextScrolling("Baseline Series 0001")
             tapText("Baseline Series 0001")
             waitForTextScrolling("Baseline Episode")
             scrollDown()
