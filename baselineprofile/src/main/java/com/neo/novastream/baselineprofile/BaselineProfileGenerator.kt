@@ -86,7 +86,14 @@ class BaselineProfileGenerator {
             // error/recovery composition only, then straight back.
             tapExactText("Play")
             Thread.sleep(3_000L)
+            // Immersive cling first, then back exits the player;
+            // a second back covers controls-visible state.
+            device.findObject(By.text("Got it"))?.click()
             device.pressBack()
+            Thread.sleep(1_000L)
+            if (device.findObject(By.textContains("Baseline Movie")) == null) {
+                device.pressBack()
+            }
             waitForText("Baseline Movie")
             scrollDown()
             scrollDown()
