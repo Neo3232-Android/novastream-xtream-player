@@ -89,9 +89,10 @@ class BaselineProfileGenerator {
         // category picker proves the Series browse screen.
         waitForText("All categories")
         waitForText("Baseline Series")
-        flingDown()
-        flingDown()
-        scrollUp()
+        // No grid fling here (moviesGrid covers fling paths):
+        // tap a first-screen series whose episode detail is
+        // seeded, instead of a deep title whose cache may not
+        // have decoded yet.
         tapVisibleSeededTitle("Baseline Series")
         // Episode titles render split beside the E badge
         // ("Baseline" / "Episode 1" as separate text nodes), so

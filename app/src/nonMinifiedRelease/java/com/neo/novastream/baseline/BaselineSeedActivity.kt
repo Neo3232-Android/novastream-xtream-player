@@ -203,7 +203,9 @@ class BaselineSeedActivity : Activity() {
         }
         store.saveTmdbCast(castCache)
         // Fresh series details so episodes paint instantly for
-        // whichever seeded series the journey opens.
+        // the first-screen seeded series the journey opens.
+        // Only 60: decoding 300 series x 24 episodes at startup
+        // competed with the journey and episodes missed.
         val firstSeries = seriesList.first()
         fun episodesFor(seriesId: String) = (1..24).map { n ->
             Episode(
@@ -219,7 +221,7 @@ class BaselineSeedActivity : Activity() {
             )
         }
         store.saveSeriesDetailCache(
-            seriesList.associate { item ->
+            seriesList.take(60).associate { item ->
                 "${PROFILE_ID}_SERIES_${item.id}" to
                     "$now\n" + JsonUtil.json.encodeToString(
                         SeriesDetail.serializer(),
