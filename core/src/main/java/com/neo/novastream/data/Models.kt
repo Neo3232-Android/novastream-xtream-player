@@ -555,6 +555,8 @@ data class EpgReminder(
     val startEpochSec: Long,
 )
 
+private val AdultTokenRegex = Regex("[^\\p{L}\\p{N}+]+")
+
 object AdultFilter {
     // Strong markers: a whole-token match is enough on its own.
     private val strongTokens = setOf(
@@ -584,7 +586,7 @@ object AdultFilter {
         "sex education", "sex and the city", "sex, lies",
     )
     private fun tokens(name: String): List<String> =
-        name.lowercase().split(Regex("[^\\p{L}\\p{N}+]+"))
+        name.lowercase().split(AdultTokenRegex)
             .filter { it.isNotBlank() }
     fun isAdult(name: String): Boolean {
         val lower = name.lowercase()

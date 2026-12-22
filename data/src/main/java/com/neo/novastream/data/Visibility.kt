@@ -46,7 +46,9 @@ object Visibility {
         hideAdult: Boolean,
         hiddenKeys: Set<String>,
     ): Boolean {
-        if (hiddenKey(item.type, item.categoryId) in hiddenKeys) return false
+        if (hiddenKeys.isNotEmpty() &&
+            hiddenKey(item.type, item.categoryId) in hiddenKeys
+        ) return false
         if (hideAdult && AdultFilter.isAdult(item)) return false
         if (!MaturityFilter.allows(item, activeMaturity)) return false
         return true
@@ -59,7 +61,9 @@ object Visibility {
         hideAdult: Boolean,
         hiddenKeys: Set<String>,
     ): Boolean {
-        if (hiddenKey(type, categoryId) in hiddenKeys) return false
+        if (hiddenKeys.isNotEmpty() &&
+            hiddenKey(type, categoryId) in hiddenKeys
+        ) return false
         if (hideAdult && AdultFilter.isAdultCategory(name)) return false
         if (!MaturityFilter.allowsCategory(name, activeMaturity)) {
             return false

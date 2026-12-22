@@ -4319,6 +4319,7 @@ fun BrowseScreen(
             ) {
                 return@LaunchedEffect
             }
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
             withContext(Dispatchers.Default) {
                 sorted.take(150)
                     .filter { CatalogQuery.knownRating(it) <= 0.0 }
@@ -4346,6 +4347,8 @@ fun BrowseScreen(
             var lastSize = cacheSize()
             snapshotFlow { cacheSize() }.collect { size ->
                 if (size == lastSize) return@collect
+                // Zero-stutter: never re-sort 32k mid-fling.
+                com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
                 delay(700)
                 val latest = cacheSize()
                 if (latest == lastSize) return@collect
@@ -4422,71 +4425,22 @@ fun BrowseScreen(
         // `sorted` off-main (and now re-runs when hidden
         // categories change, via browseHiddenKeys above).
 
-        // Room Paging UI (v1.2.212): when the Room mirror is this
-        // exact catalog generation, the grid reads pages from
-        // Room via LazyPagingItems in the identical sorted/
-        // deduped/filtered order. Until the first page lands —
-        // and whenever Room is empty/stale/unavailable or a page
-        // errors — the in-memory window above renders, so first
-        // paint/posters/scroll are exactly as before. Page size
-        // matches the old +150 window expansion.
-        val roomAvailable = rememberRoomCatalogAvailable(
-            vm, slice.activeProfileId, catalog,
-        )
-        val (pagingItems, pagingReady) = rememberRoomPagingItems(
-            vm = vm,
-            type = type,
-            ordered = sorted,
-            available = roomAvailable,
-            pageSize = 150,
-            minReadyCount = visibleCount,
-        )
-        val pagingReadyState = rememberUpdatedState(pagingReady)
-        // Fallback window only (v1.2.217): while Room paging
-        // renders, take(visibleCount) was an O(N) copy on
-        // every append for a list nobody painted.
-        // subList view, no O(visible) copy per +150 expansion
-        // mid-fling (v1.2.218); keys unchanged.
-        val windowed = remember(sorted, visibleCount, pagingReady) {
-            if (pagingReady) emptyList()
-            else sorted.subList(
-                0, minOf(visibleCount, sorted.size),
-            )
+        // Zero-stutter (v1.2.219): Room Paging over the
+        // already-in-memory ordered list was pure overhead —
+        // each append re-read/JSON-decoded 150 duplicate items
+        // from Room, retained every page (no maxSize), and
+        // invalidated Browse + re-ran staggered key mapping
+        // over all loaded items, deeper = slower. The proven
+        // in-memory window renders directly (same keys/cards/
+        // Animation v2/poster cache); Room catalog store and
+        // paging API remain for persistence/future use.
+        // subList view, no O(visible) copy per +150 expansion.
+        val windowed = remember(sorted, visibleCount) {
+            sorted.subList(0, minOf(visibleCount, sorted.size))
         }
-        // Snapshot list remembered by count (v1.2.218): reading
-        // itemSnapshotList in the grid DSL copied it on every
-        // Browse recomposition during scroll.
-        val pagingSnapshot = remember(
-            pagingReady, pagingItems.itemCount,
-        ) {
-            if (pagingReady) {
-                pagingItems.itemSnapshotList.items
-            } else {
-                emptyList()
-            }
-        }
-        // Keep the fallback window covering wherever paging has
-        // scrolled to, so a mid-scroll Room error swapping back
-        // to the in-memory grid cannot truncate/jump.
-        // Sync fallback coverage only once scrolling settles
-        // (v1.2.217): syncing on every +150 append recomposed
-        // Browse and restarted rating-ahead mid-fling.
-        LaunchedEffect(pagingReady, pagingItems.itemCount) {
-            if (pagingReady &&
-                visibleCount < pagingItems.itemCount
-            ) {
-                ScrollGate.settledFlow.first { it }
-                if (visibleCount < pagingItems.itemCount) {
-                    visibleCount = pagingItems.itemCount
-                }
-            }
-        }
-        // Every newly entering card bounces once (v1.2.216):
-        // no time guard. The fallback->paging swap cannot
-        // replay it because both sources feed ONE items()
-        // call below with identical keys, so visible cards
-        // keep their composition across the swap.
-        // One card definition for paging + fallback grids: exact
+        // Every newly entering card bounces once: no time
+        // guard, identical keys, one items() call.
+        // One card definition for grid + list: exact
         // same design, Animation v2 entrance, heart/NEW/versions.
         val browseCard: @Composable (StreamItem, Int, Boolean) -> Unit =
             { item, index, naturalAspect ->
@@ -4619,23 +4573,12 @@ fun BrowseScreen(
             // Balanced masonry: natural-aspect full posters, consistent
             // card width + title block, heights intentionally varied.
             val staggeredState = scroll.staggeredState
-            // One collector (v1.2.218): fallback window
-            // expansion + paging append hint shared the same
-            // per-frame layoutInfo read in two snapshotFlows.
             LaunchedEffect(staggeredState, sorted.size) {
                 snapshotFlow {
-                    staggeredState.layoutInfo
-                        .visibleItemsInfo.lastOrNull()?.index ?: 0
-                }.collect { lastVisible ->
-                    if (pagingReadyState.value) {
-                        if (pagingItems.itemCount > 0 &&
-                            lastVisible >= pagingItems.itemCount - 60
-                        ) {
-                            pagingItems[pagingItems.itemCount - 1]
-                        }
-                    } else if (lastVisible >= visibleCount - 60 &&
-                        visibleCount < sorted.size
-                    ) {
+                    (staggeredState.layoutInfo.visibleItemsInfo
+                        .lastOrNull()?.index ?: 0) >= visibleCount - 60
+                }.collect { nearEnd ->
+                    if (nearEnd && visibleCount < sorted.size) {
                         visibleCount =
                             (visibleCount + 150).coerceAtMost(sorted.size)
                     }
@@ -4669,11 +4612,7 @@ fun BrowseScreen(
                 // Foundation version: one list items() call,
                 // source-selected, identical keys either way.
                 staggeredItems(
-                    if (pagingReady) {
-                        pagingSnapshot
-                    } else {
-                        windowed
-                    },
+                    windowed,
                     key = { "${it.type}_${it.id}" },
                     contentType = { "card" },
                 ) { item ->
@@ -4687,8 +4626,7 @@ fun BrowseScreen(
                     (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
                         visibleCount - 60
                 }.collect { nearEnd ->
-                    if (nearEnd && !pagingReadyState.value &&
-                        visibleCount < sorted.size) {
+                    if (nearEnd && visibleCount < sorted.size) {
                         visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
@@ -4710,28 +4648,14 @@ fun BrowseScreen(
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
                 items(
-                    count = if (pagingReady) {
-                        pagingItems.itemCount
-                    } else {
-                        windowed.size
-                    },
+                    count = windowed.size,
                     key = { index ->
-                        val item = if (pagingReady) {
-                            pagingItems.peek(index)
-                        } else {
-                            windowed.getOrNull(index)
-                        }
-                        item?.let { "${it.type}_${it.id}" }
-                            ?: "placeholder_$index"
+                        val item = windowed[index]
+                        "${item.type}_${item.id}"
                     },
                     contentType = { "card" },
                 ) { index ->
-                    val item = if (pagingReady) {
-                        pagingItems[index]
-                    } else {
-                        windowed.getOrNull(index)
-                    }
-                    item?.let { browseCard(it, index, false) }
+                    browseCard(windowed[index], index, false)
                 }
             }
         } else {
@@ -4741,8 +4665,7 @@ fun BrowseScreen(
                     (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
                         visibleCount - 60
                 }.collect { nearEnd ->
-                    if (nearEnd && !pagingReadyState.value &&
-                        visibleCount < sorted.size) {
+                    if (nearEnd && visibleCount < sorted.size) {
                         visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
@@ -4755,28 +4678,14 @@ fun BrowseScreen(
             ) {
                 item(key = "__browse_header", contentType = "header") { browseHeader(20) }
                 items(
-                    count = if (pagingReady) {
-                        pagingItems.itemCount
-                    } else {
-                        windowed.size
-                    },
+                    count = windowed.size,
                     key = { index ->
-                        val item = if (pagingReady) {
-                            pagingItems.peek(index)
-                        } else {
-                            windowed.getOrNull(index)
-                        }
-                        item?.let { "${it.type}_${it.id}" }
-                            ?: "placeholder_$index"
+                        val item = windowed[index]
+                        "${item.type}_${item.id}"
                     },
                     contentType = { "row" },
                 ) { index ->
-                    val item = if (pagingReady) {
-                        pagingItems[index]
-                    } else {
-                        windowed.getOrNull(index)
-                    }
-                    item?.let { browseRow(it, index) }
+                    browseRow(windowed[index], index)
                 }
             }
         }

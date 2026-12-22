@@ -383,6 +383,8 @@ object ViewerProfiles {
  * catalogs carry no age ratings to gate on — genre/category/
  * name is the honest signal available, and the UI says so.
  */
+private val MaturityTokenRegex = Regex("[^\\p{L}\\p{N}]+")
+
 object MaturityFilter {
     private val kidsBlockedGenres = setOf(
         "horror", "thriller", "crime", "war",
@@ -393,7 +395,7 @@ object MaturityFilter {
         maturity != ViewerMaturity.ADULT
 
     private fun tokens(raw: String): Set<String> =
-        raw.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
+        raw.lowercase().split(MaturityTokenRegex)
             .filter { it.isNotBlank() }.toSet()
 
     fun allows(item: StreamItem, maturity: ViewerMaturity): Boolean {

@@ -33,8 +33,10 @@ object PosterLoads {
     const val QUIET_MS = 700L
 
     fun onStart() {
+        // No gate wake on start (v1.2.219): waiters are already
+        // suspended while pending > 0; waking dozens of them
+        // per poster start was a coroutine herd mid-fling.
         pending.incrementAndGet()
-        BackgroundWorkGate.onPosterActivity()
     }
 
     /** [memoryCacheHit] finishes do not reset the settle
@@ -43,11 +45,16 @@ object PosterLoads {
     fun onFinish(memoryCacheHit: Boolean = false) {
         // Floor at 0: a stray finish (cancel racing success) must
         // never drive the count negative and disable the yield.
-        pending.updateAndGet { if (it > 0) it - 1 else 0 }
+        val remaining = pending.updateAndGet {
+            if (it > 0) it - 1 else 0
+        }
         if (!memoryCacheHit) {
             lastActivityMs.set(System.currentTimeMillis())
         }
-        BackgroundWorkGate.onPosterActivity()
+        // Wake waiters only when the last poster finishes.
+        if (remaining == 0) {
+            BackgroundWorkGate.onPosterActivity()
+        }
     }
 
     /** True while posters are loading or just finished: background

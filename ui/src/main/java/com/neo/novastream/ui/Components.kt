@@ -219,7 +219,7 @@ fun Modifier.bouncyEntrance(
         rotationX = rest * 16f
         rotationY = rest * if (index % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
-        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
+        transformOrigin = CardTransformOrigin
     }
 }
 
@@ -396,7 +396,7 @@ fun Modifier.cardMotion(
         rotationX = rest * 16f + (1f - s) * 12f
         rotationY = rest * if (parityIndex % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
-        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
+        transformOrigin = CardTransformOrigin
     }
 }
 
@@ -2412,8 +2412,10 @@ fun PosterImage(
             ChannelLogos.resolve(title)
         }
     }
+    // Direct snapshot read (v1.2.219): remember(title) cached
+    // the empty pre-resolve logo forever for that slot.
     val resolvedLogo = if (isLive && title.isNotBlank()) {
-        remember(title) { ChannelLogos.logoFor(title) }
+        ChannelLogos.logoFor(title)
     } else ""
     val fallbackProbe = if (fallbackArt && !isLive &&
         title.isNotBlank()
@@ -2557,8 +2559,8 @@ fun PosterImage(
                 contentDescription = null,
                 // Full poster, never cropped or distorted.
                 contentScale = ContentScale.Fit,
-                placeholder = ColorPainter(Color.Transparent),
-                error = ColorPainter(Color.Transparent),
+                placeholder = TransparentPainter,
+                error = TransparentPainter,
                 onError = {
                     if (effectiveUrl == url && url.isNotBlank() &&
                         !serverFailed
@@ -2805,8 +2807,8 @@ fun WideArtImage(
                 // Full art, never cropped; container matches its
                 // aspect, so no bars either.
                 contentScale = ContentScale.Fit,
-                placeholder = ColorPainter(Color.Transparent),
-                error = ColorPainter(Color.Transparent),
+                placeholder = TransparentPainter,
+                error = TransparentPainter,
                 onError = { index += 1 },
                 onSuccess = { result ->
                     heroLoaded = true
@@ -2948,8 +2950,8 @@ fun PersonAvatar(
                 model = request,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
-                placeholder = ColorPainter(Color.Transparent),
-                error = ColorPainter(Color.Transparent),
+                placeholder = TransparentPainter,
+                error = TransparentPainter,
                 onSuccess = { photoLoaded = true },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -2968,6 +2970,9 @@ object DetailPrefetcher {
 
 private val CardShape20 = RoundedCornerShape(20.dp)
 private val PillShape = RoundedCornerShape(50)
+private val CardTransformOrigin =
+    androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
+private val TransparentPainter = ColorPainter(Color.Transparent)
 
 /**
  * Shared card dismiss (X) button (v1.2.64): one consistent look for

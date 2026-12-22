@@ -217,7 +217,13 @@ class SyncViewModel(
                     return@launch
                 }
             }
-            if (pending && !host.watching()) startSync()
+            if (pending && !host.watching()) {
+                // Zero-stutter (v1.2.219): scheduled sync waits
+                // for scroll/poster idle; explicit Sync now
+                // bypasses via startSync(explicit = true).
+                com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
+                if (pending && !host.watching()) startSync()
+            }
         }
     }
 
@@ -246,7 +252,7 @@ class SyncViewModel(
             return
         }
         pending = false
-        val generation = generation
+        val startGeneration = generation
         val code = pairingCode
         val localAtStart = local
         val snapshotAtStart = host.snapshot()
@@ -262,7 +268,7 @@ class SyncViewModel(
                 }
                 val result = syncRepository.syncNow(code, prepared.state)
                 ensureActive()
-                if (generation != generation ||
+                if (startGeneration != generation ||
                     !local.enabled || code != pairingCode
                 ) {
                     return@launch
@@ -294,7 +300,7 @@ class SyncViewModel(
                     BridgeSync.applyMerged(currentSnapshot, merged, nowMs)
                 }
                 ensureActive()
-                if (generation != generation ||
+                if (startGeneration != generation ||
                     !local.enabled || code != pairingCode ||
                     host.watching()
                 ) {
@@ -332,7 +338,7 @@ class SyncViewModel(
                 }
             } catch (e: CancellationException) {
                 if (local.enabled &&
-                    generation == generation
+                    startGeneration == generation
                 ) {
                     pending = true
                     local = local.copy(
@@ -342,7 +348,7 @@ class SyncViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                if (generation == generation) {
+                if (startGeneration == generation) {
                     val message = when (e) {
                         is com.neo.novastream.data.BridgeHttpException ->
                             "Streamora Sync server error (HTTP ${e.status})"
