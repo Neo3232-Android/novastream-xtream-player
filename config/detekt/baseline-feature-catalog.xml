@@ -1,5 +1,48 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:DiscoveryUi.kt:@Composable fun BrowseFilterDialog</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable fun BrowseFilterDialog</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable fun ReasonText</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable fun TasteSignalRow</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable fun VersionsDialog</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable private fun FilterChip</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable private fun FilterSection</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable private fun TasteDivider</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable private fun TasteSegment</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable private fun YearButton</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@Composable private fun YearStepper</ID>
+    <ID>FunctionNaming:DiscoveryUi.kt:@OptIn(ExperimentalLayoutApi::class) @Composable private fun ChipFlow</ID>
+    <ID>LongMethod:DiscoveryUi.kt:@Composable fun BrowseFilterDialog</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0.92f</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0.94f</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0.96f</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF0C2233</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF10142E</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF121430</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF17173A</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF181A38</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF1C1E3E</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFF26284F</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:0xFFF472B6</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1.15f</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1.35f</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:120</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:160</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1900</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1960</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1970</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1980</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:1990</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:2000</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:2010</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:2020</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:2100</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:50</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:6.0</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:7.0</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:8.0</ID>
+    <ID>MagicNumber:DiscoveryUi.kt:9.0</ID>
+  </CurrentIssues>
 </SmellBaseline>

@@ -1,5 +1,59 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>MagicNumber:BoundedCache.kt:16L</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$110f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$112</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$1152</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$120f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$138</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$160</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$168</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$180</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$180f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$192</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$200</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$200f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$220</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$225f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$240</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$270</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$288</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$300</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$300f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$320</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$360</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$400</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$400f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$450</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$4f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$512</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$56f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$600</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$648</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$69f</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$768</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$800</ID>
+    <ID>MagicNumber:PosterDecodeSize.kt:PosterDecodeSize$96f</ID>
+    <ID>MagicNumber:UiDataBridge.kt:PosterMath$0.03f</ID>
+    <ID>MagicNumber:UiDataBridge.kt:PosterMath$0.5f</ID>
+    <ID>MagicNumber:UiDataBridge.kt:PosterMath$1.8f</ID>
+    <ID>MagicNumber:UiDataBridge.kt:PosterMath$3f</ID>
+    <ID>MagicNumber:ViewerProfiles.kt:ViewerProfiles$12</ID>
+    <ID>MagicNumber:ViewerProfiles.kt:ViewerProfiles$200</ID>
+    <ID>MagicNumber:ViewerProfiles.kt:ViewerProfiles$32</ID>
+    <ID>MagicNumber:ViewerProfiles.kt:ViewerProfiles$50</ID>
+    <ID>MagicNumber:ViewerProfiles.kt:ViewerProfiles$500</ID>
+    <ID>MagicNumber:ViewerProfiles.kt:ViewerProfiles$6</ID>
+    <ID>MatchingDeclarationName:BoundedCache.kt:BoundedLruCache&lt;K, V&gt;</ID>
+    <ID>ReturnCount:Models.kt:AdultFilter$fun isAdult: Boolean</ID>
+    <ID>ReturnCount:UiDataBridge.kt:PosterMath$fun bestRefreshForFps: Float</ID>
+    <ID>ReturnCount:ViewerProfiles.kt:MaturityFilter$fun allows: Boolean</ID>
+    <ID>ReturnCount:ViewerProfiles.kt:MaturityFilter$fun allowsCategory: Boolean</ID>
+    <ID>ReturnCount:ViewerProfiles.kt:MaturityFilter$fun allowsRow: Boolean</ID>
+    <ID>TooManyFunctions:UiDataBridge.kt:UiDataBridge</ID>
+    <ID>TooManyFunctions:UiDataBridge.kt:UiDataBridge.Companion$&lt;no name provided&gt; : UiDataBridge</ID>
+    <ID>TooManyFunctions:ViewerProfiles.kt:ViewerProfiles</ID>
+  </CurrentIssues>
 </SmellBaseline>

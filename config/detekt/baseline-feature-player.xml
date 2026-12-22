@@ -1,5 +1,388 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:AudioDelay.kt:AudioDelayProcessor$inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT || inputAudioFormat.encoding == C.ENCODING_PCM_8BIT || inputAudioFormat.encoding == C.ENCODING_PCM_24BIT || inputAudioFormat.encoding == C.ENCODING_PCM_32BIT</ID>
+    <ID>ComplexCondition:DlnaRelay.kt:DlnaRelay$bytes[i] == 0x1F.toByte() &amp;&amp; bytes[i + 1] == 0x43.toByte() &amp;&amp; bytes[i + 2] == 0xB6.toByte() &amp;&amp; bytes[i + 3] == 0x75.toByte()</ID>
+    <ID>ComplexCondition:DlnaRelay.kt:DlnaRelay$host == "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host == "::1"</ID>
+    <ID>ComplexCondition:PlayerControlsOverlay.kt:!refs.settings.skipSegmentsEnabled &amp;&amp; !refs.isLive &amp;&amp; refs.positionMs &lt; 180_000 &amp;&amp; refs.durationMs &gt; 0</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:!isBuffering || localStoppedForHandoff || dlnaDevice != null || castActive || errorText != null</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:!isBuffering || localStoppedForHandoff || dlnaDevice != null || castActive || errorText != null || !player.playWhenReady</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:!session.autoApplySubtitles || session.subtitlesOff || request.type != ContentType.SERIES || request.episodes.isEmpty() || subtitleAutoAttempted || appliedSubtitleUri.isNotBlank()</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:!wasConnected &amp;&amp; snap.connected &amp;&amp; errorText != null &amp;&amp; player.playWhenReady &amp;&amp; !localStoppedForHandoff</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:&lt;no name provided&gt;$state == Player.STATE_ENDED &amp;&amp; settings.autoNextEpisode &amp;&amp; request.episodes.isNotEmpty() &amp;&amp; request.episodeIndex in 0 until request.episodes.lastIndex</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:controlsVisible || segmentWatch || newPos == 0L || kotlin.math.abs(newPos - positionMs) &gt;= 900L</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:dlnaDevice != null || castActive || castGateHeld() || localStoppedForHandoff || !player.playWhenReady</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:held != null &amp;&amp; !pendingDlnaEpisodeNav &amp;&amp; !pendingCastNextEpisode &amp;&amp; ((held.owner == CastOwnership.Owner.DLNA &amp;&amp; !dlnaLive) || (held.owner == CastOwnership.Owner.CHROMECAST &amp;&amp; castMediaTitle.isBlank()))</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:held != null &amp;&amp; held.owner == owner &amp;&amp; (mismatch || held.identity == castIdentity)</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:isBuffering &amp;&amp; !localStoppedForHandoff &amp;&amp; dlnaDevice == null &amp;&amp; !castActive &amp;&amp; errorText == null &amp;&amp; player.playWhenReady &amp;&amp; !PlaybackRecovery.stallDeclared( msSinceProgress, threshold, totalBufferingMs, cap, )</ID>
+    <ID>ComplexCondition:PlayerScreen.kt:localStoppedForHandoff || dlnaDevice != null || castActive || castGateHeld() || !player.playWhenReady</ID>
+    <ID>ComplexCondition:PlayerWatchTogetherSync.kt:switched != null &amp;&amp; latest != null &amp;&amp; WatchTogether.identityKey(latest) == key &amp;&amp; switched.url.isNotBlank() &amp;&amp; switched.url != refs.activePlaybackUrl</ID>
+    <ID>CyclomaticComplexMethod:Dlna.kt:Dlna$fun parseDeviceDescription: Device?</ID>
+    <ID>CyclomaticComplexMethod:Dlna.kt:Dlna$suspend fun seekRobust</ID>
+    <ID>CyclomaticComplexMethod:DlnaCastService.kt:DlnaCastService$private fun startProgressPoll</ID>
+    <ID>CyclomaticComplexMethod:DlnaRelay.kt:DlnaRelay$fun prepareClip: String?</ID>
+    <ID>CyclomaticComplexMethod:DlnaRelay.kt:DlnaRelay$private fun serveClip: Boolean</ID>
+    <ID>CyclomaticComplexMethod:DlnaRelay.kt:DlnaRelay$private fun serveOne: Boolean</ID>
+    <ID>CyclomaticComplexMethod:DlnaRelay.kt:DlnaRelay$private fun serveUpstream: Boolean</ID>
+    <ID>CyclomaticComplexMethod:LivePanels.kt:@Composable fun ChannelDrawerPanel</ID>
+    <ID>CyclomaticComplexMethod:PlaybackRecovery.kt:PlaybackRecovery$fun describeError: String</ID>
+    <ID>CyclomaticComplexMethod:PlaybackRecovery.kt:PlaybackRecovery$fun friendlyCodec: String</ID>
+    <ID>CyclomaticComplexMethod:PlaybackRecovery.kt:PlaybackStats$fun overlayLines: List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:PlayerCastDialog.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerCastDialog</ID>
+    <ID>CyclomaticComplexMethod:PlayerControlsOverlay.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerControlsOverlay</ID>
+    <ID>CyclomaticComplexMethod:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerInfoDialog</ID>
+    <ID>CyclomaticComplexMethod:PlayerGestures.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerGestureLayer</ID>
+    <ID>CyclomaticComplexMethod:PlayerMoreSheet.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerMoreSheet</ID>
+    <ID>CyclomaticComplexMethod:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerGestureHint</ID>
+    <ID>CyclomaticComplexMethod:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerStatsOverlay</ID>
+    <ID>CyclomaticComplexMethod:PlayerScreen.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class) @Composable fun PlayerScreen</ID>
+    <ID>CyclomaticComplexMethod:PlayerScreen.kt:PlayerAuditC$fun rankSubtitles: List&lt;SubtitleSearch.Result&gt;</ID>
+    <ID>CyclomaticComplexMethod:PlayerSession.kt:PlayerSession$fun primarySubtag: String</ID>
+    <ID>CyclomaticComplexMethod:PlayerSheets.kt:@Composable fun CastControls</ID>
+    <ID>CyclomaticComplexMethod:PlayerSheets.kt:@Composable fun NovaSeekBar</ID>
+    <ID>CyclomaticComplexMethod:PlayerSubtitleUi.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerSubtitleSearchDialog</ID>
+    <ID>CyclomaticComplexMethod:PlayerSubtitleUi.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerTrackDialog</ID>
+    <ID>CyclomaticComplexMethod:PlayerWatchTogetherSync.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerWatchTogetherSync</ID>
+    <ID>CyclomaticComplexMethod:WatchTogetherSheet.kt:@Composable private fun WtRoomOptions</ID>
+    <ID>CyclomaticComplexMethod:WatchTogetherSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun WatchTogetherSheet</ID>
+    <ID>FunctionNaming:CastSupport.kt:@Composable fun CastButton</ID>
+    <ID>FunctionNaming:LivePanels.kt:@Composable fun ChannelDrawerPanel</ID>
+    <ID>FunctionNaming:LivePanels.kt:@Composable private fun CatchupActionPill</ID>
+    <ID>FunctionNaming:LivePanels.kt:@Composable private fun CatchupProgrammeRow</ID>
+    <ID>FunctionNaming:LivePanels.kt:@Composable private fun ChannelDrawerRow</ID>
+    <ID>FunctionNaming:LivePanels.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun CatchupSheet</ID>
+    <ID>FunctionNaming:PlayerCastDialog.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerCastDialog</ID>
+    <ID>FunctionNaming:PlayerChannelDrawer.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerChannelDrawerAndCatchup</ID>
+    <ID>FunctionNaming:PlayerControlsOverlay.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerControlsOverlay</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerAudioDelayDialog</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerEqDialog</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerInfoDialog</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerKeypadDialog</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerQualityDialog</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerSleepDialog</ID>
+    <ID>FunctionNaming:PlayerDialogs.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerSpeedDialog</ID>
+    <ID>FunctionNaming:PlayerGestures.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerGestureLayer</ID>
+    <ID>FunctionNaming:PlayerMoreSheet.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerMoreSheet</ID>
+    <ID>FunctionNaming:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerAspectToast</ID>
+    <ID>FunctionNaming:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerBufferingIndicator</ID>
+    <ID>FunctionNaming:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerGestureHint</ID>
+    <ID>FunctionNaming:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerStatsOverlay</ID>
+    <ID>FunctionNaming:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerSubtitleOverlay</ID>
+    <ID>FunctionNaming:PlayerOverlayIndicators.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerSwipeIndicator</ID>
+    <ID>FunctionNaming:PlayerOverlayPrompts.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerAutoNextOverlay</ID>
+    <ID>FunctionNaming:PlayerOverlayPrompts.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerErrorOverlay</ID>
+    <ID>FunctionNaming:PlayerOverlayPrompts.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerLockedOverlay</ID>
+    <ID>FunctionNaming:PlayerOverlayPrompts.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerSkipSegmentsOverlay</ID>
+    <ID>FunctionNaming:PlayerScreen.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class) @Composable fun PlayerScreen</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun CastControls</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun CastPillButton</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun LiveEdgeBar</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun MoreGroup</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun MoreRow</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun NovaSeekBar</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@Composable fun SheetInfoRow</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun PlayerSheet</ID>
+    <ID>FunctionNaming:PlayerSheets.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun SheetOption</ID>
+    <ID>FunctionNaming:PlayerSubtitleUi.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerSubtitleSearchDialog</ID>
+    <ID>FunctionNaming:PlayerSubtitleUi.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerTrackDialog</ID>
+    <ID>FunctionNaming:PlayerWatchTogetherSync.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerWatchTogetherSheetHost</ID>
+    <ID>FunctionNaming:PlayerWatchTogetherSync.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerWatchTogetherSync</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@Composable private fun WtChip</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@Composable private fun WtDarkButton</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@Composable private fun WtGradientButton</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@Composable private fun WtMemberCard</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@Composable private fun WtPauseChip</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@Composable private fun WtRoomOptions</ID>
+    <ID>FunctionNaming:WatchTogetherSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun WatchTogetherSheet</ID>
+    <ID>LargeClass:Dlna.kt:Dlna</ID>
+    <ID>LargeClass:DlnaRelay.kt:DlnaRelay</ID>
+    <ID>LongMethod:DlnaRelay.kt:DlnaRelay$private fun serveUpstream: Boolean</ID>
+    <ID>LongMethod:LivePanels.kt:@Composable fun ChannelDrawerPanel</ID>
+    <ID>LongMethod:LivePanels.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun CatchupSheet</ID>
+    <ID>LongMethod:PlayerCastDialog.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerCastDialog</ID>
+    <ID>LongMethod:PlayerControlsOverlay.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerControlsOverlay</ID>
+    <ID>LongMethod:PlayerGestures.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun BoxScope.PlayerGestureLayer</ID>
+    <ID>LongMethod:PlayerMoreSheet.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerMoreSheet</ID>
+    <ID>LongMethod:PlayerScreen.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class) @Composable fun PlayerScreen</ID>
+    <ID>LongMethod:PlayerSheets.kt:@Composable fun CastControls</ID>
+    <ID>LongMethod:PlayerSheets.kt:@Composable fun NovaSeekBar</ID>
+    <ID>LongMethod:PlayerSubtitleUi.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerSubtitleSearchDialog</ID>
+    <ID>LongMethod:PlayerSubtitleUi.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerTrackDialog</ID>
+    <ID>LongMethod:PlayerWatchTogetherSync.kt:@androidx.media3.common.util.UnstableApi @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class) @Composable fun PlayerWatchTogetherSync</ID>
+    <ID>LongMethod:WatchTogetherSheet.kt:@Composable private fun WtRoomOptions</ID>
+    <ID>LongMethod:WatchTogetherSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun WatchTogetherSheet</ID>
+    <ID>LoopWithTooManyJumpStatements:DlnaCastService.kt:DlnaCastService$while</ID>
+    <ID>LoopWithTooManyJumpStatements:DlnaRelay.kt:DlnaRelay$while</ID>
+    <ID>LoopWithTooManyJumpStatements:ExternalSubtitles.kt:ExternalSubtitles$for</ID>
+    <ID>LoopWithTooManyJumpStatements:PlayerScreen.kt:while</ID>
+    <ID>MagicNumber:BackgroundAudioService.kt:BackgroundAudio$1_500L</ID>
+    <ID>MagicNumber:CastSupport.kt:CastCredentialGuard$4</ID>
+    <ID>MagicNumber:CastSupport.kt:CastSupport$0.5</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$10</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$100</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$1000.0</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$127</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$14</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$15_000L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$16</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$168</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$169</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$172</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$1900</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$192</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$1_500L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$250L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$254</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$3</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$300L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$31</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$3600</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$4</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$400L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$500L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$5_000L</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$60</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$7</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$700</ID>
+    <ID>MagicNumber:Dlna.kt:Dlna$700L</ID>
+    <ID>MagicNumber:DlnaCastService.kt:DlnaCastService$20_000L</ID>
+    <ID>MagicNumber:DlnaCastService.kt:DlnaCastService$3</ID>
+    <ID>MagicNumber:DlnaCastService.kt:DlnaCastService$5_000L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$0xFF</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$1000L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$1024</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$1024.0</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$1024L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$12</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$12_000L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$15_000L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$1_000L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$1_000_000L</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$200</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$206</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$3</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$30_000</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$4</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$40</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$404</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$416</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$502</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$5_000_000</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$60</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$64</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$8</ID>
+    <ID>MagicNumber:DlnaRelay.kt:DlnaRelay$8192</ID>
+    <ID>MagicNumber:ExternalSubtitles.kt:ExternalSubtitles$8</ID>
+    <ID>MagicNumber:LivePanels.kt:0.92f</ID>
+    <ID>MagicNumber:LivePanels.kt:1000L</ID>
+    <ID>MagicNumber:LivePanels.kt:350L</ID>
+    <ID>MagicNumber:LivePanels.kt:50</ID>
+    <ID>MagicNumber:LivePanels.kt:50L</ID>
+    <ID>MagicNumber:LivePanels.kt:86_400L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:DelayedTextRenderer$1_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackIntelligence$100</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackIntelligence$300L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackIntelligence$600L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$10</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$1000</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$10_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$120_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$12_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$15_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$180</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$20_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$25_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$2_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$2_500L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$30_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$3_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$4000</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$404</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$45_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$4_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$50L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$5999</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$5_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$6</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$60_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$6_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$8</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$8_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackRecovery$90_000L</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackStats$1000</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackStats$1000.0</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackStats$60_000</ID>
+    <ID>MagicNumber:PlaybackRecovery.kt:PlaybackStats$60_000L</ID>
+    <ID>MagicNumber:PlayerCastDialog.kt:50</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:0.01f</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:0.9f</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:1.28f</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:1000L</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:10_000L</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:180_000</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:220f</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:28f</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:36f</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:50</ID>
+    <ID>MagicNumber:PlayerControlsOverlay.kt:500</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:0.5f</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:0.75f</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:1.25f</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:1.5f</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:1000</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:15</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:30</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:45</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:50L</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:50f</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:6</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:60</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:60_000L</ID>
+    <ID>MagicNumber:PlayerDialogs.kt:90</ID>
+    <ID>MagicNumber:PlayerGestures.kt:10_000L</ID>
+    <ID>MagicNumber:PlayerHelpers.kt:1000</ID>
+    <ID>MagicNumber:PlayerHelpers.kt:16</ID>
+    <ID>MagicNumber:PlayerHelpers.kt:3</ID>
+    <ID>MagicNumber:PlayerHelpers.kt:9</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:0.01f</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:0.16f</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:0.3f</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:1.5f</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:100</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:130f</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:160</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:180</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:260</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:50</ID>
+    <ID>MagicNumber:PlayerOverlayIndicators.kt:500</ID>
+    <ID>MagicNumber:PlayerOverlayPrompts.kt:50</ID>
+    <ID>MagicNumber:PlayerScreen.kt:1000</ID>
+    <ID>MagicNumber:PlayerScreen.kt:100L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:10f</ID>
+    <ID>MagicNumber:PlayerScreen.kt:120L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:1500</ID>
+    <ID>MagicNumber:PlayerScreen.kt:160</ID>
+    <ID>MagicNumber:PlayerScreen.kt:1_000L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:1_200</ID>
+    <ID>MagicNumber:PlayerScreen.kt:1_500</ID>
+    <ID>MagicNumber:PlayerScreen.kt:20</ID>
+    <ID>MagicNumber:PlayerScreen.kt:200</ID>
+    <ID>MagicNumber:PlayerScreen.kt:250</ID>
+    <ID>MagicNumber:PlayerScreen.kt:2_000L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:3</ID>
+    <ID>MagicNumber:PlayerScreen.kt:30_000L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:33</ID>
+    <ID>MagicNumber:PlayerScreen.kt:3500</ID>
+    <ID>MagicNumber:PlayerScreen.kt:450L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:5</ID>
+    <ID>MagicNumber:PlayerScreen.kt:5_000L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:900</ID>
+    <ID>MagicNumber:PlayerScreen.kt:900L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$10</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$100</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$10_000L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$15</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$20</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$2_000_000L</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$30</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$4</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$40</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$5</ID>
+    <ID>MagicNumber:PlayerScreen.kt:PlayerAuditC$8</ID>
+    <ID>MagicNumber:PlayerSheets.kt:1000</ID>
+    <ID>MagicNumber:PlayerSheets.kt:10_000L</ID>
+    <ID>MagicNumber:PlayerSheets.kt:4</ID>
+    <ID>MagicNumber:PlayerSheets.kt:420</ID>
+    <ID>MagicNumber:PlayerSheets.kt:50</ID>
+    <ID>MagicNumber:PlayerSheets.kt:50L</ID>
+    <ID>MagicNumber:PlayerSubtitleUi.kt:12</ID>
+    <ID>MagicNumber:PlayerSubtitleUi.kt:250L</ID>
+    <ID>MagicNumber:PlayerSubtitleUi.kt:32</ID>
+    <ID>MagicNumber:PlayerSubtitleUi.kt:4</ID>
+    <ID>MagicNumber:PlayerWatchTogetherSync.kt:1_500</ID>
+    <ID>MagicNumber:PlayerWatchTogetherSync.kt:2_000</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.45f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.55f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.88f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.92f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.94f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.96f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.97f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.985f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0.98f</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0xFF34D399</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0xFF818CF8</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0xFFF87171</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0xFFFB7185</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:0xFFFBBF24</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:10</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:140</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:15</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:1_000L</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:200</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:220</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:30</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:45L</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:5</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:50</ID>
+    <ID>MagicNumber:WatchTogetherSheet.kt:60_000L</ID>
+    <ID>MatchingDeclarationName:AudioDelay.kt:AudioDelayProcessor : BaseAudioProcessor</ID>
+    <ID>MatchingDeclarationName:PlayerHelpers.kt:PlayerHolder</ID>
+    <ID>MatchingDeclarationName:PlayerScreen.kt:PlayerAuditC</ID>
+    <ID>NestedBlockDepth:DlnaRelay.kt:DlnaRelay$private fun serveUpstream: Boolean</ID>
+    <ID>ReturnCount:CastSupport.kt:CastCredentialGuard$fun isCredentialBearing: Boolean</ID>
+    <ID>ReturnCount:CastSupport.kt:CastGate$@Synchronized fun localStart: LocalStart</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$fun chooseProtocolInfo: String</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$fun isPrivateLanUrl: Boolean</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$fun parseDeviceDescription: Device?</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$fun parseUpnpTimeMs: Long</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$fun seekMoved: Boolean</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$fun urlCarriesCredentials: Boolean</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$private suspend fun awaitPlaying: Boolean</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$suspend fun playOn: Boolean</ID>
+    <ID>ReturnCount:Dlna.kt:Dlna$suspend fun seekViaClipRestart: Boolean</ID>
+    <ID>ReturnCount:DlnaCastService.kt:DlnaCastService$private suspend fun attemptReconnect</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun fullUrl: String</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun isAllowedSegmentUrl: Boolean</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun parseClusterTimestampMs: Long</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun parseRange: ByteRange?</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun parseTimestampScaleNs: Long</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun prepareClip: String?</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$fun refreshLanAddress: Boolean</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$private fun mkvHeader: ByteArray</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$private fun readLine: String?</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$private fun serveClip: Boolean</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$private fun serveOne: Boolean</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$private fun serveSubtitle: Boolean</ID>
+    <ID>ReturnCount:DlnaRelay.kt:DlnaRelay$private fun serveUpstream: Boolean</ID>
+    <ID>ReturnCount:ExternalSubtitles.kt:ExternalSubtitles$fun activeText: String</ID>
+    <ID>ReturnCount:PlaybackRecovery.kt:PlaybackRecovery$fun audioRescueIndex: Int</ID>
+    <ID>ReturnCount:PlaybackRecovery.kt:PlaybackRecovery$fun backupTarget: String?</ID>
+    <ID>ReturnCount:PlaybackRecovery.kt:PlaybackRecovery$fun channelKey: String</ID>
+    <ID>ReturnCount:PlaybackRecovery.kt:PlaybackRecovery$fun containerSwaps: List&lt;String&gt;</ID>
+    <ID>ReturnCount:PlaybackRecovery.kt:PlaybackRecovery$fun flipLiveFormat: String?</ID>
+    <ID>ReturnCount:PlayerScreen.kt:&lt;no name provided&gt;$override fun onPlayerError</ID>
+    <ID>ReturnCount:PlayerScreen.kt:fun attemptRecovery: Boolean</ID>
+    <ID>ReturnCount:PlayerScreen.kt:fun currentPersistProgress: Pair&lt;Long, Long&gt;</ID>
+    <ID>ReturnCount:PlayerScreen.kt:fun stopLocalForHandoff: Boolean</ID>
+    <ID>ReturnCount:PlayerScreen.kt:suspend fun applyOnlineSubtitle: Boolean</ID>
+    <ID>ReturnCount:PlayerScreen.kt:suspend fun dlnaArabicSrtBytes: ByteArray?</ID>
+    <ID>ReturnCount:ScrubThumbnails.kt:ScrubThumbnails$private fun extract: Bitmap?</ID>
+    <ID>ReturnCount:ScrubThumbnails.kt:ScrubThumbnails$suspend fun thumbnail: ImageBitmap?</ID>
+    <ID>StringShouldBeRawString:Dlna.kt:Dlna$"&lt;?xml version=\"1.0\" encoding=\"utf-8\"?&gt;" + "&lt;s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" " + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"&gt;" + "&lt;s:Body&gt;&lt;u:$action xmlns:u=\"$serviceType\"&gt;$args&lt;/u:$action&gt;" + "&lt;/s:Body&gt;&lt;/s:Envelope&gt;"</ID>
+    <ID>StringShouldBeRawString:Dlna.kt:Dlna$"&lt;DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " + "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " + "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\"" + secNs + "&gt;" + "&lt;item id=\"0\" parentID=\"-1\" restricted=\"1\"&gt;" + "&lt;dc:title&gt;${escapeXml(title)}&lt;/dc:title&gt;" + "&lt;upnp:class&gt;object.item.videoItem.movie&lt;/upnp:class&gt;" + poster + "&lt;res protocolInfo=\"${escapeXml(protocolInfo)}\"$duration$size$bitrate&gt;" + escapeXml(url) + "&lt;/res&gt;" + caption + "&lt;/item&gt;&lt;/DIDL-Lite&gt;"</ID>
+    <ID>StringShouldBeRawString:Dlna.kt:Dlna$"&lt;sec:CaptionInfoEx sec:type=\"srt\"&gt;" + escapeXml(subtitleUrl) + "&lt;/sec:CaptionInfoEx&gt;" + "&lt;sec:CaptionInfo&gt;" + escapeXml(subtitleUrl) + "&lt;/sec:CaptionInfo&gt;" + "&lt;res protocolInfo=\"http-get:*:text/srt:*\"&gt;" + escapeXml(subtitleUrl) + "&lt;/res&gt;"</ID>
+    <ID>StringShouldBeRawString:Dlna.kt:Dlna$"MAN: \"ssdp:discover\"\r\n"</ID>
+    <ID>StringShouldBeRawString:DlnaRelay.kt:DlnaRelay$"HTTP/1.1 $status $statusText\r\n" + "Content-Length: 0\r\nConnection: close\r\n\r\n"</ID>
+    <ID>SwallowedException:DlnaRelay.kt:DlnaRelay$e: RejectedExecutionException</ID>
+    <ID>TooGenericExceptionCaught:Dlna.kt:Dlna$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:DlnaRelay.kt:DlnaRelay$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:PlayerScreen.kt:e: Exception</ID>
+    <ID>TooManyFunctions:CastSupport.kt:CastSupport</ID>
+    <ID>TooManyFunctions:Dlna.kt:Dlna</ID>
+    <ID>TooManyFunctions:DlnaRelay.kt:DlnaRelay</ID>
+    <ID>TooManyFunctions:PlaybackRecovery.kt:PlaybackRecovery</ID>
+    <ID>TooManyFunctions:PlayerRefs.kt:PlayerRefs</ID>
+  </CurrentIssues>
 </SmellBaseline>

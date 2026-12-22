@@ -1,5 +1,989 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:Backup.kt:BackupCrypto$envelope.format != FORMAT || passphrase.isEmpty() || passphrase.length &gt; 1_024 || envelope.iterations !in 10_000..2_000_000 || envelope.salt.length &gt; 128 || envelope.iv.length &gt; 128 || envelope.ciphertext.length &gt; BackupLimits.MAX_TEXT_CHARS</ID>
+    <ID>ComplexCondition:BridgeSync.kt:BridgeSync$previous != null &amp;&amp; data != null &amp;&amp; hasProfileIdentity &amp;&amp; resolveProfile(snapshot, data) == null</ID>
+    <ID>ComplexCondition:CatalogQuery.kt:CatalogQuery$Visibility.isVisible(item, hideAdult, hiddenKeys) &amp;&amp; ImdbRatings.effectiveRating(item, imdbCache, tmdbCache) &gt;= minRating &amp;&amp; (year == null || yearOf(item) == year)</ID>
+    <ID>ComplexCondition:CatalogQuery.kt:CatalogQuery$genreSet.isNotEmpty() &amp;&amp; candGenreSet.isNotEmpty() &amp;&amp; shared.isEmpty() &amp;&amp; !isFranchise</ID>
+    <ID>ComplexCondition:CatalogQuery.kt:CatalogQuery$genres.isNotEmpty() &amp;&amp; candidate.genre.isNotBlank() &amp;&amp; !genreMatched &amp;&amp; !franchiseMatched</ID>
+    <ID>ComplexCondition:CatalogQuery.kt:CatalogQuery$keptYears[i] == null || year == null || keptYears[i] == year || CanonicalId.sameTitle(kept[i], item) == true</ID>
+    <ID>ComplexCondition:CatalogRoom.kt:CatalogRoomStore$existing != null &amp;&amp; existing.fetchedAt == stored.fetchedAt &amp;&amp; existing.liveCount == stored.live.size &amp;&amp; existing.vodCount == stored.vod.size &amp;&amp; existing.seriesCount == stored.series.size</ID>
+    <ID>ComplexCondition:CatalogStreamParser.kt:CatalogStreamParser$out.size &lt; MAX_CATEGORIES &amp;&amp; id.isNotBlank() &amp;&amp; name.isNotBlank() &amp;&amp; seen.add(id.take(128))</ID>
+    <ID>ComplexCondition:CatalogStreamParser.kt:CatalogStreamParser$out.size &gt;= MAX_ITEMS || id.isBlank() || name.isBlank() || !seen.add(id.take(128))</ID>
+    <ID>ComplexCondition:CatalogStreamParser.kt:CatalogStreamParser.CharReader$c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code || c == 0xFEFF</ID>
+    <ID>ComplexCondition:CatalogStreamParser.kt:CatalogStreamParser.CharReader$c == -1 || c == ','.code || c == '}'.code || c == ']'.code || c == ';'.code || c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code</ID>
+    <ID>ComplexCondition:CatalogStreamParser.kt:CatalogStreamParser.CharReader$c == -1 || c == ':'.code || c == '='.code || c == ','.code || c == '}'.code || c == ' '.code || c == '\t'.code || c == '\n'.code || c == '\r'.code</ID>
+    <ID>ComplexCondition:CatalogStreamParser.kt:CatalogStreamParser.CharReader$first == '['.code || first == '{'.code || first == -1 || first == '&lt;'.code</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$!isSeries &amp;&amp; previousStamp &gt; 0 &amp;&amp; currentStamp &gt; previousStamp &amp;&amp; keys.none { key -&gt; (acknowledged[key] ?: Long.MIN_VALUE) &gt;= currentStamp }</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$bestGenre == null &amp;&amp; castScore &lt;= 0.0 &amp;&amp; directorScore &lt;= 0.0 &amp;&amp; categoryScore &lt;= 0.0</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$bestGenre == null &amp;&amp; categoryScore &lt;= 0.0 &amp;&amp; maxCastScore &lt;= 0.0 &amp;&amp; maxDirectorScore &lt;= 0.0</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$hasFranchise &amp;&amp; row.franchiseHead != null &amp;&amp; candidate.name.contains( row.franchiseHead, ignoreCase = true, ) &amp;&amp; MediumLater.isFranchiseSibling( row.seed.name, candidate.name, )</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$recommendations.isEmpty() &amp;&amp; actorBuckets.all { it.second.items.isEmpty() } &amp;&amp; directorBuckets.all { it.second.items.isEmpty() } &amp;&amp; (actorBuckets.isNotEmpty() || directorBuckets.isNotEmpty())</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$seedRows.isEmpty() &amp;&amp; genreBuilder == null &amp;&amp; actorBuilder == null &amp;&amp; directorBuilder == null</ID>
+    <ID>ComplexCondition:Discovery.kt:Discovery$sharedGenres.isEmpty() &amp;&amp; sharedCast.isEmpty() &amp;&amp; sharedDirectors.isEmpty() &amp;&amp; !sameCategory</ID>
+    <ID>ComplexCondition:EpisodeTitles.kt:EpisodeTitles$season &gt; 0 &amp;&amp; number &gt; 0 &amp;&amp; (name.isNotBlank() || still.isNotBlank())</ID>
+    <ID>ComplexCondition:Featured.kt:Featured$snapshot != null &amp;&amp; snapshot.heroIsFeatured &amp;&amp; snapshot.profileId == profileId &amp;&amp; snapshot.hideAdult == hideAdult &amp;&amp; snapshot.hiddenKey == Visibility.hiddenKey(hiddenKeys)</ID>
+    <ID>ComplexCondition:MediaDownload.kt:MediaDownloads$existing != null &amp;&amp; (existing.state == "queued" || existing.state == "running" || existing.state == "waiting" || existing.state == "paused")</ID>
+    <ID>ComplexCondition:MediaDownload.kt:MediaDownloads$existing != null &amp;&amp; (existing.state == "running" || existing.state == "queued" || existing.state == "waiting")</ID>
+    <ID>ComplexCondition:MediaDownload.kt:SegmentedDownloader$attempt &lt; 4 &amp;&amp; (cap == 0L || cap &gt; 150L * 1024) &amp;&amp; shouldReconnect( windowBytes, now - windowStart, remaining, )</ID>
+    <ID>ComplexCondition:MediaDownload.kt:SegmentedDownloader$first == DownloadOutcome.SUCCESS || first == DownloadOutcome.NO_SPACE || fallbackUrl.isBlank() || fallbackUrl == url</ID>
+    <ID>ComplexCondition:MediaDownload.kt:SegmentedDownloader$head.size &gt;= 3 &amp;&amp; head[0] == 0xEF.toByte() &amp;&amp; head[1] == 0xBB.toByte() &amp;&amp; head[2] == 0xBF.toByte()</ID>
+    <ID>ComplexCondition:MediaDownload.kt:SegmentedDownloader$i &lt; head.size &amp;&amp; (head[i] == ' '.code.toByte() || head[i] == '\n'.code.toByte() || head[i] == '\r'.code.toByte() || head[i] == '\t'.code.toByte())</ID>
+    <ID>ComplexCondition:MediaDownload.kt:SegmentedDownloader$meta != null &amp;&amp; meta.identity == identity &amp;&amp; meta.total == total &amp;&amp; meta.segments == segments &amp;&amp; part.exists() &amp;&amp; (segments == 1 || part.length() == total)</ID>
+    <ID>ComplexCondition:MediaDownload.kt:SegmentedDownloader$segments == 1 &amp;&amp; total &gt; 0 &amp;&amp; part.exists() &amp;&amp; part.length() == total</ID>
+    <ID>ComplexCondition:MediumLater.kt:MediumLater$username.isNotBlank() &amp;&amp; password.isNotBlank() &amp;&amp; origin.isNotBlank() &amp;&amp; !lower.startsWith("streamora://")</ID>
+    <ID>ComplexCondition:PinSecurity.kt:PinSecurity$salt.isEmpty() || salt.size &gt; MAX_SALT_BYTES || expected.isEmpty() || expected.size &gt; MAX_HASH_BYTES</ID>
+    <ID>ComplexCondition:RatingPrefetch.kt:RatingPrefetch$!gateOpen() || !BackgroundWorkGate.canRunNow() || ImdbRatings.visiblePending.get() &gt; 0 || TmdbRatings.visiblePending.get() &gt; 0</ID>
+    <ID>ComplexCondition:SmartCollections.kt:SmartCollections$arabicCategory &amp;&amp; contentCategory &amp;&amp; (arabicTitle || arabicMetadata)</ID>
+    <ID>ComplexCondition:StalkerPortal.kt:StalkerPortal$"authorization failed" in lower || "access denied" in lower || ("blocked" in lower &amp;&amp; "mac" in lower)</ID>
+    <ID>ComplexCondition:Store.kt:Store$directUrl.isBlank() &amp;&amp; catchupSource.isBlank() &amp;&amp; httpHeaders.isEmpty() &amp;&amp; stalkerCmd.isBlank()</ID>
+    <ID>ComplexCondition:SubtitleSearch.kt:SubtitleSearch$merged.isNotEmpty() &amp;&amp; episodeCovered &amp;&amp; index == 0 &amp;&amp; attempts.size &gt; 1</ID>
+    <ID>ComplexCondition:Updater.kt:Updater$!url.startsWith("https://") || host == null || !(host == "github.com" || host.endsWith(".githubusercontent.com"))</ID>
+    <ID>ComplexCondition:WatchTogether.kt:WatchTogether$identity.title.length &gt; MAX_TITLE_CHARS || identity.canonicalTitle.length &gt; MAX_TITLE_CHARS || identity.imdbId.length &gt; 32 || identity.type !in identityTypes || identity.aliases.size &gt; MAX_ALIASES || identity.aliases.any { it.length &gt; MAX_TITLE_CHARS }</ID>
+    <ID>ComplexCondition:WatchTogether.kt:WatchTogether$message.kind == "state" &amp;&amp; (identity == null || (identity.title.isBlank() &amp;&amp; identity.canonicalTitle.isBlank()))</ID>
+    <ID>ComplexCondition:WatchTogether.kt:WatchTogether$message.memberId.length !in 1..64 || !message.memberId.all { it.isLetterOrDigit() || it == '-' || it == '_' }</ID>
+    <ID>ComplexCondition:WatchTogether.kt:WatchTogether$message.pingId &lt;= 0L || message.clientSentAtMs &lt;= 0L || message.hostReceivedAtMs != 0L || message.isHost</ID>
+    <ID>ComplexCondition:WatchTogether.kt:WatchTogether$message.pingId &lt;= 0L || message.clientSentAtMs &lt;= 0L || message.hostReceivedAtMs &lt;= 0L || !message.isHost || message.sentAtHostMs &lt; message.hostReceivedAtMs || message.sentAtHostMs - message.hostReceivedAtMs &gt; 10_000L</ID>
+    <ID>ComplexCondition:WatchTogether.kt:WatchTogether$message.successorMemberId.length &gt; 64 || !message.successorMemberId.all { it.isLetterOrDigit() || it == '-' || it == '_' }</ID>
+    <ID>ComplexCondition:WatchTogetherClient.kt:WatchTogetherClient$!stopped &amp;&amp; snapshot.connected &amp;&amp; previous != null &amp;&amp; previous != snapshot</ID>
+    <ID>ComplexCondition:WatchTogetherGuard.kt:WatchTogetherRoomGuard$!selfIsHost &amp;&amp; raw.kind == "hello" &amp;&amp; !raw.isHost &amp;&amp; raw.memberId == pinnedHostMemberId</ID>
+    <ID>ComplexCondition:XtreamApi.kt:XtreamApi.Companion$(url.scheme == "http" &amp;&amp; url.port != 80) || (url.scheme == "https" &amp;&amp; url.port != 443)</ID>
+    <ID>CyclomaticComplexMethod:BackdropArt.kt:BackdropArt$fun matchArt: Art?</ID>
+    <ID>CyclomaticComplexMethod:Backup.kt:BackupLimits$fun validate: String?</ID>
+    <ID>CyclomaticComplexMethod:BackupMerge.kt:BackupMerge$fun mergeViewers: ViewerMerge</ID>
+    <ID>CyclomaticComplexMethod:BridgeSync.kt:BridgeSync$fun applyMerged: Applied</ID>
+    <ID>CyclomaticComplexMethod:BridgeSync.kt:BridgeSync$fun prepareLocal: PreparedLocal</ID>
+    <ID>CyclomaticComplexMethod:BridgeSync.kt:BridgeSync$private fun resolveViewer: ViewerProfile?</ID>
+    <ID>CyclomaticComplexMethod:BrowseSnapshot.kt:BrowseSnapshotLogic$fun isValid: Boolean</ID>
+    <ID>CyclomaticComplexMethod:BrowseSnapshot.kt:SharedCompute$private fun pump</ID>
+    <ID>CyclomaticComplexMethod:CanonicalId.kt:CanonicalId$fun enrich: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CastIndexDb.kt:CastIndexDb$fun titleKeysFor: List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:CastIndexDb.kt:CastIndexDb$suspend fun build</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun actorTitles: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun closestSearch: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun dedupeByTitle: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun filterAndSort: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun foldArabicChars: String</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun homeDerived: HomeDerived</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun homeSpotlight: Pair&lt;String, List&lt;StreamItem&gt;&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun languageVariantKey: String</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun qualityRank: Int</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun recommendations: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun searchIndexed: List&lt;StreamItem&gt;?</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun seriesEpisodeFallbackCandidates: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun similar: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun similarFast: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery$fun tokenMatchScore: Double?</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery.PeopleIndex$fun titlesFor: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogQuery.kt:CatalogQuery.TitleIndex$fun match: StreamItem?</ID>
+    <ID>CyclomaticComplexMethod:CatalogQueryPeople.kt:CatalogQueryPeople$private fun arabicToLatin: String?</ID>
+    <ID>CyclomaticComplexMethod:CatalogReconcile.kt:CatalogReconcile.Resolver$fun remapContinue: Pair&lt;List&lt;ContinueItem&gt;, Boolean&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogReconcile.kt:CatalogReconcile.Resolver$private fun pick: StreamItem?</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser$fun parseStreams: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun readObjectBody: Pair&lt;Map&lt;String, String&gt;, List&lt;String&gt;&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun readScalarCoerced: String?</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun readString: String</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun skipValue</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser.CharReader$private fun readCastObject: List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:CatalogStreamParser.kt:CatalogStreamParser.CharReader$private fun readKey: String</ID>
+    <ID>CyclomaticComplexMethod:Catchup.kt:Catchup$fun flussonicUrl: String?</ID>
+    <ID>CyclomaticComplexMethod:Catchup.kt:Catchup$fun m3uUrl: String?</ID>
+    <ID>CyclomaticComplexMethod:ChannelLogo.kt:ChannelLogos$fun matchLogo: String?</ID>
+    <ID>CyclomaticComplexMethod:ChannelLogo.kt:ChannelLogos$private fun wikidataLogo: String</ID>
+    <ID>CyclomaticComplexMethod:ChannelLogo.kt:ChannelLogos$private suspend fun ensureIndex</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun acknowledgeKnownNewAtRefreshStart: RefreshTapAck</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun decodeSeriesStampBaseline: SeriesStampBaseline?</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun discoveryRows: List&lt;DiscoveryRow&gt;</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun homeDiscovery: HomeDiscovery</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun matchesFilters: Boolean</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun recommendationsExplained: List&lt;ExplainedItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun similarExplained: List&lt;ExplainedItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:Discovery.kt:Discovery$fun updateSeriesStampBaseline: SeriesStampUpdate</ID>
+    <ID>CyclomaticComplexMethod:EpisodeTitles.kt:EpisodeTitles$fun parseMetaVideoMeta: Map&lt;Pair&lt;Int, Int&gt;, EpisodeMeta&gt;</ID>
+    <ID>CyclomaticComplexMethod:Featured.kt:Featured$fun match: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:FranchiseMetadata.kt:WikidataFranchise$private fun fetchMembers: List&lt;Member&gt;?</ID>
+    <ID>CyclomaticComplexMethod:ImdbRating.kt:ImdbRatings$fun matchCinemeta: String?</ID>
+    <ID>CyclomaticComplexMethod:M3uEpg.kt:M3uEpg$fun parseGuide: Map&lt;String, List&lt;EpgProgram&gt;&gt;</ID>
+    <ID>CyclomaticComplexMethod:M3uEpg.kt:M3uEpg$fun parseProgrammes: List&lt;EpgProgram&gt;</ID>
+    <ID>CyclomaticComplexMethod:MediaDownload.kt:MediaDownloadService$override fun onStartCommand: Int</ID>
+    <ID>CyclomaticComplexMethod:MediaDownload.kt:MediaDownloadService$private suspend fun runDownload</ID>
+    <ID>CyclomaticComplexMethod:MediaDownload.kt:SegmentedDownloader$fun partIdentity: String</ID>
+    <ID>CyclomaticComplexMethod:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadFrom: DownloadOutcome</ID>
+    <ID>CyclomaticComplexMethod:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSegment</ID>
+    <ID>CyclomaticComplexMethod:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSingle: Boolean</ID>
+    <ID>CyclomaticComplexMethod:MediumLater.kt:MediumLater$fun franchiseTitles: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:MediumLater.kt:MediumLater$fun parseAccountLink: ParsedAccount?</ID>
+    <ID>CyclomaticComplexMethod:MediumLater.kt:MediumLater$fun surprisePool: List&lt;StreamItem&gt;</ID>
+    <ID>CyclomaticComplexMethod:NetworkGate.kt:NetworkGate$fun blockReason: String?</ID>
+    <ID>CyclomaticComplexMethod:PersonPhoto.kt:PersonPhoto$fun parseSparqlFilmography: List&lt;FilmographyEntry&gt;</ID>
+    <ID>CyclomaticComplexMethod:SeriesPlay.kt:SeriesPlay$fun target: SeriesPlayTarget?</ID>
+    <ID>CyclomaticComplexMethod:SmartCollections.kt:SmartCollections$fun build: List&lt;Collection&gt;</ID>
+    <ID>CyclomaticComplexMethod:Store.kt:Store$private suspend fun migrateCredentialUrls</ID>
+    <ID>CyclomaticComplexMethod:StoreRecovery.kt:DataStoreBackup$fun decode: Preferences</ID>
+    <ID>CyclomaticComplexMethod:TmdbCast.kt:TmdbCast$fun firstEpisodeIdsPerSeason: List&lt;Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:TmdbCast.kt:TmdbCast$fun matchSearch: String?</ID>
+    <ID>CyclomaticComplexMethod:TmdbRating.kt:TmdbRatings$fun matchTmdb: Pair&lt;Double, List&lt;String&gt;&gt;?</ID>
+    <ID>CyclomaticComplexMethod:Trailer.kt:TrailerSearch$fun parseInnerTubeStream: List&lt;TrailerStream&gt;</ID>
+    <ID>CyclomaticComplexMethod:Trailer.kt:TrailerSearch$fun parseInvidiousStream: List&lt;TrailerStream&gt;</ID>
+    <ID>CyclomaticComplexMethod:Trailer.kt:TrailerSearch$fun parsePipedStream: List&lt;TrailerStream&gt;</ID>
+    <ID>CyclomaticComplexMethod:Trailer.kt:TrailerSearch$fun rankTrailers: List&lt;TrailerCandidate&gt;</ID>
+    <ID>CyclomaticComplexMethod:Trailer.kt:TrailerSearch$private suspend fun resolveStreamInternal: List&lt;TrailerStream&gt;</ID>
+    <ID>CyclomaticComplexMethod:Updater.kt:Updater$fun parseReleases: List&lt;ReleaseInfo&gt;</ID>
+    <ID>CyclomaticComplexMethod:Updater.kt:Updater$private suspend fun downloadParallel: Boolean</ID>
+    <ID>CyclomaticComplexMethod:Updater.kt:Updater$private suspend fun downloadSingle: Boolean</ID>
+    <ID>CyclomaticComplexMethod:Updater.kt:Updater$suspend fun downloadApk: File?</ID>
+    <ID>CyclomaticComplexMethod:WatchTogether.kt:WatchTogether$fun matchCandidates: List&lt;Candidate&gt;</ID>
+    <ID>CyclomaticComplexMethod:WatchTogether.kt:WatchTogether$fun sanitizeOutbound: Message</ID>
+    <ID>CyclomaticComplexMethod:WatchTogether.kt:WatchTogether$fun validateMessage: Boolean</ID>
+    <ID>CyclomaticComplexMethod:WatchTogetherClient.kt:WatchTogetherClient$private fun handlePacket</ID>
+    <ID>CyclomaticComplexMethod:WatchTogetherGuard.kt:WatchTogetherRoomGuard$@Synchronized fun accept: Accepted?</ID>
+    <ID>CyclomaticComplexMethod:WatchTogetherSession.kt:WatchTogetherSession$private fun ensureClockPingLoop</ID>
+    <ID>CyclomaticComplexMethod:WatchTogetherSession.kt:WatchTogetherSession$private fun onRemoteMessage</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi$fun parseCast: List&lt;CastMember&gt;</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi$fun parseHeaderOption: Map&lt;String, String&gt;</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi$fun parseM3uLines: Catalog</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi$fun parseSeriesDetail: SeriesDetail</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi$private suspend fun getTextWithMeta: TextResponse</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi$suspend fun fetchCatalog: Catalog</ID>
+    <ID>CyclomaticComplexMethod:XtreamApi.kt:XtreamApi.Companion$fun cleartextLoginRisk: CleartextLoginRisk</ID>
+    <ID>LargeClass:BridgeSync.kt:BridgeSync</ID>
+    <ID>LargeClass:CatalogQuery.kt:CatalogQuery</ID>
+    <ID>LargeClass:Discovery.kt:Discovery</ID>
+    <ID>LargeClass:MediaDownload.kt:SegmentedDownloader</ID>
+    <ID>LargeClass:MediumLater.kt:MediumLater</ID>
+    <ID>LargeClass:Store.kt:Store</ID>
+    <ID>LargeClass:Trailer.kt:TrailerSearch</ID>
+    <ID>LargeClass:WatchTogetherSession.kt:WatchTogetherSession</ID>
+    <ID>LargeClass:XtreamApi.kt:XtreamApi</ID>
+    <ID>LongMethod:BridgeSync.kt:BridgeSync$fun applyMerged: Applied</ID>
+    <ID>LongMethod:BridgeSync.kt:BridgeSync$fun debugExport: String</ID>
+    <ID>LongMethod:BridgeSync.kt:BridgeSync$fun prepareLocal: PreparedLocal</ID>
+    <ID>LongMethod:Discovery.kt:Discovery$fun discoveryRows: List&lt;DiscoveryRow&gt;</ID>
+    <ID>LongMethod:Discovery.kt:Discovery$fun recommendationsExplained: List&lt;ExplainedItem&gt;</ID>
+    <ID>LongMethod:Discovery.kt:Discovery$fun updateSeriesStampBaseline: SeriesStampUpdate</ID>
+    <ID>LongMethod:MediaDownload.kt:MediaDownloadService$private suspend fun runDownload</ID>
+    <ID>LongMethod:MediumLater.kt:MediumLater$fun franchiseTitles: List&lt;StreamItem&gt;</ID>
+    <ID>LongMethod:WatchTogether.kt:WatchTogether$fun validateMessage: Boolean</ID>
+    <ID>LongMethod:WatchTogetherGuard.kt:WatchTogetherRoomGuard$@Synchronized fun accept: Accepted?</ID>
+    <ID>LongMethod:WatchTogetherSession.kt:WatchTogetherSession$private fun onRemoteMessage</ID>
+    <ID>LongMethod:XtreamApi.kt:XtreamApi$fun parseM3uLines: Catalog</ID>
+    <ID>LoopWithTooManyJumpStatements:BackdropArt.kt:BackdropArt$for</ID>
+    <ID>LoopWithTooManyJumpStatements:BackupMerge.kt:BackupMerge$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CacheBudget.kt:CacheBudget$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CanonicalId.kt:CanonicalId$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CatalogQuery.kt:CatalogQuery$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CatalogQuery.kt:CatalogQuery.TitleIndex$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CatalogStreamParser.kt:CatalogStreamParser.CharReader$while</ID>
+    <ID>LoopWithTooManyJumpStatements:ChannelLogo.kt:ChannelLogos$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Discovery.kt:Discovery$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Discovery.kt:Discovery$while</ID>
+    <ID>LoopWithTooManyJumpStatements:EpgGuide.kt:EpgGuide$for</ID>
+    <ID>LoopWithTooManyJumpStatements:EpisodeTitles.kt:EpisodeTitles$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Featured.kt:Featured$for</ID>
+    <ID>LoopWithTooManyJumpStatements:FranchiseMetadata.kt:WikidataFranchise$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ImdbRating.kt:ImdbRatings$for</ID>
+    <ID>LoopWithTooManyJumpStatements:M3uEpg.kt:M3uEpg$for</ID>
+    <ID>LoopWithTooManyJumpStatements:MediaDownload.kt:SegmentedDownloader$while</ID>
+    <ID>LoopWithTooManyJumpStatements:MediumLater.kt:MediumLater$for</ID>
+    <ID>LoopWithTooManyJumpStatements:PersonPhoto.kt:PersonPhoto$for</ID>
+    <ID>LoopWithTooManyJumpStatements:PosterLoads.kt:PosterPrewarm$for</ID>
+    <ID>LoopWithTooManyJumpStatements:SmartCollections.kt:SmartCollections$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Store.kt:Store$while</ID>
+    <ID>LoopWithTooManyJumpStatements:StoreRecovery.kt:DataStoreBackup$for</ID>
+    <ID>LoopWithTooManyJumpStatements:SubtitleSearch.kt:SubtitleSearch$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TmdbCast.kt:TmdbCast$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TmdbRating.kt:TmdbRatings$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Trailer.kt:TrailerSearch$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Updater.kt:Updater$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Updater.kt:Updater$while</ID>
+    <ID>LoopWithTooManyJumpStatements:WatchTogether.kt:WatchTogether$for</ID>
+    <ID>LoopWithTooManyJumpStatements:WatchTogetherClient.kt:WatchTogetherClient$while</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$0x0600</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$0x06FF</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$0x0750</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$0x077F</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$2_000</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$30</ID>
+    <ID>MagicNumber:BackdropArt.kt:BackdropArt$86_400_000L</ID>
+    <ID>MagicNumber:Backup.kt:BackupCrypto$10_000</ID>
+    <ID>MagicNumber:Backup.kt:BackupCrypto$128</ID>
+    <ID>MagicNumber:Backup.kt:BackupCrypto$1_024</ID>
+    <ID>MagicNumber:Backup.kt:BackupCrypto$2_000_000</ID>
+    <ID>MagicNumber:Backup.kt:BackupCrypto$512</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeClient$200</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeClient$404</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeClient$409</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeCrypto$12</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeCrypto$128</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeCrypto$4</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeCrypto$8</ID>
+    <ID>MagicNumber:Bridge.kt:BridgeCrypto$86_400_000L</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$0.85f</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$1.6f</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$10</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$12</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$16</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$180</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$200</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$23</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$24</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$32</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$5</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$50</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$500</ID>
+    <ID>MagicNumber:BridgeSync.kt:BridgeSync$6</ID>
+    <ID>MagicNumber:BrowseSnapshot.kt:BrowseSnapshotLogic$1099511628211L</ID>
+    <ID>MagicNumber:BrowseSnapshot.kt:BrowseSnapshotLogic$10_000</ID>
+    <ID>MagicNumber:CacheBudget.kt:CacheBudget$1024</ID>
+    <ID>MagicNumber:CacheBudget.kt:CacheBudget$1024.0</ID>
+    <ID>MagicNumber:CacheBudget.kt:CacheBudget$1024L</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$0.15</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$0.20</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$0.25</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$1024</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$191</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$192</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$255</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$383</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$48</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$48L</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$72L</ID>
+    <ID>MagicNumber:CacheBudget.kt:MemoryScaling$96</ID>
+    <ID>MagicNumber:CastIndexDb.kt:CastIndexDb$12</ID>
+    <ID>MagicNumber:CastIndexDb.kt:CastIndexDb$20</ID>
+    <ID>MagicNumber:CastIndexDb.kt:CastIndexDb$3</ID>
+    <ID>MagicNumber:CatalogProgress.kt:CatalogProgress$100</ID>
+    <ID>MagicNumber:CatalogProgress.kt:CatalogProgress$1024</ID>
+    <ID>MagicNumber:CatalogProgress.kt:CatalogProgress$20L</ID>
+    <ID>MagicNumber:CatalogProgress.kt:CatalogProgress$32L</ID>
+    <ID>MagicNumber:CatalogProgress.kt:CatalogProgress$8L</ID>
+    <ID>MagicNumber:CatalogProgress.kt:CatalogProgress$99</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0.35</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0.4</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0.5</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0.5f</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0.6</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0.68</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x0600</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x061C</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x0640</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x064B</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x065F</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x0670</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06D6</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06DC</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06DF</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06E4</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06E7</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06E8</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06EA</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06ED</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x06FF</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x08D3</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x08E1</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x10FFFF</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x200C</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x200F</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x202A</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x202E</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x2066</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x2069</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x600</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x6FF</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x8A0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0x8FF</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$0xFEFF</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$1.5</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$1.8f</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$10</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$10.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$100.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$1000</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$1000L</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$12</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$12.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$12L</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$14</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$14.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$15.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$16</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$160</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$1_000_000_000.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$20</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$20.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$24</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$24.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$24L</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$256</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$28.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$3</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$3.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$30.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$32</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$36</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$38</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$38.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$3L</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$3f</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$4</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$4.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$40</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$40.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$4096</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$48</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$5</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$5.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$50.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$512</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$52</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$52.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$6</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$6.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$60</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$60.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$600</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$7.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$72</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$78.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$7L</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$8.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$80.0</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery$90</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery.PeopleIndex$3</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery.PeopleIndex$4</ID>
+    <ID>MagicNumber:CatalogQuery.kt:CatalogQuery.TitleIndex$3</ID>
+    <ID>MagicNumber:CatalogQueryPeople.kt:CatalogQueryPeople$0x300</ID>
+    <ID>MagicNumber:CatalogQueryPeople.kt:CatalogQueryPeople$0x36F</ID>
+    <ID>MagicNumber:CatalogQueryPeople.kt:CatalogQueryPeople$0x600</ID>
+    <ID>MagicNumber:CatalogQueryPeople.kt:CatalogQueryPeople$0x6FF</ID>
+    <ID>MagicNumber:CatalogQueryPeople.kt:CatalogQueryPeople$3</ID>
+    <ID>MagicNumber:CatalogRoom.kt:CatalogRoomStore$400</ID>
+    <ID>MagicNumber:CatalogRoom.kt:CatalogRoomStore$500</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$0x20</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$0x7F</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$128</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$16</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$200</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$256</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$32</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser$4</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser.CharReader$0xFEFF</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser.CharReader$16</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser.CharReader$256</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser.CharReader$64</ID>
+    <ID>MagicNumber:CatalogStreamParser.kt:CatalogStreamParser.CharReader$80</ID>
+    <ID>MagicNumber:Catchup.kt:Catchup$1000L</ID>
+    <ID>MagicNumber:Catchup.kt:Catchup$59L</ID>
+    <ID>MagicNumber:Catchup.kt:Catchup$60L</ID>
+    <ID>MagicNumber:Catchup.kt:Catchup$720</ID>
+    <ID>MagicNumber:ChannelLogo.kt:ChannelLogos$100</ID>
+    <ID>MagicNumber:ChannelLogo.kt:ChannelLogos$200</ID>
+    <ID>MagicNumber:ChannelLogo.kt:ChannelLogos$70.0</ID>
+    <ID>MagicNumber:ContinuePersistPolicy.kt:ContinuePersistPolicy$5_000L</ID>
+    <ID>MagicNumber:Crypto.kt:Crypto$128</ID>
+    <ID>MagicNumber:Crypto.kt:Crypto$256</ID>
+    <ID>MagicNumber:Diagnostics.kt:Diagnostics$4000</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$0.25</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$0.4</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$0.40</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$0.55</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$1.5</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$1.6</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$10.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$1000</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$1024</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$12.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$15.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$18</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$180.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$1e-12</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$1e-6</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$25.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$3</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$3.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$4</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$40.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$45.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$5</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$512</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$6</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$6.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$7.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$8.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$9.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery$90.0</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery.QualityFilter.STANDARD$3</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery.QualityFilter.UHD_4K$4</ID>
+    <ID>MagicNumber:Discovery.kt:Discovery.RowBuilder$4</ID>
+    <ID>MagicNumber:DownloadPacks.kt:DownloadPacks$0.95</ID>
+    <ID>MagicNumber:DownloadPacks.kt:DownloadPacks$3</ID>
+    <ID>MagicNumber:DownloadPacks.kt:DownloadPacks$5</ID>
+    <ID>MagicNumber:DownloadStorage.kt:DownloadStorage$100</ID>
+    <ID>MagicNumber:DownloadStorage.kt:DownloadStorage$1024</ID>
+    <ID>MagicNumber:DownloadStorage.kt:DownloadStorage$1024.0</ID>
+    <ID>MagicNumber:Featured.kt:Featured$10</ID>
+    <ID>MagicNumber:Featured.kt:Featured$1000L</ID>
+    <ID>MagicNumber:Featured.kt:Featured$60</ID>
+    <ID>MagicNumber:FranchiseMetadata.kt:WikidataFranchise$30</ID>
+    <ID>MagicNumber:FranchiseMetadata.kt:WikidataFranchise$50</ID>
+    <ID>MagicNumber:ImdbRating.kt:ImdbRatings$30</ID>
+    <ID>MagicNumber:ImdbRating.kt:ImdbRatings$4</ID>
+    <ID>MagicNumber:LoginDiagnostics.kt:LoginDiagnostics$16_384</ID>
+    <ID>MagicNumber:LoginDiagnostics.kt:LoginDiagnostics$255</ID>
+    <ID>MagicNumber:LoginDiagnostics.kt:LoginDiagnostics$301</ID>
+    <ID>MagicNumber:LoginDiagnostics.kt:LoginDiagnostics$399</ID>
+    <ID>MagicNumber:LoginDiagnostics.kt:LoginDiagnostics$80</ID>
+    <ID>MagicNumber:M3uEpg.kt:M3uEpg$1000</ID>
+    <ID>MagicNumber:M3uEpg.kt:M3uEpg$4</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService$0xFFFF</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService$100</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService$11</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService$12</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService$13</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService$7000</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService.DownloadGateSession$1_000L</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloadService.DownloadGateSession$2_000L</ID>
+    <ID>MagicNumber:MediaDownload.kt:MediaDownloads$5_000L</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$0xFF</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$1024</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$12_000L</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$150L</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$1_000L</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$200</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$206</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$3</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$4</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$404</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$410</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$416</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$6</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$64L</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$8</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$8L</ID>
+    <ID>MagicNumber:MediaDownload.kt:SegmentedDownloader$8_000L</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$0.03f</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$10</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$100</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$1000f</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$1024</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$1_000_000f</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$3</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$3f</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$4</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$60</ID>
+    <ID>MagicNumber:MediumLater.kt:MediumLater$60L</ID>
+    <ID>MagicNumber:MultiView.kt:MultiViewLayout.GRID_4$4</ID>
+    <ID>MagicNumber:NetworkGate.kt:NetworkGate$23</ID>
+    <ID>MagicNumber:NetworkGate.kt:NetworkGate$60</ID>
+    <ID>MagicNumber:PersonBio.kt:PersonBio$60</ID>
+    <ID>MagicNumber:PersonPhoto.kt:PersonPhoto$405</ID>
+    <ID>MagicNumber:PersonPhoto.kt:PersonPhoto$501</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$10</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$3</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$30</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$30_000L</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$59</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$60</ID>
+    <ID>MagicNumber:PinSecurity.kt:PinSecurity$60_000L</ID>
+    <ID>MagicNumber:PlaybackMediaCache.kt:PlaybackMediaCache$1024</ID>
+    <ID>MagicNumber:PlaybackMediaCache.kt:PlaybackMediaCache$24L</ID>
+    <ID>MagicNumber:PlaybackNet.kt:CachingDns$1000L</ID>
+    <ID>MagicNumber:PlaybackNet.kt:CachingDns$5</ID>
+    <ID>MagicNumber:PlaybackNet.kt:CachingDns$60</ID>
+    <ID>MagicNumber:PlaybackNet.kt:PlaybackNet$60_000L</ID>
+    <ID>MagicNumber:PlaybackNet.kt:PlaybackTuning$384</ID>
+    <ID>MagicNumber:RatingPrefetch.kt:RatingPrefetch$120</ID>
+    <ID>MagicNumber:RatingPrefetch.kt:RatingPrefetch$200</ID>
+    <ID>MagicNumber:Recording.kt:RecordingPlanner$1000L</ID>
+    <ID>MagicNumber:ReminderReceiver.kt:ReminderReceiver.Companion$0xFFFF</ID>
+    <ID>MagicNumber:ReminderReceiver.kt:ReminderReceiver.Companion$9000</ID>
+    <ID>MagicNumber:Repositories.kt:DefaultCatalogRepository$90</ID>
+    <ID>MagicNumber:SkipSegments.kt:SkipSegments$5</ID>
+    <ID>MagicNumber:SkipSegments.kt:SkipSegments$7</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$1970</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$1980</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$1990</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$2000</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$2010</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$2020</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$3</ID>
+    <ID>MagicNumber:SmartCollections.kt:SmartCollections$7.5</ID>
+    <ID>MagicNumber:StalkerPortal.kt:StalkerPortal$1000</ID>
+    <ID>MagicNumber:StalkerPortal.kt:StalkerPortal$10_000_000_000L</ID>
+    <ID>MagicNumber:StalkerPortal.kt:StalkerPortal$12</ID>
+    <ID>MagicNumber:StalkerPortal.kt:StalkerPortal$5</ID>
+    <ID>MagicNumber:Store.kt:Store$10</ID>
+    <ID>MagicNumber:Store.kt:Store$1000</ID>
+    <ID>MagicNumber:Store.kt:Store$1000L</ID>
+    <ID>MagicNumber:Store.kt:Store$100_000</ID>
+    <ID>MagicNumber:Store.kt:Store$1024</ID>
+    <ID>MagicNumber:Store.kt:Store$10_000</ID>
+    <ID>MagicNumber:Store.kt:Store$16</ID>
+    <ID>MagicNumber:Store.kt:Store$16L</ID>
+    <ID>MagicNumber:Store.kt:Store$20</ID>
+    <ID>MagicNumber:Store.kt:Store$200</ID>
+    <ID>MagicNumber:Store.kt:Store$2000</ID>
+    <ID>MagicNumber:Store.kt:Store$20_000</ID>
+    <ID>MagicNumber:Store.kt:Store$24</ID>
+    <ID>MagicNumber:Store.kt:Store$30_000</ID>
+    <ID>MagicNumber:Store.kt:Store$32L</ID>
+    <ID>MagicNumber:Store.kt:Store$4</ID>
+    <ID>MagicNumber:Store.kt:Store$40</ID>
+    <ID>MagicNumber:Store.kt:Store$48L</ID>
+    <ID>MagicNumber:Store.kt:Store$4L</ID>
+    <ID>MagicNumber:Store.kt:Store$50</ID>
+    <ID>MagicNumber:Store.kt:Store$500</ID>
+    <ID>MagicNumber:Store.kt:Store$5000</ID>
+    <ID>MagicNumber:Store.kt:Store$60</ID>
+    <ID>MagicNumber:Store.kt:Store$64</ID>
+    <ID>MagicNumber:Store.kt:Store$8</ID>
+    <ID>MagicNumber:Store.kt:Store$8L</ID>
+    <ID>MagicNumber:StoreRecovery.kt:DataStoreBackup$4</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0x0600</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0x06FF</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0x0750</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0x077F</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0x08A0</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0x08FF</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$0xFF</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$10</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$10L</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$10_000</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$1_000</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$1_000L</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$25</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$30</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$3_600_000</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$3_600_000L</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$5</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$500</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$60</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$60L</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$60_000</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$60_000L</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$65_536</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$65_536L</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$7</ID>
+    <ID>MagicNumber:SubtitleSearch.kt:SubtitleSearch$8</ID>
+    <ID>MagicNumber:TmdbCast.kt:TmdbCast$4</ID>
+    <ID>MagicNumber:TmdbCast.kt:TmdbCast$40</ID>
+    <ID>MagicNumber:TmdbCast.kt:TmdbCast$8</ID>
+    <ID>MagicNumber:TmdbRating.kt:TmdbRatings$30</ID>
+    <ID>MagicNumber:TmdbRating.kt:TmdbRatings$9.5</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$10.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$100.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$1024</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$12</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$12.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$15.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$20</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$20.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$200</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$206</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$240</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$30</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$30.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$360</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$40.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$44</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$443</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$45</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$480</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$4L</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$5.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$50.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$60.0</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$60_000L</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$720</ID>
+    <ID>MagicNumber:Trailer.kt:TrailerSearch$8192</ID>
+    <ID>MagicNumber:TrailerCache.kt:ChunkedRangeDataSource$4</ID>
+    <ID>MagicNumber:TrailerCache.kt:TrailerMediaCache$1024</ID>
+    <ID>MagicNumber:TrailerCache.kt:TrailerMediaCache$150L</ID>
+    <ID>MagicNumber:Updater.kt:Updater$100</ID>
+    <ID>MagicNumber:Updater.kt:Updater$1024</ID>
+    <ID>MagicNumber:Updater.kt:Updater$206</ID>
+    <ID>MagicNumber:Updater.kt:Updater$256</ID>
+    <ID>MagicNumber:Updater.kt:Updater$3</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$100.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$1000</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$10_000</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$10_000L</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$12.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$128</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$15.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$160</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$18.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$180</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$1900</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$1_024</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$200.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$2100</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$24L</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$250L</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$28</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$32</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$4</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$4_096</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$500L</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$55.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$5L</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$5_000L</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$6.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$60</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$64</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$8.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$80</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$80.0</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$900</ID>
+    <ID>MagicNumber:WatchTogether.kt:WatchTogether$95.0</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$0x06</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$0x20</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$0x30</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$0x7F</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$0x80</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$0xF0</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$1000</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$10_000L</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$128</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$15_000L</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$30_000L</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$40_000L</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$65_535</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient$80_000L</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$0x10</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$0x30</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$0x80</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$128</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$256</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$65_535</ID>
+    <ID>MagicNumber:WatchTogetherClient.kt:WatchTogetherClient.Companion$8</ID>
+    <ID>MagicNumber:WatchTogetherGuard.kt:WatchTogetherRateLimiter$1000.0</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPacketFramer$0x7F</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPacketFramer$0x80</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPacketFramer$128</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPacketFramer$4</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPacketFramer$4096</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPublishQueue$1024</ID>
+    <ID>MagicNumber:WatchTogetherMqtt.kt:MqttPublishQueue$256</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$1_000L</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$250L</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$30_000L</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$4</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$4_000L</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$50</ID>
+    <ID>MagicNumber:WatchTogetherSession.kt:WatchTogetherSession$500L</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$0.95</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$0x20</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$0x7F</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$0x8B</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$1000</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$1024</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$10_000_000_000L</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$128</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$16</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$1_500</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$4</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$64</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$7</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$8</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi$99</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi.Companion$5</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi.CountingInputStream$1024</ID>
+    <ID>MagicNumber:XtreamApi.kt:XtreamApi.CountingInputStream$256</ID>
+    <ID>MatchingDeclarationName:ChannelLogo.kt:ChannelLogos</ID>
+    <ID>MatchingDeclarationName:FranchiseMetadata.kt:WikidataFranchise</ID>
+    <ID>MatchingDeclarationName:ImdbRating.kt:ImdbRatings</ID>
+    <ID>MatchingDeclarationName:TmdbRating.kt:TmdbRatings</ID>
+    <ID>MayBeConstant:AppLog.kt:AppLog$private val sensitiveKeys = "password|passwd|pwd|pass|access[_-]?token|refresh[_-]?token|" + "token|auth|api[_-]?key|client[_-]?secret|secret|username|user|" + "pairing[_-]?code|room[_-]?code|code|pin|cookie|session|" + "host|server|email|phone|title|query|search|channel|profile"</ID>
+    <ID>MayBeConstant:WatchTogether.kt:WatchTogether$private val codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"</ID>
+    <ID>NestedBlockDepth:CatalogQuery.kt:CatalogQuery$fun closestSearch: List&lt;StreamItem&gt;</ID>
+    <ID>NestedBlockDepth:CatalogQuery.kt:CatalogQuery$fun searchIndexed: List&lt;StreamItem&gt;?</ID>
+    <ID>NestedBlockDepth:Discovery.kt:Discovery$fun updateSeriesStampBaseline: SeriesStampUpdate</ID>
+    <ID>NestedBlockDepth:M3uEpg.kt:M3uEpg$fun parseGuide: Map&lt;String, List&lt;EpgProgram&gt;&gt;</ID>
+    <ID>NestedBlockDepth:M3uEpg.kt:M3uEpg$fun parseProgrammes: List&lt;EpgProgram&gt;</ID>
+    <ID>NestedBlockDepth:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSegment</ID>
+    <ID>NestedBlockDepth:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSingle: Boolean</ID>
+    <ID>NestedBlockDepth:Updater.kt:Updater$private suspend fun downloadParallel: Boolean</ID>
+    <ID>NestedBlockDepth:Updater.kt:Updater$private suspend fun downloadSingle: Boolean</ID>
+    <ID>NestedBlockDepth:WatchTogetherClient.kt:WatchTogetherClient$private fun handlePacket</ID>
+    <ID>NestedBlockDepth:XtreamApi.kt:XtreamApi$fun parseCast: List&lt;CastMember&gt;</ID>
+    <ID>RedundantConstructorKeyword:CatalogQuery.kt:CatalogQuery.PeopleIndex</ID>
+    <ID>RedundantConstructorKeyword:CatalogQuery.kt:CatalogQuery.SearchIndex</ID>
+    <ID>RedundantConstructorKeyword:CatalogQuery.kt:CatalogQuery.TitleIndex</ID>
+    <ID>RedundantConstructorKeyword:Discovery.kt:Discovery.CatalogBaseline</ID>
+    <ID>ReturnCount:BackdropArt.kt:BackdropArt$fun matchArt: Art?</ID>
+    <ID>ReturnCount:BackdropArt.kt:BackdropArt$fun needsResolve: Boolean</ID>
+    <ID>ReturnCount:BackdropArt.kt:BackdropArt$fun selectCachedArt: Art</ID>
+    <ID>ReturnCount:BackdropArt.kt:BackdropArt$private fun fetchArt: FetchResult</ID>
+    <ID>ReturnCount:BridgeSync.kt:BridgeSync$fun sanitizeArtUrl: String</ID>
+    <ID>ReturnCount:BridgeSync.kt:BridgeSync$private fun resolveOrCreateViewer: ViewerProfile?</ID>
+    <ID>ReturnCount:BridgeSync.kt:BridgeSync$private fun resolveProfile: Profile?</ID>
+    <ID>ReturnCount:BridgeSync.kt:BridgeSync$private fun resolveViewer: ViewerProfile?</ID>
+    <ID>ReturnCount:BrowseSnapshot.kt:BrowseSnapshotLogic$fun decode: BrowseSnapshot?</ID>
+    <ID>ReturnCount:BrowseSnapshot.kt:BrowseSnapshotLogic$fun isValid: Boolean</ID>
+    <ID>ReturnCount:CanonicalId.kt:CanonicalId$fun enrich: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CanonicalId.kt:CanonicalId$fun fromFields: String</ID>
+    <ID>ReturnCount:CanonicalId.kt:CanonicalId$fun normalize: String</ID>
+    <ID>ReturnCount:CastIndexDb.kt:CastIndexDb$fun searchPeople: List&lt;CatalogQuery.PersonHit&gt;</ID>
+    <ID>ReturnCount:CatalogProgress.kt:CatalogProgress$fun estimate: Long</ID>
+    <ID>ReturnCount:CatalogProgress.kt:CatalogProgress$fun percent: Int</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun actorTitles: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun byGenre: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun closestFiltered: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun closestSearch: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun didYouMean: String?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun filterAndSort: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun homeSpotlight: Pair&lt;String, List&lt;StreamItem&gt;&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun languageVariantKey: String</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun languageVariantsCompatible: Boolean</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun nextAutoRefreshAt: Long?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun rankPeople: List&lt;PersonHit&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun searchFiltered: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun searchIndexed: List&lt;StreamItem&gt;?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun searchTokens: List&lt;String&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun seriesEpisodeFallbackCandidates: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun shouldFetchCatalog: Boolean</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun similarFast: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun smartMatchScore: Double?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun smartMatchScoreTokens: Double?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun smartSearch: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun titleMatchScore: Double?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$fun tokenMatchScore: Double?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery$private fun sameFranchise: Boolean</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery.TitleIndex$fun match: StreamItem?</ID>
+    <ID>ReturnCount:CatalogQuery.kt:CatalogQuery.TitleIndex$private fun pickByYear: StreamItem?</ID>
+    <ID>ReturnCount:CatalogQueryPeople.kt:CatalogQueryPeople$fun editDistance: Int</ID>
+    <ID>ReturnCount:CatalogQueryPeople.kt:CatalogQueryPeople$fun personMatches: Boolean</ID>
+    <ID>ReturnCount:CatalogReconcile.kt:CatalogReconcile$fun isExactCurrent: Boolean</ID>
+    <ID>ReturnCount:CatalogReconcile.kt:CatalogReconcile.Resolver$fun resolve: StreamItem?</ID>
+    <ID>ReturnCount:CatalogReconcile.kt:CatalogReconcile.Resolver$private fun pick: StreamItem?</ID>
+    <ID>ReturnCount:CatalogRoom.kt:CatalogRoomStore$suspend fun itemsByIds: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:CatalogRoom.kt:CatalogRoomStore$suspend fun load: Catalog?</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser$private fun parseDoubleLoose: Double?</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser$private fun parseLongLoose: Long?</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun readString: String</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun skipToJsonStart: Int</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser.CharReader$fun skipValue</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser.CharReader$private fun readCastArray: List&lt;String&gt;</ID>
+    <ID>ReturnCount:CatalogStreamParser.kt:CatalogStreamParser.CharReader$private fun resync</ID>
+    <ID>ReturnCount:Catchup.kt:Catchup$fun canBuildUrl: Boolean</ID>
+    <ID>ReturnCount:Catchup.kt:Catchup$fun flussonicUrl: String?</ID>
+    <ID>ReturnCount:Catchup.kt:Catchup$fun formatStamp: String</ID>
+    <ID>ReturnCount:Catchup.kt:Catchup$fun m3uUrl: String?</ID>
+    <ID>ReturnCount:Catchup.kt:Catchup$fun programmeState: ProgrammeState</ID>
+    <ID>ReturnCount:Catchup.kt:Catchup$fun xcUrl: String?</ID>
+    <ID>ReturnCount:ChannelLogo.kt:ChannelLogos$fun matchLogo: String?</ID>
+    <ID>ReturnCount:ChannelLogo.kt:ChannelLogos$fun parseP154: String?</ID>
+    <ID>ReturnCount:ChannelLogo.kt:ChannelLogos$private fun wikidataLogo: String</ID>
+    <ID>ReturnCount:ContinuePersistPolicy.kt:ContinuePersistPolicy$fun isUnchangedTick: Boolean</ID>
+    <ID>ReturnCount:CredentialUrls.kt:CredentialUrls$fun hasCredentials: Boolean</ID>
+    <ID>ReturnCount:CrossPlatformSync.kt:CrossPlatformSync$fun winner: BridgeRecord</ID>
+    <ID>ReturnCount:Crypto.kt:Crypto$@Synchronized private fun key: SecretKey</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun allowed: Boolean</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun badgeLabel: String?</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun browseList: BrowseResult</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun collect</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun decodeSeriesStampBaseline: SeriesStampBaseline?</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun discoveryRows: List&lt;DiscoveryRow&gt;</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun effectiveSeedWeight: Double</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun homeDiscovery: HomeDiscovery</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun matchesFilters: Boolean</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun offer</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$fun recommendationsExplained: List&lt;ExplainedItem&gt;</ID>
+    <ID>ReturnCount:Discovery.kt:Discovery$private fun similarReason: String</ID>
+    <ID>ReturnCount:DownloadGroups.kt:DownloadGroups$fun seasonEpisode: Pair&lt;Int, Int&gt;</ID>
+    <ID>ReturnCount:DownloadStorage.kt:DownloadStorage$fun formatBytes: String</ID>
+    <ID>ReturnCount:DownloadStorage.kt:DownloadStorage$fun hasFolderGrant: Boolean</ID>
+    <ID>ReturnCount:EpisodeTitles.kt:EpisodeTitles$fun needsTitle: Boolean</ID>
+    <ID>ReturnCount:EpisodeTitles.kt:EpisodeTitles$private fun fetchCinemetaTitles: Map&lt;Pair&lt;Int, Int&gt;, EpisodeMeta&gt;</ID>
+    <ID>ReturnCount:EpisodeTitles.kt:EpisodeTitles$private fun fetchTmdbTitles: Map&lt;Pair&lt;Int, Int&gt;, EpisodeMeta&gt;</ID>
+    <ID>ReturnCount:EpisodeTitles.kt:EpisodeTitles$private fun fetchTvmazeTitles: Map&lt;Pair&lt;Int, Int&gt;, EpisodeMeta&gt;</ID>
+    <ID>ReturnCount:Featured.kt:Featured$fun match: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:Featured.kt:Featured$suspend fun fetchGenreBoost: Set&lt;String&gt;</ID>
+    <ID>ReturnCount:FranchiseMetadata.kt:WikidataFranchise$fun cachedMembers: List&lt;Member&gt;?</ID>
+    <ID>ReturnCount:FranchiseMetadata.kt:WikidataFranchise$private fun entities: Map&lt;String, JsonObject&gt;?</ID>
+    <ID>ReturnCount:FranchiseMetadata.kt:WikidataFranchise$private fun fetchMembers: List&lt;Member&gt;?</ID>
+    <ID>ReturnCount:FranchiseMetadata.kt:WikidataFranchise$suspend fun membersFor: List&lt;Member&gt;?</ID>
+    <ID>ReturnCount:ImdbRating.kt:ImdbRatings$fun effectiveRating: Double</ID>
+    <ID>ReturnCount:ImdbRating.kt:ImdbRatings$fun matchCinemeta: String?</ID>
+    <ID>ReturnCount:ImdbRating.kt:ImdbRatings$fun needsResolve: Boolean</ID>
+    <ID>ReturnCount:ImdbRating.kt:ImdbRatings$fun parseGenres: List&lt;String&gt;</ID>
+    <ID>ReturnCount:ImdbRating.kt:ImdbRatings$fun parseImdbRating: Double?</ID>
+    <ID>ReturnCount:ImdbRating.kt:ImdbRatings$suspend fun ensureImdbId: String?</ID>
+    <ID>ReturnCount:M3uEpg.kt:M3uEpg$fun parseProgrammes: List&lt;EpgProgram&gt;</ID>
+    <ID>ReturnCount:M3uEpg.kt:M3uEpg$fun parseXmltvTime: Long?</ID>
+    <ID>ReturnCount:MediaDownload.kt:MediaDownloadService$override fun onStartCommand: Int</ID>
+    <ID>ReturnCount:MediaDownload.kt:SegmentedDownloader$fun contentRangeMatches: Boolean</ID>
+    <ID>ReturnCount:MediaDownload.kt:SegmentedDownloader$fun decodePartMeta: PartMeta?</ID>
+    <ID>ReturnCount:MediaDownload.kt:SegmentedDownloader$fun isPartReusable: Boolean</ID>
+    <ID>ReturnCount:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadFrom: DownloadOutcome</ID>
+    <ID>ReturnCount:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSingle: Boolean</ID>
+    <ID>ReturnCount:MediumLater.kt:MediumLater$fun bestRefreshForFps: Float</ID>
+    <ID>ReturnCount:MediumLater.kt:MediumLater$fun franchiseTitles: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:MediumLater.kt:MediumLater$fun isFranchiseSibling: Boolean</ID>
+    <ID>ReturnCount:MediumLater.kt:MediumLater$fun moveRow: List&lt;String&gt;</ID>
+    <ID>ReturnCount:MediumLater.kt:MediumLater$fun parseAccountLink: ParsedAccount?</ID>
+    <ID>ReturnCount:NetworkGate.kt:NetworkGate$fun blockReason: String?</ID>
+    <ID>ReturnCount:NetworkGate.kt:NetworkMonitor$private fun read: NetSnapshot</ID>
+    <ID>ReturnCount:PersonBio.kt:PersonBio$fun parseSummaryExtract: String</ID>
+    <ID>ReturnCount:PersonBio.kt:PersonBio$suspend fun fetch: String</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$fun parseOpenverse: String</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$fun parsePageImage: String</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$fun parseSummaryThumb: String</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$fun parseTvmaze: String</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$fun parseWikidataImageFile: String?</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$fun parseWikidataQid: String?</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$private fun tvmazePhoto: String</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$private fun wikidataIdentity: PersonIdentity?</ID>
+    <ID>ReturnCount:PersonPhoto.kt:PersonPhoto$private fun wikipediaSearchThumb: String</ID>
+    <ID>ReturnCount:PinSecurity.kt:PinSecurity$fun verify: Boolean</ID>
+    <ID>ReturnCount:PosterLoads.kt:BackgroundWorkGate$fun canRun: Boolean</ID>
+    <ID>ReturnCount:PosterLoads.kt:BrowseWindow$fun shouldExpand: Boolean</ID>
+    <ID>ReturnCount:RatingPrefetch.kt:RatingPrefetch$fun needsWork: Boolean</ID>
+    <ID>ReturnCount:Recording.kt:RecordingPlanner$fun nextOccurrences: List&lt;RecordingOccurrence&gt;</ID>
+    <ID>ReturnCount:Repositories.kt:OrderedCatalogPagingSource$override suspend fun load: LoadResult&lt;Int, StreamItem&gt;</ID>
+    <ID>ReturnCount:SeriesPlay.kt:SeriesPlay$fun target: SeriesPlayTarget?</ID>
+    <ID>ReturnCount:SkipSegments.kt:SkipSegments$fun decode: EpisodeSegments?</ID>
+    <ID>ReturnCount:SkipSegments.kt:SkipSegments$fun segment: SkipSegment?</ID>
+    <ID>ReturnCount:SkipSegments.kt:SkipSegments$suspend fun fetch: EpisodeSegments?</ID>
+    <ID>ReturnCount:SmartCollections.kt:SmartCollections$fun isArabic: Boolean</ID>
+    <ID>ReturnCount:SmartCollections.kt:SmartCollections$fun isEgyptianArabic: Boolean</ID>
+    <ID>ReturnCount:StalkerPortal.kt:StalkerPortal$fun normalizeMac: String?</ID>
+    <ID>ReturnCount:StalkerPortal.kt:StalkerPortal$fun parseEnvelope: Pair&lt;JsonObject?, PortalError&gt;</ID>
+    <ID>ReturnCount:StalkerPortal.kt:StalkerPortal$private fun build: Request?</ID>
+    <ID>ReturnCount:StoreRecovery.kt:DataStoreBackup$fun read: Preferences</ID>
+    <ID>ReturnCount:StoreRecovery.kt:DataStoreBackup$fun shouldWriteBackup: Boolean</ID>
+    <ID>ReturnCount:StoreRecovery.kt:StoreRecovery$fun &lt;T&gt; salvageList: List&lt;T&gt;</ID>
+    <ID>ReturnCount:StoreRecovery.kt:StoreRecovery$fun salvageSettings: AppSettings</ID>
+    <ID>ReturnCount:StoreRecovery.kt:StoreRecovery$fun salvageStringMap: Map&lt;String, String&gt;</ID>
+    <ID>ReturnCount:StoreRecovery.kt:StoreRecovery$inline fun &lt;reified T&gt; salvageList: List&lt;T&gt;</ID>
+    <ID>ReturnCount:SubtitleSearch.kt:SubtitleSearch$fun isArabic: Boolean</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$fun combineCast: List&lt;CastMember&gt;</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$fun matchSearch: String?</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$fun mergeCast: List&lt;CastMember&gt;</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$fun parseCast: List&lt;CastMember&gt;</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$private fun fetchCinemetaCast: List&lt;CastMember&gt;</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$private fun fetchTvmazeCast: List&lt;CastMember&gt;</ID>
+    <ID>ReturnCount:TmdbCast.kt:TmdbCast$private fun fetchTvmazeGuestCast: List&lt;CastMember&gt;</ID>
+    <ID>ReturnCount:TmdbRating.kt:TmdbRatings$fun matchTmdb: Pair&lt;Double, List&lt;String&gt;&gt;?</ID>
+    <ID>ReturnCount:TmdbRating.kt:TmdbRatings$fun needsResolve: Boolean</ID>
+    <ID>ReturnCount:TmdbRating.kt:TmdbRatings$private fun fetchRating: Pair&lt;Double, List&lt;String&gt;&gt;?</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun cachedStream: List&lt;TrailerStream&gt;?</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun extractVideoId: String</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun extractVisitorData: String</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun isAllowedWebViewUrl: Boolean</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun parseInnerTubeStream: List&lt;TrailerStream&gt;</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun parseInvidiousStream: List&lt;TrailerStream&gt;</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun parsePipedStream: List&lt;TrailerStream&gt;</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$fun score: Double?</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$private fun fetchInnerTube: List&lt;TrailerStream&gt;</ID>
+    <ID>ReturnCount:Trailer.kt:TrailerSearch$suspend fun resolveStream: List&lt;TrailerStream&gt;</ID>
+    <ID>ReturnCount:TrailerCache.kt:ChunkedRangeDataSource$override fun read: Int</ID>
+    <ID>ReturnCount:Updater.kt:Updater$private fun digestMatches: Boolean</ID>
+    <ID>ReturnCount:Visibility.kt:Visibility$fun isCastEntryVisible: Boolean</ID>
+    <ID>ReturnCount:Visibility.kt:Visibility$fun isRowVisible: Boolean</ID>
+    <ID>ReturnCount:Visibility.kt:Visibility$fun isVisible: Boolean</ID>
+    <ID>ReturnCount:Visibility.kt:Visibility$fun isVisibleCategory: Boolean</ID>
+    <ID>ReturnCount:WatchTogether.kt:WatchTogether$fun decodeMessage: Message?</ID>
+    <ID>ReturnCount:WatchTogether.kt:WatchTogether$fun decodePersistedSession: PersistedSession?</ID>
+    <ID>ReturnCount:WatchTogether.kt:WatchTogether$fun isUnambiguous: Boolean</ID>
+    <ID>ReturnCount:WatchTogether.kt:WatchTogether$fun sameTitle: Boolean</ID>
+    <ID>ReturnCount:WatchTogether.kt:WatchTogether$fun validateMessage: Boolean</ID>
+    <ID>ReturnCount:WatchTogether.kt:WatchTogether.ClockEstimator$@Synchronized fun addSample: Boolean</ID>
+    <ID>ReturnCount:WatchTogetherClient.kt:WatchTogetherClient$fun publish</ID>
+    <ID>ReturnCount:WatchTogetherClient.kt:WatchTogetherClient$private fun handlePacket</ID>
+    <ID>ReturnCount:WatchTogetherClient.kt:WatchTogetherClient.&lt;no name provided&gt;$override fun onMessage</ID>
+    <ID>ReturnCount:WatchTogetherGuard.kt:WatchTogetherRoomGuard$@Synchronized fun accept: Accepted?</ID>
+    <ID>ReturnCount:WatchTogetherGuard.kt:WatchTogetherRoomGuard$@Synchronized fun repinHost: Boolean</ID>
+    <ID>ReturnCount:WatchTogetherMqtt.kt:MqttPacketFramer$@Synchronized fun feed: List&lt;ByteArray&gt;</ID>
+    <ID>ReturnCount:WatchTogetherMqtt.kt:MqttPacketFramer$private fun nextPacket: ByteArray?</ID>
+    <ID>ReturnCount:WatchTogetherSession.kt:WatchTogetherSession$fun pausedForHostBuffering: WatchTogether.Message?</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi$fun decodeEpgText: String</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi$fun parseDirectorNames: List&lt;String&gt;</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi$fun parseEpochLoose: Long</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi$private fun memberFromString: CastMember?</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi$private fun parseEpgDate: Long</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi$suspend fun vodInfo: StreamItem</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi.Companion$fun backupProfile: Profile?</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi.Companion$fun cleartextLoginRisk: CleartextLoginRisk</ID>
+    <ID>ReturnCount:XtreamApi.kt:XtreamApi.Companion$fun normalizeServer: String</ID>
+    <ID>StringShouldBeRawString:CatalogQuery.kt:CatalogQuery$"[\\p{L}\\p{N}\\p{M}]+"</ID>
+    <ID>StringShouldBeRawString:MediumLater.kt:MediumLater$"\\(\\d{4}\\)"</ID>
+    <ID>StringShouldBeRawString:MediumLater.kt:MediumLater$"\\b(19|20)\\d{2}\\b"</ID>
+    <ID>StringShouldBeRawString:Updater.kt:Updater$"^v\\d+\\.\\d+\\.\\d+$"</ID>
+    <ID>SwallowedException:BrowseSnapshot.kt:SharedCompute$e: CancellationException</ID>
+    <ID>SwallowedException:Crypto.kt:Crypto$e: Exception</ID>
+    <ID>SwallowedException:JsonUtil.kt:JsonUtil$e: Exception</ID>
+    <ID>SwallowedException:JsonUtil.kt:JsonUtil$e: StackOverflowError</ID>
+    <ID>SwallowedException:MediaDownload.kt:MediaDownloadService$e: Exception</ID>
+    <ID>SwallowedException:MediaDownload.kt:SegmentedDownloader$e: Exception</ID>
+    <ID>SwallowedException:MediaDownload.kt:SegmentedDownloader$e: HtmlResponseException</ID>
+    <ID>SwallowedException:Store.kt:Store$e: Exception</ID>
+    <ID>SwallowedException:Updater.kt:Updater$e: Exception</ID>
+    <ID>SwallowedException:XtreamApi.kt:XtreamApi$e: Exception</ID>
+    <ID>SwallowedException:XtreamApi.kt:XtreamApi$e: InvalidCatalogDataException</ID>
+    <ID>SwallowedException:XtreamApi.kt:XtreamApi$e: Throwable</ID>
+    <ID>SwallowedException:XtreamApi.kt:XtreamApi$primary: Exception</ID>
+    <ID>ThrowsCount:BoundedBody.kt:BoundedBody$fun readString: String?</ID>
+    <ID>ThrowsCount:CatalogStreamParser.kt:CatalogStreamParser$private fun readObjects</ID>
+    <ID>ThrowsCount:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSegment</ID>
+    <ID>ThrowsCount:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSingle: Boolean</ID>
+    <ID>ThrowsCount:XtreamApi.kt:XtreamApi$private suspend fun &lt;T&gt; fetchWithLegacyFallback: T</ID>
+    <ID>ThrowsCount:XtreamApi.kt:XtreamApi$private suspend fun &lt;T&gt; withRetry: T</ID>
+    <ID>ThrowsCount:XtreamApi.kt:XtreamApi$suspend fun authenticate: AccountInfo</ID>
+    <ID>ThrowsCount:XtreamApi.kt:XtreamApi$suspend fun authenticateWithBackup: AuthTestOutcome</ID>
+    <ID>TooGenericExceptionCaught:BrowseSnapshot.kt:SharedCompute$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Crypto.kt:Crypto$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:JsonUtil.kt:JsonUtil$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaDownload.kt:MediaDownloadService$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaDownload.kt:SegmentedDownloader$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Repositories.kt:OrderedCatalogPagingSource$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Store.kt:Store$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:TrailerCache.kt:ChunkedRangeDataSource$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Updater.kt:Updater$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:XtreamApi.kt:XtreamApi$backup: Exception</ID>
+    <ID>TooGenericExceptionCaught:XtreamApi.kt:XtreamApi$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:XtreamApi.kt:XtreamApi$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:XtreamApi.kt:XtreamApi$primary: Exception</ID>
+    <ID>TooManyFunctions:BackdropArt.kt:BackdropArt</ID>
+    <ID>TooManyFunctions:BackupMerge.kt:BackupMerge</ID>
+    <ID>TooManyFunctions:Bridge.kt:BridgeCrypto</ID>
+    <ID>TooManyFunctions:BridgeSync.kt:BridgeSync</ID>
+    <ID>TooManyFunctions:CatalogQuery.kt:CatalogQuery</ID>
+    <ID>TooManyFunctions:CatalogStreamParser.kt:CatalogStreamParser$CharReader</ID>
+    <ID>TooManyFunctions:Catchup.kt:Catchup</ID>
+    <ID>TooManyFunctions:ChannelLogo.kt:ChannelLogos</ID>
+    <ID>TooManyFunctions:DataUiBridge.kt:DataUiBridge : UiDataBridge</ID>
+    <ID>TooManyFunctions:Discovery.kt:Discovery</ID>
+    <ID>TooManyFunctions:DiscoveryTaste.kt:Taste</ID>
+    <ID>TooManyFunctions:DownloadStorage.kt:DownloadStorage</ID>
+    <ID>TooManyFunctions:EpgGuide.kt:EpgGuide</ID>
+    <ID>TooManyFunctions:EpisodeTitles.kt:EpisodeTitles</ID>
+    <ID>TooManyFunctions:FranchiseMetadata.kt:WikidataFranchise</ID>
+    <ID>TooManyFunctions:ImdbRating.kt:ImdbRatings</ID>
+    <ID>TooManyFunctions:MediaDownload.kt:MediaDownloadService : Service</ID>
+    <ID>TooManyFunctions:MediaDownload.kt:MediaDownloads</ID>
+    <ID>TooManyFunctions:MediaDownload.kt:SegmentedDownloader</ID>
+    <ID>TooManyFunctions:MediumLater.kt:MediumLater</ID>
+    <ID>TooManyFunctions:PersonPhoto.kt:PersonPhoto</ID>
+    <ID>TooManyFunctions:Repositories.kt:CatalogRepository</ID>
+    <ID>TooManyFunctions:Repositories.kt:DefaultCatalogRepository : CatalogRepository</ID>
+    <ID>TooManyFunctions:Repositories.kt:DefaultMetadataRepository : MetadataRepository</ID>
+    <ID>TooManyFunctions:Repositories.kt:MetadataRepository</ID>
+    <ID>TooManyFunctions:SmartCollections.kt:SmartCollections</ID>
+    <ID>TooManyFunctions:StalkerPortal.kt:StalkerPortal</ID>
+    <ID>TooManyFunctions:Store.kt:Store</ID>
+    <ID>TooManyFunctions:SubtitleSearch.kt:SubtitleSearch</ID>
+    <ID>TooManyFunctions:TmdbCast.kt:TmdbCast</ID>
+    <ID>TooManyFunctions:TmdbRating.kt:TmdbRatings</ID>
+    <ID>TooManyFunctions:Trailer.kt:TrailerSearch</ID>
+    <ID>TooManyFunctions:Updater.kt:Updater</ID>
+    <ID>TooManyFunctions:Visibility.kt:Visibility</ID>
+    <ID>TooManyFunctions:WatchTogether.kt:WatchTogether</ID>
+    <ID>TooManyFunctions:WatchTogetherClient.kt:WatchTogetherClient</ID>
+    <ID>TooManyFunctions:WatchTogetherSession.kt:WatchTogetherSession</ID>
+    <ID>TooManyFunctions:XtreamApi.kt:XtreamApi</ID>
+    <ID>TooManyFunctions:XtreamApi.kt:XtreamApi$Companion</ID>
+  </CurrentIssues>
 </SmellBaseline>

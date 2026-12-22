@@ -1,5 +1,23 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$0.20</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$0.25</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$0.28</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$0.78</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$0.80</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$10</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$2_000L</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$350L</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$3_000L</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$4</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$450L</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$6</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$600L</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$8</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$800L</ID>
+    <ID>MagicNumber:BaselineProfileGenerator.kt:BaselineProfileGenerator$9000</ID>
+    <ID>TooManyFunctions:BaselineProfileGenerator.kt:BaselineProfileGenerator</ID>
+  </CurrentIssues>
 </SmellBaseline>

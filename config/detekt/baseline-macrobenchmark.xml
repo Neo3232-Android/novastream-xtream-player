@@ -1,5 +1,11 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>MagicNumber:StreamoraMacrobenchmark.kt:StreamoraMacrobenchmark$0.28</ID>
+    <ID>MagicNumber:StreamoraMacrobenchmark.kt:StreamoraMacrobenchmark$0.78</ID>
+    <ID>MagicNumber:StreamoraMacrobenchmark.kt:StreamoraMacrobenchmark$10</ID>
+    <ID>MagicNumber:StreamoraMacrobenchmark.kt:StreamoraMacrobenchmark$3</ID>
+    <ID>MagicNumber:StreamoraMacrobenchmark.kt:StreamoraMacrobenchmark$4</ID>
+  </CurrentIssues>
 </SmellBaseline>

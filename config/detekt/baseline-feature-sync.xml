@@ -1,5 +1,14 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:SyncViewModel.kt:SyncViewModel$!local.enabled || pairingCode.isBlank() || !host.dataReady() || host.watching()</ID>
+    <ID>ComplexCondition:SyncViewModel.kt:SyncViewModel$startGeneration != generation || !local.enabled || code != pairingCode || host.watching()</ID>
+    <ID>CyclomaticComplexMethod:SyncViewModel.kt:SyncViewModel$fun schedule</ID>
+    <ID>CyclomaticComplexMethod:SyncViewModel.kt:SyncViewModel$private fun startSync</ID>
+    <ID>LongMethod:SyncViewModel.kt:SyncViewModel$private fun startSync</ID>
+    <ID>ReturnCount:SyncViewModel.kt:SyncViewModel$fun join: Boolean</ID>
+    <ID>TooGenericExceptionCaught:SyncViewModel.kt:SyncViewModel$e: Exception</ID>
+    <ID>TooManyFunctions:SyncViewModel.kt:SyncViewModel</ID>
+  </CurrentIssues>
 </SmellBaseline>

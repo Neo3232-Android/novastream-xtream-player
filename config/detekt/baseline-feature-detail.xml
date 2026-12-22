@@ -1,5 +1,25 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:DetailHelpers.kt:c == '.' || c == '!' || c == '?' || c == '؟' || c == '…'</ID>
+    <ID>CyclomaticComplexMethod:DetailHelpers.kt:fun computeEpisodeSummary: EpisodeSummary</ID>
+    <ID>FunctionNaming:DetailHelpers.kt:@Composable fun CharacterPill</ID>
+    <ID>FunctionNaming:DetailHelpers.kt:@Composable fun DetailGlassAction</ID>
+    <ID>FunctionNaming:DetailHelpers.kt:@Composable fun DetailHero</ID>
+    <ID>FunctionNaming:DetailHelpers.kt:@Composable fun PersonDisplayName</ID>
+    <ID>LongMethod:DetailHelpers.kt:@Composable fun DetailHero</ID>
+    <ID>MagicNumber:DetailHelpers.kt:0.52f</ID>
+    <ID>MagicNumber:DetailHelpers.kt:0.92f</ID>
+    <ID>MagicNumber:DetailHelpers.kt:0xFF38BDF8</ID>
+    <ID>MagicNumber:DetailHelpers.kt:0xFF9BE7FF</ID>
+    <ID>MagicNumber:DetailHelpers.kt:0xFFFF416C</ID>
+    <ID>MagicNumber:DetailHelpers.kt:0xFFFFB3C7</ID>
+    <ID>MagicNumber:DetailHelpers.kt:16f</ID>
+    <ID>MagicNumber:DetailHelpers.kt:40</ID>
+    <ID>MagicNumber:DetailHelpers.kt:50</ID>
+    <ID>MagicNumber:DetailHelpers.kt:9f</ID>
+    <ID>ReturnCount:DetailHelpers.kt:fun computeEpisodeSummary: EpisodeSummary</ID>
+    <ID>ReturnCount:MetadataViewModel.kt:MetadataViewModel$fun enqueue: Boolean</ID>
+  </CurrentIssues>
 </SmellBaseline>

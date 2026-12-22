@@ -1,5 +1,642 @@
 <?xml version="1.0" ?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$(viewerChanged || maturityChanged) &amp;&amp; st.catalog != null &amp;&amp; catalogProfileId == serverId</ID>
+    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$(willInsert || finished0) &amp;&amp; request.type == ContentType.SERIES &amp;&amp; request.itemId.isNotBlank()</ID>
+    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$current.none { it.profileId == item.profileId &amp;&amp; it.type == item.type &amp;&amp; it.itemId == item.itemId &amp;&amp; it.watchedAt == item.watchedAt }</ID>
+    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$settings.downloadWifiOnly || settings.downloadScheduleEnabled || settings.downloadSpeedLimitKbps &gt; 0 || settings.downloadFolderUri.isNotBlank() || !gateAllowed(GateAction.DOWNLOAD)</ID>
+    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$st.viewerProfiles == siblings &amp;&amp; st.activeViewerId == (viewer?.id ?: "") &amp;&amp; st.favorites == favorites &amp;&amp; progress.history == history &amp;&amp; progress.continueWatching == continueWatching &amp;&amp; st.watched == watched &amp;&amp; st.favGroups == groups &amp;&amp; st.tasteSignals == taste &amp;&amp; st.settings == effective &amp;&amp; st.ready == ready</ID>
+    <ID>ComplexCondition:DownloadsScreen.kt:entry.downloadId &lt; 0 &amp;&amp; (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_PAUSED)</ID>
+    <ID>ComplexCondition:HomeScreen.kt:(visibleFavorites.isNotEmpty() || groups.isNotEmpty()) &amp;&amp; catalog != null &amp;&amp; "mylist" !in hiddenRows</ID>
+    <ID>ComplexCondition:HomeScreen.kt:catalog != null &amp;&amp; !state.derivedReady &amp;&amp; state.heroItems.isEmpty() &amp;&amp; state.recentlyAdded.isEmpty() &amp;&amp; state.topRated.isEmpty()</ID>
+    <ID>ComplexCondition:HomeScreen.kt:catalog == null &amp;&amp; state.homeAccount == null &amp;&amp; state.visibleCounts == Triple(0, 0, 0) &amp;&amp; state.catalogLoading</ID>
+    <ID>ComplexCondition:Screens.kt:!resumedLastLive &amp;&amp; state.settings.resumeLastLive &amp;&amp; !gated &amp;&amp; state.catalog != null &amp;&amp; playRequest == null</ID>
+    <ID>ComplexCondition:Screens.kt:state.catalogRefreshPrompt &amp;&amp; currentSection in setOf( Section.HOME, Section.VOD, Section.SERIES, Section.SEARCH, ) &amp;&amp; playRequest == null &amp;&amp; detailItem == null &amp;&amp; actorPerson == null &amp;&amp; overlay == null &amp;&amp; !state.catalogUpdating</ID>
+    <ID>ComplexCondition:Screens.kt:state.ready &amp;&amp; state.settings.appLockEnabled &amp;&amp; !appUnlocked &amp;&amp; playRequest == null</ID>
+    <ID>ComplexCondition:ScreensChrome.kt:item != null &amp;&amp; item.type == ContentType.LIVE &amp;&amp; Visibility.isVisible(item, adultHidden(state), hiddenKeys(state)) &amp;&amp; com.neo.novastream.data.LiveNowDismissals.key( state.activeProfileId, item.id, ) !in dismissed &amp;&amp; seen.add(item.id)</ID>
+    <ID>ComplexCondition:ScreensChrome.kt:items.size &gt; 1 &amp;&amp; !pagerState.isScrollInProgress &amp;&amp; !DataSaverPrefs.enabled &amp;&amp; AnimationPrefs.bouncy</ID>
+    <ID>ComplexCondition:SearchScreen.kt:!closest &amp;&amp; applyFilters &amp;&amp; genreFilter.isBlank() &amp;&amp; !arabicOnly &amp;&amp; query.isNotBlank()</ID>
+    <ID>ComplexCondition:SearchScreen.kt:!searching &amp;&amp; live.isEmpty() &amp;&amp; vod.isEmpty() &amp;&amp; series.isEmpty() &amp;&amp; people.isEmpty()</ID>
+    <ID>ComplexCondition:SearchScreen.kt:found.first.isEmpty() &amp;&amp; found.second.isEmpty() &amp;&amp; found.third.isEmpty() &amp;&amp; shouldContinue()</ID>
+    <ID>ComplexCondition:SearchScreen.kt:query.isNotBlank() &amp;&amp; found.first.isEmpty() &amp;&amp; found.second.isEmpty() &amp;&amp; found.third.isEmpty() &amp;&amp; shouldContinue()</ID>
+    <ID>ComplexCondition:TrailerScreen.kt:!ramped &amp;&amp; canRamp &amp;&amp; ready &amp;&amp; state == Player.STATE_READY &amp;&amp; player.isPlaying &amp;&amp; player.currentPosition &gt; 6_000L &amp;&amp; player.bufferedPosition - player.currentPosition &gt; 25_000L</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$@androidx.media3.common.util.UnstableApi fun preloadTrailer</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun downloadFile: java.io.File?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun downloadPlayRequest: PlayRequest?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun episodeNavRequest: PlayRequest?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun playContinue</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun playRequestForContinue: PlayRequest?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun recordHistory</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun saveContinue</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun warmVersions</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$internal fun publishViewerState</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun applyPublishReconcile</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun loadCatalog</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun publishCatalog</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun startDownload: Boolean</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun tryApplyHomeSnapshot</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private suspend fun fetchSeriesDetailNetwork: Result&lt;SeriesDetail&gt;</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelBackup.kt:suspend fun AppViewModel.importBackup: Result&lt;Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:BrowseScreen.kt:@Composable fun BrowseScreen</ID>
+    <ID>CyclomaticComplexMethod:CatalogLoadingScreen.kt:@Composable private fun LoadingStepRow</ID>
+    <ID>CyclomaticComplexMethod:DetailEpisodesProfiles.kt:@Composable internal fun DownloadBulkActions</ID>
+    <ID>CyclomaticComplexMethod:DetailEpisodesProfiles.kt:@Composable internal fun EpisodeTitleText</ID>
+    <ID>CyclomaticComplexMethod:DetailEpisodesProfiles.kt:@Composable internal fun ProfileEditorDialog</ID>
+    <ID>CyclomaticComplexMethod:DetailEpisodesProfiles.kt:@Composable internal fun SeasonPicker</ID>
+    <ID>CyclomaticComplexMethod:DownloadsScreen.kt:@Composable fun DownloadsScreen</ID>
+    <ID>CyclomaticComplexMethod:DownloadsScreen.kt:@Composable internal fun DownloadedEpisodeCard</ID>
+    <ID>CyclomaticComplexMethod:FeatureScreens.kt:@Composable fun MyListScreen</ID>
+    <ID>CyclomaticComplexMethod:FeatureScreens.kt:@Composable fun TvGuideScreen</ID>
+    <ID>CyclomaticComplexMethod:FeatureScreens.kt:@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class) @Composable fun ActorScreen</ID>
+    <ID>CyclomaticComplexMethod:HomeScreen.kt:@Composable internal fun WatchTogetherJoinDialog</ID>
+    <ID>CyclomaticComplexMethod:HomeScreen.kt:@OptIn(ExperimentalFoundationApi::class) @Composable fun HomeScreen</ID>
+    <ID>CyclomaticComplexMethod:ItemDetailScreen.kt:@androidx.media3.common.util.UnstableApi @Composable fun ItemDetailScreen</ID>
+    <ID>CyclomaticComplexMethod:MultiViewScreen.kt:@UnstableApi @Composable fun MultiViewScreen</ID>
+    <ID>CyclomaticComplexMethod:RecordingService.kt:RecordingCaptureService$private suspend fun capture</ID>
+    <ID>CyclomaticComplexMethod:RecordingService.kt:RecordingCaptureService$private suspend fun captureHls</ID>
+    <ID>CyclomaticComplexMethod:Screens.kt:@androidx.media3.common.util.UnstableApi @Composable fun NovaApp</ID>
+    <ID>CyclomaticComplexMethod:Screens.kt:suspend fun prepareDefaultBrowse: Discovery.BrowseResult</ID>
+    <ID>CyclomaticComplexMethod:ScreensChrome.kt:@Composable fun HeroCarousel</ID>
+    <ID>CyclomaticComplexMethod:ScreensChrome.kt:@Composable internal fun LiveNowRow</ID>
+    <ID>CyclomaticComplexMethod:SearchScreen.kt:@Composable fun PinDialog</ID>
+    <ID>CyclomaticComplexMethod:SearchScreen.kt:@Composable fun SearchScreen</ID>
+    <ID>CyclomaticComplexMethod:SettingsAppearance.kt:@Composable internal fun SettingsAppearanceGroup</ID>
+    <ID>CyclomaticComplexMethod:SettingsDialogs.kt:@Composable internal fun SettingsDialogs</ID>
+    <ID>CyclomaticComplexMethod:SettingsDownloads.kt:@Composable internal fun SettingsDownloadsGroup</ID>
+    <ID>CyclomaticComplexMethod:SettingsScreen.kt:@Composable fun SettingsScreen</ID>
+    <ID>CyclomaticComplexMethod:SettingsSync.kt:@Composable internal fun SettingsGroupIcon</ID>
+    <ID>CyclomaticComplexMethod:SettingsSync.kt:@Composable internal fun SyncBridgeCard</ID>
+    <ID>CyclomaticComplexMethod:StalkerUi.kt:@Composable fun StalkerScreen</ID>
+    <ID>CyclomaticComplexMethod:StateSlices.kt:fun BrowseSlice.sameAs: Boolean</ID>
+    <ID>CyclomaticComplexMethod:StateSlices.kt:fun HomeSlice.sameAs: Boolean</ID>
+    <ID>CyclomaticComplexMethod:StateSlices.kt:fun RootSlice.sameAs: Boolean</ID>
+    <ID>CyclomaticComplexMethod:TrailerScreen.kt:@androidx.media3.common.util.UnstableApi @Composable fun TrailerScreen</ID>
+    <ID>CyclomaticComplexMethod:TrailerScreen.kt:@androidx.media3.common.util.UnstableApi @Composable private fun TrailerMedia3Player</ID>
+    <ID>CyclomaticComplexMethod:ViewerProfilesUi.kt:@Composable fun ViewerSwitcherDialog</ID>
+    <ID>CyclomaticComplexMethod:ViewerProfilesUi.kt:@Composable private fun ViewerEditorDialog</ID>
+    <ID>ExplicitItLambdaMultipleParameters:BrowseSnapshotTest.kt:BrowseSnapshotTest${ i, it -&gt; if (i == 0) it.copy(added = it.added + 1) else it }</ID>
+    <ID>ExplicitItLambdaMultipleParameters:BrowseSnapshotTest.kt:BrowseSnapshotTest${ i, it -&gt; if (i == 0) it.copy(name = "Renamed 2024") else it }</ID>
+    <ID>ExplicitItLambdaMultipleParameters:DetailEpisodesProfiles.kt:{ _, it -&gt; it.id }</ID>
+    <ID>ForEachOnRange:SettingsDownloads.kt:0..23</ID>
+    <ID>FunctionNaming:BrowseScreen.kt:@Composable fun BrowseScreen</ID>
+    <ID>FunctionNaming:BrowseScreen.kt:@Composable fun SkeletonGrid</ID>
+    <ID>FunctionNaming:CatalogLoadingScreen.kt:@Composable fun CatalogLoadingScreen</ID>
+    <ID>FunctionNaming:CatalogLoadingScreen.kt:@Composable private fun LoadingStepRow</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable fun ProfilesScreen</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable internal fun DownloadBulkActions</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable internal fun EpgRow</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable internal fun EpisodeRow</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable internal fun EpisodeTitleText</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable internal fun ProfileEditorDialog</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable internal fun SeasonPicker</ID>
+    <ID>FunctionNaming:DetailEpisodesProfiles.kt:@Composable private fun CleartextLoginWarning</ID>
+    <ID>FunctionNaming:DownloadsScreen.kt:@Composable fun DownloadsScreen</ID>
+    <ID>FunctionNaming:DownloadsScreen.kt:@Composable internal fun DownloadedEpisodeCard</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable fun AppLockScreen</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable fun FavGroupsDialog</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable fun KidsScreen</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable fun MyListScreen</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable fun TvGuideScreen</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable private fun GuideCell</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable private fun GuideProgramDialog</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@Composable private fun OverlayHeader</ID>
+    <ID>FunctionNaming:FeatureScreens.kt:@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class) @Composable fun ActorScreen</ID>
+    <ID>FunctionNaming:HomeScreen.kt:@Composable internal fun CategoryDropdown</ID>
+    <ID>FunctionNaming:HomeScreen.kt:@Composable internal fun CategoryRow</ID>
+    <ID>FunctionNaming:HomeScreen.kt:@Composable internal fun CountCard</ID>
+    <ID>FunctionNaming:HomeScreen.kt:@Composable internal fun WatchTogetherJoinDialog</ID>
+    <ID>FunctionNaming:HomeScreen.kt:@OptIn(ExperimentalFoundationApi::class) @Composable fun HomeScreen</ID>
+    <ID>FunctionNaming:HomeScreen.kt:@OptIn(ExperimentalLayoutApi::class) @Composable internal fun SurpriseDialog</ID>
+    <ID>FunctionNaming:ItemDetailScreen.kt:@androidx.media3.common.util.UnstableApi @Composable fun ItemDetailScreen</ID>
+    <ID>FunctionNaming:MultiViewScreen.kt:@Composable private fun MultiViewPicker</ID>
+    <ID>FunctionNaming:MultiViewScreen.kt:@UnstableApi @Composable fun MultiViewScreen</ID>
+    <ID>FunctionNaming:MultiViewScreen.kt:@UnstableApi @Composable private fun MultiViewPlayer</ID>
+    <ID>FunctionNaming:MultiViewScreen.kt:@UnstableApi @Composable private fun MultiViewSlot</ID>
+    <ID>FunctionNaming:RecordingUi.kt:@Composable fun RecordingsScreen</ID>
+    <ID>FunctionNaming:RecordingUi.kt:@Composable private fun RecordingJobCard</ID>
+    <ID>FunctionNaming:RecordingUi.kt:@Composable private fun RecordingRuleCard</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable internal fun DownloadsCountText</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun BrowseHost</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun DownloadsHost</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun HomeHost</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun SearchHost</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun SettingsHost</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun UiStateHost</ID>
+    <ID>FunctionNaming:Screens.kt:@Composable private fun ViewerSwitcherHost</ID>
+    <ID>FunctionNaming:Screens.kt:@androidx.media3.common.util.UnstableApi @Composable fun NovaApp</ID>
+    <ID>FunctionNaming:Screens.kt:@androidx.media3.common.util.UnstableApi @Composable private fun DetailHost</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun FloatingGlassNav</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun GlassRail</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun HeroCarousel</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun UpdateAwareFloatingGlassNav</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun UpdateAwareGlassRail</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun UpdateDialog</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable fun UpdateDialogHost</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable internal fun HomeShimmerRows</ID>
+    <ID>FunctionNaming:ScreensChrome.kt:@Composable internal fun LiveNowRow</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable fun PinDialog</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable fun SearchScreen</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable internal fun SearchFilterPill</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable internal fun SearchInstantBar</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable internal fun SearchOrbEmpty</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable internal fun SearchRecentRow</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable internal fun SearchResultCard</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@Composable internal fun SearchSectionHeader</ID>
+    <ID>FunctionNaming:SearchScreen.kt:@OptIn(ExperimentalLayoutApi::class) @Composable internal fun SearchYearRatingDialog</ID>
+    <ID>FunctionNaming:SettingsAbout.kt:@Composable internal fun SettingsAboutGroup</ID>
+    <ID>FunctionNaming:SettingsAppearance.kt:@Composable internal fun SettingsAppearanceGroup</ID>
+    <ID>FunctionNaming:SettingsCatalog.kt:@Composable internal fun SettingsCatalogGroup</ID>
+    <ID>FunctionNaming:SettingsData.kt:@Composable internal fun SettingsDataGroup</ID>
+    <ID>FunctionNaming:SettingsDialogs.kt:@Composable internal fun SettingsDialogs</ID>
+    <ID>FunctionNaming:SettingsDownloads.kt:@Composable internal fun SettingsDownloadsGroup</ID>
+    <ID>FunctionNaming:SettingsExtras.kt:@Composable internal fun SettingsExtrasGroup</ID>
+    <ID>FunctionNaming:SettingsPlayback.kt:@Composable internal fun SettingsPlaybackGroup</ID>
+    <ID>FunctionNaming:SettingsScreen.kt:@Composable fun SettingsScreen</ID>
+    <ID>FunctionNaming:SettingsSecurity.kt:@Composable internal fun SettingsSecurityGroup</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable fun UpdateSettingsRow</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun AppearanceLivePreview</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun BridgeDivider</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun BridgeRow</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun BridgeToggle</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun ExtrasSectionHeader</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun FadeEdgeChipRow</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun PlaybackPickerRow</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SecureWindowEffect</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SettingsGroupCard</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SettingsGroupIcon</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SettingsRow</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SettingsSearchField</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SettingsSwitch</ID>
+    <ID>FunctionNaming:SettingsSync.kt:@Composable internal fun SyncBridgeCard</ID>
+    <ID>FunctionNaming:StalkerUi.kt:@Composable fun StalkerScreen</ID>
+    <ID>FunctionNaming:TrailerScreen.kt:@Composable private fun TrailerLoading</ID>
+    <ID>FunctionNaming:TrailerScreen.kt:@Composable private fun TrailerWebView</ID>
+    <ID>FunctionNaming:TrailerScreen.kt:@androidx.media3.common.util.UnstableApi @Composable fun TrailerScreen</ID>
+    <ID>FunctionNaming:TrailerScreen.kt:@androidx.media3.common.util.UnstableApi @Composable private fun TrailerMedia3Player</ID>
+    <ID>FunctionNaming:ViewerProfilesUi.kt:@Composable fun ViewerAvatar</ID>
+    <ID>FunctionNaming:ViewerProfilesUi.kt:@Composable fun ViewerSwitcherDialog</ID>
+    <ID>FunctionNaming:ViewerProfilesUi.kt:@Composable private fun ViewerEditorDialog</ID>
+    <ID>LargeClass:AppViewModel.kt:AppViewModel : AndroidViewModel</ID>
+    <ID>LargeClass:DiscoveryTest.kt:DiscoveryTest</ID>
+    <ID>LargeClass:WatchTogetherSecurityTest.kt:WatchTogetherSecurityTest</ID>
+    <ID>LongMethod:AppViewModel.kt:AppViewModel$fun deleteProfile</ID>
+    <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun loadCatalog</ID>
+    <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun publishCatalog</ID>
+    <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun startDownload: Boolean</ID>
+    <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun tryApplyHomeSnapshot</ID>
+    <ID>LongMethod:AppViewModelBackup.kt:suspend fun AppViewModel.importBackup: Result&lt;Int&gt;</ID>
+    <ID>LongMethod:BrowseScreen.kt:@Composable fun BrowseScreen</ID>
+    <ID>LongMethod:CatalogLoadingScreen.kt:@Composable fun CatalogLoadingScreen</ID>
+    <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable fun ProfilesScreen</ID>
+    <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun DownloadBulkActions</ID>
+    <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun EpisodeRow</ID>
+    <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun ProfileEditorDialog</ID>
+    <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun SeasonPicker</ID>
+    <ID>LongMethod:DownloadsScreen.kt:@Composable fun DownloadsScreen</ID>
+    <ID>LongMethod:DownloadsScreen.kt:@Composable internal fun DownloadedEpisodeCard</ID>
+    <ID>LongMethod:FeatureScreens.kt:@Composable fun MyListScreen</ID>
+    <ID>LongMethod:FeatureScreens.kt:@Composable fun TvGuideScreen</ID>
+    <ID>LongMethod:FeatureScreens.kt:@Composable private fun GuideProgramDialog</ID>
+    <ID>LongMethod:FeatureScreens.kt:@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class) @Composable fun ActorScreen</ID>
+    <ID>LongMethod:HomeScreen.kt:@Composable internal fun WatchTogetherJoinDialog</ID>
+    <ID>LongMethod:HomeScreen.kt:@OptIn(ExperimentalFoundationApi::class) @Composable fun HomeScreen</ID>
+    <ID>LongMethod:ItemDetailScreen.kt:@androidx.media3.common.util.UnstableApi @Composable fun ItemDetailScreen</ID>
+    <ID>LongMethod:MediumLaterTest.kt:MediumLaterTest$@Test fun franchiseAndFacts</ID>
+    <ID>LongMethod:MultiViewScreen.kt:@UnstableApi @Composable fun MultiViewScreen</ID>
+    <ID>LongMethod:MultiViewScreen.kt:@UnstableApi @Composable private fun MultiViewSlot</ID>
+    <ID>LongMethod:RecordingUi.kt:@Composable fun RecordingsScreen</ID>
+    <ID>LongMethod:Screens.kt:@androidx.media3.common.util.UnstableApi @Composable fun NovaApp</ID>
+    <ID>LongMethod:ScreensChrome.kt:@Composable fun FloatingGlassNav</ID>
+    <ID>LongMethod:ScreensChrome.kt:@Composable fun HeroCarousel</ID>
+    <ID>LongMethod:ScreensChrome.kt:@Composable fun UpdateDialog</ID>
+    <ID>LongMethod:SearchScreen.kt:@Composable fun SearchScreen</ID>
+    <ID>LongMethod:SearchScreen.kt:@Composable internal fun SearchResultCard</ID>
+    <ID>LongMethod:SettingsAppearance.kt:@Composable internal fun SettingsAppearanceGroup</ID>
+    <ID>LongMethod:SettingsCatalog.kt:@Composable internal fun SettingsCatalogGroup</ID>
+    <ID>LongMethod:SettingsData.kt:@Composable internal fun SettingsDataGroup</ID>
+    <ID>LongMethod:SettingsDialogs.kt:@Composable internal fun SettingsDialogs</ID>
+    <ID>LongMethod:SettingsDownloads.kt:@Composable internal fun SettingsDownloadsGroup</ID>
+    <ID>LongMethod:SettingsExtras.kt:@Composable internal fun SettingsExtrasGroup</ID>
+    <ID>LongMethod:SettingsScreen.kt:@Composable fun SettingsScreen</ID>
+    <ID>LongMethod:SettingsSync.kt:@Composable internal fun SettingsGroupCard</ID>
+    <ID>LongMethod:SettingsSync.kt:@Composable internal fun SettingsGroupIcon</ID>
+    <ID>LongMethod:SettingsSync.kt:@Composable internal fun SyncBridgeCard</ID>
+    <ID>LongMethod:StalkerUi.kt:@Composable fun StalkerScreen</ID>
+    <ID>LongMethod:TrailerScreen.kt:@Composable private fun TrailerLoading</ID>
+    <ID>LongMethod:TrailerScreen.kt:@androidx.media3.common.util.UnstableApi @Composable fun TrailerScreen</ID>
+    <ID>LongMethod:ViewerProfilesUi.kt:@Composable fun ViewerSwitcherDialog</ID>
+    <ID>LongMethod:ViewerProfilesUi.kt:@Composable private fun ViewerEditorDialog</ID>
+    <ID>LoopWithTooManyJumpStatements:AppViewModel.kt:AppViewModel$for</ID>
+    <ID>LoopWithTooManyJumpStatements:AppViewModel.kt:AppViewModel$while</ID>
+    <ID>LoopWithTooManyJumpStatements:AppViewModelBackup.kt:for</ID>
+    <ID>LoopWithTooManyJumpStatements:DetailEpisodesProfiles.kt:while</ID>
+    <ID>LoopWithTooManyJumpStatements:RecordingService.kt:RecordingCaptureService$while</ID>
+    <ID>LoopWithTooManyJumpStatements:RecordingService.kt:RecordingEngine$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TrailerScreen.kt:while</ID>
+    <ID>LoopWithTooManyJumpStatements:V227AuditDTest.kt:V227AuditDTest$for</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1000</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1024L</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$12</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$150</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1500</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1_000_000</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$250</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$25_000</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$2_000</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$3</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$30</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$300</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$3_600_000L</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$4</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$5</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$512</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$5_000L</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$60</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$60L</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$60_000L</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$700</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$8</ID>
+    <ID>MagicNumber:AppViewModel.kt:AppViewModel$900</ID>
+    <ID>MagicNumber:BrowseScreen.kt:0.8f</ID>
+    <ID>MagicNumber:BrowseScreen.kt:14</ID>
+    <ID>MagicNumber:BrowseScreen.kt:150</ID>
+    <ID>MagicNumber:BrowseScreen.kt:160</ID>
+    <ID>MagicNumber:BrowseScreen.kt:18</ID>
+    <ID>MagicNumber:BrowseScreen.kt:20</ID>
+    <ID>MagicNumber:BrowseScreen.kt:450</ID>
+    <ID>MagicNumber:BrowseScreen.kt:6</ID>
+    <ID>MagicNumber:BrowseScreen.kt:700</ID>
+    <ID>MagicNumber:CatalogLoadingScreen.kt:0.001f</ID>
+    <ID>MagicNumber:CatalogLoadingScreen.kt:0.5f</ID>
+    <ID>MagicNumber:CatalogLoadingScreen.kt:0xFF34D399</ID>
+    <ID>MagicNumber:CatalogLoadingScreen.kt:50</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0.96f</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFF4DD8FF</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFF8E2DE2</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFF9BE7FF</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFFB388FF</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFFFF416C</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFFFF5CA8</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:0xFFFFB3C7</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:1.15f</ID>
+    <ID>MagicNumber:DetailEpisodesProfiles.kt:50</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:0.02f</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:0.95</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:0xFF4DD8FF</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:0xFFB388FF</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:0xFFFF5CA8</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:1.15f</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:1.25f</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:1500</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:50</ID>
+    <ID>MagicNumber:DownloadsScreen.kt:6</ID>
+    <ID>MagicNumber:FeatureScreens.kt:1.15f</ID>
+    <ID>MagicNumber:FeatureScreens.kt:3</ID>
+    <ID>MagicNumber:FeatureScreens.kt:5</ID>
+    <ID>MagicNumber:FeatureScreens.kt:50</ID>
+    <ID>MagicNumber:FeatureScreens.kt:6</ID>
+    <ID>MagicNumber:FeatureScreens.kt:90</ID>
+    <ID>MagicNumber:HomeScreen.kt:0xFFB45309</ID>
+    <ID>MagicNumber:HomeScreen.kt:1.15f</ID>
+    <ID>MagicNumber:HomeScreen.kt:1.2f</ID>
+    <ID>MagicNumber:HomeScreen.kt:12</ID>
+    <ID>MagicNumber:HomeScreen.kt:120</ID>
+    <ID>MagicNumber:HomeScreen.kt:16f</ID>
+    <ID>MagicNumber:HomeScreen.kt:220</ID>
+    <ID>MagicNumber:HomeScreen.kt:380</ID>
+    <ID>MagicNumber:HomeScreen.kt:3f</ID>
+    <ID>MagicNumber:HomeScreen.kt:5</ID>
+    <ID>MagicNumber:HomeScreen.kt:50</ID>
+    <ID>MagicNumber:HomeScreen.kt:6</ID>
+    <ID>MagicNumber:HomeScreen.kt:6.0</ID>
+    <ID>MagicNumber:HomeScreen.kt:60</ID>
+    <ID>MagicNumber:HomeScreen.kt:7</ID>
+    <ID>MagicNumber:HomeScreen.kt:7.0</ID>
+    <ID>MagicNumber:HomeScreen.kt:8.0</ID>
+    <ID>MagicNumber:HomeScreen.kt:9f</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:0xFF14132E</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:1.3f</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:1000</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:200</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:220</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:2_500</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:4</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:420</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:50</ID>
+    <ID>MagicNumber:ItemDetailScreen.kt:6</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$16</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$192</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$30_000L</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$32</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$5</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$8</ID>
+    <ID>MagicNumber:MainActivity.kt:MainActivity$9</ID>
+    <ID>MagicNumber:MultiViewScreen.kt:50</ID>
+    <ID>MagicNumber:RecordingService.kt:RecordingCaptureService$10_000</ID>
+    <ID>MagicNumber:RecordingService.kt:RecordingCaptureService$2_000L</ID>
+    <ID>MagicNumber:RecordingService.kt:RecordingCaptureService$5</ID>
+    <ID>MagicNumber:RecordingService.kt:RecordingCaptureService$5_000</ID>
+    <ID>MagicNumber:RecordingService.kt:RecordingNotifications$1024</ID>
+    <ID>MagicNumber:RecordingService.kt:RecordingNotifications$7101</ID>
+    <ID>MagicNumber:RecordingUi.kt:0.7f</ID>
+    <ID>MagicNumber:RecordingUi.kt:1024</ID>
+    <ID>MagicNumber:RecordingUi.kt:1024.0</ID>
+    <ID>MagicNumber:RecordingUi.kt:1024L</ID>
+    <ID>MagicNumber:Screens.kt:0.82f</ID>
+    <ID>MagicNumber:Screens.kt:0.85f</ID>
+    <ID>MagicNumber:Screens.kt:0xE61B1035</ID>
+    <ID>MagicNumber:Screens.kt:0xE63A1450</ID>
+    <ID>MagicNumber:Screens.kt:0xF21B1035</ID>
+    <ID>MagicNumber:Screens.kt:0xF22A1245</ID>
+    <ID>MagicNumber:Screens.kt:1.4f</ID>
+    <ID>MagicNumber:Screens.kt:10</ID>
+    <ID>MagicNumber:Screens.kt:10f</ID>
+    <ID>MagicNumber:Screens.kt:11f</ID>
+    <ID>MagicNumber:Screens.kt:15_000</ID>
+    <ID>MagicNumber:Screens.kt:250</ID>
+    <ID>MagicNumber:Screens.kt:300</ID>
+    <ID>MagicNumber:Screens.kt:30_000</ID>
+    <ID>MagicNumber:Screens.kt:400</ID>
+    <ID>MagicNumber:Screens.kt:400L</ID>
+    <ID>MagicNumber:Screens.kt:50</ID>
+    <ID>MagicNumber:Screens.kt:500</ID>
+    <ID>MagicNumber:Screens.kt:8</ID>
+    <ID>MagicNumber:Screens.kt:BrowseResultCache$20</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0.01f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0.16f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0.88f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0.98f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0.9f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0xFF070A18</ID>
+    <ID>MagicNumber:ScreensChrome.kt:0xFF15132B</ID>
+    <ID>MagicNumber:ScreensChrome.kt:1.05f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:1.24f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:1.2f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:1.35f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:100</ID>
+    <ID>MagicNumber:ScreensChrome.kt:1000</ID>
+    <ID>MagicNumber:ScreensChrome.kt:100f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:10f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:16f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:18f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:22f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:260f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:3</ID>
+    <ID>MagicNumber:ScreensChrome.kt:34f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:400</ID>
+    <ID>MagicNumber:ScreensChrome.kt:50</ID>
+    <ID>MagicNumber:ScreensChrome.kt:500</ID>
+    <ID>MagicNumber:ScreensChrome.kt:86f</ID>
+    <ID>MagicNumber:ScreensChrome.kt:8_000</ID>
+    <ID>MagicNumber:ScreensChrome.kt:9f</ID>
+    <ID>MagicNumber:SearchScreen.kt:0.78f</ID>
+    <ID>MagicNumber:SearchScreen.kt:0.88f</ID>
+    <ID>MagicNumber:SearchScreen.kt:0.94f</ID>
+    <ID>MagicNumber:SearchScreen.kt:0.96f</ID>
+    <ID>MagicNumber:SearchScreen.kt:0xFFCFFAFE</ID>
+    <ID>MagicNumber:SearchScreen.kt:1.04f</ID>
+    <ID>MagicNumber:SearchScreen.kt:1.08f</ID>
+    <ID>MagicNumber:SearchScreen.kt:1.14f</ID>
+    <ID>MagicNumber:SearchScreen.kt:1.15f</ID>
+    <ID>MagicNumber:SearchScreen.kt:10</ID>
+    <ID>MagicNumber:SearchScreen.kt:3</ID>
+    <ID>MagicNumber:SearchScreen.kt:30</ID>
+    <ID>MagicNumber:SearchScreen.kt:3f</ID>
+    <ID>MagicNumber:SearchScreen.kt:4</ID>
+    <ID>MagicNumber:SearchScreen.kt:50</ID>
+    <ID>MagicNumber:SearchScreen.kt:6.0</ID>
+    <ID>MagicNumber:SearchScreen.kt:7.0</ID>
+    <ID>MagicNumber:SearchScreen.kt:8.0</ID>
+    <ID>MagicNumber:SettingsAbout.kt:0.985f</ID>
+    <ID>MagicNumber:SettingsAbout.kt:50</ID>
+    <ID>MagicNumber:SettingsAppearance.kt:100</ID>
+    <ID>MagicNumber:SettingsAppearance.kt:1000</ID>
+    <ID>MagicNumber:SettingsAppearance.kt:6</ID>
+    <ID>MagicNumber:SettingsCatalog.kt:0.985f</ID>
+    <ID>MagicNumber:SettingsCatalog.kt:0.98f</ID>
+    <ID>MagicNumber:SettingsCatalog.kt:0xFF34D399</ID>
+    <ID>MagicNumber:SettingsCatalog.kt:50</ID>
+    <ID>MagicNumber:SettingsData.kt:1600</ID>
+    <ID>MagicNumber:SettingsData.kt:50</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:0.02f</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:1024</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:10240</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:2048</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:20480</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:23</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:50</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:512</ID>
+    <ID>MagicNumber:SettingsDownloads.kt:5120</ID>
+    <ID>MagicNumber:SettingsScreen.kt:50</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.032f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.03f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.040f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.04f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.055f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.06f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.070f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.075f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.07f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.085f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.086f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.08f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.095f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.09f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.105f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.10f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.12f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.132f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.145f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.14f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.15f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.16f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.175f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.18f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.20f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.26f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.28f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.325f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.32f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.335f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.35f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.36f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.38f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.40f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.42f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.46f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.47f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.48f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.50f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.52f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.56f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.58f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.5f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.60f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.62f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.64f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.66f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.675f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.68f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.70f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.72f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.74f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.82f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.84f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.85f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.86f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.88f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.94f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.97f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.98f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0.99f</ID>
+    <ID>MagicNumber:SettingsSync.kt:0xFF06B6D4</ID>
+    <ID>MagicNumber:SettingsSync.kt:0xFF0FB6D9</ID>
+    <ID>MagicNumber:SettingsSync.kt:0xFF9333EA</ID>
+    <ID>MagicNumber:SettingsSync.kt:0xFFFFFBEB</ID>
+    <ID>MagicNumber:SettingsSync.kt:16</ID>
+    <ID>MagicNumber:SettingsSync.kt:180f</ID>
+    <ID>MagicNumber:SettingsSync.kt:3</ID>
+    <ID>MagicNumber:SettingsSync.kt:33</ID>
+    <ID>MagicNumber:SettingsSync.kt:3f</ID>
+    <ID>MagicNumber:SettingsSync.kt:42f</ID>
+    <ID>MagicNumber:SettingsSync.kt:50</ID>
+    <ID>MagicNumber:SettingsSync.kt:54f</ID>
+    <ID>MagicNumber:SettingsSync.kt:60f</ID>
+    <ID>MagicNumber:SettingsSync.kt:8</ID>
+    <ID>MagicNumber:SettingsSync.kt:90f</ID>
+    <ID>MagicNumber:StalkerUi.kt:1.15f</ID>
+    <ID>MagicNumber:TrailerScreen.kt:0.38f</ID>
+    <ID>MagicNumber:TrailerScreen.kt:1_000L</ID>
+    <ID>MagicNumber:TrailerScreen.kt:25_000L</ID>
+    <ID>MagicNumber:TrailerScreen.kt:480</ID>
+    <ID>MagicNumber:TrailerScreen.kt:64</ID>
+    <ID>MagicNumber:TrailerScreen.kt:6_000L</ID>
+    <ID>MagicNumber:TrailerScreen.kt:720</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0.52f</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF06B6D4</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF0EA5E9</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF22C55E</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF22D3EE</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF312E81</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF3B82F6</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF6366F1</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF7C3AED</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF84CC16</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFF8B5CF6</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFFA855F7</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFFEC4899</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFFF43F5E</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFFF59E0B</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFFFB7185</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:0xFFFBBF24</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:1.15f</ID>
+    <ID>MagicNumber:ViewerProfilesUi.kt:3</ID>
+    <ID>RethrowCaughtException:AppViewModel.kt:AppViewModel$throw e</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$@androidx.media3.common.util.UnstableApi fun preloadTrailer</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun acknowledgeNewEpisodePoster</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun catchupRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun checkAutoRefresh</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun createViewer: Boolean</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun deleteViewer: Boolean</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadAndInstallUpdate</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadFile: java.io.File?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadPlayRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadPlayableUri: Uri?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadSizeBytes: Long</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun episodeNavRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun fallbackStreamUrlFor: String</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun goLiveRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun loadTmdbCast</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun markCatalogBrowsed</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun playContinue</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun playRequestForContinue: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun prefetchDetail</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun prefetchEpisodes</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun resolvePersonPhoto</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun saveContinue</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun shareDownload: Boolean</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun streamUrlFor: String</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun updateViewer: Boolean</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun visibleLiveChannels: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun acknowledgeNewAtRefreshStart</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun alternateVersionUrls: List&lt;String&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun ensureVisitBaseline: Job?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun maybeAutoResumeDownloads</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun maybeRetryMissingDownloadSubtitles</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun queueContinueHistoryPersist</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun startDownload: Boolean</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun tryApplyHomeSnapshot</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun drainContinueHistoryPersist</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun resolveCurrentContinue: ContinueItem?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun resolveCurrentItem: StreamItem?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun seriesEpisodeFallback: SeriesDetail?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun seriesInfoFast: Result&lt;SeriesDetail&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun checkForUpdates</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchFullEpg: List&lt;EpgProgram&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchShortEpg: List&lt;EpgProgram&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchTrailers: List&lt;TrailerCandidate&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchVodDetail: StreamItem</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun franchiseFor: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun playRequestForWatchTogether: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun resolvePlayRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun resolveWatchTogetherSwitch: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun searchPeople: List&lt;CatalogQuery.PersonHit&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun similarFor: List&lt;ExplainedItem&gt;</ID>
+    <ID>ReturnCount:AppViewModelBridge.kt:fun AppViewModel.lastLiveItem: StreamItem?</ID>
+    <ID>ReturnCount:BacklogBTest.kt:BacklogBTest.&lt;no name provided&gt;$override fun dispatch: MockResponse</ID>
+    <ID>ReturnCount:DownloadsScreen.kt:internal fun downloadResumeLabel: String</ID>
+    <ID>ReturnCount:MultiViewScreen.kt:internal fun multiViewAssignSlot: MultiViewState</ID>
+    <ID>ReturnCount:RecordingService.kt:RecordingCaptureService$override fun onStartCommand: Int</ID>
+    <ID>ReturnCount:RecordingService.kt:RecordingCaptureService$private suspend fun capture</ID>
+    <ID>ReturnCount:RecordingService.kt:RecordingEngine$fun parseHlsPlaylist: HlsPlaylist?</ID>
+    <ID>ReturnCount:RecordingService.kt:RecordingEngine$suspend fun scheduleRule: String?</ID>
+    <ID>ReturnCount:Screens.kt:fun sameOrderedItemIds: Boolean</ID>
+    <ID>ReturnCount:Screens.kt:suspend fun computeAndSave: Discovery.BrowseResult?</ID>
+    <ID>ReturnCount:SettingsSync.kt:internal fun bridgeDevicesText: String</ID>
+    <ID>ReturnCount:SettingsSync.kt:internal fun bridgeLastSyncedText: String</ID>
+    <ID>ReturnCount:StalkerUi.kt:StalkerClient$private suspend fun ensureSession</ID>
+    <ID>StringShouldBeRawString:AppViewModelBackup.kt:"\"profiles\"" in text || "\"settings\"" in text</ID>
+    <ID>StringShouldBeRawString:BatchBTest.kt:BatchBTest$"1\n00:00:01,000 --&gt; 00:00:03,000\nHello\n"</ID>
+    <ID>StringShouldBeRawString:BatchBTest.kt:BatchBTest$"&lt;programme start=\"20241231220000 +0000\" " + "stop=\"20241231230000 +0000\" channel=\"a\"&gt;" + "&lt;title&gt;Past Show&lt;/title&gt;&lt;/programme&gt;"</ID>
+    <ID>StringShouldBeRawString:BatchBTest.kt:BatchBTest$"&lt;programme start=\"20250101000000 +0000\" " + "stop=\"20250101010000 +0000\" channel=\"a\"&gt;" + "&lt;title&gt;Now Show&lt;/title&gt;&lt;/programme&gt;"</ID>
+    <ID>StringShouldBeRawString:BatchBTest.kt:BatchBTest$"&lt;programme start=\"20250101020000 +0000\" " + "stop=\"20250101030000 +0000\" channel=\"b\"&gt;" + "&lt;title&gt;Other Channel&lt;/title&gt;&lt;/programme&gt;"</ID>
+    <ID>StringShouldBeRawString:BatchBTest.kt:BatchBTest$"WEBVTT\n\n00:00:01.000 --&gt; 00:00:03.000\n" + "&lt;i&gt;مرحبا&lt;/i&gt;\n"</ID>
+    <ID>StringShouldBeRawString:BatchBTest.kt:BatchBTest$"[Events]\n" + "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,," + "{\\an8}مرحبا, بالعالم\\Nسطر ثانٍ\n"</ID>
+    <ID>StringShouldBeRawString:SettingsScreen.kt:"\n\n----------------\n\n"</ID>
+    <ID>StringShouldBeRawString:SmartCollectionsSubtitleWatchTest.kt:SmartCollectionsSubtitleWatchTest$"HTTP/1.1 200 OK\r\n" + "LOCATION: http://192.168.1.50:9197/dmr\r\n\r\n"</ID>
+    <ID>StringShouldBeRawString:TrailerSortTest.kt:TrailerSortTest$"{\"error\":\"SignInConfirmNotBotException\"}"</ID>
+    <ID>StringShouldBeRawString:TrailerSortTest.kt:TrailerSortTest$"{\"error\":\"access_denied\"}"</ID>
+    <ID>StringShouldBeRawString:V227AuditITest.kt:V227AuditITest$"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128," + "URI=\"key.bin\"\n#EXTINF:6,\na.ts\n"</ID>
+    <ID>StringShouldBeRawString:V227AuditITest.kt:V227AuditITest$"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n" + "low.m3u8\n"</ID>
+    <ID>StringShouldBeRawString:XtreamParsingTest.kt:XtreamParsingTest$"#EXTM3U\n#EXTINF:-1 group-title=\"News, World\",Channel, One\nhttp://example.com/a.m3u8\n"</ID>
+    <ID>SwallowedException:AppViewModel.kt:AppViewModel$e: Exception</ID>
+    <ID>SwallowedException:AppViewModelBackup.kt:e: Exception</ID>
+    <ID>SwallowedException:BrowseScreen.kt:e: kotlinx.coroutines.CancellationException</ID>
+    <ID>SwallowedException:LoginDiagnosticsTest.kt:LoginDiagnosticsTest$e: LoginHtmlException</ID>
+    <ID>SwallowedException:RecordingService.kt:RecordingCaptureService$e: CancellationException</ID>
+    <ID>SwallowedException:Screens.kt:e: Exception</ID>
+    <ID>SwallowedException:WatchTogetherSecurityTest.kt:WatchTogetherSecurityTest$e: IllegalArgumentException</ID>
+    <ID>SwallowedException:XtreamParsingTest.kt:XtreamParsingTest$e: com.neo.novastream.data.ApiException</ID>
+    <ID>ThrowsCount:AppViewModel.kt:AppViewModel$private fun loadCatalog</ID>
+    <ID>ThrowsCount:RecordingService.kt:RecordingCaptureService$private suspend fun captureHls</ID>
+    <ID>ThrowsCount:RecordingService.kt:RecordingCaptureService$private suspend fun resolveStream: Pair&lt;String, Map&lt;String, String&gt;&gt;</ID>
+    <ID>ThrowsCount:StalkerUi.kt:StalkerClient$private suspend fun call: kotlinx.serialization.json.JsonObject?</ID>
+    <ID>ThrowsCount:StalkerUi.kt:StalkerClient$private suspend fun execute: Pair&lt;kotlinx.serialization.json.JsonObject?, StalkerPortal.PortalError&gt;</ID>
+    <ID>TooGenericExceptionCaught:AppViewModel.kt:AppViewModel$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:AppViewModel.kt:AppViewModel$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:AppViewModelBackup.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Screens.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:StalkerUi.kt:e: Exception</ID>
+    <ID>TooManyFunctions:AppViewModel.kt:AppViewModel : AndroidViewModel</ID>
+    <ID>TooManyFunctions:RecordingService.kt:RecordingCaptureService : Service</ID>
+    <ID>TooManyFunctions:RecordingService.kt:RecordingEngine</ID>
+    <ID>TooManyFunctions:Screens.kt:com.neo.novastream.ui.Screens.kt</ID>
+    <ID>TooManyFunctions:SettingsSync.kt:com.neo.novastream.ui.SettingsSync.kt</ID>
+    <ID>TooManyFunctions:StateSlices.kt:com.neo.novastream.ui.StateSlices.kt</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _downloadsState = MutableStateFlow(DownloadsState())</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _state = MutableStateFlow(UiState())</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$private val SERIES_DETAIL_TTL_MS = 6L * 60 * 60 * 1000</ID>
+    <ID>WildcardImport:AuditBatch1Test.kt:import org.junit.Assert.*</ID>
+  </CurrentIssues>
 </SmellBaseline>
