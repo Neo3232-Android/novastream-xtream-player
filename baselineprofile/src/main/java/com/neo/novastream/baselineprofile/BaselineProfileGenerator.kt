@@ -207,11 +207,27 @@ class BaselineProfileGenerator {
     }
 
     private fun MacrobenchmarkScope.tapDesc(desc: String) {
-        val obj = device.wait(
+        var obj = device.wait(
             Until.findObject(By.desc(desc)),
             TIMEOUT_MS,
         )
-        assertNotNull("expected nav item not found: $desc", obj)
+        if (obj == null) {
+            // Detail/player back can land on a screen without the
+            // bottom panel; one back should restore browsing.
+            device.pressBack()
+            obj = device.wait(
+                Until.findObject(By.desc(desc)),
+                TIMEOUT_MS,
+            )
+        }
+        if (obj == null) {
+            val out = java.io.ByteArrayOutputStream()
+            runCatching { device.dumpWindowHierarchy(out) }
+            throw AssertionError(
+                "expected nav item not found: $desc; hierarchy: " +
+                    out.toString().take(6000),
+            )
+        }
         obj.click()
     }
 
