@@ -115,7 +115,7 @@ class CatalogReconcileTest {
     }
 
     @Test fun yearDisambiguatesRemake() {
-        val stale = movie("old", "Dune 2021")
+        val stale = movie("old", "Dune 2021", year = "2021")
         val catalog = Catalog(
             vod = listOf(
                 movie("a", "Dune 1984 FHD", year = "1984"),
