@@ -3,7 +3,9 @@ package com.neo.novastream
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.ui.EntranceOnceGuard
+import com.neo.novastream.ui.cleanLiveChannelName
 import com.neo.novastream.ui.sameOrderedItemIds
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,6 +42,13 @@ class EntranceOnceGuardTest {
         // New screen instance (tab return / back from detail).
         val nextVisit = EntranceOnceGuard()
         assertTrue(nextVisit.shouldAnimate("SERIES_1", nowMs = 10_100L))
+    }
+
+    @Test fun liveChannelNameStripsDecorationOnly() {
+        assertEquals("NFL Network FHD", cleanLiveChannelName("---\u2022\u2605| NFL Network FHD"))
+        assertEquals("&TV FHD", cleanLiveChannelName("&TV FHD"))
+        assertEquals("beIN Sports 1", cleanLiveChannelName("  beIN Sports 1  "))
+        assertEquals("---", cleanLiveChannelName("---"))
     }
 
     @Test fun sameOrderedItemIdsGuardsListIdentity() {

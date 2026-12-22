@@ -1860,12 +1860,12 @@ fun LiveBadge(modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(NovaColors.LiveRed)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(5.dp)
                 .clip(CircleShape)
                 .background(Color.White)
         )
@@ -1873,8 +1873,16 @@ fun LiveBadge(modifier: Modifier = Modifier) {
         Text(
             "LIVE",
             color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
+            // One line always (v1.2.215): on 3-column Live
+            // cards the heart reserve left too little width
+            // and "LIVE" wrapped to "LIV / E".
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.8f,
+                letterSpacing = 0.sp,
+            ),
             fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -2614,25 +2622,35 @@ private fun MonogramArt(title: String, type: ContentType) {
             Icons.Filled.Movie
         else -> Icons.Filled.LiveTv
     }
+    val isLiveArt = type == ContentType.LIVE
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier.fillMaxSize().padding(12.dp),
+        modifier = Modifier.fillMaxSize().padding(
+            start = 12.dp, end = 12.dp,
+            top = if (isLiveArt) 40.dp else 12.dp,
+            bottom = if (isLiveArt) 8.dp else 12.dp,
+        ),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = Color.White.copy(alpha = 0.75f),
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(if (isLiveArt) 22.dp else 28.dp),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            title.trim().ifBlank { initials },
+            (if (isLiveArt) cleanLiveChannelName(title) else title.trim())
+                .ifBlank { initials },
             color = Color.White,
-            style = MaterialTheme.typography.titleMedium,
+            style = if (isLiveArt) {
+                MaterialTheme.typography.titleSmall
+            } else {
+                MaterialTheme.typography.titleMedium
+            },
             fontWeight = FontWeight.ExtraBold,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            maxLines = 4,
+            maxLines = if (isLiveArt) 2 else 4,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -2746,6 +2764,21 @@ fun DismissXButton(
     }
 }
 
+/**
+ * Readable Live channel name (v1.2.215): providers prefix
+ * channels with decoration ("---\u2022\u2605| NFL...") that ate
+ * the whole card width and truncated the real name. Strip
+ * leading/trailing separator decoration for display only;
+ * the full server name stays in semantics/detail/search.
+ */
+fun cleanLiveChannelName(name: String): String {
+    val cleaned = name.trim()
+        .trimStart('-', '\u2022', '\u2605', '|', '_', '=', '~', ' ', '\t')
+        .trimEnd('-', '\u2022', '\u2605', '|', '_', '=', '~', ' ', '\t')
+        .trim()
+    return cleaned.ifBlank { name.trim() }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ItemGridCard(
@@ -2776,6 +2809,9 @@ fun ItemGridCard(
     val dark = LocalNovaDark.current
     val shape = CardShape20
     val isLive = item.type == ContentType.LIVE
+    val displayName = remember(item.name, isLive) {
+        if (isLive) cleanLiveChannelName(item.name) else item.name
+    }
     Box(
         modifier = modifier
             .cardMotion(index, interaction, item, 0.94f, animateEntrance)
@@ -2838,7 +2874,7 @@ fun ItemGridCard(
                 PosterImage(
                     url = item.icon,
                     type = item.type,
-                    title = item.name,
+                    title = displayName,
                     fitLogo = isLive,
                     naturalAspect = naturalAspect && !isLive,
                     fallbackArt = !isLive,
@@ -2847,7 +2883,7 @@ fun ItemGridCard(
                         .fillMaxWidth()
                         .then(
                             if (naturalAspect && !isLive) Modifier
-                            else Modifier.aspectRatio(if (isLive) 16f / 10f else 2f / 3f)
+                            else Modifier.aspectRatio(if (isLive) 4f / 3f else 2f / 3f)
                         ),
                 )
                 // Approved Option A (v1.2.167): "NEW" and the
@@ -2867,7 +2903,7 @@ fun ItemGridCard(
                         .fillMaxWidth()
                         .padding(
                             start = 8.dp,
-                            end = 50.dp,
+                            end = if (isLive) 42.dp else 50.dp,
                             // Clear the dismiss X / heart corner.
                             top = if (onRemove != null) 50.dp else 8.dp,
                         ),
@@ -2949,13 +2985,16 @@ fun ItemGridCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(if (isLive) 32.dp else 42.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.42f))
                             .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        FavoriteHeart(isFavorite, modifier = Modifier.size(18.dp))
+                        FavoriteHeart(
+                            isFavorite,
+                            modifier = Modifier.size(if (isLive) 16.dp else 18.dp),
+                        )
                     }
                 }
                 }
@@ -2990,7 +3029,7 @@ fun ItemGridCard(
                     .height(62.dp),
             ) {
                 Row(
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.height(if (isLive) 58.dp else 40.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
@@ -3023,11 +3062,17 @@ fun ItemGridCard(
                         }
                     }
                     Text(
-                        item.name,
+                        displayName,
                         color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = if (isLive) {
+                            MaterialTheme.typography.titleSmall.copy(
+                                lineHeight = 17.sp,
+                            )
+                        } else {
+                            MaterialTheme.typography.titleSmall
+                        },
                         fontWeight = FontWeight.Bold,
-                        maxLines = 2,
+                        maxLines = if (isLive) 3 else 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -3036,6 +3081,7 @@ fun ItemGridCard(
                     listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
                         .filter { it.isNotBlank() }.joinToString(" · ")
                 }
+                if (!isLive) {
                 Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -3051,6 +3097,7 @@ fun ItemGridCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
                 }
             }
         }
@@ -3073,6 +3120,9 @@ fun ItemListRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isLive = item.type == ContentType.LIVE
+    val displayName = remember(item.name, isLive) {
+        if (isLive) cleanLiveChannelName(item.name) else item.name
+    }
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
@@ -3085,7 +3135,7 @@ fun ItemListRow(
             PosterImage(
                 url = item.icon,
                 type = item.type,
-                title = item.name,
+                title = displayName,
                 fitLogo = isLive,
                 fallbackArt = !isLive,
                 fallbackItem = item,
@@ -3096,7 +3146,7 @@ fun ItemListRow(
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    item.name,
+                    displayName,
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
