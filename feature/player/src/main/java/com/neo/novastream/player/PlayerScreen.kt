@@ -1412,6 +1412,76 @@ fun PlayerScreen(
     }
     var skipSegments by skipSegmentsState
 
+    /**
+     * One phone seek, watchdog-aware. Seeking inside the
+     * already-buffered range is instant and needs no network;
+     * seeking outside it restarts the stall clock so the new
+     * load gets its own full patience.
+     */
+    fun phoneSeekTo(
+        targetMs: Long,
+        exact: Boolean = false,
+        exactToleranceMs: Long = 750L,
+    ) {
+        val target = targetMs.coerceAtLeast(0L)
+        pendingSeekJob?.cancel()
+        pendingSeekJob = null
+        pendingSeekTargetMs = -1L
+        seekGeneration += 1
+        if (!isLive) {
+            // Distance-aware sync tolerance (seconds or
+            // minutes): exact inside the buffer, nearby
+            // keyframe outside it instead of exact-frame
+            // hunting over a fresh range request.
+            val current = runCatching { player.currentPosition }
+                .getOrDefault(positionMs)
+            val buffered = runCatching { player.bufferedPosition }
+                .getOrDefault(0L)
+            val backBufferMs = PlaybackTuning
+                .forProfile(settings.bufferProfile).backBufferMs
+            val inBuffer = target in
+                (current - backBufferMs)..buffered
+            val tolerance = if (exact) {
+                PlaybackRecovery.preciseSeekToleranceMs(
+                    exactToleranceMs, inBuffer,
+                )
+            } else
+                PlaybackRecovery.seekToleranceMs(
+                    kotlin.math.abs(target - current), inBuffer,
+                )
+            runCatching {
+                player.setSeekParameters(
+                    if (tolerance == 0L) {
+                        SeekParameters.EXACT
+                    } else {
+                        SeekParameters(
+                            tolerance * 1_000L,
+                            tolerance * 1_000L,
+                        )
+                    }
+                )
+            }
+        }
+        player.seekTo(target)
+        positionMs = target
+    }
+
+    /**
+     * Exact seek for resume / recovery / Watch Together /
+     * Skip Intro, where landing up to 2s off would break the
+     * promise. Transport seeks keep the sync tolerance.
+     */
+    fun exactPhoneSeekTo(
+        targetMs: Long,
+        toleranceMs: Long = 750L,
+    ) {
+        // Precise-but-fast: exact in-buffer, 750ms keyframe
+        // window outside it. WT/Skip Intro pass 0 = exact.
+        phoneSeekTo(
+            targetMs, exact = true,
+            exactToleranceMs = toleranceMs,
+        )
+    }
     LaunchedEffect(request.url) {
         // Per-title delay values into the host-scoped
         // processor/holder the reused player's renderers read.
@@ -1717,76 +1787,6 @@ fun PlayerScreen(
         else CastSupport.pause(session)
     }
 
-    /**
-     * One phone seek, watchdog-aware. Seeking inside the
-     * already-buffered range is instant and needs no network;
-     * seeking outside it restarts the stall clock so the new
-     * load gets its own full patience.
-     */
-    fun phoneSeekTo(
-        targetMs: Long,
-        exact: Boolean = false,
-        exactToleranceMs: Long = 750L,
-    ) {
-        val target = targetMs.coerceAtLeast(0L)
-        pendingSeekJob?.cancel()
-        pendingSeekJob = null
-        pendingSeekTargetMs = -1L
-        seekGeneration += 1
-        if (!isLive) {
-            // Distance-aware sync tolerance (seconds or
-            // minutes): exact inside the buffer, nearby
-            // keyframe outside it instead of exact-frame
-            // hunting over a fresh range request.
-            val current = runCatching { player.currentPosition }
-                .getOrDefault(positionMs)
-            val buffered = runCatching { player.bufferedPosition }
-                .getOrDefault(0L)
-            val backBufferMs = PlaybackTuning
-                .forProfile(settings.bufferProfile).backBufferMs
-            val inBuffer = target in
-                (current - backBufferMs)..buffered
-            val tolerance = if (exact) {
-                PlaybackRecovery.preciseSeekToleranceMs(
-                    exactToleranceMs, inBuffer,
-                )
-            } else
-                PlaybackRecovery.seekToleranceMs(
-                    kotlin.math.abs(target - current), inBuffer,
-                )
-            runCatching {
-                player.setSeekParameters(
-                    if (tolerance == 0L) {
-                        SeekParameters.EXACT
-                    } else {
-                        SeekParameters(
-                            tolerance * 1_000L,
-                            tolerance * 1_000L,
-                        )
-                    }
-                )
-            }
-        }
-        player.seekTo(target)
-        positionMs = target
-    }
-
-    /**
-     * Exact seek for resume / recovery / Watch Together /
-     * Skip Intro, where landing up to 2s off would break the
-     * promise. Transport seeks keep the sync tolerance.
-     */
-    fun exactPhoneSeekTo(
-        targetMs: Long,
-        toleranceMs: Long = 750L,
-    ) {
-        // Precise-but-fast: exact in-buffer, 750ms keyframe
-        // window outside it. WT/Skip Intro pass 0 = exact.
-        phoneSeekTo(
-            targetMs, exact = true,
-            exactToleranceMs = toleranceMs,
-        )
-    }
 
     /** Route a relative seek to whoever owns playback. */
     fun transportSeekBy(deltaMs: Long) {
