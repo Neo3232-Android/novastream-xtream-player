@@ -41,6 +41,10 @@ import com.neo.novastream.data.CastIndexEntry
 import com.neo.novastream.data.CastIndexDb
 import com.neo.novastream.data.CatalogProgress
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Diagnostics
+import com.neo.novastream.data.SubtitleSearch
+import com.neo.novastream.data.DownloadSubtitle
+import com.neo.novastream.data.DownloadPacks
 import com.neo.novastream.data.Catchup
 import com.neo.novastream.data.Category
 import com.neo.novastream.data.ChannelLogos
@@ -1205,6 +1209,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 allFavorites = q.d
                 allHistory = authoritativeHistory(q.e)
                 globalSettings = q.c
+                Diagnostics.setEnabled(q.c.diagnosticsEnabled)
+                LocaleSupport.apply(q.c.appLanguage)
                 coreReady = true
                 _state.update {
                     it.copy(profiles = q.a, activeProfileId = q.b)
@@ -2292,6 +2298,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // (.part etc.) is cleaned below either way.
         if (entry.storageUri.isNotBlank()) {
             DownloadStorage.deleteDocument(context, entry.storageUri)
+        }
+        entry.subtitles.forEach { sub ->
+            if (sub.storageUri.isNotBlank()) DownloadStorage.deleteDocument(context, sub.storageUri)
+            if (sub.fileName.isNotBlank()) runCatching {
+                java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "subtitles/" + java.io.File(sub.fileName).name).delete()
+            }
         }
         if (entry.downloadId < 0) {
             downloadsRepository.cancel(entry.downloadId)
@@ -5819,7 +5831,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (url.isNotBlank()) com.neo.novastream.data.PlaybackNet.preconnect(url)
     }
 
+    private fun playableDownload(itemId: String, type: ContentType, episodeId: String = ""): DownloadEntry? =
+        _downloadsState.value.downloads.firstOrNull { entry ->
+            entry.profileId == _state.value.activeProfileId && entry.itemId == itemId && entry.type == type &&
+                (episodeId.isBlank() || entry.episodeId == episodeId) && downloadPlayableUri(entry) != null
+        }
+
     fun playRequestFor(item: StreamItem, siblings: List<StreamItem> = emptyList()): PlayRequest {
+        if (item.type == ContentType.VOD) {
+            playableDownload(item.id, item.type)?.let { entry ->
+                downloadPlayRequest(entry)?.let { return it }
+            }
+        }
         val resume = _progressState.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId &&
                 it.type == item.type && it.itemId == item.id
@@ -5938,6 +5961,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         episodes: List<Episode>,
         resumeOverrideMs: Long? = null,
     ): PlayRequest {
+        playableDownload(series.id, ContentType.SERIES, episode.id)?.let { entry ->
+            val siblings = _downloadsState.value.downloads.filter {
+                it.profileId == _state.value.activeProfileId && it.itemId == series.id && it.type == ContentType.SERIES
+            }
+            downloadPlayRequest(entry, siblings)?.let { local ->
+                return if (resumeOverrideMs != null) local.copy(resumePositionMs = resumeOverrideMs) else local
+            }
+        }
         val (url, fallbackUrl) = episodeUrls(episode)
         val resume = resumeOverrideMs ?: _progressState.value.continueWatching.firstOrNull {
             it.profileId == _state.value.activeProfileId && it.episodeId == episode.id
@@ -6143,6 +6174,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * playback is never blocked by the list lookup.
      */
     fun playContinue(rawItem: ContinueItem, onPlay: (PlayRequest) -> Unit) {
+        playableDownload(rawItem.itemId, rawItem.type, rawItem.episodeId)?.let { entry ->
+            val siblings = _downloadsState.value.downloads.filter {
+                it.profileId == _state.value.activeProfileId && it.itemId == rawItem.itemId && it.type == rawItem.type
+            }
+            downloadPlayRequest(entry, siblings)?.let { onPlay(it); return }
+        }
         // Validate/remap at tap time as well as publish: a stale
         // Continue id must play the re-uploaded copy, never the
         // removed one (v1.2.225).
@@ -6218,12 +6255,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val episode = current.episodes.getOrNull(nextIdx) ?: return null
         val localUrl = current.localEpisodeUrls[episode.id]
         if (!localUrl.isNullOrBlank()) {
-            val resume = _downloadsState.value.downloads.firstOrNull {
-                it.title.startsWith(
-                    "${current.seriesName} — S${episode.season} " +
-                        "E${episode.episodeNum}"
-                ) || (it.episodeId == episode.id && episode.id.isNotBlank())
-            }?.resumePositionMs ?: 0L
+            val entry = _downloadsState.value.downloads.firstOrNull {
+                it.downloadId == current.localEpisodeDownloadIds[episode.id]
+            } ?: _downloadsState.value.downloads.firstOrNull {
+                it.profileId == _state.value.activeProfileId && it.itemId == current.seriesId &&
+                    ((episode.id.isNotBlank() && it.episodeId == episode.id) ||
+                        (it.season == episode.season && it.episodeNum == episode.episodeNum))
+            }
+            val resume = entry?.let { DownloadPacks.resumeFor(it, 0L, 0L) } ?: 0L
             return current.copy(
                 title = "${current.seriesName} — S${episode.season} " +
                     "E${episode.episodeNum} ${episode.title}",
@@ -6234,6 +6273,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 episodeIndex = nextIdx,
                 fallbackUrl = "",
                 alternateUrls = emptyList(),
+                downloadId = entry?.downloadId ?: 0L,
+                bundledSubtitleUri = entry?.subtitles?.firstOrNull()?.let { sub ->
+                    sub.storageUri.ifBlank { sub.fileName.takeIf { it.isNotBlank() }?.let { name ->
+                        java.io.File(getApplication<Application>().getExternalFilesDir(Environment.DIRECTORY_MOVIES), "subtitles/$name").let { f -> if (f.exists()) Uri.fromFile(f).toString() else "" }
+                    } ?: "" }
+                } ?: "",
+                bundledSubtitleLanguage = entry?.subtitles?.firstOrNull()?.language ?: "",
             )
         }
         val seriesStub = StreamItem(
@@ -6346,7 +6392,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val nowSec = System.currentTimeMillis() / 1000
         val program = Catchup.nowProgramme(programs, nowSec)
             ?: EpgProgram(
-                title = "Start Over",
+                title = L10n.t("Start Over"),
                 start = nowSec - 2L * 3600L,
                 end = nowSec,
             )
@@ -6690,13 +6736,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // flushes immediately so a completed title can
             // never resurrect after a kill.
             queueContinueHistoryPersist(immediate = finished)
-            if (request.url.startsWith("file://")) {
+            if (request.downloadId != 0L || request.url.startsWith("file://") || request.url.startsWith("content://")) {
+                val exactPosition = if (finished) 0L else positionMs
                 updateDownloads { downloads ->
                     downloads.map { entry ->
-                        if (entry.title == request.title &&
-                            (entry.itemId == request.itemId || entry.itemId.isBlank())
-                        ) entry.copy(resumePositionMs = positionMs) else entry
+                        val exact = if (request.downloadId != 0L) entry.downloadId == request.downloadId else (
+                            entry.profileId == pid && entry.itemId == request.itemId &&
+                                (episodeId.isBlank() || entry.episodeId == episodeId)
+                            )
+                        if (exact) entry.copy(resumePositionMs = exactPosition, resumeDurationMs = durationMs, resumeUpdatedAt = System.currentTimeMillis()) else entry
                     }
+                }
+                if (finished && _state.value.settings.autoDeleteWatchedDownloads && request.downloadId != 0L) {
+                    _downloadsState.value.downloads.firstOrNull { it.downloadId == request.downloadId }?.let { removeDownload(it) }
                 }
             }
         }
@@ -6805,15 +6857,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * the server never sees a burst of parallel connections.
      * Returns how many episodes were queued.
      */
-    fun downloadSeason(requests: List<PlayRequest>): Int {
-        val existingTitles = _downloadsState.value.downloads.map { it.title }.toSet()
+    fun downloadSeason(requests: List<PlayRequest>, packId: String = "pack-${System.currentTimeMillis()}"): Int {
         var started = 0
-        requests.forEach { request ->
-            if (request.title !in existingTitles && download(request)) {
-                started++
+        requests.forEachIndexed { index, request ->
+            val episode = request.episodes.getOrNull(request.episodeIndex)
+            val identity = DownloadPacks.identity(_state.value.activeProfileId, request.itemId, episode?.id ?: "", episode?.season ?: 0, episode?.episodeNum ?: 0)
+            val existing = _downloadsState.value.downloads.firstOrNull { DownloadPacks.entryIdentity(it) == identity }
+            when {
+                existing == null -> if (startDownload(request, null, packId, index.toLong())) started++
+                downloadPlayableUri(existing) == null -> { retryDownload(existing); started++ }
             }
         }
         return started
+    }
+
+    fun downloadPack(requests: List<PlayRequest>): Int = downloadSeason(requests)
+
+    fun pauseDownloadPack(packId: String) {
+        val entries = _downloadsState.value.downloads.filter { it.packId == packId }
+        stopDownloads(entries)
+        updateDownloads { list -> list.map { if (it.packId == packId) it.copy(paused = true) else it } }
+    }
+    fun resumeDownloadPack(packId: String) {
+        _downloadsState.value.downloads.filter { it.packId == packId && downloadPlayableUri(it) == null }
+            .sortedBy { it.queueOrder }.forEach { retryDownload(it) }
     }
 
     /**
@@ -6877,6 +6944,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun startDownload(
         request: PlayRequest,
         reuseEntry: DownloadEntry?,
+        packId: String = "",
+        queueOrder: Long = 0L,
     ): Boolean {
         val url = request.url
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
@@ -6887,6 +6956,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Batch D free-space pre-check: with essentially no room
         // even the .part cannot start. The service re-checks
         // exactly once the total size is known (NO_SPACE).
+        val limitMb = _state.value.settings.downloadStorageLimitMb
+        if (limitMb > 0 && _downloadsState.value.downloads.sumOf { it.sizeBytes + it.subtitles.sumOf { s -> s.sizeBytes } } >= limitMb * 1024L * 1024L) return false
         val free = DownloadStorage.freeBytes(context)
         if (free in 0 until DownloadStorage.SPACE_MARGIN_BYTES) {
             return false
@@ -6955,12 +7026,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         episodeId = episode?.id ?: "",
                         season = episode?.season ?: 0,
                         episodeNum = episode?.episodeNum ?: 0,
+                        packId = packId, queueOrder = queueOrder,
+                        canonicalId = request.canonicalId, releaseYear = request.releaseYear,
                     )
-                ) + _downloadsState.value.downloads).take(100)
+                ) + _downloadsState.value.downloads).take(1000)
                 _downloadsState.update { it.copy(downloads = updated) }
                 viewModelScope.launch(Dispatchers.IO) {
                     downloadsRepository.saveEntries(updated)
                 }
+                bundleDownloadSubtitle(ownId, request)
             }
             return true
         }
@@ -7001,11 +7075,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 episodeId = episode?.id ?: "",
                 season = episode?.season ?: 0,
                 episodeNum = episode?.episodeNum ?: 0,
+                packId = packId, queueOrder = queueOrder,
+                canonicalId = request.canonicalId, releaseYear = request.releaseYear,
             )
-        ) + _downloadsState.value.downloads).take(100)
+        ) + _downloadsState.value.downloads).take(1000)
         _downloadsState.update { it.copy(downloads = updated) }
         viewModelScope.launch(Dispatchers.IO) { downloadsRepository.saveEntries(updated) }
         return true
+    }
+
+    private fun bundleDownloadSubtitle(downloadId: Long, request: PlayRequest) {
+        val language = _state.value.settings.downloadSubtitleLanguage.ifBlank { return }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val episode = request.episodes.getOrNull(request.episodeIndex)
+                val item = _state.value.itemIndex["${request.type}_${request.itemId}"]
+                val imdbId = item?.let { runCatching { ImdbRatings.ensureImdbId(it) }.getOrNull() }
+                val title = request.seriesName.ifBlank { request.title.substringBefore(" —") }
+                val result = SubtitleSearch.search(title, language, imdbId, episode?.season, episode?.episodeNum).firstOrNull() ?: return@runCatching
+                val context = getApplication<Application>()
+                val downloaded = SubtitleSearch.download(result, context.cacheDir, 0L)
+                val dir = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "subtitles").apply { mkdirs() }
+                val fileName = "${downloadId}_${language}.srt"
+                val target = java.io.File(dir, fileName)
+                val srt = SubtitleSearch.toSrt(downloaded.readBytes(), result.format)
+                if (srt.isBlank()) return@runCatching
+                target.writeText(srt, Charsets.UTF_8)
+                updateDownloads { list -> list.map { entry ->
+                    if (entry.downloadId == downloadId) entry.copy(subtitles = listOf(DownloadSubtitle(language, result.label, fileName, "", target.length()))) else entry
+                } }
+            }
+        }
     }
 
     /**
@@ -7242,13 +7342,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         siblings: List<DownloadEntry> = emptyList(),
     ): PlayRequest? {
         val playableUri = downloadPlayableUri(entry) ?: return null
-        val resume = entry.resumePositionMs.takeIf { it > 0 }
-            ?: _progressState.value.continueWatching.firstOrNull {
-                it.profileId == _state.value.activeProfileId &&
-                    it.itemId == entry.itemId && entry.itemId.isNotBlank() &&
-                    (entry.episodeId.isBlank() ||
-                        it.episodeId == entry.episodeId)
-            }?.positionMs ?: 0L
+        val continueItem = _progressState.value.continueWatching.firstOrNull {
+            it.profileId == _state.value.activeProfileId &&
+                it.itemId == entry.itemId && entry.itemId.isNotBlank() &&
+                (entry.episodeId.isBlank() || it.episodeId == entry.episodeId)
+        }
+        val resume = DownloadPacks.resumeFor(entry, continueItem?.positionMs ?: 0L, continueItem?.updatedAt ?: 0L)
+        val bundled = entry.subtitles.firstOrNull()
+        val bundledUri = bundled?.let { sub -> sub.storageUri.ifBlank {
+            sub.fileName.takeIf { it.isNotBlank() }?.let { name ->
+                java.io.File(getApplication<Application>().getExternalFilesDir(Environment.DIRECTORY_MOVIES), "subtitles/$name")
+                    .takeIf { it.exists() }?.let { Uri.fromFile(it).toString() }
+            } ?: ""
+        } } ?: ""
         if (entry.type != ContentType.SERIES) {
             return PlayRequest(
                 title = entry.title,
@@ -7258,6 +7364,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 icon = entry.poster,
                 ext = entry.fileName.substringAfterLast('.', ""),
                 resumePositionMs = resume,
+                downloadId = entry.downloadId,
+                bundledSubtitleUri = bundledUri,
+                bundledSubtitleLanguage = bundled?.language ?: "",
+                canonicalId = entry.canonicalId, releaseYear = entry.releaseYear,
             )
         }
         // Series: build the episode list from the downloaded
@@ -7309,6 +7419,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             seriesId = entry.itemId,
             seriesName = DownloadGroups.baseTitle(entry),
             localEpisodeUrls = localUrls,
+            downloadId = entry.downloadId,
+            bundledSubtitleUri = bundledUri,
+            bundledSubtitleLanguage = bundled?.language ?: "",
+            localEpisodeDownloadIds = pool.zip(episodes).associate { (pair, ep) -> ep.id to pair.first.downloadId },
+            canonicalId = entry.canonicalId, releaseYear = entry.releaseYear,
         )
     }
 
@@ -7421,6 +7536,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             next
         }
         globalSettings = nextGlobal
+        Diagnostics.setEnabled(next.diagnosticsEnabled)
+        if (!next.diagnosticsEnabled) Diagnostics.clear()
         _state.update {
             it.copy(
                 settings = next,
@@ -8014,8 +8131,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ),
             cacheBytes = cacheSizeBytes(),
             nowMs = System.currentTimeMillis(),
-        )
+        ) + if (s.diagnosticsEnabled) "\n" + Diagnostics.snapshotText() else "\nDiagnostics collection is off (opt-in)."
     }
+
+    fun clearDiagnostics() = Diagnostics.clear()
+    fun diagnosticsPreview(): String =
+        if (_state.value.settings.diagnosticsEnabled) Diagnostics.snapshotText()
+        else "Diagnostics collection is off. Turn it on to record local, redacted events."
 
     suspend fun setAppLockPin(pin: String) {
         val hash = withContext(Dispatchers.Default) {

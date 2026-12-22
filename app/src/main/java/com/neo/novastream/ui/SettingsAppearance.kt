@@ -53,7 +53,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         // Live preview: mini mock in the current design /
         // accent, updates as choices change below.
         AppearanceLivePreview(settings)
-        ExtrasSectionHeader("Design")
+        ExtrasSectionHeader(L10n.t("Design"))
         Text(stringResource(R.string.settings_design_theme), style = MaterialTheme.typography.bodyLarge)
         FadeEdgeChipRow {
             AppSettings.DESIGN_THEMES.forEach { design ->
@@ -65,7 +65,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Motion & access")
+        ExtrasSectionHeader(L10n.t("Motion & access"))
         SettingsSwitch(
             title = stringResource(R.string.settings_bouncy_animations),
             subtitle = if (settings.dataSaver) stringResource(R.string.settings_bouncy_paused_data_saver) else "",
@@ -73,13 +73,13 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             onChecked = { v -> vm.updateSettings { it.copy(bouncyAnimations = v) } },
         )
         SettingsSwitch(
-            title = "Reduce motion",
+            title = L10n.t("Reduce motion"),
             subtitle = "Calmer animation everywhere",
             checked = settings.reduceMotion,
             onChecked = { v -> vm.updateSettings { it.copy(reduceMotion = v) } },
         )
         SettingsSwitch(
-            title = "High contrast",
+            title = L10n.t("High contrast"),
             subtitle = "Stronger text and borders",
             checked = settings.highContrast,
             onChecked = { v -> vm.updateSettings { it.copy(highContrast = v) } },
@@ -87,10 +87,10 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Language")
+        ExtrasSectionHeader(L10n.t("Language"))
         Text(stringResource(R.string.app_language), style = MaterialTheme.typography.bodyLarge)
         Text(
-            "Core screens follow this; some labels stay English.",
+            "Arabic includes full RTL layout, Arabic search and Arabic subtitle defaults.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -98,28 +98,14 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             MediumLater.APP_LANGUAGES.forEach { (code, label) ->
                 NovaChip(label, settings.appLanguage == code) {
                     vm.updateSettings { it.copy(appLanguage = code) }
-                    // Per-app language (Android 13+ framework).
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        runCatching {
-                            val localeManager = refs.context.getSystemService(
-                                android.app.LocaleManager::class.java
-                            )
-                            localeManager.applicationLocales =
-                                if (code.isBlank()) {
-                                    android.os.LocaleList
-                                        .getEmptyLocaleList()
-                                } else {
-                                    android.os.LocaleList.forLanguageTags(code)
-                                }
-                        }
-                    }
+                    LocaleSupport.apply(code)
                 }
             }
         }
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Colors")
+        ExtrasSectionHeader(L10n.t("Colors"))
         Text(
             "Nebula Silk: glowy aurora artwork. Aurora: " +
                 "glass, moving lights. Classic: previous look.",
@@ -310,7 +296,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Layout")
+        ExtrasSectionHeader(L10n.t("Layout"))
         Text(
             stringResource(R.string.settings_start_section),
             style = MaterialTheme.typography.bodyLarge,

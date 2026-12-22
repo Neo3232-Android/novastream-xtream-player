@@ -1,10 +1,8 @@
 package com.neo.novastream.ui
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,7 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.neo.novastream.data.Diagnostics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SettingsDataGroup(
@@ -148,7 +150,7 @@ internal fun SettingsDataGroup(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
         Text(
-            "Library" + (slice.activeViewer?.let {
+            L10n.t("Library") + (slice.activeViewer?.let {
                 " • ${it.name}"
             } ?: ""),
             style = MaterialTheme.typography.titleMedium,
@@ -212,7 +214,7 @@ internal fun SettingsDataGroup(
         // encrypted export (passwords, passphrase), import.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassButton(
-                text = "Export",
+                text = L10n.t("Export"),
                 small = true,
                 compact = true,
                 modifier = Modifier.weight(1f),
@@ -228,7 +230,7 @@ internal fun SettingsDataGroup(
                 onClick = { refs.showExportPassphrase = true },
             )
             GlassButton(
-                text = "Import",
+                text = L10n.t("Import"),
                 small = true,
                 compact = true,
                 modifier = Modifier.weight(1f),
@@ -246,32 +248,105 @@ internal fun SettingsDataGroup(
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextTertiary,
         )
-        // Diagnostics: quiet footer, not a full row.
-        val diagnosticsInteraction =
-            remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .pressBounce(diagnosticsInteraction, 0.985f)
-                .clickable(
-                    interactionSource = diagnosticsInteraction,
-                    indication = null,
-                ) {
+        HorizontalDivider(
+            color = NovaColors.Violet.copy(alpha = 0.22f),
+        )
+        // Diagnostics (v1.2.226): opt-in only, local and
+        // redacted. Turning it off clears what was kept
+        // (AppViewModel.updateSettings -> Diagnostics.clear).
+        var diagnosticsPreview by remember {
+            mutableStateOf<String?>(null)
+        }
+        SettingsSwitch(
+            title = L10n.t("Opt-in diagnostics"),
+            subtitle = L10n.t("No credentials or URLs"),
+            checked = slice.settings.diagnosticsEnabled,
+            onChecked = { v ->
+                if (!v) diagnosticsPreview = null
+                vm.updateSettings {
+                    it.copy(diagnosticsEnabled = v)
+                }
+            },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassButton(
+                text = L10n.t("Preview"),
+                small = true,
+                compact = true,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    if (diagnosticsPreview != null) {
+                        diagnosticsPreview = null
+                    } else {
+                        refs.settingsScope.launch {
+                            diagnosticsPreview = withContext(
+                                Dispatchers.Default,
+                            ) {
+                                vm.diagnosticsExport()
+                            }
+                        }
+                    }
+                },
+            )
+            GlassButton(
+                text = L10n.t("Clear"),
+                small = true,
+                compact = true,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    Diagnostics.clear()
+                    diagnosticsPreview = null
+                    NovaToast.makeText(
+                        refs.context, "Diagnostics cleared",
+                        NovaToast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+            GlassButton(
+                text = L10n.t("Export"),
+                small = true,
+                compact = true,
+                modifier = Modifier.weight(1f),
+                onClick = {
                     refs.diagnosticsLauncher.launch(
                         "streamora-diagnostics.txt",
                     )
-                }
-                .padding(vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                "Export diagnostics for support",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = NovaColors.TextTertiary,
-                textAlign = TextAlign.Center,
+                },
             )
+        }
+        Text(
+            L10n.t("Export diagnostics for support"),
+            style = MaterialTheme.typography.bodySmall,
+            color = NovaColors.TextTertiary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        diagnosticsPreview?.let { preview ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(NovaColors.InkCardSoft)
+                    .border(
+                        1.dp,
+                        NovaColors.Violet.copy(alpha = 0.35f),
+                        RoundedCornerShape(14.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    if (preview.length > 1600) {
+                        preview.take(1600) + "\n\u2026"
+                    } else {
+                        preview
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NovaColors.TextSecondary,
+                    maxLines = 14,
+                    overflow = androidx.compose.ui.text.style
+                        .TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

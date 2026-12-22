@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -135,7 +137,7 @@ fun WatchTogetherSheet(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                "Watch Together",
+                L10n.t("Watch Together"),
                 fontSize = 32.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = NovaColors.TextPrimary,
@@ -169,7 +171,7 @@ fun WatchTogetherSheet(
                     onSetScheduledPause = { pendingPauseAtMs = it },
                 )
                 Spacer(Modifier.height(20.dp))
-                WtGradientButton("Create room as host") {
+                WtGradientButton(L10n.t("Create room as host")) {
                     val code = WatchTogether.newRoomCode()
                     WatchTogetherSession.start(
                         code = code, isHost = true, memberName = "Host",
@@ -403,7 +405,7 @@ fun WatchTogetherSheet(
 
                 Spacer(Modifier.height(22.dp))
                 Text(
-                    "Members",
+                    L10n.t("Members"),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = NovaColors.TextPrimary,
@@ -575,7 +577,7 @@ fun WatchTogetherSheet(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
+                            contentDescription = L10n.t("Send"),
                             tint = Color.White,
                             modifier = Modifier.size(26.dp),
                         )
@@ -655,7 +657,7 @@ fun WatchTogetherSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "Leave room",
+                        L10n.t("Leave room"),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFB7185),
@@ -678,7 +680,7 @@ fun WatchTogetherSheet(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "Close",
+                    L10n.t("Close"),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF818CF8),

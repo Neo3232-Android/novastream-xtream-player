@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -304,7 +306,7 @@ fun PlayerTrackDialog(refs: PlayerRefs) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             NovaChip(
-                                label = "Background",
+                                label = L10n.t("Background"),
                                 selected = refs.subtitleBackgroundOn,
                                 modifier = Modifier.weight(1f),
                                 fillWidth = true,
@@ -314,7 +316,7 @@ fun PlayerTrackDialog(refs: PlayerRefs) {
                                 refs.persistSubtitleStyle()
                             }
                             NovaChip(
-                                label = "Bold",
+                                label = L10n.t("Bold"),
                                 selected = refs.subtitleBoldOn,
                                 modifier = Modifier.weight(1f),
                                 fillWidth = true,
@@ -323,7 +325,7 @@ fun PlayerTrackDialog(refs: PlayerRefs) {
                                 refs.persistSubtitleStyle()
                             }
                             NovaChip(
-                                label = "Outline",
+                                label = L10n.t("Outline"),
                                 selected = refs.subtitleOutlineOn,
                                 modifier = Modifier.weight(1f),
                                 fillWidth = true,
@@ -364,7 +366,7 @@ fun PlayerTrackDialog(refs: PlayerRefs) {
                             }
                             if (refs.subtitleDelayMs != 0L) {
                                 NovaChip(
-                                    label = "Reset", selected = false,
+                                    label = L10n.t("Reset"), selected = false,
                                     modifier = Modifier.weight(1f),
                                     fillWidth = true,
                                 ) { refs.setSubtitleDelay(0L) }

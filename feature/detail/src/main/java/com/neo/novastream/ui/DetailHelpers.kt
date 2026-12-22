@@ -620,7 +620,7 @@ fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
+                contentDescription = L10n.t("Back"),
                 tint = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.size(26.dp),
             )

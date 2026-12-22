@@ -99,7 +99,7 @@ internal fun SettingsPlaybackGroup(vm: AppViewModel, settings: AppSettings, refs
             onChecked = { v -> vm.updateSettings { it.copy(extraPlayerGestures = v) } },
         )
         SettingsSwitch(
-            title = "Background audio",
+            title = L10n.t("Background audio"),
             subtitle = "Keep listening minimized / locked, " +
                 "with notification controls",
             checked = settings.backgroundAudio,

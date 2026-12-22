@@ -156,7 +156,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "Loading your catalog",
+                L10n.t("Loading your catalog"),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
@@ -207,7 +207,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                 )
             }
             Spacer(Modifier.height(30.dp))
-            GlassButton(text = "Cancel", onClick = { vm.cancelRefresh() })
+            GlassButton(text = L10n.t("Cancel"), onClick = { vm.cancelRefresh() })
             Text(
                 "Cancelling keeps your current catalog.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

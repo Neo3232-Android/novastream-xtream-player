@@ -135,23 +135,32 @@ object MediumLater {
     fun toggleHiddenRow(hidden: List<String>, id: String): List<String> =
         if (id in hidden) hidden - id else hidden + id
 
-    /** Top 10 today: Featured/trending first, then top rated,
-     *  de-duplicated by type+id and by normalised title. */
+    /**
+     * Top 10 today: Featured/trending first, then top rated,
+     * de-duplicated by type+id and by title identity with
+     * compatible years — quality copies collapse, but a remake
+     * (same title, different year) and a same-named series stay.
+     */
     fun top10(
         featured: List<StreamItem>,
         topRated: List<StreamItem>,
     ): List<StreamItem> {
         val seenKeys = HashSet<String>()
-        val seenTitles = HashSet<String>()
+        val seenTitles = ArrayList<Pair<String, Int?>>()
         val out = ArrayList<StreamItem>(10)
         for (item in featured + topRated) {
             if (item.type == ContentType.LIVE) continue
             val key = "${item.type}_${item.id}"
-            val title = cleanTitle(item.name).lowercase()
-                .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-            if (key in seenKeys || title in seenTitles) continue
+            if (key in seenKeys) continue
+            val identity = Discovery.identityKey(item)
+            val year = CatalogQuery.yearOf(item)
+            val duplicate = seenTitles.any { (seenIdentity, seenYear) ->
+                seenIdentity == identity &&
+                    Discovery.yearsCompatible(seenYear, year)
+            }
+            if (duplicate) continue
             seenKeys += key
-            seenTitles += title
+            seenTitles += identity to year
             out += item
             if (out.size == 10) break
         }
@@ -664,6 +673,67 @@ object MediumLater {
                 }.thenBy { it.name.lowercase() }
             )
             .take(100)
+    }
+
+    /**
+     * Cheap conservative title-core sibling check for excluding
+     * franchise titles from More Like This / Because rows when
+     * the full [franchiseTitles] set was not computed: equal
+     * franchise cores ("Dune: Part Two" / "Dune: Prophecy",
+     * "Fast X" / "Fast Five"), or a multi-word core that is a
+     * prefix of the other ("John Wick" / "John Wick
+     * Parabellum"). A generic single word plus a different
+     * second word is NOT a sibling ("Fast X" / "Fast Charlie"),
+     * and renamed entries ("Furious 7") are missed by design —
+     * [franchiseKeys] is the exact, metadata-aware path.
+     */
+    fun isFranchiseSibling(seedName: String, candidateName: String): Boolean {
+        val seed = franchiseTokens(seedName)
+        val candidate = franchiseTokens(candidateName)
+        if (seed.isEmpty() || candidate.isEmpty()) return false
+        if (seed == candidate) return true
+        val shorter = if (seed.size < candidate.size) seed else candidate
+        val longer = if (seed.size < candidate.size) candidate else seed
+        return shorter.size >= 2 &&
+            longer.take(shorter.size) == shorter
+    }
+
+    /**
+     * Item keys ("TYPE_id") of every franchise sibling of [item]
+     * in [pool], for exact franchise exclusion from
+     * Discovery.similarExplained / discovery rows. The seed
+     * title itself is not included. Call off-main, or reuse the
+     * franchise row already computed for the detail page.
+     */
+    fun franchiseKeys(
+        item: StreamItem,
+        pool: List<StreamItem>,
+        hideAdult: Boolean = false,
+        hiddenKeys: Set<String> = emptySet(),
+        metadataMembers: List<WikidataFranchise.Member> = emptyList(),
+    ): Set<String> {
+        val siblings = franchiseTitles(
+            item, pool, hideAdult, hiddenKeys, metadataMembers,
+        )
+        if (siblings.isEmpty()) return emptySet()
+        // franchiseTitles returns one representative per title;
+        // expand to every quality copy in the pool, or the 4K
+        // copy of a sibling would slip back into similar.
+        val siblingIdentities = siblings.map {
+            Discovery.identityKey(it) to CatalogQuery.yearOf(it)
+        }
+        return pool.asSequence()
+            .filter { candidate ->
+                candidate.type != ContentType.LIVE &&
+                    siblingIdentities.any { (identity, year) ->
+                        Discovery.identityKey(candidate) == identity &&
+                            Discovery.yearsCompatible(
+                                CatalogQuery.yearOf(candidate), year,
+                            )
+                    }
+            }
+            .map { Taste.itemKey(it) }
+            .toSet()
     }
 
     /** Label/value facts for the detail page; blanks omitted. */

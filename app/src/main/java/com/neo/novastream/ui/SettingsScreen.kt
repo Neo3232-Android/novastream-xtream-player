@@ -564,7 +564,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
             // opens Who's watching, with Server profiles inside.
             item(key = "profiles", contentType = "group") {
                 SettingsGroupCard(
-                    title = "Profiles",
+                    title = L10n.t("Profiles"),
                     subtitle = listOfNotNull(
                         slice.activeViewer?.let {
                             "${it.name} • ${maturityLabel(it.maturity)}"
@@ -603,7 +603,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("playback"))) {
             item(key = "playback", contentType = "group") {
                 SettingsGroupCard(
-                    title = "Playback",
+                    title = L10n.t("Playback"),
                     subtitle = "Buffer • format • user agent",
                     icon = "playback",
                     expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "playback" else "playback" !in searchCollapsed,
@@ -714,7 +714,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("security"))) {
             item(key = "security", contentType = "group") {
                 SettingsGroupCard(
-                    title = "Security & kids",
+                    title = L10n.t("Security & kids"),
                     subtitle = "PIN • parental • kids mode",
                     icon = "security",
                     expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "security" else "security" !in searchCollapsed,
@@ -736,7 +736,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("data"))) {
             item(key = "data", contentType = "group") {
                 SettingsGroupCard(
-                    title = "Data & backup",
+                    title = L10n.t("Data & backup"),
                     subtitle = "Cache • history • export / import",
                     icon = "data",
                     expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "data" else "data" !in searchCollapsed,

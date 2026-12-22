@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import android.app.PictureInPictureParams
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -194,7 +196,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = L10n.t("Back"),
                     onClick = refs.exitPlayer,
                     size = 46.dp,
                     iconSize = 22.dp,
@@ -252,7 +254,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                 Spacer(Modifier.width(8.dp))
                 GlassIconButton(
                     icon = Icons.Filled.Groups,
-                    contentDescription = "Watch Together",
+                    contentDescription = L10n.t("Watch Together"),
                     onClick = { refs.showWatchTogether = true },
                     size = 46.dp,
                     iconSize = 22.dp,
@@ -308,7 +310,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
             if (refs.request.episodes.isNotEmpty()) {
                 GlassIconButton(
                     icon = Icons.Filled.SkipPrevious,
-                    contentDescription = "Previous episode",
+                    contentDescription = L10n.t("Previous episode"),
                     onClick = { refs.navEpisode(-1) },
                     size = if (landscape) 42.dp else 48.dp,
                     iconSize = 28.dp,
@@ -403,7 +405,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
             if (refs.request.episodes.isNotEmpty()) {
                 GlassIconButton(
                     icon = Icons.Filled.SkipNext,
-                    contentDescription = "Next episode",
+                    contentDescription = L10n.t("Next episode"),
                     onClick = { refs.navEpisode(1) },
                     size = if (landscape) 42.dp else 48.dp,
                     iconSize = 28.dp,
@@ -439,7 +441,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                     Spacer(Modifier.height(12.dp))
                     GlassIconButton(
                         icon = Icons.Filled.List,
-                        contentDescription = "Channel list",
+                        contentDescription = L10n.t("Channel list"),
                         onClick = { refs.showChannelDrawer = true },
                         size = 48.dp,
                         iconSize = 26.dp,
@@ -574,7 +576,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = { refs.showSpeedDialog = true }) {
-                        Icon(Icons.Filled.Speed, contentDescription = "Playback speed", tint = Color.White)
+                        Icon(Icons.Filled.Speed, contentDescription = L10n.t("Playback speed"), tint = Color.White)
                         Spacer(Modifier.width(4.dp))
                         Text(
                             "${refs.speed}x",

@@ -39,7 +39,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
         NovaDialog(
             onDismissRequest = { refs.showLicenses = false },
             icon = Icons.Filled.Description,
-            title = "Open-source licenses",
+            title = L10n.t("Open-source licenses"),
             subtitle = "FFmpeg • LGPL-2.1-or-later",
             buttons = {
                 GlassButton(
@@ -54,7 +54,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 GradientButton(
-                    text = "Done",
+                    text = L10n.t("Done"),
                     fitText = true,
                     modifier = Modifier.weight(1f),
                     onClick = { refs.showLicenses = false },
@@ -83,16 +83,16 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
         NovaDialog(
             onDismissRequest = { refs.showExportPassphrase = false },
             icon = Icons.Filled.Folder,
-            title = "Encrypted backup",
-            subtitle = "Data & backup",
+            title = L10n.t("Encrypted backup"),
+            subtitle = L10n.t("Data & backup"),
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { refs.showExportPassphrase = false },
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 GradientButton(
-                    text = "Export",
+                    text = L10n.t("Export"),
                     fitText = true,
                     enabled = passphrase.length >= 8 &&
                         passphrase == confirmPassphrase,
@@ -116,7 +116,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             OutlinedTextField(
                 value = passphrase,
                 onValueChange = { passphrase = it },
-                label = { Text("Passphrase (8+ characters)") },
+                label = { Text(L10n.t("Passphrase (8+ characters)")) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 shape = RoundedCornerShape(18.dp),
@@ -136,7 +136,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             if (confirmPassphrase.isNotEmpty() &&
                 passphrase != confirmPassphrase
             ) {
-                NovaDialogText("Passphrases do not match yet.")
+                NovaDialogText(L10n.t("Passphrases do not match yet."))
             }
         }
     }
@@ -146,11 +146,11 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
         NovaDialog(
             onDismissRequest = { refs.pendingImportText = null },
             icon = Icons.Filled.Folder,
-            title = "Encrypted backup",
+            title = L10n.t("Encrypted backup"),
             subtitle = "Import backup",
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { refs.pendingImportText = null },
                     modifier = Modifier.weight(1f), compact = true,
                 )
@@ -209,7 +209,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             },
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { refs.backupPreview = null },
                     modifier = Modifier.weight(1f), compact = true,
                 )
@@ -308,7 +308,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
     }
     if (refs.showAppLockSetup) {
         PinDialog(
-            title = "Set app lock PIN",
+            title = L10n.t("Set app lock PIN"),
             onDismiss = { refs.showAppLockSetup = false },
             onSubmit = { pin ->
                 vm.setAppLockPin(pin)

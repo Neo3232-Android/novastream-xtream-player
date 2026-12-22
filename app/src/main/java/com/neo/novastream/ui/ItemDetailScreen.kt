@@ -157,6 +157,7 @@ import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.DownloadGroups
+import com.neo.novastream.data.DownloadPacks
 import com.neo.novastream.data.Episode
 import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.data.EpgProgram
@@ -239,6 +240,7 @@ fun ItemDetailScreen(
     var showMoreActions by remember(detailStateKey) { mutableStateOf(false) }
     var showVersions by remember(detailStateKey) { mutableStateOf(false) }
     var showTrailer by remember(detailStateKey) { mutableStateOf(false) }
+    var showDownloadPack by remember(detailStateKey) { mutableStateOf(false) }
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -643,7 +645,7 @@ fun ItemDetailScreen(
                         // Trailer as it was: original translucent
                         // glass pill, neon glow, white word.
                         GlassButton(
-                            text = "Trailer",
+                            text = L10n.t("Trailer"),
                             onClick = { showTrailer = true },
                             neonGlow = true,
                             horizontalPadding = 10.dp,
@@ -661,7 +663,7 @@ fun ItemDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     DetailGlassAction(
-                        label = "Favorite",
+                        label = L10n.t("Favorite"),
                         description = if (isFavorite) {
                             "Remove from favorites"
                         } else {
@@ -680,7 +682,7 @@ fun ItemDetailScreen(
                     )
                     if (detail.type != ContentType.LIVE) {
                         DetailGlassAction(
-                            label = "Download",
+                            label = L10n.t("Download"),
                             description = "Download",
                             onClick = {
                                 val sd = seriesDetail
@@ -693,28 +695,16 @@ fun ItemDetailScreen(
                                         }
                                     sd == null -> "Episodes still loading\u2026"
                                     else -> {
-                                        val season = selectedSeason
-                                            ?: sd.seasons.firstOrNull()
-                                        val episodes = sd.episodes.filter {
-                                            it.season == season
-                                        }
-                                        val started = vm.downloadSeason(
-                                            episodes.map { episode ->
-                                                vm.playRequestForEpisode(
-                                                    detail, episode, sd.episodes,
-                                                )
-                                            },
-                                        )
-                                        if (started > 0) {
-                                            "Downloading $started episodes one at a time"
-                                        } else {
-                                            "Season already downloaded or can't be downloaded"
-                                        }
+                                        showDownloadPack = true
+                                        ""
                                     }
                                 }
-                                NovaToast.makeText(
-                                    context, message, NovaToast.LENGTH_SHORT,
-                                ).show()
+                                if (message.isNotBlank()) {
+                                    NovaToast.makeText(
+                                        context, message,
+                                        NovaToast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             },
                             modifier = Modifier.weight(1f),
                         ) {
@@ -733,7 +723,7 @@ fun ItemDetailScreen(
                         )
                     }
                     DetailGlassAction(
-                        label = "Together",
+                        label = L10n.t("Together"),
                         description = "Watch Together",
                         onClick = {
                             if (detail.type == ContentType.SERIES) {
@@ -761,7 +751,7 @@ fun ItemDetailScreen(
                             .background(Color.White.copy(alpha = 0.16f))
                     )
                     DetailGlassAction(
-                        label = "More",
+                        label = L10n.t("More"),
                         description = "More actions",
                         onClick = { showMoreActions = true },
                         modifier = Modifier.weight(1f),
@@ -878,7 +868,7 @@ fun ItemDetailScreen(
                                 }
                         }
                         else -> Text(
-                            "No description available for this title.",
+                            L10n.t("No description available for this title."),
                             style = plotStyle,
                             color = MaterialTheme.colorScheme.onSurface
                                 .copy(alpha = 0.6f),
@@ -1029,7 +1019,7 @@ fun ItemDetailScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    "Facts",
+                                    L10n.t("Facts"),
                                     style = MaterialTheme.typography
                                         .titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1252,7 +1242,7 @@ fun ItemDetailScreen(
         // (TVmaze/Wikidata/Openverse) fills the rest.
         if (castMembers.isNotEmpty()) {
             item(key = "castHeader", contentType = "header") {
-                SectionHeader("Cast")
+                SectionHeader(L10n.t("Cast"))
             }
             item(key = "castRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
@@ -1305,7 +1295,7 @@ fun ItemDetailScreen(
                 // close when Cast is present. The cast row above has
                 // a fixed height, so this cannot move with cast names.
                 SectionHeader(
-                    "Director",
+                    L10n.t("Director"),
                     topPadding = if (castMembers.isNotEmpty()) 2.dp else 18.dp,
                 )
             }
@@ -1348,7 +1338,7 @@ fun ItemDetailScreen(
         // Live EPG
         if (detail.type == ContentType.LIVE) {
             if (shortEpg.isNotEmpty()) {
-                item(key = "epgHeader", contentType = "header") { SectionHeader("Now & next") }
+                item(key = "epgHeader", contentType = "header") { SectionHeader(L10n.t("Now & next")) }
                 items(shortEpg.take(4), key = { "epg_${it.start}_${it.title}" }, contentType = { "epg" }) { program ->
                     EpgRow(
                         program = program,
@@ -1480,30 +1470,13 @@ fun ItemDetailScreen(
                 if (episodes.isNotEmpty()) {
                     item {
                         GlassButton(
-                            text = "Download Season $selectedSeason " +
-                                "(${episodes.size} episodes)",
+                            text = L10n.t("Download pack") +
+                                " \u00b7 " + L10n.t("Season") +
+                                " $selectedSeason " +
+                                "(${episodes.size} " +
+                                L10n.t("Episodes") + ")",
                             icon = Icons.Filled.Download,
-                            onClick = {
-                                val started = vm.downloadSeason(
-                                    episodes.map { episode ->
-                                        vm.playRequestForEpisode(
-                                            detail, episode, sd.episodes,
-                                        )
-                                    },
-                                )
-                                NovaToast.makeText(
-                                    context,
-                                    when {
-                                        started > 0 ->
-                                            "Downloading $started episodes " +
-                                                "one at a time"
-                                        else ->
-                                            "Season already downloaded " +
-                                                "or can't be downloaded"
-                                    },
-                                    NovaToast.LENGTH_SHORT,
-                                ).show()
-                            },
+                            onClick = { showDownloadPack = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
@@ -1513,7 +1486,7 @@ fun ItemDetailScreen(
                 if (episodes.isEmpty() && !loadingDetail) {
                     item {
                         Text(
-                            "No episodes found for this season.",
+                            L10n.t("No episodes found for this season."),
                             modifier = Modifier.padding(16.dp),
                         )
                     }
@@ -1574,7 +1547,7 @@ fun ItemDetailScreen(
         // the whole catalog, in release order (v1.2.143).
         if (detail.type != ContentType.LIVE && franchise.isNotEmpty()) {
             item(key = "franchiseHeader", contentType = "header") {
-                SectionHeader("Franchise")
+                SectionHeader(L10n.t("Franchise"))
             }
             item(key = "franchiseRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
@@ -1608,7 +1581,7 @@ fun ItemDetailScreen(
         // it fills and a reason under every card; this row only
         // renders the result, never triggers work on scroll.
         if (detail.type != ContentType.LIVE) {
-            item(key = "similarHeader", contentType = "header") { SectionHeader("More Like This") }
+            item(key = "similarHeader", contentType = "header") { SectionHeader(L10n.t("More Like This")) }
             item(key = "similarRow", contentType = "row") {
                 val similarList = similar
                 if (similarList == null) {
@@ -1675,11 +1648,11 @@ fun ItemDetailScreen(
         NovaDialog(
             onDismissRequest = { showMoreActions = false },
             icon = Icons.Filled.MoreHoriz,
-            title = "More actions",
+            title = L10n.t("More actions"),
             subtitle = detail.name,
             buttons = {
                 GlassButton(
-                    text = "Close",
+                    text = L10n.t("Close"),
                     onClick = { showMoreActions = false },
                     modifier = Modifier.weight(1f),
                 )
@@ -1701,7 +1674,7 @@ fun ItemDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 GlassButton(
-                    text = "Add to group",
+                    text = L10n.t("Add to group"),
                     icon = Icons.Filled.Add,
                     neonGlow = true,
                     onClick = {
@@ -1712,6 +1685,86 @@ fun ItemDetailScreen(
                 )
             }
         }
+    }
+    val packSeriesDetail = seriesDetail
+    if (showDownloadPack && packSeriesDetail != null &&
+        seasonEpisodes.isNotEmpty()
+    ) {
+        val sd = packSeriesDetail
+            // Current = last watched episode in this season, so
+            // Next 3/5 start right after it and Rest includes it.
+            val watchedIds = seasonEpisodes
+                .filter {
+                    (it.season to it.episodeNum) in watchedEpisodeSet
+                }
+                .map { it.id }
+                .toSet()
+            val currentIndex = seasonEpisodes.indexOfLast {
+                it.id in watchedIds
+            }
+            NovaDialog(
+                onDismissRequest = { showDownloadPack = false },
+                icon = Icons.Filled.Download,
+                title = L10n.t("Download pack"),
+                subtitle = detail.name + " \u00b7 " +
+                    L10n.t("Season") + " $selectedSeason",
+                buttons = {
+                    GlassButton(
+                        text = L10n.t("Close"),
+                        onClick = { showDownloadPack = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(
+                        DownloadPacks.Kind.NEXT_3 to
+                            L10n.t("Next 3 episodes"),
+                        DownloadPacks.Kind.NEXT_5 to
+                            L10n.t("Next 5 episodes"),
+                        DownloadPacks.Kind.REST_OF_SEASON to
+                            L10n.t("Rest of season"),
+                        DownloadPacks.Kind.UNWATCHED to
+                            L10n.t("Unwatched episodes"),
+                        DownloadPacks.Kind.WHOLE_SEASON to
+                            L10n.t("Whole season"),
+                    ).forEach { (kind, label) ->
+                        val pack = DownloadPacks.select(
+                            kind, seasonEpisodes,
+                            currentIndex, watchedIds,
+                        )
+                        GlassButton(
+                            text = "$label (${pack.size})",
+                            icon = Icons.Filled.Download,
+                            neonGlow = true,
+                            enabled = pack.isNotEmpty(),
+                            onClick = {
+                                val started = vm.downloadPack(
+                                    pack.map { episode ->
+                                        vm.playRequestForEpisode(
+                                            detail, episode, sd.episodes,
+                                        )
+                                    },
+                                )
+                                showDownloadPack = false
+                                NovaToast.makeText(
+                                    context,
+                                    when {
+                                        started > 0 ->
+                                            "Downloading $started " +
+                                                "episodes one at a time"
+                                        else ->
+                                            "Already downloaded or " +
+                                                "can't be downloaded"
+                                    },
+                                    NovaToast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
     }
     if (showGroups) {
         FavGroupsDialog(vm, slice.favGroups, slice.activeProfileId, item = detail, onDismiss = { showGroups = false })

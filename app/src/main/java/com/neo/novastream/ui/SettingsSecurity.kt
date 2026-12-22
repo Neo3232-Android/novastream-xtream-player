@@ -27,14 +27,14 @@ internal fun SettingsSecurityGroup(vm: AppViewModel, settings: AppSettings, refs
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassButton(text = "Change PIN", small = true, compact = true, onClick = { refs.showAppLockSetup = true })
-                GlassButton(text = "Turn off", small = true, compact = true, onClick = { refs.showAppLockDisable = true })
+                GlassButton(text = L10n.t("Change PIN"), small = true, compact = true, onClick = { refs.showAppLockSetup = true })
+                GlassButton(text = L10n.t("Turn off"), small = true, compact = true, onClick = { refs.showAppLockDisable = true })
             }
         } else {
-            GlassButton(text = "Set app lock PIN", small = true, compact = true, onClick = { refs.showAppLockSetup = true })
+            GlassButton(text = L10n.t("Set app lock PIN"), small = true, compact = true, onClick = { refs.showAppLockSetup = true })
         }
         SettingsSwitch(
-            title = "Kids mode",
+            title = L10n.t("Kids mode"),
             subtitle = if (settings.parentalEnabled) {
                 "Only favorites are shown; exit needs the parental PIN"
             } else {
@@ -65,8 +65,8 @@ internal fun SettingsSecurityGroup(vm: AppViewModel, settings: AppSettings, refs
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassButton(text = "Change PIN", small = true, compact = true, onClick = { refs.showPinSetup = true })
-                GlassButton(text = "Turn off", small = true, compact = true, onClick = { refs.showPinDisable = true })
+                GlassButton(text = L10n.t("Change PIN"), small = true, compact = true, onClick = { refs.showPinSetup = true })
+                GlassButton(text = L10n.t("Turn off"), small = true, compact = true, onClick = { refs.showPinDisable = true })
             }
         } else {
             Text(

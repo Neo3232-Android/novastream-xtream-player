@@ -313,6 +313,15 @@ data class ContinueItem(
 )
 
 @Serializable
+data class DownloadSubtitle(
+    val language: String = "ar",
+    val label: String = "Arabic",
+    val fileName: String = "",
+    val storageUri: String = "",
+    val sizeBytes: Long = 0L,
+)
+
+@Serializable
 data class DownloadEntry(
     val downloadId: Long,
     val title: String,
@@ -345,6 +354,13 @@ data class DownloadEntry(
     /** Persisted pause/queue state: survives process death.
      *  Paused/interrupted entries resume the same .part file. */
     val paused: Boolean = false,
+    val subtitles: List<DownloadSubtitle> = emptyList(),
+    val packId: String = "",
+    val queueOrder: Long = 0L,
+    val resumeDurationMs: Long = 0L,
+    val resumeUpdatedAt: Long = 0L,
+    val canonicalId: String = "",
+    val releaseYear: Int = 0,
 )
 
 @Serializable
@@ -471,6 +487,13 @@ data class AppSettings(
     val downloadScheduleEndHour: Int = 7,
     /** Download speed cap in KB/s; 0 = unlimited. */
     val downloadSpeedLimitKbps: Int = 0,
+    /** Device-local opt-in diagnostics; default off, never synced. */
+    val diagnosticsEnabled: Boolean = false,
+    /** Subtitle language bundled with downloads ("" = none). */
+    val downloadSubtitleLanguage: String = "ar",
+    /** Soft download storage cap in MB; 0 = unlimited. */
+    val downloadStorageLimitMb: Int = 0,
+    val autoDeleteWatchedDownloads: Boolean = false,
 ) {
     fun effectiveUserAgent(): String = when (userAgentPreset) {
         "Custom" -> userAgentCustom.ifBlank { DEFAULT_UA }
@@ -553,6 +576,10 @@ data class PlayRequest(
     /** Stable title identity carried into Continue/History. */
     val canonicalId: String = "",
     val releaseYear: Int = 0,
+    val downloadId: Long = 0L,
+    val bundledSubtitleUri: String = "",
+    val bundledSubtitleLanguage: String = "",
+    val localEpisodeDownloadIds: Map<String, Long> = emptyMap(),
 )
 
 @Serializable

@@ -314,9 +314,75 @@ object CatalogQuery {
      * 4-6 chars, 2 for longer; missing/extra letters included) >
      * phonetic > substring.
      */
+    /**
+     * ة/ه, ى/ي and ال-prefix equivalence for Arabic search tokens.
+     * Search tokens reach here already transliterated by [titleKey]
+     * (الشمس -> "alshms", شمس -> "shms"), so the ال fold must also
+     * strip the Latin "al" prefix; the Arabic-script form is kept
+     * for direct callers. Remainder needs >= 3 chars so short
+     * tokens ("allah", "album" -> "bum" is length 5/remainder 3;
+     * accepted search-only risk, ranking tier only) stay sane:
+     * "allah" -> "lah" never equals a real له token ("lh").
+     */
+    fun arabicVariantKey(token: String): String {
+        var t = foldArabicChars(token)
+        if (t.length > 4 && t.startsWith("ال")) t = t.drop(2)
+        if (t.length >= 5 && t.startsWith("al") &&
+            t.drop(2).length >= 3
+        ) t = t.drop(2)
+        return t
+    }
+
+    /**
+     * Character-level Arabic folds shared by title/search/genre:
+     * ة->ه, ى/ی/ے->ي, ک->ك, أ/إ/آ/ٱ->ا, ؤ->و, ئ->ي, ھ/ہ/ۀ->ه,
+     * ڤ->ف, پ->ب, چ->ج, گ->ك; harakat/tatweel/bidi marks dropped;
+     * Arabic-Indic and Eastern digits -> ASCII. Latin text is
+     * returned untouched (fast path: no Arabic-range char).
+     */
+    fun foldArabicChars(text: String): String {
+        if (text.none { it.code in 0x600..0x6FF || it.code in 0x8A0..0x8FF }) {
+            return text
+        }
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            when {
+                isArabicMark(ch) -> Unit
+                ch in '٠'..'٩' -> sb.append('0' + (ch - '٠'))
+                ch in '۰'..'۹' -> sb.append('0' + (ch - '۰'))
+                else -> sb.append(
+                    when (ch) {
+                        'ة', 'ھ', 'ہ', 'ۀ' -> 'ه'
+                        'ى', 'ی', 'ے', 'ئ' -> 'ي'
+                        'ک' -> 'ك'
+                        'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+                        'ؤ' -> 'و'
+                        'ڤ' -> 'ف'
+                        'پ' -> 'ب'
+                        'چ' -> 'ج'
+                        'گ' -> 'ك'
+                        else -> ch
+                    }
+                )
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Harakat, tatweel and bidi/zero-width marks: never significant. */
+    private fun isArabicMark(ch: Char): Boolean =
+        ch.code in 0x064B..0x065F || ch.code == 0x0670 ||
+            ch.code == 0x0640 || ch.code in 0x06D6..0x06DC ||
+            ch.code in 0x06DF..0x06E4 || ch.code == 0x06E7 ||
+            ch.code == 0x06E8 || ch.code in 0x06EA..0x06ED ||
+            ch.code in 0x08D3..0x08E1 || ch.code == 0x061C ||
+            ch.code in 0x200C..0x200F || ch.code in 0x202A..0x202E ||
+            ch.code in 0x2066..0x2069 || ch.code == 0xFEFF
+
     fun tokenMatchScore(queryToken: String, titleToken: String): Double? {
         if (queryToken.isBlank() || titleToken.isBlank()) return null
         if (queryToken == titleToken) return 100.0
+        if (arabicVariantKey(queryToken) == arabicVariantKey(titleToken)) return 96.0
         if (queryToken.length >= 3 && titleToken.startsWith(queryToken)) return 88.0
         if (titleToken.length >= 3 && queryToken.startsWith(titleToken)) return 72.0
         if (isTransposition(queryToken, titleToken)) return 82.0
@@ -959,10 +1025,21 @@ object CatalogQuery {
         "غربي" to setOf("western"),
     )
 
+    // Alias lookup keyed by the Arabic-folded label too, so
+    // إثاره / اثارة / أَطْفَال / عائلى hit the same canonical genre
+    // as إثارة / أطفال / عائلي without listing every spelling.
+    private val genreAliasesFolded: Map<String, Set<String>> =
+        genreAliases.entries.associate { (alias, canonical) ->
+            foldArabicChars(alias) to canonical
+        }
+
     /** Normalize a genre label for matching (synonyms folded). */
-    fun normalizeGenre(text: String): String =
-        genreAliases[text.trim().lowercase()]?.firstOrNull()
-            ?: text.trim().lowercase()
+    fun normalizeGenre(text: String): String {
+        val key = foldArabicChars(text.trim().lowercase())
+        return genreAliases[key]?.firstOrNull()
+            ?: genreAliasesFolded[key]?.firstOrNull()
+            ?: key
+    }
 
     /**
      * Canonical genre keys found in free text (genre field or a
@@ -971,13 +1048,14 @@ object CatalogQuery {
      */
     fun genreKeysInText(text: String): Set<String> {
         if (text.isBlank()) return emptySet()
-        val lower = text.lowercase()
+        val lower = foldArabicChars(text.lowercase())
         val out = HashSet<String>()
         for (label in splitGenres(text)) {
-            val key = label.trim().lowercase()
-            genreAliases[key]?.let { out.addAll(it) } ?: out.add(key)
+            val key = foldArabicChars(label.trim().lowercase())
+            val canonical = genreAliases[key] ?: genreAliasesFolded[key]
+            canonical?.let { out.addAll(it) } ?: out.add(key)
         }
-        for ((alias, canonical) in genreAliases) {
+        for ((alias, canonical) in genreAliasesFolded) {
             if (alias.length >= 4 && lower.contains(alias)) out.addAll(canonical)
         }
         return out
@@ -1395,7 +1473,11 @@ object CatalogQuery {
         'س', 'ص' -> "s"; 'ش' -> "sh"; 'ع' -> "a"; 'غ' -> "gh"
         'ف' -> "f"; 'ق' -> "q"; 'ك' -> "k"; 'ل' -> "l"; 'م' -> "m"
         'ن' -> "n"; 'ة' -> "a"; 'و' -> "w"; 'ي', 'ئ' -> "i"
-        'ؤ' -> "o"; 'ء' -> ""; else -> null
+        'ؤ' -> "o"; 'ء' -> ""
+        'ٱ' -> "a"; 'ی', 'ے' -> "i"; 'ک', 'گ' -> "k"
+        'ھ', 'ہ', 'ۀ' -> "h"; 'ڤ' -> "f"; 'پ' -> "b"
+        'چ' -> "j"; 'ٹ' -> "t"; 'ڈ', 'ڑ' -> "d"
+        else -> null
     }
 
     // Precompiled once: personKey is called per cast name over the
@@ -1405,9 +1487,21 @@ object CatalogQuery {
     private val repeatedCharRegex = Regex("(.)\\1+")
 
     fun personKey(name: String): String {
+        // NFKC first: Arabic presentation forms / ligatures and
+        // fullwidth digits fold to their standard letters; NFD
+        // then splits أ/إ/آ/ؤ/ئ so the hamza/madda marks drop out.
         val decomposed = java.text.Normalizer.normalize(
-            name.trim().lowercase(), java.text.Normalizer.Form.NFD,
-        )
+            java.text.Normalizer.normalize(
+                name.trim().lowercase(), java.text.Normalizer.Form.NFKC,
+            ),
+            java.text.Normalizer.Form.NFD,
+        ).filterNot { ch -> isArabicMark(ch) }.map { ch ->
+            when (ch) {
+                in '٠'..'٩' -> ('0' + (ch - '٠'))
+                in '۰'..'۹' -> ('0' + (ch - '۰'))
+                else -> ch
+            }
+        }.joinToString("")
         // Whole-token Arabic name dictionary first (كريم -> karim).
         // Every dictionary key is Arabic-script, so when the
         // decomposed name has no Arabic-range character at all, no
@@ -2286,6 +2380,9 @@ object CatalogQuery {
     // title/search indexes build, and compiling Regexes per call was a
     // major part of the v1.2.4 Home skeleton hang.
     private val possessiveRegex = Regex("""(?i)'s\b""")
+    // Marks included so a harakat-spelled token stays one token
+    // for the dictionary lookup in foldArabicTitle.
+    private val titleTokenRegex = Regex("[\\p{L}\\p{N}\\p{M}]+")
     private val bracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
     // Same thrash fix as searchTokenCache: 65,536 insertion-order
     // entries cover a whole ~48-60k catalog scan (title index,
@@ -2306,15 +2403,47 @@ object CatalogQuery {
             (token.startsWith("19") || token.startsWith("20")) &&
             token.all { it.isDigit() }
 
+    /**
+     * Arabic fold for title/search keys only (person display keys
+     * keep ة/ى). Token-wise so a name-dictionary hit survives the
+     * fold from either spelling: سارة and ساره both key as "sara",
+     * منى/مني as "mona" — otherwise folding ة->ه would break
+     * Arabic-query -> Latin-cast matching. Non-dictionary tokens
+     * fold plainly (مدرسة/مدرسه, على/علي share one key).
+     */
+    private fun foldArabicTitle(text: String): String {
+        if (text.none { it.code in 0x600..0x6FF || it.code in 0x8A0..0x8FF }) {
+            return text
+        }
+        return titleTokenRegex.replace(text) { m ->
+            val bare = m.value.filterNot { isArabicMark(it) }
+            val folded = foldArabicChars(bare)
+            val candidates = linkedSetOf(bare, folded)
+            if (folded.endsWith('ه')) {
+                candidates += folded.dropLast(1) + 'ة'
+            }
+            if (folded.endsWith('ي')) {
+                candidates += folded.dropLast(1) + 'ى'
+            }
+            if (folded.startsWith('ا')) {
+                for (hamza in listOf('أ', 'إ', 'آ')) {
+                    candidates += hamza + folded.drop(1)
+                }
+            }
+            candidates.firstNotNullOfOrNull { arabicNameLatin[it] }
+                ?: folded
+        }
+    }
+
     fun titleKey(raw: String): String {
         // Over-long inputs are computed but never cached, so a
         // stray long string cannot be retained or evict titles.
         val cacheable = raw.length <= 200
         if (cacheable) titleKeyCache[raw]?.let { return it }
-        var text = raw.trim().replace(possessiveRegex, "")
+        var text = foldArabicTitle(raw.trim()).replace(possessiveRegex, "")
         // Drop bracketed segments that are only year/quality, e.g. [4K] (2023).
         text = text.replace(bracketRegex) { m ->
-            val inner = personKey(m.value)
+            val inner = personKey(foldArabicTitle(m.value))
             val innerTokens = inner.split(' ').filter { it.isNotBlank() }
             if (innerTokens.all { it in qualityTokens || isYearToken(it) }) {
                 " "
@@ -2337,7 +2466,7 @@ object CatalogQuery {
         val key = tokens
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
-            .ifBlank { personKey(raw) }
+            .ifBlank { personKey(foldArabicTitle(raw)) }
         if (cacheable) titleKeyCache[raw] = key
         return key
     }

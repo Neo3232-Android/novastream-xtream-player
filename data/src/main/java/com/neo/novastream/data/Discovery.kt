@@ -68,6 +68,65 @@ object Taste {
             .filter { it.signal != TasteSignal.LIKE }
             .map { it.itemKey }.toSet()
 
+    /** Not-for-me only: still browsable, never recommended. */
+    fun notForMeKeys(entries: List<TasteEntry>, profileId: String): Set<String> =
+        forProfile(entries, profileId)
+            .filter { it.signal == TasteSignal.NOT_FOR_ME }
+            .map { it.itemKey }.toSet()
+
+    fun likedKeys(entries: List<TasteEntry>, profileId: String): Set<String> =
+        forProfile(entries, profileId)
+            .filter { it.signal == TasteSignal.LIKE }
+            .map { it.itemKey }.toSet()
+
+    fun signalFor(
+        item: StreamItem,
+        tasteByKey: Map<String, TasteSignal>,
+    ): TasteSignal? = tasteByKey[itemKey(item)]
+
+    fun isHidden(item: StreamItem, tasteByKey: Map<String, TasteSignal>): Boolean =
+        signalFor(item, tasteByKey) == TasteSignal.HIDDEN
+
+    /** Hidden or Not-for-me: out of every discovery row / similar. */
+    fun isExcluded(item: StreamItem, tasteByKey: Map<String, TasteSignal>): Boolean {
+        val signal = signalFor(item, tasteByKey)
+        return signal == TasteSignal.HIDDEN || signal == TasteSignal.NOT_FOR_ME
+    }
+
+    /**
+     * Drop taste-excluded titles from a small already-derived list
+     * (a Home row, a similar list) so a Hide / Not-for-me tap
+     * removes the card instantly without recomputing the row.
+     * [dropNotForMe] false keeps Not-for-me (browse surfaces).
+     * Input is assumed profile/viewer-sliced, like [byKey].
+     */
+    fun filterItems(
+        items: List<StreamItem>,
+        tasteByKey: Map<String, TasteSignal>,
+        dropNotForMe: Boolean = true,
+    ): List<StreamItem> {
+        if (tasteByKey.isEmpty()) return items
+        return items.filter { item ->
+            val signal = signalFor(item, tasteByKey)
+            signal != TasteSignal.HIDDEN &&
+                (!dropNotForMe || signal != TasteSignal.NOT_FOR_ME)
+        }
+    }
+
+    /** [filterItems] for explained rows; reasons ride along. */
+    fun filterExplained(
+        items: List<ExplainedItem>,
+        tasteByKey: Map<String, TasteSignal>,
+        dropNotForMe: Boolean = true,
+    ): List<ExplainedItem> {
+        if (tasteByKey.isEmpty()) return items
+        return items.filter { explained ->
+            val signal = signalFor(explained.item, tasteByKey)
+            signal != TasteSignal.HIDDEN &&
+                (!dropNotForMe || signal != TasteSignal.NOT_FOR_ME)
+        }
+    }
+
     /**
      * Apply [signal] to [item]: tapping the same signal again clears
      * it, a different signal replaces the old one. Pure; the caller
@@ -112,6 +171,9 @@ object Taste {
 /** A title plus the plain-English reason it is being shown. */
 data class ExplainedItem(val item: StreamItem, val reason: String)
 
+/** Where a taste seed came from; drives budgets + recency decay. */
+enum class SeedSource { LIKED, WATCHED, OTHER }
+
 /** One taste seed: a liked / watched title, or a negative signal. */
 data class TasteSeed(
     val name: String,
@@ -123,6 +185,53 @@ data class TasteSeed(
     val weight: Double = 1.0,
     /** "Because you liked" / "Because you watched". */
     val reasonPrefix: String = "Because you watched",
+    /** "TYPE_id" of the seed title ("" = unknown, dedupe by title). */
+    val itemKey: String = "",
+    /** When liked/watched, epoch ms (0 = unknown, no recency decay). */
+    val seedAtMs: Long = 0L,
+    /** Explicit source; OTHER derives it from [reasonPrefix]. */
+    val source: SeedSource = SeedSource.OTHER,
+)
+
+/** Kind of discovery row; display order is the enum order below. */
+enum class DiscoveryRowKind {
+    BECAUSE_LIKED, BECAUSE_WATCHED, FRANCHISE, ACTOR, DIRECTOR,
+    TASTE_GENRE,
+}
+
+/**
+ * One Home discovery row, fully derived off-main: the UI only
+ * paints [title]/[subtitle] and the explained [items]. [id] is
+ * stable across recomputes (seed/person/genre keyed) so row
+ * identity, hide/reorder state and list keys survive a refresh.
+ */
+data class DiscoveryRow(
+    val id: String,
+    val kind: DiscoveryRowKind,
+    val title: String,
+    val subtitle: String = "",
+    val items: List<ExplainedItem> = emptyList(),
+    /** Seed title key for BECAUSE_* / FRANCHISE rows. */
+    val seedItemKey: String = "",
+    val seedName: String = "",
+    /** CatalogQuery.personKey for ACTOR / DIRECTOR rows. */
+    val personKey: String = "",
+    /** Normalised genre key for TASTE_GENRE rows. */
+    val genreKey: String = "",
+)
+
+/** Budgets for [Discovery.discoveryRows]; all counts are titles. */
+data class DiscoveryRowConfig(
+    val maxLikedSeedRows: Int = 2,
+    val maxWatchedSeedRows: Int = 2,
+    val itemsPerRow: Int = 18,
+    /** Rows thinner than this after cross-row dedupe are dropped. */
+    val minItemsPerRow: Int = 6,
+    /** A complete franchise can legitimately be 2-3 titles. */
+    val franchiseMinItems: Int = 2,
+    val includeGenreRow: Boolean = true,
+    val includeActorRow: Boolean = true,
+    val includeDirectorRow: Boolean = true,
 )
 
 object Discovery {
@@ -155,6 +264,170 @@ object Discovery {
             word.replaceFirstChar { it.uppercase() }
         }.replace("Sci Fi", "Sci-Fi")
 
+    // ------------------------------------------- type-scoped categories
+
+    /**
+     * Xtream category ids repeat across types (Movies "1" is not
+     * Series "1"), so every category weight / name lookup in
+     * discovery is keyed by type + id, never by id alone.
+     */
+    fun categoryKey(type: ContentType, categoryId: String): String =
+        "${type.name}|$categoryId"
+
+    /** Type-scoped category name map for similar/browse lookups. */
+    fun categoryNamesByType(categories: List<Category>): Map<String, String> =
+        categories.associate { categoryKey(it.type, it.id) to it.name }
+
+    /**
+     * Category name for [item] from a map that may be type-scoped
+     * ([categoryNamesByType]) or legacy id-only (single-type
+     * callers); the scoped key always wins when both exist.
+     */
+    fun categoryNameFor(
+        categoryNames: Map<String, String>,
+        item: StreamItem,
+    ): String = categoryNames[categoryKey(item.type, item.categoryId)]
+        ?: categoryNames[item.categoryId].orEmpty()
+
+    // ------------------------------------------------- seed budgets
+
+    /** Explicit source, else derived from the reason prefix. */
+    fun seedSource(seed: TasteSeed): SeedSource = when {
+        seed.source != SeedSource.OTHER -> seed.source
+        seed.reasonPrefix.contains("liked", ignoreCase = true) ->
+            SeedSource.LIKED
+        seed.reasonPrefix.contains("watched", ignoreCase = true) ->
+            SeedSource.WATCHED
+        else -> SeedSource.OTHER
+    }
+
+    /**
+     * Seed weight after recency decay. Liked titles stay taste
+     * for a long time (180-day half-life, 55% floor); watched
+     * titles fade faster (45-day half-life, 25% floor) so last
+     * month's binge does not own Home forever. Unknown
+     * timestamps ([TasteSeed.seedAtMs] = 0) never decay, and a
+     * future timestamp counts as now, never as a boost.
+     */
+    fun effectiveSeedWeight(seed: TasteSeed, nowMs: Long): Double {
+        if (seed.weight.isNaN() || seed.weight <= 0.0) return 0.0
+        if (seed.seedAtMs <= 0L || nowMs <= 0L) return seed.weight
+        val ageDays = (nowMs - seed.seedAtMs).coerceAtLeast(0L) /
+            86_400_000.0
+        val (halfLifeDays, floor) = when (seedSource(seed)) {
+            SeedSource.LIKED -> 180.0 to 0.55
+            SeedSource.WATCHED -> 45.0 to 0.25
+            SeedSource.OTHER -> 90.0 to 0.40
+        }
+        val decay = floor + (1.0 - floor) *
+            Math.pow(0.5, ageDays / halfLifeDays)
+        return seed.weight * decay
+    }
+
+    private fun sourceRank(source: SeedSource): Int = when (source) {
+        SeedSource.LIKED -> 0
+        SeedSource.WATCHED -> 1
+        SeedSource.OTHER -> 2
+    }
+
+    private data class MergedSeed(val seed: TasteSeed, val index: Int)
+
+    /**
+     * Merge duplicate seeds of one title (liked AND watched, or
+     * quality copies in history): one seed, strongest source
+     * wins the identity, blank metadata is filled from the
+     * duplicate, weight is the max — never the sum, so one title
+     * cannot double-count its genres/cast. Returned seeds carry
+     * their effective (decayed) weight and seedAtMs = 0.
+     * Live seeds are dropped: a channel is not movie/series taste.
+     */
+    private fun mergeSeeds(
+        seeds: List<TasteSeed>,
+        nowMs: Long,
+        applyDecay: Boolean,
+    ): List<MergedSeed> {
+        val byKey = LinkedHashMap<String, MergedSeed>()
+        seeds.forEachIndexed { index, raw ->
+            if (raw.type == ContentType.LIVE) return@forEachIndexed
+            val weight = if (applyDecay) {
+                effectiveSeedWeight(raw, nowMs)
+            } else if (raw.weight.isNaN()) {
+                0.0
+            } else {
+                raw.weight.coerceAtLeast(0.0)
+            }
+            if (weight <= 0.0) return@forEachIndexed
+            val normalized = raw.copy(
+                weight = weight, seedAtMs = 0L, source = seedSource(raw),
+            )
+            val key = raw.itemKey.ifBlank {
+                "${raw.type}|${cleanTitle(raw.name).lowercase()}"
+            }
+            val existing = byKey[key]
+            if (existing == null) {
+                byKey[key] = MergedSeed(normalized, index)
+            } else {
+                val keepNew = sourceRank(normalized.source) <
+                    sourceRank(existing.seed.source) ||
+                    (normalized.source == existing.seed.source &&
+                        normalized.weight > existing.seed.weight)
+                val primary = if (keepNew) normalized else existing.seed
+                val secondary = if (keepNew) existing.seed else normalized
+                byKey[key] = MergedSeed(
+                    primary.copy(
+                        genre = primary.genre.ifBlank { secondary.genre },
+                        cast = primary.cast.ifBlank { secondary.cast },
+                        director = primary.director
+                            .ifBlank { secondary.director },
+                        categoryId = primary.categoryId
+                            .ifBlank { secondary.categoryId },
+                        itemKey = primary.itemKey
+                            .ifBlank { secondary.itemKey },
+                        weight = maxOf(primary.weight, secondary.weight),
+                        reasonPrefix = primary.reasonPrefix
+                            .ifBlank { secondary.reasonPrefix },
+                    ),
+                    minOf(index, existing.index),
+                )
+            }
+        }
+        return byKey.values.toList()
+    }
+
+    /**
+     * Seed budget for recommendations / rows: duplicates merged,
+     * then per-source caps so a long watch history cannot crowd
+     * out liked titles (or vice versa). Selection is by
+     * effective weight, then input order (callers pass most
+     * recent first); the result is liked, then watched, then
+     * other, each strongest first. Weights are effective at
+     * [nowMs] with seedAtMs cleared, so re-budgeting is stable.
+     */
+    fun budgetSeeds(
+        seeds: List<TasteSeed>,
+        maxLiked: Int = 12,
+        maxWatched: Int = 18,
+        maxOther: Int = 10,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<TasteSeed> {
+        if (seeds.isEmpty()) return emptyList()
+        val caps = mapOf(
+            SeedSource.LIKED to maxLiked.coerceAtLeast(0),
+            SeedSource.WATCHED to maxWatched.coerceAtLeast(0),
+            SeedSource.OTHER to maxOther.coerceAtLeast(0),
+        )
+        return mergeSeeds(seeds, nowMs, applyDecay = true)
+            .groupBy { it.seed.source }
+            .entries
+            .sortedBy { sourceRank(it.key) }
+            .flatMap { (source, group) ->
+                group.sortedWith(
+                    compareByDescending<MergedSeed> { it.seed.weight }
+                        .thenBy { it.index },
+                ).take(caps[source] ?: 0).map { it.seed }
+            }
+    }
+
     /**
      * Explained recommendations from positive seeds (liked titles
      * weigh most, then recent history) minus negative seeds
@@ -171,10 +444,32 @@ object Discovery {
         hideAdult: Boolean = false,
         hiddenKeys: Set<String> = emptySet(),
         shouldContinue: () -> Boolean = { true },
+        nowMs: Long = System.currentTimeMillis(),
     ): List<ExplainedItem> {
         if (positiveSeeds.isEmpty() || pool.isEmpty() || limit <= 0) {
             return emptyList()
         }
+        // Seed budget: duplicates merged, liked/watched capped
+        // separately, recency decay applied. A title with a
+        // negative signal is never also a positive seed (stale
+        // liked + newer Not-for-me), and seed titles themselves
+        // are excluded even if the caller forgot to.
+        val negativeKeys = negativeSeeds.map { it.itemKey }
+            .filter { it.isNotBlank() }.toSet()
+        val budgetedPositive = budgetSeeds(
+            positiveSeeds.filter { it.itemKey !in negativeKeys },
+            nowMs = nowMs,
+        )
+        if (budgetedPositive.isEmpty()) return emptyList()
+        val budgetedNegative = mergeSeeds(
+            negativeSeeds, nowMs, applyDecay = false,
+        ).sortedWith(
+            compareByDescending<MergedSeed> { it.seed.weight }
+                .thenBy { it.index },
+        ).take(24).map { it.seed }
+        val effectiveExcludeKeys = excludeKeys +
+            budgetedPositive.map { it.itemKey }
+                .filter { it.isNotBlank() }
         val genreWeight = HashMap<String, Double>()
         val castWeight = HashMap<String, Double>()
         val directorWeight = HashMap<String, Double>()
@@ -192,7 +487,7 @@ object Discovery {
             val directors: Set<String>,
             val cleanedName: String,
         )
-        val seedFeatures = positiveSeeds.take(40).map { seed ->
+        val seedFeatures = budgetedPositive.map { seed ->
             SeedFeatures(
                 seed, genreKeys(seed.genre),
                 peopleKeys(seed.cast), peopleKeys(seed.director),
@@ -218,8 +513,9 @@ object Discovery {
                 directorWeight[it] = (directorWeight[it] ?: 0.0) + w
             }
             if (seed.categoryId.isNotBlank()) {
-                categoryWeight[seed.categoryId] =
-                    (categoryWeight[seed.categoryId] ?: 0.0) + w
+                // Type-scoped: Movies "1" must not pull Series "1".
+                val key = categoryKey(seed.type, seed.categoryId)
+                categoryWeight[key] = (categoryWeight[key] ?: 0.0) + w
             }
             if (sign > 0) {
                 if (seed.type == ContentType.VOD) vodWeight += w
@@ -231,7 +527,7 @@ object Discovery {
         }
         // Negative signals push harder than one positive seed pulls:
         // "Not for me" on a horror title should clear horror out.
-        negativeSeeds.take(40).forEach { seed ->
+        budgetedNegative.forEach { seed ->
             absorb(
                 seed, -1.6, genreKeys(seed.genre),
                 peopleKeys(seed.cast), peopleKeys(seed.director),
@@ -297,7 +593,7 @@ object Discovery {
             if (++scanned % 512 == 0 && !shouldContinue()) return emptyList()
             if (candidate.type == ContentType.LIVE) continue
             val key = Taste.itemKey(candidate)
-            if (key in excludeKeys) continue
+            if (key in effectiveExcludeKeys) continue
             if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) continue
             val candGenres = genreKeys(candidate.genre)
             var genreScore = 0.0
@@ -311,8 +607,9 @@ object Discovery {
                     bestGenre = genre
                 }
             }
-            val categoryScore =
-                (categoryWeight[candidate.categoryId] ?: 0.0) * 1.5
+            val categoryScore = (categoryWeight[
+                categoryKey(candidate.type, candidate.categoryId)
+            ] ?: 0.0) * 1.5
             // Genre/category gate before cast/director parsing: with
             // no positive genre or category match and no positive
             // cast/director weight anywhere, parsing cannot make
@@ -407,6 +704,7 @@ object Discovery {
                 val seedScore = sharedCast * 3.0 + sharedDirector * 3.0 +
                     sharedGenreCount * 2.0 +
                     if (candidate.categoryId.isNotBlank() &&
+                        candidate.type == features.seed.type &&
                         candidate.categoryId == features.seed.categoryId
                     ) 0.5 else 0.0
                 if (seedScore > reasonScore) {
@@ -467,6 +765,14 @@ object Discovery {
      * cast, then best-rated / newest of the type. Hidden and
      * Not-for-me titles never appear; liked titles float up.
      * Every item carries its reason. Call off-main.
+     *
+     * Franchise titles belong to the franchise row, not here:
+     * pass [franchiseKeys] (MediumLater.franchiseKeys, metadata
+     * aware) for exact exclusion, and/or
+     * [excludeFranchiseSiblings] for the cheap title-core check
+     * when no franchise row was computed. [excludeKeys] drops
+     * any other already-shown titles. [categoryNames] may be
+     * type-scoped ([categoryNamesByType]) or legacy id-only.
      */
     fun similarExplained(
         item: StreamItem,
@@ -477,14 +783,32 @@ object Discovery {
         hideAdult: Boolean = false,
         hiddenKeys: Set<String> = emptySet(),
         shouldContinue: () -> Boolean = { true },
+        franchiseKeys: Set<String> = emptySet(),
+        excludeKeys: Set<String> = emptySet(),
+        excludeFranchiseSiblings: Boolean = false,
     ): List<ExplainedItem> {
         if (item.type == ContentType.LIVE || pool.isEmpty() || limit <= 0) {
             return emptyList()
         }
         val itemIdentity = identityKey(item)
+        // Cheap prefilter for the sibling check: only names
+        // carrying the franchise core's first token are tokenised.
+        val franchiseHead = if (excludeFranchiseSiblings) {
+            MediumLater.franchiseTokens(item.name).firstOrNull()
+        } else {
+            null
+        }
         fun allowed(candidate: StreamItem): Boolean {
             if (candidate.type != item.type) return false
             if (candidate.id == item.id) return false
+            val candidateKey = Taste.itemKey(candidate)
+            if (candidateKey in franchiseKeys ||
+                candidateKey in excludeKeys
+            ) return false
+            if (franchiseHead != null &&
+                candidate.name.contains(franchiseHead, ignoreCase = true) &&
+                MediumLater.isFranchiseSibling(item.name, candidate.name)
+            ) return false
             if (identityKey(candidate) == itemIdentity &&
                 yearsCompatible(
                     CatalogQuery.yearOf(candidate), CatalogQuery.yearOf(item),
@@ -529,8 +853,11 @@ object Discovery {
             val categoryGenreKeys = HashMap<String, Set<String>>()
             fun categoryGenres(categoryId: String): Set<String> =
                 categoryGenreKeys.getOrPut(categoryId) {
+                    // Pool is this item's type; scoped name wins
+                    // over a legacy id-only entry for the other type.
                     CatalogQuery.genreKeysInText(
-                        categoryNames[categoryId].orEmpty(),
+                        categoryNames[categoryKey(item.type, categoryId)]
+                            ?: categoryNames[categoryId].orEmpty(),
                     )
                 }
             val itemGenres = genreKeys(item.genre) +
@@ -641,8 +968,7 @@ object Discovery {
         if (item.categoryId.isNotBlank() &&
             candidate.categoryId == item.categoryId
         ) {
-            val category = categoryNames[item.categoryId]
-                ?.trim().orEmpty()
+            val category = categoryNameFor(categoryNames, item).trim()
             return if (category.isNotBlank()) {
                 "From $category"
             } else {
@@ -658,6 +984,562 @@ object Discovery {
 
     fun yearsCompatible(a: Int?, b: Int?): Boolean =
         a == null || b == null || a == b
+
+    // ------------------------------------------------- discovery rows
+
+    /** Identity keys for cross-row dedupe: canonical/title + title probe. */
+    private fun rowIdentityKeys(item: StreamItem): Set<String> = setOf(
+        identityKey(item),
+        "${item.type}|${CatalogQuery.titleKey(item.name).ifBlank { item.id }}",
+    )
+
+    private fun dedupeExplained(
+        items: List<ExplainedItem>,
+    ): List<ExplainedItem> {
+        if (items.size < 2) return items
+        val reasonByKey = items.associate {
+            Taste.itemKey(it.item) to it.reason
+        }
+        return CatalogQuery.dedupeByTitle(items.map { it.item }).map {
+            ExplainedItem(
+                it,
+                reasonByKey[Taste.itemKey(it)] ?: "Recommended for you",
+            )
+        }
+    }
+
+    /**
+     * Cross-row assembly: rows are taken in the order given
+     * (priority order — earlier rows claim their titles first),
+     * quality copies collapse inside a row, a title (identity +
+     * compatible year, so remakes stay) appears in at most one
+     * row, and rows left thinner than the minimum are dropped
+     * WITHOUT claiming their titles, so later rows can still use
+     * them. [alreadyShown] titles (Continue, My List, Top 10…)
+     * are claimed before every row. Item order inside a row is
+     * preserved. Pure; row lists are small.
+     */
+    fun assembleRows(
+        rows: List<DiscoveryRow>,
+        minItemsPerRow: Int = 6,
+        itemsPerRow: Int = 18,
+        franchiseMinItems: Int = 2,
+        alreadyShown: List<StreamItem> = emptyList(),
+    ): List<DiscoveryRow> {
+        if (rows.isEmpty() || itemsPerRow <= 0) return emptyList()
+        val seen = ArrayList<Pair<Set<String>, Int?>>()
+        fun claim(item: StreamItem) {
+            seen += rowIdentityKeys(item) to CatalogQuery.yearOf(item)
+        }
+        fun isSeen(item: StreamItem): Boolean {
+            val keys = rowIdentityKeys(item)
+            val year = CatalogQuery.yearOf(item)
+            return seen.any { (seenKeys, seenYear) ->
+                keys.any { it in seenKeys } &&
+                    yearsCompatible(seenYear, year)
+            }
+        }
+        alreadyShown.forEach(::claim)
+        val out = ArrayList<DiscoveryRow>(rows.size)
+        for (row in rows) {
+            val minItems = if (row.kind == DiscoveryRowKind.FRANCHISE) {
+                franchiseMinItems
+            } else {
+                minItemsPerRow
+            }.coerceIn(1, itemsPerRow)
+            val items = dedupeExplained(row.items)
+                .filter { !isSeen(it.item) }
+                .take(itemsPerRow)
+            if (items.size < minItems) continue
+            items.forEach { claim(it.item) }
+            out += row.copy(items = items)
+        }
+        return out
+    }
+
+    /**
+     * Discovery row engine (item 9): distinct "Because you
+     * liked X" / "Because you watched Y" seed rows, plus taste
+     * genre, actor, director and franchise rows, in ONE bounded
+     * pool pass (candidate genre/cast/director parsed once and
+     * scored against every row), then cross-row dedupe with
+     * minimum row sizes via [assembleRows].
+     *
+     * Seeds are budgeted first ([budgetSeeds]: duplicates
+     * merged, per-source caps, recency decay); seed rows pick
+     * distinct titles AND distinct franchise cores, so Dune and
+     * Dune: Part Two never produce twin rows. Actor/director/
+     * genre rows need support from a liked seed or at least two
+     * seeds, so one watched title cannot invent a person row.
+     * Hidden / Not-for-me ([tasteByKey]), [excludeKeys], seed
+     * titles, adult/hidden-category visibility and negative-seed
+     * features are all honoured. Category matching is
+     * type-scoped. Call off-main; posters keep the previous rows.
+     *
+     * Franchise: pass [franchiseItems] precomputed (release
+     * order, e.g. MediumLater.franchiseTitles) to avoid a second
+     * pool scan, or [franchiseSeedItem] alone and it is computed
+     * here. When a franchise row exists its siblings are kept
+     * out of the Because rows; the franchise row claims its
+     * titles first, then rows display liked, watched, franchise,
+     * actor, director, genre.
+     */
+    fun discoveryRows(
+        positiveSeeds: List<TasteSeed>,
+        negativeSeeds: List<TasteSeed> = emptyList(),
+        pool: List<StreamItem>,
+        excludeKeys: Set<String> = emptySet(),
+        tasteByKey: Map<String, TasteSignal> = emptyMap(),
+        hideAdult: Boolean = false,
+        hiddenKeys: Set<String> = emptySet(),
+        config: DiscoveryRowConfig = DiscoveryRowConfig(),
+        franchiseSeedItem: StreamItem? = null,
+        franchiseItems: List<StreamItem> = emptyList(),
+        alreadyShown: List<StreamItem> = emptyList(),
+        nowMs: Long = System.currentTimeMillis(),
+        shouldContinue: () -> Boolean = { true },
+    ): List<DiscoveryRow> {
+        if (pool.isEmpty() || config.itemsPerRow <= 0) return emptyList()
+        val negativeKeys = negativeSeeds.map { it.itemKey }
+            .filter { it.isNotBlank() }.toSet()
+        val budgeted = budgetSeeds(
+            positiveSeeds.filter { it.itemKey !in negativeKeys },
+            nowMs = nowMs,
+        )
+        val seedExcludeKeys = excludeKeys + negativeKeys +
+            budgeted.map { it.itemKey }.filter { it.isNotBlank() }
+
+        // ---- franchise row source (precomputed wins) ----
+        val franchiseSource = when {
+            franchiseItems.isNotEmpty() -> franchiseItems
+            franchiseSeedItem != null -> MediumLater.franchiseTitles(
+                franchiseSeedItem, pool, hideAdult, hiddenKeys,
+            )
+            else -> emptyList()
+        }
+        val hasFranchise = franchiseSource.isNotEmpty()
+        val franchiseRow = if (!hasFranchise) {
+            null
+        } else {
+            val seedName = franchiseSeedItem?.name.orEmpty()
+            DiscoveryRow(
+                id = "franchise:" + (franchiseSeedItem
+                    ?.let { Taste.itemKey(it) }
+                    ?: cleanTitle(seedName).lowercase()),
+                kind = DiscoveryRowKind.FRANCHISE,
+                title = "Complete the franchise",
+                subtitle = cleanTitle(seedName),
+                items = franchiseSource
+                    .filter { item ->
+                        item.type != ContentType.LIVE &&
+                            Taste.itemKey(item) !in seedExcludeKeys &&
+                            !Taste.isExcluded(item, tasteByKey) &&
+                            Visibility.isVisible(
+                                item, hideAdult, hiddenKeys,
+                            )
+                    }
+                    .map { item ->
+                        ExplainedItem(
+                            item,
+                            if (seedName.isBlank()) {
+                                "Part of the franchise"
+                            } else {
+                                "In the ${cleanTitle(seedName)} franchise"
+                            },
+                        )
+                    },
+                seedItemKey = franchiseSeedItem
+                    ?.let { Taste.itemKey(it) }.orEmpty(),
+                seedName = cleanTitle(seedName),
+            )
+        }
+
+        if (budgeted.isEmpty()) {
+            return assembleRows(
+                listOfNotNull(franchiseRow),
+                config.minItemsPerRow, config.itemsPerRow,
+                config.franchiseMinItems, alreadyShown,
+            )
+        }
+
+        // ---- seed rows: distinct title + distinct franchise core ----
+        val usedCores = HashSet<String>()
+        fun pickSeedRows(source: SeedSource, max: Int): List<TasteSeed> {
+            if (max <= 0) return emptyList()
+            val picked = ArrayList<TasteSeed>()
+            for (seed in budgeted) {
+                if (seed.source != source) continue
+                val core = MediumLater.franchiseTokens(seed.name)
+                    .joinToString(" ")
+                    .ifBlank { cleanTitle(seed.name).lowercase() }
+                if (core in usedCores) continue
+                usedCores += core
+                picked += seed
+                if (picked.size >= max) break
+            }
+            return picked
+        }
+        val likedRowSeeds = pickSeedRows(
+            SeedSource.LIKED, config.maxLikedSeedRows,
+        )
+        val watchedRowSeeds = pickSeedRows(
+            SeedSource.WATCHED, config.maxWatchedSeedRows,
+        )
+
+        // ---- taste profile aggregates (genre / actor / director) ----
+        class Support(
+            var score: Double = 0.0,
+            var seedCount: Int = 0,
+            var fromLiked: Boolean = false,
+            var display: String = "",
+        )
+        val genreSupport = HashMap<String, Support>()
+        val actorSupport = HashMap<String, Support>()
+        val directorSupport = HashMap<String, Support>()
+        fun support(
+            map: HashMap<String, Support>,
+            key: String,
+            display: String,
+            seed: TasteSeed,
+            weight: Double,
+        ) {
+            val entry = map.getOrPut(key) { Support(display = display) }
+            entry.score += weight
+            entry.seedCount += 1
+            if (seed.source == SeedSource.LIKED) entry.fromLiked = true
+            if (entry.display.isBlank()) entry.display = display
+        }
+        for (seed in budgeted) {
+            genreKeys(seed.genre).forEachIndexed { index, genre ->
+                support(
+                    genreSupport, genre, displayGenre(genre), seed,
+                    if (index == 0) seed.weight * 2.0 else seed.weight,
+                )
+            }
+            CatalogQuery.parseCastNames(seed.cast)
+                .distinctBy { CatalogQuery.personKey(it) }
+                .forEach { name ->
+                    val key = CatalogQuery.personKey(name)
+                    if (key.length >= 3) {
+                        support(actorSupport, key, name, seed, seed.weight)
+                    }
+                }
+            CatalogQuery.parseCastNames(seed.director)
+                .distinctBy { CatalogQuery.personKey(it) }
+                .forEach { name ->
+                    val key = CatalogQuery.personKey(name)
+                    if (key.length >= 3) {
+                        support(
+                            directorSupport, key, name, seed, seed.weight,
+                        )
+                    }
+                }
+        }
+        fun topSupport(
+            map: Map<String, Support>,
+            excludeKey: String = "",
+        ): Pair<String, Support>? = map.entries
+            .filter { (key, entry) ->
+                key != excludeKey &&
+                    (entry.fromLiked || entry.seedCount >= 2)
+            }
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Support>> {
+                    it.value.score
+                }.thenByDescending { it.value.seedCount }
+                    .thenBy { it.key },
+            )
+            .firstOrNull()
+            ?.let { it.key to it.value }
+        val genrePick = if (config.includeGenreRow) {
+            topSupport(genreSupport)
+        } else {
+            null
+        }
+        val actorPick = if (config.includeActorRow) {
+            topSupport(actorSupport)
+        } else {
+            null
+        }
+        val directorPick = if (config.includeDirectorRow) {
+            // Same person topping both rows would duplicate.
+            topSupport(directorSupport, actorPick?.first.orEmpty())
+        } else {
+            null
+        }
+
+        // ---- negative features (penalty, never a hard genre ban) ----
+        val negativeGenres = HashSet<String>()
+        val negativePeople = HashSet<String>()
+        for (seed in mergeSeeds(negativeSeeds, nowMs, false)
+            .map { it.seed }) {
+            negativeGenres += genreKeys(seed.genre)
+            negativePeople += peopleKeys(seed.cast)
+            negativePeople += peopleKeys(seed.director)
+        }
+
+        // ---- row builders with bounded collectors ----
+        class ScoredCandidate(
+            val item: StreamItem,
+            val score: Double,
+            val reason: String,
+        )
+        val candidateOrder = compareByDescending<ScoredCandidate> {
+            it.score
+        }.thenByDescending { CatalogQuery.knownRating(it.item) }
+            .thenByDescending { it.item.added }
+            .thenBy { it.item.name.lowercase() }
+        class RowBuilder(val row: DiscoveryRow, val keep: Int) {
+            val candidates = ArrayList<ScoredCandidate>()
+            fun offer(item: StreamItem, score: Double, reason: String) {
+                if (score <= 0.0) return
+                candidates += ScoredCandidate(item, score, reason)
+                if (candidates.size >= keep * 4) trim()
+            }
+            private fun trim() {
+                candidates.sortWith(candidateOrder)
+                while (candidates.size > keep) {
+                    candidates.removeAt(candidates.lastIndex)
+                }
+            }
+            fun build(): DiscoveryRow {
+                trim()
+                return row.copy(
+                    items = candidates.map {
+                        ExplainedItem(it.item, it.reason)
+                    },
+                )
+            }
+        }
+        val keep = config.itemsPerRow * 3
+
+        class SeedRow(
+            val seed: TasteSeed,
+            val builder: RowBuilder,
+            val genres: Set<String>,
+            val cast: Set<String>,
+            val directors: Set<String>,
+            val franchiseHead: String?,
+        )
+        fun seedRow(seed: TasteSeed): SeedRow {
+            val liked = seed.source == SeedSource.LIKED
+            val clean = cleanTitle(seed.name)
+            val primaryGenre = genreKeys(seed.genre).firstOrNull()
+            return SeedRow(
+                seed = seed,
+                builder = RowBuilder(
+                    DiscoveryRow(
+                        id = (if (liked) "because-liked:" else
+                            "because-watched:") + seed.itemKey.ifBlank {
+                            clean.lowercase()
+                        },
+                        kind = if (liked) {
+                            DiscoveryRowKind.BECAUSE_LIKED
+                        } else {
+                            DiscoveryRowKind.BECAUSE_WATCHED
+                        },
+                        title = (if (liked) {
+                            "Because you liked "
+                        } else {
+                            "Because you watched "
+                        }) + clean,
+                        subtitle = primaryGenre
+                            ?.let { displayGenre(it) }.orEmpty(),
+                        seedItemKey = seed.itemKey,
+                        seedName = clean,
+                    ),
+                    keep,
+                ),
+                genres = genreKeys(seed.genre),
+                cast = peopleKeys(seed.cast),
+                directors = peopleKeys(seed.director),
+                franchiseHead = MediumLater.franchiseTokens(seed.name)
+                    .firstOrNull(),
+            )
+        }
+        val seedRows = (likedRowSeeds + watchedRowSeeds).map(::seedRow)
+        val genreBuilder = genrePick?.let { (genre, support) ->
+            RowBuilder(
+                DiscoveryRow(
+                    id = "taste-genre:$genre",
+                    kind = DiscoveryRowKind.TASTE_GENRE,
+                    title = "More ${support.display} for you",
+                    subtitle = support.display,
+                    genreKey = genre,
+                ),
+                keep,
+            )
+        }
+        val actorBuilder = actorPick?.let { (person, support) ->
+            RowBuilder(
+                DiscoveryRow(
+                    id = "actor:$person",
+                    kind = DiscoveryRowKind.ACTOR,
+                    title = "Starring ${support.display}",
+                    subtitle = support.display,
+                    personKey = person,
+                ),
+                keep,
+            )
+        }
+        val directorBuilder = directorPick?.let { (person, support) ->
+            RowBuilder(
+                DiscoveryRow(
+                    id = "director:$person",
+                    kind = DiscoveryRowKind.DIRECTOR,
+                    title = "Directed by ${support.display}",
+                    subtitle = support.display,
+                    personKey = person,
+                ),
+                keep,
+            )
+        }
+        if (seedRows.isEmpty() && genreBuilder == null &&
+            actorBuilder == null && directorBuilder == null
+        ) {
+            return assembleRows(
+                listOfNotNull(franchiseRow),
+                config.minItemsPerRow, config.itemsPerRow,
+                config.franchiseMinItems, alreadyShown,
+            )
+        }
+
+        // ---- one pool pass for every row ----
+        var scanned = 0
+        for (candidate in pool) {
+            if (++scanned % 512 == 0 && !shouldContinue()) {
+                return emptyList()
+            }
+            if (candidate.type == ContentType.LIVE) continue
+            if (Taste.itemKey(candidate) in seedExcludeKeys) continue
+            if (Taste.isExcluded(candidate, tasteByKey)) continue
+            if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) {
+                continue
+            }
+            val candGenres = genreKeys(candidate.genre)
+            val candCastNames = CatalogQuery.parseCastNames(candidate.cast) +
+                candidate.castMembers.map { it.name }
+            val candCast = candCastNames
+                .map { CatalogQuery.personKey(it) }
+                .filter { it.isNotBlank() }.toSet()
+            val candDirectorNames =
+                CatalogQuery.parseCastNames(candidate.director)
+            val candDirectors = candDirectorNames
+                .map { CatalogQuery.personKey(it) }
+                .filter { it.isNotBlank() }.toSet()
+            var penalty = 0.0
+            for (genre in candGenres) {
+                if (genre in negativeGenres) penalty += 8.0
+            }
+            for (person in candCast + candDirectors) {
+                if (person in negativePeople) penalty += 6.0
+            }
+            var rating: Double? = null
+            fun ratingBonus(): Double {
+                val known = rating
+                    ?: CatalogQuery.knownRating(candidate)
+                        .also { rating = it }
+                return if (known > 0) known * 0.4 else 0.0
+            }
+
+            for (row in seedRows) {
+                val sharedGenres = candGenres.intersect(row.genres)
+                val sharedCast = candCast.intersect(row.cast)
+                val sharedDirectors =
+                    candDirectors.intersect(row.directors)
+                val sameCategory = row.seed.categoryId.isNotBlank() &&
+                    candidate.type == row.seed.type &&
+                    candidate.categoryId == row.seed.categoryId
+                if (sharedGenres.isEmpty() && sharedCast.isEmpty() &&
+                    sharedDirectors.isEmpty() && !sameCategory
+                ) continue
+                // Franchise siblings belong to the franchise row.
+                if (hasFranchise && row.franchiseHead != null &&
+                    candidate.name.contains(
+                        row.franchiseHead, ignoreCase = true,
+                    ) && MediumLater.isFranchiseSibling(
+                        row.seed.name, candidate.name,
+                    )
+                ) continue
+                var score = 0.0
+                val primaryGenre = row.genres.firstOrNull()
+                for (genre in sharedGenres) {
+                    score += if (genre == primaryGenre) 12.0 else 7.0
+                }
+                score += minOf(sharedCast.size, 2) * 9.0
+                score += minOf(sharedDirectors.size, 1) * 10.0
+                if (sameCategory) score += 3.0
+                if (candidate.type == row.seed.type) score += 1.5
+                score += ratingBonus() - penalty
+                val detail = when {
+                    sharedCast.isNotEmpty() -> candCastNames.firstOrNull {
+                        CatalogQuery.personKey(it) in row.cast
+                    }?.let { "with $it" }
+                    sharedDirectors.isNotEmpty() ->
+                        candDirectorNames.firstOrNull {
+                            CatalogQuery.personKey(it) in row.directors
+                        }?.let { "directed by $it" }
+                    sharedGenres.isNotEmpty() ->
+                        displayGenre(sharedGenres.first())
+                    else -> null
+                }
+                val prefix = if (row.seed.source == SeedSource.LIKED) {
+                    "Because you liked "
+                } else {
+                    "Because you watched "
+                }
+                row.builder.offer(
+                    candidate, score,
+                    prefix + cleanTitle(row.seed.name) +
+                        (detail?.let { " · $it" } ?: ""),
+                )
+            }
+            if (genreBuilder != null && genrePick != null &&
+                genrePick.first in candGenres
+            ) {
+                val primary = candGenres.firstOrNull() == genrePick.first
+                genreBuilder.offer(
+                    candidate,
+                    (if (primary) 12.0 else 8.0) +
+                        ratingBonus() - penalty,
+                    "More ${genrePick.second.display} for you",
+                )
+            }
+            if (actorBuilder != null && actorPick != null &&
+                actorPick.first in candCast
+            ) {
+                actorBuilder.offer(
+                    candidate,
+                    10.0 + ratingBonus() - penalty,
+                    "Starring ${actorPick.second.display}",
+                )
+            }
+            if (directorBuilder != null && directorPick != null &&
+                directorPick.first in candDirectors
+            ) {
+                directorBuilder.offer(
+                    candidate,
+                    10.0 + ratingBonus() - penalty,
+                    "Directed by ${directorPick.second.display}",
+                )
+            }
+        }
+        if (!shouldContinue()) return emptyList()
+
+        // Priority order for claiming, display order after.
+        val priorityRows = listOfNotNull(franchiseRow) +
+            seedRows.map { it.builder.build() } +
+            listOfNotNull(
+                actorBuilder?.build(), directorBuilder?.build(),
+                genreBuilder?.build(),
+            )
+        val assembled = assembleRows(
+            priorityRows,
+            config.minItemsPerRow, config.itemsPerRow,
+            config.franchiseMinItems, alreadyShown,
+        )
+        return assembled.sortedBy { it.kind.ordinal }
+    }
 
     // ------------------------------------------------------ versions
 
@@ -1567,7 +2449,7 @@ object Discovery {
             val targets = CatalogQuery.genreKeysInText(filters.genre)
             val itemGenres = CatalogQuery.genreKeysInText(item.genre) +
                 CatalogQuery.genreKeysInText(
-                    categoryNames[item.categoryId].orEmpty(),
+                    categoryNameFor(categoryNames, item),
                 )
             if (itemGenres.none { it in targets }) return false
         }

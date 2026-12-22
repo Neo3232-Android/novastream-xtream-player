@@ -310,7 +310,7 @@ fun VersionsDialog(
         subtitle = Discovery.cleanTitle(title),
         buttons = {
             GlassButton(
-                text = "Close",
+                text = L10n.t("Close"),
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
                 compact = true,
@@ -558,7 +558,7 @@ fun BrowseFilterDialog(
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Tune,
-        title = "Filters",
+        title = L10n.t("Filters"),
         subtitle = if (filters.activeCount == 0) {
             "Showing everything"
         } else {
@@ -576,7 +576,7 @@ fun BrowseFilterDialog(
                 compact = true,
             )
             GradientButton(
-                text = "Done",
+                text = L10n.t("Done"),
                 fitText = true,
                 onClick = onDismiss,
                 modifier = Modifier.weight(1.15f),
@@ -595,7 +595,7 @@ fun BrowseFilterDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FilterSection(
-                title = "Sort",
+                title = L10n.t("Sort"),
                 summary = when (sort) {
                     SortMode.NAME -> "A–Z"
                     SortMode.RECENT -> "Recently added"
@@ -643,7 +643,7 @@ fun BrowseFilterDialog(
             }
 
             FilterSection(
-                title = "Genre",
+                title = L10n.t("Genre"),
                 summary = when {
                     filters.genre.isBlank() -> "Any"
                     filters.genre == "Science Fiction" -> "Sci-Fi"
@@ -816,7 +816,7 @@ fun BrowseFilterDialog(
             }
 
             FilterSection(
-                title = "Quality",
+                title = L10n.t("Quality"),
                 summary = when (filters.quality) {
                     Discovery.QualityFilter.ANY -> "Any"
                     Discovery.QualityFilter.FHD -> "FHD"
@@ -848,7 +848,7 @@ fun BrowseFilterDialog(
             }
 
             FilterSection(
-                title = "Library",
+                title = L10n.t("Library"),
                 summary = listOfNotNull(
                     when (filters.watched) {
                         Discovery.WatchedFilter.ANY -> null

@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
@@ -81,7 +83,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
             title = {
                 Column {
                     Text(
-                        "Cast to TV",
+                        L10n.t("Cast to TV"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
                     )
@@ -881,7 +883,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         }
                                     }) {
                                         Text(
-                                            "Send",
+                                            L10n.t("Send"),
                                             maxLines = 1,
                                             softWrap = false,
                                         )
@@ -1093,7 +1095,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                     Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "Details",
+                                    L10n.t("Details"),
                                     style = MaterialTheme.typography
                                         .labelMedium,
                                     color = NovaColors.TextSecondary,

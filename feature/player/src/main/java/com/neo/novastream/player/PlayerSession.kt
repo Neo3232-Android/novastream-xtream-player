@@ -87,6 +87,10 @@ object PlayerSession {
         return languages.indexOfFirst { primarySubtag(it.orEmpty()) == target }
     }
 
+    /** One subtitle default everywhere: session > preferred > Auto=Arabic. */
+    fun effectiveSubtitleLanguage(session: String, preferred: String): String =
+        session.ifBlank { preferred }.ifBlank { "ar" }
+
     fun primarySubtag(language: String): String {
         val raw = language.trim().lowercase()
             .substringBefore('-').substringBefore('_')

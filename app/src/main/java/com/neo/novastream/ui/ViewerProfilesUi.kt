@@ -216,18 +216,18 @@ fun ViewerSwitcherDialog(
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Groups,
-        title = "Profiles",
+        title = L10n.t("Profiles"),
         subtitle = "Who's watching? • " +
             (slice.activeProfile?.name ?: "this server"),
         buttons = {
             GlassButton(
-                text = "Switch server",
+                text = L10n.t("Switch server"),
                 onClick = onServerProfiles,
                 modifier = Modifier.weight(1f),
                 compact = true,
             )
             GradientButton(
-                text = "Done",
+                text = L10n.t("Done"),
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
                 compact = true,
@@ -312,7 +312,7 @@ fun ViewerSwitcherDialog(
                                 ) {
                                     Icon(
                                         Icons.Filled.Edit,
-                                        contentDescription = "Edit",
+                                        contentDescription = L10n.t("Edit"),
                                         tint = Color.White,
                                         modifier = Modifier.size(13.dp),
                                     )
@@ -327,7 +327,7 @@ fun ViewerSwitcherDialog(
                                 ) {
                                     Icon(
                                         Icons.Filled.Check,
-                                        contentDescription = "Current",
+                                        contentDescription = L10n.t("Current"),
                                         tint = Color.White,
                                         modifier = Modifier.size(14.dp),
                                     )
@@ -383,7 +383,7 @@ fun ViewerSwitcherDialog(
                                 )
                                 .semantics {
                                     role = Role.Button
-                                    contentDescription = "Add viewer"
+                                    contentDescription = L10n.t("Add viewer")
                                 },
                         ) {
                             Box(
@@ -411,7 +411,7 @@ fun ViewerSwitcherDialog(
                             }
                             Spacer(Modifier.height(7.dp))
                             Text(
-                                "Add viewer",
+                                L10n.t("Add viewer"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -448,7 +448,7 @@ fun ViewerSwitcherDialog(
 
     pendingPinAction?.let { action ->
         PinDialog(
-            title = "Enter parental PIN",
+            title = L10n.t("Enter parental PIN"),
             onDismiss = { pendingPinAction = null },
             onSubmit = { pin ->
                 val ok = vm.tryUnlockAdult(pin)
@@ -501,13 +501,13 @@ private fun ViewerEditorDialog(
             danger = true,
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { confirmDelete = false },
                     modifier = Modifier.weight(1f),
                     compact = true,
                 )
                 DangerButton(
-                    text = "Delete",
+                    text = L10n.t("Delete"),
                     icon = Icons.Filled.Delete,
                     onClick = {
                         vm.deleteViewer(existing.id)
@@ -534,7 +534,7 @@ private fun ViewerEditorDialog(
         subtitle = slice.activeProfile?.name ?: "Viewer profile",
         buttons = {
             GlassButton(
-                text = "Cancel",
+                text = L10n.t("Cancel"),
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
                 compact = true,
@@ -581,7 +581,7 @@ private fun ViewerEditorDialog(
                         name = it.take(ViewerProfiles.MAX_NAME_LENGTH)
                         error = ""
                     },
-                    label = { Text("Name") },
+                    label = { Text(L10n.t("Name")) },
                     singleLine = true,
                     colors = novaFieldColors(),
                     modifier = Modifier.weight(1f),
@@ -604,7 +604,7 @@ private fun ViewerEditorDialog(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                "Avatar",
+                L10n.t("Avatar"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -640,7 +640,7 @@ private fun ViewerEditorDialog(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                "Maturity",
+                L10n.t("Maturity"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -679,7 +679,7 @@ private fun ViewerEditorDialog(
             if (existing != null && !existing.isDefault) {
                 Spacer(Modifier.height(16.dp))
                 DangerButton(
-                    text = "Delete viewer",
+                    text = L10n.t("Delete viewer"),
                     icon = Icons.Filled.Delete,
                     onClick = { confirmDelete = true },
                     modifier = Modifier.fillMaxWidth(),

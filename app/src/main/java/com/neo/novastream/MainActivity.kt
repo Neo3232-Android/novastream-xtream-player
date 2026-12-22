@@ -3,7 +3,7 @@ package com.neo.novastream
 import android.app.PictureInPictureParams
 import android.os.Bundle
 import android.util.Rational
-import androidx.fragment.app.FragmentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -39,7 +39,7 @@ import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 @androidx.media3.common.util.UnstableApi
-class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
+class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
 
     // Same activity-scoped instance Compose uses via viewModel().
     private val vm: AppViewModel by viewModels()

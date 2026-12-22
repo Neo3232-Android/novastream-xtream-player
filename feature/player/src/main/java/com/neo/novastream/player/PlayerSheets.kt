@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.app.PendingIntent
@@ -119,6 +121,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -318,7 +323,7 @@ fun SheetOption(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Filled.Check, contentDescription = "Selected",
+                    Icons.Filled.Check, contentDescription = L10n.t("Selected"),
                     tint = Color.White, modifier = Modifier.size(16.dp),
                 )
             }
@@ -459,6 +464,10 @@ fun CastControls(
     var castScrubFraction by remember { mutableFloatStateOf(0f) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (durationMs > 0L) {
+            // Physical LTR seek (fill/thumb/times) even in RTL.
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
             Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val fraction = (positionMs.toFloat() /
                     durationMs.toFloat()).coerceIn(0f, 1f)
@@ -505,6 +514,7 @@ fun CastControls(
                         softWrap = false,
                     )
                 }
+            }
             }
         }
         Row(
@@ -707,6 +717,10 @@ fun CastControls(
                 }
             }
         }
+        // Physical LTR volume slider even in RTL.
+        CompositionLocalProvider(
+            LocalLayoutDirection provides LayoutDirection.Ltr,
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Filled.VolumeUp,
@@ -726,6 +740,7 @@ fun CastControls(
                     inactiveTrackColor = NovaColors.InkCardSoft,
                 ),
             )
+        }
         }
         Box(
             modifier = Modifier
@@ -896,6 +911,11 @@ fun NovaSeekBar(
         }
     }
     val tabular = TextStyle(fontFeatureSettings = "tnum")
+    // Physical LTR seek always: gesture offset.x, fill, thumb,
+    // bubble, ripple and elapsed/remaining times stay left->right
+    // in RTL; without this the fill anchors right while the
+    // thumb/gesture stay physical and they disagree.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Column {
         BoxWithConstraints(
             modifier = Modifier
@@ -970,6 +990,7 @@ fun NovaSeekBar(
             ) {
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterLeft)
                         .fillMaxWidth(bufferedFraction)
                         .height(12.dp)
                         .clip(RoundedCornerShape(50))
@@ -977,6 +998,7 @@ fun NovaSeekBar(
                 )
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterLeft)
                         .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
                         .height(12.dp)
                         .shadow(
@@ -1007,7 +1029,7 @@ fun NovaSeekBar(
             // Thumb: white core + gradient ring, springs up while scrubbing.
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(Alignment.BottomLeft)
                     .offset {
                         IntOffset(
                             (trackWidth * displayFraction - 14.dp).roundToPx(),
@@ -1053,6 +1075,7 @@ fun NovaSeekBar(
             )
         }
     }
+    }
 }
 
 /** Live-edge indicator: EPG programme progress when available. */
@@ -1093,6 +1116,11 @@ fun LiveEdgeBar(nowProgram: EpgProgram?, nowSec: Long) {
             }
         }
         Spacer(Modifier.height(8.dp))
+        // Progress fill is physical LTR even in RTL; the title
+        // row above keeps the locale direction.
+        CompositionLocalProvider(
+            LocalLayoutDirection provides LayoutDirection.Ltr,
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1117,6 +1145,6 @@ fun LiveEdgeBar(nowProgram: EpgProgram?, nowSec: Long) {
                     ),
             )
         }
+        }
     }
 }
-

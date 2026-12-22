@@ -167,6 +167,8 @@ import com.neo.novastream.ui.R
 import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.Diagnostics
+import com.neo.novastream.data.NetworkMonitor
 import com.neo.novastream.data.Category
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.EpgProgram
@@ -228,6 +230,7 @@ fun PlayerScreen(
     onZapIndex: (Int) -> Unit = {},
     onLastChannel: () -> Unit = {},
     onEpisodeNav: (Int) -> Unit,
+    onNextEpisodeRequest: () -> PlayRequest? = { null },
     onDownload: (PlayRequest) -> Unit,
     onSaveContinue: (positionMs: Long, durationMs: Long) -> Unit,
     onRecordHistory: () -> Unit,
@@ -710,9 +713,7 @@ fun PlayerScreen(
     var showSubtitleSearch by showSubtitleSearchState
     val subtitleLanguageState = remember {
         mutableStateOf(
-            session.subtitleLanguage.ifBlank {
-                settings.preferredSubtitleLanguage.ifBlank { "ar" }
-            }
+            PlayerSession.effectiveSubtitleLanguage(session.subtitleLanguage, settings.preferredSubtitleLanguage)
         )
     }
     var subtitleLanguage by subtitleLanguageState
@@ -750,7 +751,11 @@ fun PlayerScreen(
             channelFormatKey,
         )
         mutableStateOf(
-            if (remembered != null) {
+            if (channelFormatKey.isNotBlank() && request.fallbackUrl.isNotBlank() &&
+                PlaybackIntelligence.prefersBackup(formatPrefs.getString("channel_servers", "").orEmpty(), channelFormatKey)
+            ) {
+                request.fallbackUrl
+            } else if (remembered != null) {
                 PlaybackRecovery.withLiveFormat(request.url, remembered)
             } else {
                 request.url
@@ -788,6 +793,8 @@ fun PlayerScreen(
         mutableStateOf(false)
     }
     var hasPlayedThisTitle by remember(request.url) { mutableStateOf(false) }
+    var loadStartedAtMs by remember(request.url) { mutableStateOf(System.currentTimeMillis()) }
+    var liveEdgeSeekTried by remember(request.url) { mutableStateOf(false) }
     // Local playback deliberately stopped for a download /
     // external-player handoff (max-1 connection). Play resumes.
     val localStoppedForHandoffState = remember(request.url) {
@@ -1616,6 +1623,7 @@ fun PlayerScreen(
             return
         }
         activePlaybackUrl = url
+        loadStartedAtMs = System.currentTimeMillis()
         seekGeneration += 1
         localStoppedForHandoff = false
         errorText = null
@@ -2156,7 +2164,15 @@ fun PlayerScreen(
                 }
                 if (state == Player.STATE_READY) {
                     durationMs = player.duration.coerceAtLeast(0)
+                    if (!hasPlayedThisTitle) {
+                        Diagnostics.event("first_frame", durationMs = PlaybackIntelligence.firstFrameMs(loadStartedAtMs, System.currentTimeMillis()))
+                    }
                     hasPlayedThisTitle = true
+                    if (channelFormatKey.isNotBlank()) {
+                        val rawServers = formatPrefs.getString("channel_servers", "").orEmpty()
+                        val updatedServers = PlaybackIntelligence.updateServerMemory(rawServers, channelFormatKey, activePlaybackUrl == request.fallbackUrl && request.fallbackUrl.isNotBlank())
+                        if (updatedServers != rawServers) formatPrefs.edit().putString("channel_servers", updatedServers).apply()
+                    }
                     // Per-channel format memory (Batch A): this
                     // format just proved it works for this
                     // channel. Remember only deviations from the
@@ -2262,6 +2278,13 @@ fun PlayerScreen(
                     }
                     cause = cause.cause
                     depth++
+                }
+                if (PlaybackIntelligence.shouldSeekLiveEdge(error.errorCode, liveEdgeSeekTried)) {
+                    liveEdgeSeekTried = true
+                    errorText = null
+                    isBuffering = true
+                    runCatching { player.seekToDefaultPosition(); player.play() }
+                    return
                 }
                 // Bounded auto-recovery (Batch A): retry, flip
                 // live format, another version/container of the
@@ -2430,8 +2453,7 @@ fun PlayerScreen(
             if (audioLang.isNotBlank()) {
                 builder.setPreferredAudioLanguage(audioLang)
             }
-            val textLang = session.subtitleTrackLanguage
-                .ifBlank { settings.preferredSubtitleLanguage }
+            val textLang = PlayerSession.effectiveSubtitleLanguage(session.subtitleTrackLanguage, settings.preferredSubtitleLanguage)
             // Player rebuilds (delay crossing zero, decoder
             // fallback) must not resurrect embedded text under
             // the overlay subtitle.
@@ -2486,7 +2508,9 @@ fun PlayerScreen(
         player.playWhenReady =
             if (castOwnsPlayback) false
             else lastPlayWhenReady ?: true
-        onRecordHistory()
+        if (request.type == ContentType.LIVE) {
+            playerScope.launch { delay(1_500); if (player.playbackState == Player.STATE_READY) onRecordHistory() }
+        } else onRecordHistory()
         onDispose {
             val (pos, dur) = currentPersistProgress()
             saveContinueState.value(pos, dur)
@@ -2588,8 +2612,23 @@ fun PlayerScreen(
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
+    DisposableEffect(request.url) {
+        NetworkMonitor.ensureStarted(context)
+        var wasConnected = NetworkMonitor.snapshot.connected
+        val listener: (com.neo.novastream.data.NetSnapshot) -> Unit = { snap ->
+            if (!wasConnected && snap.connected && errorText != null && player.playWhenReady && !localStoppedForHandoff) {
+                Diagnostics.event("network_regain_retry")
+                loadPlaybackUrl(activePlaybackUrl, recoveryResumeMs())
+            }
+            wasConnected = snap.connected
+        }
+        NetworkMonitor.addListener(listener)
+        onDispose { NetworkMonitor.removeListener(listener) }
+    }
+
     // Live EPG now/next for the overlay + live-edge bar.
     LaunchedEffect(request.itemId, request.type) {
+        if (request.type == ContentType.LIVE) delay(1_200)
         epgPrograms = if (request.type == ContentType.LIVE && !request.isCatchup) {
             runCatching { onFetchEpg(request.itemId) }.getOrDefault(emptyList())
         } else emptyList()
@@ -2952,9 +2991,7 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         val episode = request.episodes.getOrNull(request.episodeIndex)
-        val language = session.subtitleLanguage
-            .ifBlank { settings.preferredSubtitleLanguage }
-            .ifBlank { "ar" }
+        val language = PlayerSession.effectiveSubtitleLanguage(session.subtitleLanguage, settings.preferredSubtitleLanguage)
         val applied = runCatching {
             val item = StreamItem(
                 id = request.seriesId.ifBlank { request.itemId },
@@ -2990,6 +3027,31 @@ fun PlayerScreen(
             "Subtitles applied for this episode"
         } else {
             "Couldn't auto-load subtitles for this episode"
+        }
+    }
+
+    // Bundled offline subtitle (download pack): parse local cues
+    // before any online search; overlay only, no stream reload.
+    LaunchedEffect(request.url, request.bundledSubtitleUri) {
+        val uriText = request.bundledSubtitleUri
+        if (uriText.isBlank() || session.subtitlesOff || appliedSubtitleUri.isNotBlank()) return@LaunchedEffect
+        val cues = runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val bytes = context.contentResolver.openInputStream(Uri.parse(uriText))?.use { it.readBytes() } ?: ByteArray(0)
+                ExternalSubtitles.parse(bytes, uriText.substringAfterLast('.', "srt"))
+            }
+        }.getOrDefault(emptyList())
+        if (cues.isNotEmpty()) {
+            appliedSubtitleUri = uriText
+            appliedSubtitleMime = MimeTypes.APPLICATION_SUBRIP
+            appliedSubtitleLanguage = request.bundledSubtitleLanguage.ifBlank { "ar" }
+            appliedSubtitleLabel = "Arabic · downloaded"
+            appliedSubtitleSource = "Downloaded subtitle"
+            externalCues = cues
+            externalCueText = ""
+            externalActive = true
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         }
     }
 
@@ -3251,6 +3313,15 @@ fun PlayerScreen(
         }
     }
     LaunchedEffect(autoNextCountdown) {
+        if (autoNextCountdown == 5) {
+            // ENDED: connection free. Prewarm next head into cache
+            // during countdown; never while current plays (max-1).
+            onNextEpisodeRequest()?.let { next ->
+                if (!next.url.startsWith("file:") && !next.url.startsWith("content:")) {
+                    PlaybackMediaCache.prewarmHead(context, next.url, settings.effectiveUserAgent(), next.httpHeaders)
+                }
+            }
+        }
         if (autoNextCountdown > 0) {
             delay(1000)
             if (autoNextCountdown > 0) autoNextCountdown -= 1
@@ -3358,7 +3429,7 @@ fun PlayerScreen(
                 appliedSubtitleUri = uri.toString()
                 appliedSubtitleMime = mime
                 appliedSubtitleLanguage =
-                    settings.preferredSubtitleLanguage.ifBlank { "und" }
+                    PlayerSession.effectiveSubtitleLanguage("", settings.preferredSubtitleLanguage)
                 appliedSubtitleLabel = uri.lastPathSegment
                     ?.substringAfterLast('/')
                     ?.takeIf { it.isNotBlank() }

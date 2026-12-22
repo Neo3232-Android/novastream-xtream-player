@@ -88,7 +88,7 @@ private fun OverlayHeader(title: String, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L10n.t("Back"))
         }
         Text(
             title,
@@ -631,7 +631,7 @@ fun MyListScreen(
                 item {
                     // selectedGroup (not the raw id): a deleted group
                     // falls back to All and the chip must show it.
-                    NovaChip("All", selectedGroup == null) {
+                    NovaChip(L10n.t("All"), selectedGroup == null) {
                         selectedGroupId = null
                     }
                 }
@@ -901,7 +901,7 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Unlock Streamora")
-                .setNegativeButtonText("Use PIN")
+                .setNegativeButtonText(L10n.t("Use PIN"))
                 .build()
         )
     }
@@ -979,7 +979,7 @@ fun FavGroupsDialog(
         subtitle = "My List groups",
         buttons = {
             GradientButton(
-                text = "Done", fitText = true, onClick = onDismiss,
+                text = L10n.t("Done"), fitText = true, onClick = onDismiss,
                 modifier = Modifier.weight(1f),
             )
         },
@@ -991,7 +991,7 @@ fun FavGroupsDialog(
                     .verticalScroll(rememberScrollState()),
             ) {
                 if (groups.isEmpty()) {
-                    Text("No groups yet. Create one below.")
+                    Text(L10n.t("No groups yet. Create one below."))
                 }
                 groups.forEach { group ->
                     Row(
@@ -1056,7 +1056,7 @@ fun FavGroupsDialog(
                     OutlinedTextField(
                         value = newName,
                         onValueChange = { newName = it },
-                        label = { Text("New group name") },
+                        label = { Text(L10n.t("New group name")) },
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
                         colors = novaFieldColors(),

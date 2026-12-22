@@ -96,7 +96,7 @@ object SubtitleSearch {
         season: Int? = null,
         episode: Int? = null,
     ): List<Result> = withContext(Dispatchers.IO) {
-        val lang = language.ifBlank { "en" }
+        val lang = language.ifBlank { "ar" }
         val url = when {
             !imdbId.isNullOrBlank() && season != null && episode != null ->
                 "https://api.thesubtitledb.org/v1/by-imdb/$imdbId" +

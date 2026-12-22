@@ -167,8 +167,8 @@ fun BoxScope.PlayerSwipeIndicator(refs: PlayerRefs) {
                 modifier = Modifier
                     .align(
                         if (refs.swipeKind == "brightness")
-                            Alignment.CenterStart
-                        else Alignment.CenterEnd
+                            Alignment.CenterLeft
+                        else Alignment.CenterRight
                     )
                     .padding(horizontal = 22.dp)
                     .graphicsLayer { this.alpha = alpha }
@@ -233,14 +233,14 @@ fun BoxScope.PlayerGestureHint(refs: PlayerRefs) {
             modifier = Modifier
                 .align(
                     when {
-                        seekBack -> Alignment.CenterStart
-                        seekForward -> Alignment.CenterEnd
+                        seekBack -> Alignment.CenterLeft
+                        seekForward -> Alignment.CenterRight
                         else -> Alignment.Center
                     }
                 )
                 .padding(
-                    start = if (seekBack) 28.dp else 0.dp,
-                    end = if (seekForward) 28.dp else 0.dp,
+                    left = if (seekBack) 28.dp else 0.dp,
+                    right = if (seekForward) 28.dp else 0.dp,
                 ),
             shape = RoundedCornerShape(50),
             color = Color.Black.copy(alpha = 0.72f),
@@ -388,8 +388,10 @@ fun BoxScope.PlayerStatsOverlay(refs: PlayerRefs) {
         )
         Surface(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 64.dp, start = 12.dp),
+                // Physical left in RTL too (player overlays do
+                // not mirror; seek badges/swipe pills likewise).
+                .align(Alignment.TopLeft)
+                .padding(top = 64.dp, left = 12.dp),
             shape = RoundedCornerShape(16.dp),
             color = Color.Black.copy(alpha = 0.62f),
             border = androidx.compose.foundation.BorderStroke(

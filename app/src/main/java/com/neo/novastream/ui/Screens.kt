@@ -190,6 +190,7 @@ import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.data.WatchTogetherSession
 import androidx.compose.material.icons.filled.Groups
 import com.neo.novastream.player.PlayerHost
+import com.neo.novastream.player.PlaybackIntelligence
 import com.neo.novastream.player.PlayerScreen
 
 private val ContinueEpisodeRegex = Regex("""S(\d+) E(\d+)""")
@@ -741,6 +742,25 @@ fun NovaApp(vm: AppViewModel) {
         onDispose { lifecycle?.removeObserver(observer) }
     }
     var lastChannel by remember { mutableStateOf<StreamItem?>(null) }
+    var lastZapAtMs by remember { mutableStateOf(0L) }
+    var pendingZapDelta by remember { mutableStateOf(0) }
+    LaunchedEffect(pendingZapDelta, playRequest?.itemId) {
+        if (pendingZapDelta != 0) {
+            kotlinx.coroutines.delay(300)
+            val current = playRequest
+            val delta = pendingZapDelta
+            pendingZapDelta = 0
+            if (current != null && delta != 0) {
+                val siblings = current.liveSiblings
+                val idx = siblings.indexOfFirst { it.id == current.itemId }
+                if (siblings.isNotEmpty() && idx >= 0) {
+                    lastChannel = siblings[idx]
+                    val next = siblings[(idx + delta % siblings.size + siblings.size) % siblings.size]
+                    playRequest = vm.playRequestFor(next, siblings)
+                }
+            }
+        }
+    }
     var resumedLastLive by remember { mutableStateOf(false) }
     val playState = rememberUpdatedState(playRequest)
     // v1.2.32: browse/search/home scroll + filter state survives opening
@@ -1010,12 +1030,19 @@ fun NovaApp(vm: AppViewModel) {
                     onBack = { playRequest = null },
                     onPlayRequest = { playRequest = it },
                     onZap = { delta ->
-                        val siblings = currentPlay.liveSiblings
-                        val idx = siblings.indexOfFirst { it.id == currentPlay.itemId }
-                        if (siblings.isNotEmpty() && idx >= 0) {
-                            lastChannel = siblings[idx]
-                            val next = siblings[(idx + delta + siblings.size) % siblings.size]
-                            playRequest = vm.playRequestFor(next, siblings)
+                        val now = System.currentTimeMillis()
+                        val decision = PlaybackIntelligence.zap(lastZapAtMs, now, pendingZapDelta, delta)
+                        lastZapAtMs = now
+                        if (!decision.loadNow) {
+                            pendingZapDelta = decision.accumulatedDelta
+                        } else {
+                            val siblings = currentPlay.liveSiblings
+                            val idx = siblings.indexOfFirst { it.id == currentPlay.itemId }
+                            if (siblings.isNotEmpty() && idx >= 0) {
+                                lastChannel = siblings[idx]
+                                val next = siblings[(idx + delta + siblings.size) % siblings.size]
+                                playRequest = vm.playRequestFor(next, siblings)
+                            }
                         }
                     },
                     onEpisodeNav = { delta ->
@@ -1026,6 +1053,7 @@ fun NovaApp(vm: AppViewModel) {
                             playRequest = it
                         }
                     },
+                    onNextEpisodeRequest = { vm.episodeNavRequest(currentPlay, 1) },
                     onWatchTogetherSwitch = { identity, current, pos ->
                         vm.resolveWatchTogetherSwitch(identity, current, pos)
                     },
@@ -1296,7 +1324,7 @@ fun NovaApp(vm: AppViewModel) {
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    "Updating catalog…",
+                                    L10n.t("Updating catalog…"),
                                     color = Color.White,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
@@ -1354,7 +1382,7 @@ fun NovaApp(vm: AppViewModel) {
                                     Spacer(Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            "Catalog update available",
+                                            L10n.t("Catalog update available"),
                                             color = Color.White,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
@@ -1362,7 +1390,7 @@ fun NovaApp(vm: AppViewModel) {
                                         )
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            "Refresh to see the newest titles.",
+                                            L10n.t("Refresh to see the newest titles."),
                                             color = Color.White.copy(alpha = 0.75f),
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1,
@@ -1376,13 +1404,13 @@ fun NovaApp(vm: AppViewModel) {
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     GlassButton(
-                                        text = "Later",
+                                        text = L10n.t("Later"),
                                         onClick = { vm.deferCatalogRefreshPrompt() },
                                         modifier = Modifier.weight(0.85f),
                                         small = true,
                                     )
                                     GradientButton(
-                                        text = "Refresh now",
+                                        text = L10n.t("Refresh now"),
                                         onClick = { vm.refreshCatalogFromPrompt() },
                                         modifier = Modifier.weight(1.4f),
                                         minHeight = 48.dp,
@@ -1971,6 +1999,82 @@ fun HomeScreen(
             )
         }
     }
+    // Distinct personalized discovery rows (v1.2.226): Because
+    // you watched/liked, More from actor, Directed by director and
+    // Continue franchise (cached franchise only — no Home network).
+    // One off-main pass, min-size rows, cross-row dedupe, exact
+    // existing 130dp cards/headers below; posters still win.
+    val personalizedRows by produceState<List<Pair<String, List<ExplainedItem>>>>(
+        initialValue = emptyList(), recommendations, catalog,
+        state.itemIndex, state.watchedKeys, hideAdultRecs,
+        state.activeProfileId, state.hiddenCategories,
+        state.tasteSignals, progress.history, state.activeViewerId,
+    ) {
+        val cat = catalog
+        value = if (cat == null) emptyList() else withContext(Dispatchers.Default) {
+            val profileId = state.activeProfileId
+            val taste = Taste.forProfile(state.tasteSignals, profileId)
+            val exclude = state.watchedKeys +
+                Taste.excludedKeys(state.tasteSignals, profileId) +
+                taste.filter { it.signal == TasteSignal.LIKE }.map { it.itemKey }.toSet() +
+                progress.history.filter { it.profileId == profileId }
+                    .map { "${it.type}_${it.itemId}" }.toSet()
+            val hidden = hiddenKeys(state)
+            val pool = (cat.vod + cat.series).filter { item ->
+                Taste.itemKey(item) !in exclude &&
+                    Visibility.isVisible(item, hideAdultRecs, hidden)
+            }
+            val used = recommendations.map { Taste.itemKey(it.item) }.toMutableSet()
+            val rows = mutableListOf<Pair<String, List<ExplainedItem>>>()
+            // Because rows: strongest reason groups from explained recs.
+            recommendations.groupBy { it.reason.substringBefore(" ·") }
+                .entries.filter { it.key.startsWith("Because you") && it.value.size >= 4 }
+                .sortedByDescending { it.value.size }.take(1)
+                .forEach { rows += it.key to it.value.take(18) }
+            val seedItems = (
+                taste.filter { it.signal == TasteSignal.LIKE }
+                    .sortedByDescending { it.updatedAt }
+                    .mapNotNull { state.itemIndex[it.itemKey] } +
+                progress.history.filter { it.profileId == profileId }
+                    .mapNotNull { state.itemIndex["${it.type}_${it.itemId}"] }
+                ).distinctBy { Taste.itemKey(it) }.take(20)
+            fun personRow(titlePrefix: String, names: List<String>, director: Boolean) {
+                for (name in names.distinctBy { CatalogQuery.personKey(it) }.take(6)) {
+                    val key = CatalogQuery.personKey(name)
+                    if (key.isBlank()) continue
+                    val matches = CatalogQuery.dedupeByTitle(pool.filter { item ->
+                        Taste.itemKey(item) !in used &&
+                            CatalogQuery.parseCastNames(if (director) item.director else item.cast)
+                                .any { CatalogQuery.personKey(it) == key }
+                    }).take(18)
+                    if (matches.size >= 4) {
+                        rows += "$titlePrefix $name" to matches.map {
+                            ExplainedItem(it, "$titlePrefix $name")
+                        }
+                        used += matches.map { Taste.itemKey(it) }
+                        return
+                    }
+                }
+            }
+            personRow("More from", seedItems.flatMap { CatalogQuery.parseCastNames(it.cast).take(3) }, false)
+            personRow("Directed by", seedItems.flatMap { CatalogQuery.parseCastNames(it.director).take(2) }, true)
+            // Continue franchise: cached franchise for a recent seed only.
+            for (seed in seedItems.take(8)) {
+                val franchise = vm.cachedFranchise(seed).orEmpty().filter { item ->
+                    Taste.itemKey(item) !in exclude && Taste.itemKey(item) !in used &&
+                        Visibility.isVisible(item, hideAdultRecs, hidden)
+                }
+                val deduped = CatalogQuery.dedupeByTitle(franchise).take(18)
+                if (deduped.size >= 3) {
+                    rows += "Continue the franchise" to deduped.map {
+                        ExplainedItem(it, "From the ${Discovery.cleanTitle(seed.name)} franchise")
+                    }
+                    break
+                }
+            }
+            rows.take(4)
+        }
+    }
     // Batch C diff row items, taste-hidden filtered at render so a
     // Hide tap removes the card instantly (small list, remembered).
     val diffItems = remember(state.catalogDiff, state.tasteByKey) {
@@ -2183,7 +2287,7 @@ fun HomeScreen(
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
-                    contentDescription = "Refresh catalog",
+                    contentDescription = L10n.t("Refresh catalog"),
                     onClick = { vm.refreshCatalog() },
                     // Same colour as the profile icon beside it.
                     tint = NovaColors.Magenta,
@@ -2195,7 +2299,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .semantics {
-                            contentDescription = "Switch viewer" +
+                            contentDescription = L10n.t("Switch viewer") +
                                 (state.activeViewer?.name
                                     ?.let { ", current viewer $it" }
                                     ?: "")
@@ -2221,7 +2325,7 @@ fun HomeScreen(
                 modifier = Modifier.padding(vertical = 8.dp),
             ) {
                 item {
-                    GlassButton(text = "Surprise Me", icon = Icons.Filled.Shuffle, small = true, onClick = {
+                    GlassButton(text = L10n.t("Surprise Me"), icon = Icons.Filled.Shuffle, small = true, onClick = {
                         showSurprise = true
                     })
                 }
@@ -2229,20 +2333,20 @@ fun HomeScreen(
                     GlassButton(text = stringResource(R.string.nav_my_list), icon = Icons.Filled.Bookmark, small = true, onClick = onMyList)
                 }
                 item {
-                    GlassButton(text = "TV Guide", icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
+                    GlassButton(text = L10n.t("TV Guide"), icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
                 }
                 item {
-                    GlassButton(text = "Watch Together", icon = Icons.Filled.Groups, small = true, onClick = {
+                    GlassButton(text = L10n.t("Watch Together"), icon = Icons.Filled.Groups, small = true, onClick = {
                         showWatchTogetherJoin = true
                     })
                 }
                 item {
-                    GlassButton(text = "Refresh", icon = Icons.Filled.Refresh, small = true, onClick = {
+                    GlassButton(text = L10n.t("Refresh"), icon = Icons.Filled.Refresh, small = true, onClick = {
                         vm.refreshCatalog()
                     })
                 }
                 item {
-                    GlassButton(text = "Customize Home", icon = Icons.Filled.Sort, small = true, onClick = {
+                    GlassButton(text = L10n.t("Customize Home"), icon = Icons.Filled.Sort, small = true, onClick = {
                         showCustomizeHome = true
                     })
                 }
@@ -2363,7 +2467,7 @@ fun HomeScreen(
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(error)
                         Spacer(Modifier.height(8.dp))
-                        GlassButton(text = "Retry", onClick = { vm.refreshCatalog() }, small = true, compact = true)
+                        GlassButton(text = L10n.t("Retry"), onClick = { vm.refreshCatalog() }, small = true, compact = true)
                     }
                 }
             }
@@ -2401,7 +2505,7 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                 ) {
                     Column {
-                        Text("ACCOUNT", style = MaterialTheme.typography.labelSmall,
+                        Text(L10n.t("ACCOUNT"), style = MaterialTheme.typography.labelSmall,
                             color = NovaColors.Magenta, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -2487,7 +2591,7 @@ fun HomeScreen(
             item(key = "continue_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SectionHeader("Continue watching")
+                        SectionHeader(L10n.t("Continue watching"))
                     }
                     ClearAllButton(
                         onClick = { confirmClear = "Continue Watching" },
@@ -2523,7 +2627,7 @@ fun HomeScreen(
                                 onDismissRequest = { showMenu = false },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Remove from Continue Watching") },
+                                    text = { Text(L10n.t("Remove from Continue Watching")) },
                                     onClick = {
                                         showMenu = false
                                         vm.removeContinue(item)
@@ -2600,7 +2704,7 @@ fun HomeScreen(
                                     )
                                     DismissXButton(
                                         contentDescription =
-                                            "Remove from Continue Watching",
+                                            L10n.t("Remove from Continue Watching"),
                                         onClick = {
                                             vm.removeContinue(item)
                                             undoSnackbar(
@@ -2708,8 +2812,8 @@ fun HomeScreen(
         if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null && "mylist" !in hiddenRows) {
             item(key = "mylist_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
-                    GlassButton(text = "Groups", small = true, compact = true, onClick = { showGroups = true })
+                    Box(modifier = Modifier.weight(1f)) { SectionHeader(L10n.t("My List")) }
+                    GlassButton(text = L10n.t("Groups"), small = true, compact = true, onClick = { showGroups = true })
                 }
                 if (groups.isNotEmpty()) {
                     LazyRow(
@@ -2718,7 +2822,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         item {
-                            NovaChip("All", selectedGroup == null) { selectedGroupId = null }
+                            NovaChip(L10n.t("All"), selectedGroup == null) { selectedGroupId = null }
                         }
                         items(groups, key = { it.id }, contentType = { "group" }) { group ->
                             NovaChip(group.name, selectedGroupId == group.id) {
@@ -2761,7 +2865,7 @@ fun HomeScreen(
         if (diffItems.isNotEmpty()) {
             item(key = "diff_header", contentType = "home") {
                 Column {
-                    SectionHeader("New since your last visit")
+                    SectionHeader(L10n.t("New since your last visit"))
                     val parts = listOfNotNull(
                         state.catalogDiff.newTitleCount.takeIf { it > 0 }
                             ?.let { "$it new titles" },
@@ -2830,7 +2934,7 @@ fun HomeScreen(
                 item(key = "recommended_header", contentType = "home") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
-                            SectionHeader("Recommended for you")
+                            SectionHeader(L10n.t("Recommended for you"))
                         }
                         SeeAllButton(onClick = {
                                 seeAll = "Recommended for you" to
@@ -2887,7 +2991,57 @@ fun HomeScreen(
                     }
                 }
         }
-
+                }
+                // Distinct personalized rows, same exact card/header.
+                personalizedRows.forEach { (rowTitle, rowItems) ->
+                    if (rowItems.isNotEmpty()) {
+                        item(key = "personal_${rowTitle.hashCode()}_header", contentType = "home") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    SectionHeader(
+                                        listOf("Because you watched", "Because you liked", "More from", "Directed by", "Continue the franchise")
+                                            .firstOrNull { rowTitle.startsWith(it) }
+                                            ?.let { prefix -> L10n.t(prefix) + rowTitle.removePrefix(prefix) }
+                                            ?: L10n.t(rowTitle)
+                                    )
+                                }
+                                SeeAllButton(onClick = {
+                                    seeAll = rowTitle to rowItems.map { it.item }
+                                })
+                            }
+                        }
+                        item(key = "personal_${rowTitle.hashCode()}_row", contentType = "home") {
+                            LazyRow(
+                                state = homeRowState("personal_${rowTitle.hashCode()}"),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(rowItems, key = { "personal_${rowTitle.hashCode()}_${it.item.type}_${it.item.id}" }, contentType = { "card" }) { explained ->
+                                    val item = explained.item
+                                    Column(modifier = Modifier.width(130.dp)) {
+                                        ItemGridCard(
+                                            item = item,
+                                            isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
+                                            onClick = remember(item.id, rowItems) {
+                                                { onOpenItem(item, rowItems.map { it.item }) }
+                                            },
+                                            onToggleFavorite = remember(item.id) {
+                                                { vm.toggleFavorite(item) }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            watched = "${item.type}_${item.id}" in state.watchedKeys,
+                                            badgeLabel = browseBadgeLabel(state, item),
+                                            versionsCount = state.versionsByItemKey[Taste.itemKey(item)]?.size ?: 0,
+                                            onVersionsClick = remember(item) {
+                                                { homeVersionsFor = item }
+                                            },
+                                        )
+                                        ReasonText(explained.reason)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 "recentAdded" -> {
         // Recently Added + Top Rated (precomputed off-main)
@@ -2895,7 +3049,7 @@ fun HomeScreen(
             item(key = "recent_added_header", contentType = "home") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
-                            SectionHeader("Recently Added")
+                            SectionHeader(L10n.t("Recently Added"))
                         }
                         SeeAllButton(onClick = { seeAll = "Recently Added" to state.recentlyAdded })
                     }
@@ -2930,7 +3084,7 @@ fun HomeScreen(
             item(key = "top_rated_header", contentType = "home") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
-                            SectionHeader("Top Rated")
+                            SectionHeader(L10n.t("Top Rated"))
                         }
                         SeeAllButton(onClick = { seeAll = "Top Rated" to state.topRated })
                     }
@@ -2968,7 +3122,7 @@ fun HomeScreen(
             item(key = "top10_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SectionHeader("Top 10 today")
+                        SectionHeader(L10n.t("Top 10 today"))
                     }
                     SeeAllButton(onClick = { seeAll = "Top 10 today" to top10Items })
                 }
@@ -3017,7 +3171,7 @@ fun HomeScreen(
             item(key = "recent_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SectionHeader("Recently watched")
+                        SectionHeader(L10n.t("Recently watched"))
                     }
                     ClearAllButton(
                         onClick = { confirmClear = "Recently Watched" },
@@ -3108,7 +3262,7 @@ fun HomeScreen(
             item(key = "spotlight_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SectionHeader("Spotlight: ${state.spotlightTitle}")
+                        SectionHeader(L10n.t("Spotlight") + ": ${state.spotlightTitle}")
                     }
                     SeeAllButton(onClick = {
                             seeAll = "Spotlight: ${state.spotlightTitle}" to
@@ -3165,7 +3319,7 @@ fun HomeScreen(
                             IconTile(Icons.Filled.Shuffle, size = 46.dp)
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "Surprise Me",
+                                L10n.t("Surprise Me"),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3186,7 +3340,7 @@ fun HomeScreen(
                             IconTile(Icons.Filled.Download, size = 46.dp)
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "Downloads",
+                                L10n.t("Downloads"),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3298,11 +3452,11 @@ fun HomeScreen(
         NovaDialog(
             onDismissRequest = { showCustomizeHome = false },
             icon = Icons.Filled.Sort,
-            title = "Customize Home",
+            title = L10n.t("Customize Home"),
             subtitle = "Hide rows, reorder discovery rows",
             buttons = {
                 GlassButton(
-                    text = "Done",
+                    text = L10n.t("Done"),
                     onClick = { showCustomizeHome = false },
                     modifier = Modifier.weight(1f), compact = true,
                 )
@@ -3432,12 +3586,12 @@ fun HomeScreen(
             danger = true,
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { confirmClear = null },
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 DangerButton(
-                    text = "Clear",
+                    text = L10n.t("Clear"),
                     modifier = Modifier.weight(1.15f),
                     onClick = {
                         if (which == "Continue Watching") {
@@ -3518,11 +3672,11 @@ private fun SurpriseDialog(
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Shuffle,
-        title = "Surprise Me",
+        title = L10n.t("Surprise Me"),
         subtitle = "Random pick, your rules",
         buttons = {
             GlassButton(
-                text = "Cancel", onClick = onDismiss,
+                text = L10n.t("Cancel"), onClick = onDismiss,
                 modifier = Modifier.weight(1f), compact = true,
             )
             GradientButton(
@@ -3541,11 +3695,11 @@ private fun SurpriseDialog(
             Text(stringResource(R.string.type), style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NovaChip("Any", type == null) { type = null }
-                NovaChip("Movies", type == ContentType.VOD) {
+                NovaChip(L10n.t("Any"), type == null) { type = null }
+                NovaChip(L10n.t("Movies"), type == ContentType.VOD) {
                     type = ContentType.VOD
                 }
-                NovaChip("Series", type == ContentType.SERIES) {
+                NovaChip(L10n.t("Series"), type == ContentType.SERIES) {
                     type = ContentType.SERIES
                 }
             }
@@ -3584,7 +3738,7 @@ private fun SurpriseDialog(
                         maxRuntime = mins
                     }
                 }
-                NovaChip("Unwatched only", unwatchedOnly) {
+                NovaChip(L10n.t("Unwatched only"), unwatchedOnly) {
                     unwatchedOnly = !unwatchedOnly
                 }
             }
@@ -3639,12 +3793,12 @@ private fun WatchTogetherJoinDialog(
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Groups,
-        title = "Watch Together",
-        subtitle = "Join a room",
+        title = L10n.t("Watch Together"),
+        subtitle = L10n.t("Join a room"),
         buttons = {
             if (joined) {
                 GlassButton(
-                    text = "Leave room",
+                    text = L10n.t("Leave room"),
                     onClick = {
                         WatchTogetherSession.stop()
                         joined = false
@@ -3653,7 +3807,7 @@ private fun WatchTogetherJoinDialog(
                 )
             }
             GradientButton(
-                text = "Close", onClick = onDismiss, fitText = true,
+                text = L10n.t("Close"), onClick = onDismiss, fitText = true,
                 modifier = Modifier.weight(1.15f),
             )
         },
@@ -3686,7 +3840,7 @@ private fun WatchTogetherJoinDialog(
                     }
                     Spacer(Modifier.height(8.dp))
                     GradientButton(
-                        text = "Join room",
+                        text = L10n.t("Join room"),
                         enabled = WatchTogether.isJoinableRoomCode(code),
                         fitText = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -3754,7 +3908,7 @@ private fun WatchTogetherJoinDialog(
                             }
                         }
                     }
-                    if (resolving) Text("Opening…")
+                    if (resolving) Text(L10n.t("Opening…"))
                     if (error.isNotBlank()) Text(error)
                 }
             }
@@ -3945,7 +4099,7 @@ private fun CategoryRow(name: String, count: Int, selected: Boolean, onClick: ()
         )
         if (selected) {
             Spacer(Modifier.width(8.dp))
-            Icon(Icons.Filled.Check, contentDescription = "Selected",
+            Icon(Icons.Filled.Check, contentDescription = L10n.t("Selected"),
                 tint = Color.White, modifier = Modifier.size(20.dp))
         }
     }
@@ -4018,7 +4172,7 @@ fun BrowseScreen(
                     IconButton(onClick = { showFilterDialog = true }) {
                         Icon(
                             Icons.Filled.Tune,
-                            contentDescription = "Filters",
+                            contentDescription = L10n.t("Filters"),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -4042,7 +4196,7 @@ fun BrowseScreen(
                 }
             }
             IconButton(onClick = { showSortDialog = true }) {
-                Icon(Icons.Filled.Sort, contentDescription = "Sort")
+                Icon(Icons.Filled.Sort, contentDescription = L10n.t("Sort"))
             }
             // No list-style view on Movies/Series (v1.2.139):
             // posters grid only, header gets the space back so
@@ -4063,7 +4217,7 @@ fun BrowseScreen(
                 )
             }
             IconButton(onClick = { vm.refreshCatalog() }) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                Icon(Icons.Filled.Refresh, contentDescription = L10n.t("Refresh"))
             }
         }
     }
@@ -4768,14 +4922,14 @@ fun BrowseScreen(
             subtitle = "Tap a category to toggle it",
             buttons = {
                 GradientButton(
-                    text = "Done", fitText = true,
+                    text = L10n.t("Done"), fitText = true,
                     onClick = { showCategoryManager = false },
                     modifier = Modifier.weight(1f),
                 )
             },
         ) {
                 if (catalogNow == null) {
-                    Text("Catalog not loaded yet.")
+                    Text(L10n.t("Catalog not loaded yet."))
                 } else {
                     val cats = when (type) {
                         ContentType.LIVE -> catalogNow.liveCategories
@@ -4839,11 +4993,11 @@ fun BrowseScreen(
         NovaDialog(
             onDismissRequest = { showSortDialog = false },
             icon = Icons.Filled.Sort,
-            title = "Sort by",
+            title = L10n.t("Sort by"),
             subtitle = "Order titles",
             buttons = {
                 GlassButton(
-                    text = "Close",
+                    text = L10n.t("Close"),
                     onClick = { showSortDialog = false },
                     modifier = Modifier.weight(1f), compact = true,
                 )
@@ -4910,7 +5064,7 @@ fun BrowseScreen(
 
     if (showPinDialog) {
         PinDialog(
-            title = "Enter parental PIN",
+            title = L10n.t("Enter parental PIN"),
             onDismiss = { showPinDialog = false },
             onSubmit = { pin ->
                 val ok = vm.tryUnlockAdult(pin)
@@ -4997,8 +5151,12 @@ fun SearchScreen(
                 android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
             putExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+                if (L10n.arabic) "ar-EG" else java.util.Locale.getDefault().toLanguageTag(),
+            )
+            putExtra(
                 android.speech.RecognizerIntent.EXTRA_PROMPT,
-                "Say a title…",
+                L10n.t("Say a title…"),
             )
         }
         runCatching { voiceLauncher.launch(intent) }.onFailure {
@@ -5016,7 +5174,7 @@ fun SearchScreen(
                 .padding(start = 20.dp, end = 20.dp, top = 20.dp),
         ) {
             Text(
-                "Search",
+                L10n.t("Search"),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
@@ -5033,7 +5191,7 @@ fun SearchScreen(
             NovaSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Titles, channels, actors…",
+                placeholder = L10n.t("Titles, channels, actors…"),
                 gradientBorder = true,
                 onSearch = {
                     vm.recordSearch(query)
@@ -5049,7 +5207,7 @@ fun SearchScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .semantics {
-                                        contentDescription = "Clear search"
+                                        contentDescription = L10n.t("Clear search")
                                         role = Role.Button
                                     }
                                     .clickable { query = "" },
@@ -5078,7 +5236,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .semantics {
-                                    contentDescription = "Voice search"
+                                    contentDescription = L10n.t("Voice search")
                                     role = Role.Button
                                 }
                                 .clickable { launchVoiceSearch() },
@@ -5160,7 +5318,7 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 NovaChip(
-                    "All",
+                    L10n.t("All"),
                     typeFilter == null && !arabicOnly,
                     modifier = Modifier.weight(0.78f),
                     fillWidth = true,
@@ -5169,25 +5327,25 @@ fun SearchScreen(
                     arabicOnly = false
                 }
                 NovaChip(
-                    "Live",
+                    L10n.t("Live"),
                     typeFilter == ContentType.LIVE,
                     modifier = Modifier.weight(0.88f),
                     fillWidth = true,
                 ) { typeFilter = ContentType.LIVE }
                 NovaChip(
-                    "Movies",
+                    L10n.t("Movies"),
                     typeFilter == ContentType.VOD,
                     modifier = Modifier.weight(1.14f),
                     fillWidth = true,
                 ) { typeFilter = ContentType.VOD }
                 NovaChip(
-                    "Series",
+                    L10n.t("Series"),
                     typeFilter == ContentType.SERIES,
                     modifier = Modifier.weight(1.04f),
                     fillWidth = true,
                 ) { typeFilter = ContentType.SERIES }
                 NovaChip(
-                    "Arabic",
+                    L10n.t("Arabic"),
                     arabicOnly,
                     modifier = Modifier.weight(1.08f),
                     fillWidth = true,
@@ -5231,7 +5389,7 @@ fun SearchScreen(
             if (genreFilter.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NovaChip("Genre: $genreFilter ✕", true) { genreFilter = "" }
+                    NovaChip(L10n.t("Genre") + ": $genreFilter ✕", true) { genreFilter = "" }
                 }
             }
         }
@@ -5286,14 +5444,14 @@ fun SearchScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "Recent",
+                                L10n.t("Recent"),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f),
                             )
                             GlassButton(
-                                text = "Clear", small = true, compact = true,
+                                text = L10n.t("Clear"), small = true, compact = true,
                                 onClick = { vm.clearSearchHistory() },
                             )
                         }
@@ -5313,7 +5471,7 @@ fun SearchScreen(
                 }
                 item {
                     Text(
-                        "Trending now",
+                        L10n.t("Trending now"),
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
@@ -5324,7 +5482,7 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        NovaChip("Egyptian & Arabic", false) {
+                        NovaChip(L10n.t("Egyptian & Arabic"), false) {
                             arabicOnly = true
                             typeFilter = null
                             genreFilter = ""
@@ -5352,7 +5510,7 @@ fun SearchScreen(
                     item {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Trending titles",
+                            L10n.t("Trending titles"),
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
@@ -5376,7 +5534,7 @@ fun SearchScreen(
                 item {
                     Spacer(Modifier.height(18.dp))
                     SearchOrbEmpty(
-                        title = "Find anything, instantly",
+                        title = L10n.t("Find anything, instantly"),
                         subtitle = "Typo-proof · Arabic & English · people too",
                     )
                 }
@@ -5692,7 +5850,7 @@ fun SearchScreen(
             }
             if (people.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    SearchSectionHeader("People (${people.size})")
+                    SearchSectionHeader(L10n.t("People") + " (${people.size})")
                 }
                 items(
                     people.take(visiblePeople),
@@ -5762,11 +5920,11 @@ fun SearchScreen(
             }
             if (closest) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    SearchSectionHeader("Closest matches")
+                    SearchSectionHeader(L10n.t("Closest matches"))
                 }
             } else if (typeFilter != null && totalMatches > 0) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    SearchSectionHeader("Best matches")
+                    SearchSectionHeader(L10n.t("Best matches"))
                 }
             }
             if (!searching && live.isEmpty() && vod.isEmpty() &&
@@ -5774,15 +5932,15 @@ fun SearchScreen(
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                     SearchOrbEmpty(
-                        title = "No matches on this server",
-                        subtitle = "Try another title, actor or genre",
+                        title = L10n.t("No matches on this server"),
+                        subtitle = L10n.t("Try another title, actor or genre"),
                     )
                 }
             }
             if (live.isNotEmpty()) {
                 if (typeFilter == null) {
                     item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                        SearchSectionHeader("Live (${live.size})")
+                        SearchSectionHeader(L10n.t("Live") + " (${live.size})")
                     }
                 }
                 gridItemsIndexed(
@@ -5810,7 +5968,7 @@ fun SearchScreen(
             if (vod.isNotEmpty()) {
                 if (typeFilter == null) {
                     item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                        SearchSectionHeader("Movies (${vod.size})")
+                        SearchSectionHeader(L10n.t("Movies") + " (${vod.size})")
                     }
                 }
                 gridItemsIndexed(
@@ -5838,7 +5996,7 @@ fun SearchScreen(
             if (series.isNotEmpty()) {
                 if (typeFilter == null) {
                     item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                        SearchSectionHeader("Series (${series.size})")
+                        SearchSectionHeader(L10n.t("Series") + " (${series.size})")
                     }
                 }
                 gridItemsIndexed(
@@ -6285,16 +6443,16 @@ private fun SearchYearRatingDialog(
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.CalendarMonth,
-        title = "Year & rating",
-        subtitle = "Search filters",
+        title = L10n.t("Year & rating"),
+        subtitle = L10n.t("Search filters"),
         buttons = {
             GlassButton(
-                text = "Clear",
+                text = L10n.t("Clear"),
                 onClick = { onApply("", 0.0) },
                 modifier = Modifier.weight(1f), compact = true,
             )
             GradientButton(
-                text = "Apply",
+                text = L10n.t("Apply"),
                 onClick = { onApply(draftYear, draftRating) },
                 modifier = Modifier.weight(1.15f),
                 fitText = true,
@@ -6307,7 +6465,7 @@ private fun SearchYearRatingDialog(
                     onValueChange = {
                         draftYear = it.filter { c -> c.isDigit() }.take(4)
                     },
-                    label = { Text("Year (optional)") },
+                    label = { Text(L10n.t("Year (optional)")) },
                     placeholder = { Text(stringResource(R.string.any_year)) },
                     singleLine = true,
                     keyboardOptions =
@@ -6322,7 +6480,7 @@ private fun SearchYearRatingDialog(
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "Minimum rating",
+                    L10n.t("Minimum rating"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
@@ -6332,7 +6490,7 @@ private fun SearchYearRatingDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    NovaChip("Any rating", draftRating == 0.0) {
+                    NovaChip(L10n.t("Any rating"), draftRating == 0.0) {
                         draftRating = 0.0
                     }
                     NovaChip("★ 6+", draftRating == 6.0) { draftRating = 6.0 }
@@ -6369,7 +6527,7 @@ fun PinDialog(
         subtitle = "Protected",
         buttons = {
             GlassButton(
-                text = "Cancel", onClick = onDismiss, enabled = !busy,
+                text = L10n.t("Cancel"), onClick = onDismiss, enabled = !busy,
                 modifier = Modifier.weight(1f), compact = true,
             )
             GradientButton(
@@ -6918,7 +7076,7 @@ fun HeroCarousel(
                             glowingIconScale = 0.70f,
                         )
                         GlassButton(
-                            text = "Details",
+                            text = L10n.t("Details"),
                             onClick = { onOpen(item) },
                             modifier = Modifier.weight(1f),
                             compact = true,
@@ -7082,7 +7240,7 @@ private fun LiveNowRow(
         }
     }
 
-    SectionHeader("Live Now")
+    SectionHeader(L10n.t("Live Now"))
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -7224,13 +7382,13 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Update available",
+                            L10n.t("Update available"),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
                         )
                         Text(
-                            "A new Streamora is ready",
+                            L10n.t("A new Streamora is ready"),
                             style = MaterialTheme.typography.bodySmall,
                             color = NovaColors.TextSecondary,
                         )
@@ -7307,7 +7465,7 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                             .cleanNotes(release.notes)
                         if (lines.isEmpty()) {
                             Text(
-                                "Bug fixes and improvements.",
+                                L10n.t("Bug fixes and improvements."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = NovaColors.TextSecondary,
                             )
@@ -7370,7 +7528,7 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GlassButton(
-                        text = "Later",
+                        text = L10n.t("Later"),
                         onClick = { vm.dismissUpdate() },
                         modifier = Modifier.weight(1f),
                         compact = true,

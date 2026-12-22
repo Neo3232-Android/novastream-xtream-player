@@ -40,7 +40,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "Storage",
+                L10n.t("Storage"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -146,7 +146,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
             )
             if (settings.downloadFolderUri.isNotBlank()) {
                 GlassButton(
-                    text = "App folder",
+                    text = L10n.t("App folder"),
                     small = true,
                     compact = true,
                     onClick = {
@@ -161,7 +161,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
             }
         }
         SettingsSwitch(
-            title = "Wi-Fi-only downloads",
+            title = L10n.t("Wi-Fi-only downloads"),
             subtitle = "Wait for Wi-Fi, pause if it drops",
             checked = settings.downloadWifiOnly,
             onChecked = { v ->
@@ -233,7 +233,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
             }
         }
         Text(
-            "Speed limit",
+            L10n.t("Speed limit"),
             style = MaterialTheme.typography.bodyLarge,
         )
         FadeEdgeChipRow {
@@ -259,6 +259,83 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                 }
             }
         }
+        // Subtitle bundled with each download (v1.2.226):
+        // "" = none, "ar" is the default so Arabic subtitles
+        // travel with the file for offline playback.
+        Text(
+            L10n.t("Download subtitles"),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        FadeEdgeChipRow {
+            AppSettings.LANGUAGES.forEach { lang ->
+                NovaChip(
+                    when (lang) {
+                        "" -> L10n.t("Off")
+                        "ar" -> L10n.t("Arabic")
+                        else -> lang.uppercase()
+                    },
+                    settings.downloadSubtitleLanguage == lang,
+                ) {
+                    vm.updateSettings {
+                        it.copy(downloadSubtitleLanguage = lang)
+                    }
+                }
+            }
+        }
+        // Soft storage cap (v1.2.226): new downloads stop
+        // starting once downloads reach the limit; nothing
+        // already downloaded is deleted by the cap itself.
+        Text(
+            L10n.t("Storage limit"),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        FadeEdgeChipRow {
+            listOf(0, 512, 1024, 2048, 5120, 10240, 20480)
+                .forEach { limitMb ->
+                    NovaChip(
+                        when {
+                            limitMb == 0 -> L10n.t("Unlimited")
+                            limitMb < 1024 -> "$limitMb MB"
+                            else -> "${limitMb / 1024} GB"
+                        },
+                        settings.downloadStorageLimitMb == limitMb,
+                    ) {
+                        vm.updateSettings {
+                            it.copy(
+                                downloadStorageLimitMb = limitMb,
+                            )
+                        }
+                    }
+                }
+        }
+        if (settings.downloadStorageLimitMb > 0 &&
+            summary != null
+        ) {
+            Text(
+                DownloadStorage.formatBytes(summary.totalBytes) +
+                    " / " + if (
+                        settings.downloadStorageLimitMb < 1024
+                    ) {
+                        "${settings.downloadStorageLimitMb} MB"
+                    } else {
+                        "${settings.downloadStorageLimitMb / 1024} GB"
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = NovaColors.TextSecondary,
+            )
+        }
+        SettingsSwitch(
+            title = L10n.t("Auto-delete watched downloads"),
+            subtitle = L10n.t(
+                "Delete a download after you finish watching it",
+            ),
+            checked = settings.autoDeleteWatchedDownloads,
+            onChecked = { v ->
+                vm.updateSettings {
+                    it.copy(autoDeleteWatchedDownloads = v)
+                }
+            },
+        )
         // Conditional: orphan cleanup only when orphans
         // actually exist, as one compact row.
         if (summary != null && summary.orphanCount > 0) {
@@ -280,7 +357,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                     modifier = Modifier.weight(1f),
                 )
                 GlassButton(
-                    text = "Clean up",
+                    text = L10n.t("Clean up"),
                     small = true,
                     compact = true,
                     onClick = {

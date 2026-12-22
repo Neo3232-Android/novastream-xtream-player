@@ -35,7 +35,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
         modifier = Modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ExtrasSectionHeader("Playback")
+        ExtrasSectionHeader(L10n.t("Playback"))
         SettingsSwitch(
             title = "Auto-play next episode",
             subtitle = "Countdown at episode end, tap to cancel",
@@ -57,7 +57,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Skip")
+        ExtrasSectionHeader(L10n.t("Skip"))
         SettingsSwitch(
             title = "Skip Intro & Next Episode",
             subtitle = "Exact timestamps only — no data, no button",
@@ -93,7 +93,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Subtitles")
+        ExtrasSectionHeader(L10n.t("Subtitles"))
         // Subtitle look in one card: live preview on top,
         // then size, color and the three style toggles.
         Column(
@@ -150,7 +150,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                 }
             }
             SettingsSwitch(
-                title = "Background",
+                title = L10n.t("Background"),
                 subtitle = "Dark box behind text",
                 checked = settings.subtitleBackground,
                 onChecked = { v ->
@@ -160,7 +160,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                 },
             )
             SettingsSwitch(
-                title = "Bold",
+                title = L10n.t("Bold"),
                 subtitle = "Thicker text",
                 checked = settings.subtitleBold,
                 onChecked = { v ->
@@ -168,7 +168,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                 },
             )
             SettingsSwitch(
-                title = "Outline",
+                title = L10n.t("Outline"),
                 subtitle = "Dark edge over bright scenes",
                 checked = settings.subtitleOutline,
                 onChecked = { v ->
@@ -181,9 +181,9 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("Language")
+        ExtrasSectionHeader(L10n.t("Language"))
         Text(
-            "Preferred audio",
+            L10n.t("Preferred audio"),
             style = MaterialTheme.typography.bodyLarge,
         )
         FadeEdgeChipRow {
@@ -200,13 +200,13 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
             }
         }
         Text(
-            "Preferred subtitles",
+            L10n.t("Preferred subtitles"),
             style = MaterialTheme.typography.bodyLarge,
         )
         FadeEdgeChipRow {
             AppSettings.LANGUAGES.forEach { lang ->
                 NovaChip(
-                    if (lang.isBlank()) "Auto"
+                    if (lang.isBlank()) "Auto (Arabic)"
                     else lang.uppercase(),
                     settings.preferredSubtitleLanguage == lang,
                 ) {
@@ -219,10 +219,10 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
-        ExtrasSectionHeader("TV")
+        ExtrasSectionHeader(L10n.t("TV"))
         SettingsSwitch(
-            title = "Arabic subtitles on Samsung TV",
-            subtitle = "Send Arabic subtitles when casting (DLNA)",
+            title = L10n.t("Arabic subtitles on Samsung TV"),
+            subtitle = L10n.t("Send Arabic subtitles when casting (DLNA)"),
             checked = settings.dlnaArabicSubtitles,
             onChecked = { v ->
                 vm.updateSettings {

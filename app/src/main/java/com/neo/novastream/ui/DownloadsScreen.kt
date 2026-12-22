@@ -157,6 +157,7 @@ import com.neo.novastream.data.BufferProfile
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.DownloadGroups
+import com.neo.novastream.data.DownloadPacks
 import com.neo.novastream.data.Episode
 import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.data.EpgProgram
@@ -183,6 +184,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------- Detail
+
+/** Exact offline-resume clock for the compact download cards. */
+internal fun downloadResumeLabel(entry: DownloadEntry): String {
+    val pos = entry.resumePositionMs
+    if (pos <= 0L) return ""
+    if (entry.resumeDurationMs > 0 &&
+        pos > entry.resumeDurationMs * 0.95
+    ) {
+        return ""
+    }
+    val totalSeconds = pos / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
+}
 
 /**
  * Downloaded episode card, variant A "Play circle only"
@@ -269,7 +290,7 @@ internal fun DownloadedEpisodeCard(
                                 .clip(CircleShape)
                                 .background(NovaColors.accentGradient)
                                 .semantics {
-                                    contentDescription = "Watched"
+                                    contentDescription = L10n.t("Watched")
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -279,6 +300,68 @@ internal fun DownloadedEpisodeCard(
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp),
                             )
+                        }
+                    }
+                    // Arabic-subtitle + exact-resume pills ride
+                    // on the thumb (same black pill as the grid
+                    // badge) so the compact card never grows.
+                    val resumeLabel = downloadResumeLabel(entry)
+                    val hasArabic = entry.subtitles.any {
+                        it.language.equals("ar", ignoreCase = true)
+                    }
+                    if (resumeLabel.isNotBlank() || hasArabic) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(4.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (resumeLabel.isNotBlank()) {
+                                Text(
+                                    resumeLabel,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography
+                                        .labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Color.Black.copy(alpha = 0.55f),
+                                        )
+                                        .semantics {
+                                            contentDescription =
+                                                L10n.t("Exact resume") +
+                                                    " " + resumeLabel
+                                        }
+                                        .padding(
+                                            horizontal = 6.dp,
+                                            vertical = 2.dp,
+                                        ),
+                                )
+                            }
+                            if (hasArabic) {
+                                Text(
+                                    "AR",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography
+                                        .labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Color.Black.copy(alpha = 0.55f),
+                                        )
+                                        .semantics {
+                                            contentDescription =
+                                                L10n.t("Arabic subtitles")
+                                        }
+                                        .padding(
+                                            horizontal = 6.dp,
+                                            vertical = 2.dp,
+                                        ),
+                                )
+                            }
                         }
                     }
                 }
@@ -347,7 +430,7 @@ internal fun DownloadedEpisodeCard(
                             )
                             .clickable { onPlay() }
                             .semantics {
-                                contentDescription = "Play episode"
+                                contentDescription = L10n.t("Play episode")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -383,7 +466,7 @@ internal fun DownloadedEpisodeCard(
                             )
                             .clickable { onResume() }
                             .semantics {
-                                contentDescription = "Resume download"
+                                contentDescription = L10n.t("Resume download")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -445,7 +528,7 @@ internal fun DownloadedEpisodeCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     missing -> GlassButton(
-                        text = "Delete",
+                        text = L10n.t("Delete"),
                         icon = Icons.Filled.Delete,
                         small = true,
                         onClick = onDelete,
@@ -453,21 +536,21 @@ internal fun DownloadedEpisodeCard(
                     )
                     playable -> {
                         GlassButton(
-                            text = "Share",
+                            text = L10n.t("Share"),
                             icon = Icons.Filled.Share,
                             small = true,
                             onClick = onShare,
                             modifier = Modifier.weight(1f),
                         )
                         GlassButton(
-                            text = "Export",
+                            text = L10n.t("Export"),
                             icon = Icons.Filled.Folder,
                             small = true,
                             onClick = onExport,
                             modifier = Modifier.weight(1f),
                         )
                         GlassButton(
-                            text = "Delete",
+                            text = L10n.t("Delete"),
                             icon = Icons.Filled.Delete,
                             small = true,
                             onClick = onDelete,
@@ -476,14 +559,14 @@ internal fun DownloadedEpisodeCard(
                     }
                     downloading -> {
                         GlassButton(
-                            text = "Pause",
+                            text = L10n.t("Pause"),
                             icon = Icons.Filled.Pause,
                             small = true,
                             onClick = onPause,
                             modifier = Modifier.weight(1f),
                         )
                         GlassButton(
-                            text = "Delete",
+                            text = L10n.t("Delete"),
                             icon = Icons.Filled.Delete,
                             small = true,
                             onClick = onDelete,
@@ -492,14 +575,14 @@ internal fun DownloadedEpisodeCard(
                     }
                     paused -> {
                         GlassButton(
-                            text = "Resume",
+                            text = L10n.t("Resume"),
                             icon = Icons.Filled.PlayArrow,
                             small = true,
                             onClick = onResume,
                             modifier = Modifier.weight(1f),
                         )
                         GlassButton(
-                            text = "Delete",
+                            text = L10n.t("Delete"),
                             icon = Icons.Filled.Delete,
                             small = true,
                             onClick = onDelete,
@@ -508,14 +591,14 @@ internal fun DownloadedEpisodeCard(
                     }
                     failed -> {
                         GlassButton(
-                            text = "Retry",
+                            text = L10n.t("Retry"),
                             icon = Icons.Filled.Refresh,
                             small = true,
                             onClick = onRetry,
                             modifier = Modifier.weight(1f),
                         )
                         GlassButton(
-                            text = "Delete",
+                            text = L10n.t("Delete"),
                             icon = Icons.Filled.Delete,
                             small = true,
                             onClick = onDelete,
@@ -523,7 +606,7 @@ internal fun DownloadedEpisodeCard(
                         )
                     }
                     else -> GlassButton(
-                        text = "Delete",
+                        text = L10n.t("Delete"),
                         icon = Icons.Filled.Delete,
                         small = true,
                         onClick = onDelete,
@@ -779,7 +862,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
             entry.downloadId !in playableIds
         val ownMessage = MediaDownloads.progress.value[entry.downloadId]
             ?.message?.ifBlank { null }
-        return when (status) {
+        val base = when (status) {
             DownloadManager.STATUS_SUCCESSFUL ->
                 (if (missing) "File missing — delete to remove"
                 else "Downloaded — tap to play offline") +
@@ -797,6 +880,21 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                     ?: "Failed — tap Retry to resume"
             else -> "Unknown status"
         }
+        val resumeLabel = downloadResumeLabel(entry)
+        return base +
+            if (entry.subtitles.any {
+                    it.language.equals("ar", ignoreCase = true)
+                }
+            ) {
+                " \u00b7 " + L10n.t("Arabic subtitles")
+            } else {
+                ""
+            } + if (resumeLabel.isNotBlank()) {
+                " \u00b7 " + L10n.t("Exact resume") +
+                    " " + resumeLabel
+            } else {
+                ""
+            }
     }
 
     // Queued/active entries in a scope, for Stop-all counts.
@@ -904,6 +1002,83 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                         horizontal = 16.dp, vertical = 8.dp,
                     ),
                 )
+            }
+            // Episode-pack progress + pause/resume (v1.2.226):
+            // one compact row per unfinished pack, above the
+            // episode cards; finished packs show nothing.
+            val packs = selected.entries
+                .filter { it.packId.isNotBlank() }
+                .groupBy { it.packId }
+                .values
+                .filter { pack ->
+                    DownloadPacks.packProgress(pack, playableIds)
+                        .let { (done, total) -> done < total }
+                }
+            items(
+                packs,
+                key = { "pack_" + it.first().packId },
+                contentType = { "pack" },
+            ) { pack ->
+                val packId = pack.first().packId
+                val (done, total) =
+                    DownloadPacks.packProgress(pack, playableIds)
+                val packActive = pack.any { entry ->
+                    statuses[entry.downloadId]?.first in setOf(
+                        DownloadManager.STATUS_RUNNING,
+                        DownloadManager.STATUS_PENDING,
+                    ) || (entry.downloadId < 0 &&
+                        MediaDownloads.isActive(entry.downloadId) &&
+                        !entry.paused)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            L10n.t("Download pack") +
+                                " \u00b7 $done/$total",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = {
+                                if (total > 0) {
+                                    done.toFloat() / total
+                                } else {
+                                    0f
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = NovaColors.Magenta,
+                        )
+                    }
+                    if (packActive) {
+                        GlassButton(
+                            text = L10n.t("Pause"),
+                            icon = Icons.Filled.Pause,
+                            small = true,
+                            compact = true,
+                            onClick = { vm.pauseDownloadPack(packId) },
+                        )
+                    } else {
+                        GlassButton(
+                            text = L10n.t("Resume"),
+                            icon = Icons.Filled.PlayArrow,
+                            small = true,
+                            compact = true,
+                            onClick = {
+                                retryPollUntil =
+                                    System.currentTimeMillis() + 30_000
+                                vm.resumeDownloadPack(packId)
+                            },
+                        )
+                    }
+                }
             }
             items(selected.entries, key = { it.downloadId }, contentType = { "download" }) { entry ->
                 val (status, progress, detail) =
@@ -1024,7 +1199,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             }
                         }
                         if (status == DownloadManager.STATUS_FAILED) {
-                            GlassButton(text = "Retry", small = true, compact = true, onClick = {
+                            GlassButton(text = L10n.t("Retry"), small = true, compact = true, onClick = {
                                 retryPollUntil =
                                     System.currentTimeMillis() + 30_000
                                 vm.retryDownload(entry) { started ->
@@ -1082,7 +1257,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             }) {
                                 Icon(
                                     Icons.Filled.Share,
-                                    contentDescription = "Share download",
+                                    contentDescription = L10n.t("Share download"),
                                 )
                             }
                             IconButton(onClick = {
@@ -1096,12 +1271,12 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             }
                             Icon(
                                 Icons.Filled.PlayArrow,
-                                contentDescription = "Play",
+                                contentDescription = L10n.t("Play"),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                         IconButton(onClick = { pendingDelete = entry }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete download")
+                            Icon(Icons.Filled.Delete, contentDescription = L10n.t("Delete download"))
                         }
                     }
                 }
@@ -1349,8 +1524,23 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                                 onToggleFavorite = { selectedKey = group.key },
                                 naturalAspect = true,
                             )
+                            val packBadge = group.entries
+                                .filter { it.packId.isNotBlank() }
+                                .groupBy { it.packId }
+                                .values
+                                .firstNotNullOfOrNull { pack ->
+                                    DownloadPacks.packProgress(
+                                        pack, playableIds,
+                                    ).takeIf { (done, total) ->
+                                        done < total
+                                    }
+                                }
                             Text(
                                 when {
+                                    packBadge != null ->
+                                        L10n.t("Download pack") +
+                                            " ${packBadge.first}/" +
+                                            "${packBadge.second}"
                                     downloading -> "Downloading…"
                                     group.type == ContentType.SERIES ->
                                         "${group.entries.size} ep" +
@@ -1378,16 +1568,16 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
             onDismissRequest = { pendingDelete = null },
             icon = Icons.Filled.Delete,
             title = "Delete download?",
-            subtitle = "Downloads",
+            subtitle = L10n.t("Downloads"),
             danger = true,
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { pendingDelete = null },
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 DangerButton(
-                    text = "Delete",
+                    text = L10n.t("Delete"),
                     icon = Icons.Filled.Delete,
                     onClick = {
                         vm.removeDownload(entry)
@@ -1408,7 +1598,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
             onDismissRequest = { pendingStopAll = null },
             icon = Icons.Filled.Stop,
             title = "Stop all downloads?",
-            subtitle = "Downloads",
+            subtitle = L10n.t("Downloads"),
             buttons = {
                 GlassButton(
                     text = "Keep downloading",
@@ -1416,7 +1606,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                     modifier = Modifier.weight(1.25f), compact = true,
                 )
                 GradientButton(
-                    text = "Stop all",
+                    text = L10n.t("Stop all"),
                     icon = Icons.Filled.Stop,
                     fitText = true,
                     modifier = Modifier.weight(1f),
@@ -1454,12 +1644,12 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
             danger = true,
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { pendingDeleteAll = null },
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 DangerButton(
-                    text = "Delete all",
+                    text = L10n.t("Delete all"),
                     icon = Icons.Filled.Delete,
                     modifier = Modifier.weight(1.15f),
                     onClick = {

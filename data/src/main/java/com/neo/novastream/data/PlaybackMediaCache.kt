@@ -8,6 +8,9 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import android.net.Uri
 import androidx.media3.database.StandaloneDatabaseProvider
 import java.io.File
 import java.security.MessageDigest
@@ -76,6 +79,23 @@ object PlaybackMediaCache {
             .setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory(keyFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    /** Bounded next-episode head prewarm during auto-next countdown.
+     * Caller guarantees current playback ENDED (max-1 slot free).
+     * Progressive VOD only; never live/HLS/DASH/local. */
+    suspend fun prewarmHead(context: Context, url: String, userAgent: String, headers: Map<String,String> = emptyMap(), maxBytes: Long = 24L*1024*1024) {
+        if (!url.startsWith("http") || url.contains(".m3u8", true) || url.contains(".mpd", true)) return
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val upstream = OkHttpDataSource.Factory(PlaybackNet.client)
+                    .setUserAgent(userAgent)
+                    .apply { if (headers.isNotEmpty()) setDefaultRequestProperties(headers) }
+                val dataSource = factory(context, upstream).createDataSource()
+                val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(maxBytes).setKey(keyFor(url)).build()
+                CacheWriter(dataSource, spec, null, null).cache()
+            }
+        }
+    }
 
     /** Clear through the cache itself; never delete under it. */
     fun clear(context: Context) {

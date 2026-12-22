@@ -236,7 +236,7 @@ fun TrailerScreen(
             IconButton(onClick = onBack) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = L10n.t("Back"),
                     tint = Color.White,
                 )
             }
@@ -262,7 +262,7 @@ fun TrailerScreen(
             }
             if (list.size > 1) {
                 GlassButton(
-                    text = "Wrong trailer? Next result",
+                    text = L10n.t("Wrong trailer? Next result"),
                     onClick = {
                         index = (index + 1) % list.size
                         vm.cacheTrailerChoice(item, list[index])
@@ -299,7 +299,7 @@ fun TrailerScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(16.dp))
-                    GlassButton(text = "Back", onClick = onBack)
+                    GlassButton(text = L10n.t("Back"), onClick = onBack)
                 }
                 useWebView -> TrailerWebView(
                     videoId = current.videoId,

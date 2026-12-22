@@ -19,7 +19,7 @@ object SettingsRegistry {
         "appLockPinHash","appLockPinFailCount","appLockPinLockUntilMs","userAgentCustom",
     )
     val deviceLocalFields = setOf(
-        "parentalEnabled","kidsMode","appLockEnabled","downloadFolderUri","downloadFolderName",
+        "parentalEnabled","kidsMode","appLockEnabled","downloadFolderUri","downloadFolderName","diagnosticsEnabled",
     )
     val excludedFromGlobalSync: Set<String> get() = viewerFields + secretFields + deviceLocalFields
 
@@ -55,7 +55,7 @@ object SettingsRegistry {
         "storage" to setOf(
             "downloadWifiOnly","downloadScheduleEnabled",
             "downloadScheduleStartHour","downloadScheduleEndHour",
-            "downloadSpeedLimitKbps",
+            "downloadSpeedLimitKbps","downloadSubtitleLanguage","downloadStorageLimitMb","autoDeleteWatchedDownloads",
         ),
     )
     fun groupOf(field: String): String =

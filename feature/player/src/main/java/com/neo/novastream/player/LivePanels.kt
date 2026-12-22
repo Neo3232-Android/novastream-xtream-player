@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -234,7 +236,7 @@ fun ChannelDrawerPanel(
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaChip(
-                    label = "All",
+                    label = L10n.t("All"),
                     selected = tab == ChannelDrawer.Tab.ALL,
                     modifier = Modifier.weight(1f),
                     fillWidth = true,
@@ -246,7 +248,7 @@ fun ChannelDrawerPanel(
                     fillWidth = true,
                 ) { tab = ChannelDrawer.Tab.FAVORITES }
                 NovaChip(
-                    label = "Recent",
+                    label = L10n.t("Recent"),
                     selected = tab == ChannelDrawer.Tab.RECENT,
                     modifier = Modifier.weight(1f),
                     fillWidth = true,
@@ -595,7 +597,7 @@ fun CatchupSheet(
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CatchupActionPill(
-                    label = "Start Over",
+                    label = L10n.t("Start Over"),
                     icon = { tint ->
                         Icon(
                             Icons.Filled.Replay,
@@ -609,7 +611,7 @@ fun CatchupSheet(
                     onClick = onStartOver,
                 )
                 CatchupActionPill(
-                    label = "Go Live",
+                    label = L10n.t("Go Live"),
                     icon = { tint ->
                         Icon(
                             Icons.Filled.LiveTv,
@@ -714,7 +716,7 @@ fun CatchupSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                TextButton(onClick = onDismiss) { Text("Close") }
+                TextButton(onClick = onDismiss) { Text(L10n.t("Close")) }
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -862,7 +864,7 @@ private fun CatchupProgrammeRow(
             }
             Catchup.ProgrammeState.NOW -> LiveBadge()
             Catchup.ProgrammeState.FUTURE -> Text(
-                "Later",
+                L10n.t("Later"),
                 color = NovaColors.TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
@@ -870,7 +872,7 @@ private fun CatchupProgrammeRow(
                 softWrap = false,
             )
             else -> Text(
-                "Expired",
+                L10n.t("Expired"),
                 color = NovaColors.TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,

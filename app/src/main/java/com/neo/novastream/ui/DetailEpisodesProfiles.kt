@@ -211,7 +211,7 @@ internal fun EpgRow(
                 if (isNow) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "ON NOW",
+                        L10n.t("ON NOW"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
@@ -236,7 +236,7 @@ internal fun EpgRow(
                     IconButton(onClick = onRemind, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Filled.Notifications,
-                            contentDescription = "Remind me 5 minutes before",
+                            contentDescription = L10n.t("Remind me 5 minutes before"),
                         )
                     }
                 }
@@ -722,7 +722,7 @@ internal fun EpisodeRow(
                 ) {
                     Icon(
                         Icons.Filled.PlayArrow,
-                        contentDescription = "Play episode",
+                        contentDescription = L10n.t("Play episode"),
                         tint = Color.White,
                     )
                 }
@@ -733,7 +733,7 @@ internal fun EpisodeRow(
                 ) {
                     Icon(
                         Icons.Filled.Download,
-                        contentDescription = "Download episode",
+                        contentDescription = L10n.t("Download episode"),
                     )
                 }
             }
@@ -808,12 +808,12 @@ internal fun EpisodeRow(
                     subtitle = meta,
                     buttons = {
                         GlassButton(
-                            text = "Close",
+                            text = L10n.t("Close"),
                             onClick = { showFullPlot = false },
                             modifier = Modifier.weight(1f), compact = true,
                         )
                         GradientButton(
-                            text = "Play", fitText = true,
+                            text = L10n.t("Play"), fitText = true,
                             modifier = Modifier.weight(1.15f),
                             onClick = {
                                 showFullPlot = false
@@ -880,7 +880,7 @@ fun ProfilesScreen(
         ) {
             if (canGoBack) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L10n.t("Back"))
                 }
             }
             NovaLogo(size = 52.dp)
@@ -929,7 +929,7 @@ fun ProfilesScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Icon(
                                         Icons.Filled.CheckCircle,
-                                        contentDescription = "Active",
+                                        contentDescription = L10n.t("Active"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -965,17 +965,17 @@ fun ProfilesScreen(
                             editing = profile
                             showEditor = true
                         }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Edit profile")
+                            Icon(Icons.Filled.Edit, contentDescription = L10n.t("Edit profile"))
                         }
                         IconButton(onClick = { confirmDelete = profile }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete profile")
+                            Icon(Icons.Filled.Delete, contentDescription = L10n.t("Delete profile"))
                         }
                     }
                 }
             }
             item {
                 GradientButton(
-                    text = "Add profile",
+                    text = L10n.t("Add profile"),
                     onClick = {
                         editing = null
                         showEditor = true
@@ -1009,12 +1009,12 @@ fun ProfilesScreen(
             danger = true,
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { confirmDelete = null },
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 DangerButton(
-                    text = "Delete",
+                    text = L10n.t("Delete"),
                     icon = Icons.Filled.Delete,
                     onClick = {
                         vm.deleteProfile(profile.id)
@@ -1158,10 +1158,10 @@ internal fun ProfileEditorDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Person,
         title = if (existing == null) "Add profile" else "Edit profile",
-        subtitle = "Your server login",
+        subtitle = L10n.t("Your server login"),
         buttons = {
             GlassButton(
-                text = "Cancel", onClick = onDismiss,
+                text = L10n.t("Cancel"), onClick = onDismiss,
                 modifier = Modifier.weight(1f), compact = true,
             )
             GradientButton(
@@ -1188,15 +1188,15 @@ internal fun ProfileEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NovaChip(label = "Xtream Codes", selected = type == ProfileType.XTREAM, onClick = { type = ProfileType.XTREAM })
-                    NovaChip(label = "M3U playlist", selected = type == ProfileType.M3U, onClick = { type = ProfileType.M3U })
+                    NovaChip(label = L10n.t("Xtream Codes"), selected = type == ProfileType.XTREAM, onClick = { type = ProfileType.XTREAM })
+                    NovaChip(label = L10n.t("M3U playlist"), selected = type == ProfileType.M3U, onClick = { type = ProfileType.M3U })
                 }
                 // Paste an account link / QR payload, scan a QR with
                 // an installed scanner, or import an M3U file.
                 OutlinedTextField(
                     value = accountLink,
                     onValueChange = { accountLink = it },
-                    label = { Text("Paste account link or QR text") },
+                    label = { Text(L10n.t("Paste account link or QR text")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
@@ -1205,12 +1205,12 @@ internal fun ProfileEditorDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassButton(
-                        text = "Apply link", small = true, compact = true,
+                        text = L10n.t("Apply link"), small = true, compact = true,
                         enabled = accountLink.isNotBlank(),
                         onClick = { applyAccountLink(accountLink) },
                     )
                     GlassButton(
-                        text = "Scan QR", small = true, compact = true,
+                        text = L10n.t("Scan QR"), small = true, compact = true,
                         onClick = {
                             val intent = Intent(
                                 "com.google.zxing.client.android.SCAN"
@@ -1226,7 +1226,7 @@ internal fun ProfileEditorDialog(
                         },
                     )
                     GlassButton(
-                        text = "Import M3U file", small = true,
+                        text = L10n.t("Import M3U file"), small = true,
                         compact = true,
                         onClick = {
                             runCatching {
@@ -1255,7 +1255,7 @@ internal fun ProfileEditorDialog(
                     OutlinedTextField(
                         value = server,
                         onValueChange = { server = it },
-                        label = { Text("Server (http://host:port)") },
+                        label = { Text(L10n.t("Server (http://host:port)")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
@@ -1312,7 +1312,7 @@ internal fun ProfileEditorDialog(
                     OutlinedTextField(
                         value = backupServer,
                         onValueChange = { backupServer = it },
-                        label = { Text("Backup server (optional, auto-failover)") },
+                        label = { Text(L10n.t("Backup server (optional, auto-failover)")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
@@ -1325,7 +1325,7 @@ internal fun ProfileEditorDialog(
                             "Imported playlist file"
                         } else m3uUrl,
                         onValueChange = { m3uUrl = it },
-                        label = { Text("M3U playlist URL or imported file") },
+                        label = { Text(L10n.t("M3U playlist URL or imported file")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),

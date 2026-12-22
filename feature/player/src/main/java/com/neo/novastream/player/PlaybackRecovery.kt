@@ -908,3 +908,35 @@ object PlaybackStats {
             "%.2f".format(value).trimEnd('0').trimEnd('.')
         }
 }
+
+/** Item 7 playback intelligence decisions. No automatic quality or
+ * version picking: manual quality stays manual, recovery only. */
+object PlaybackIntelligence {
+    data class ZapDecision(val loadNow: Boolean, val accumulatedDelta: Int, val settleMs: Long)
+    /** First zap loads instantly; rapid follow-ups coalesce so a
+     * surfing burst opens one settled stream, freeing max-1 slot. */
+    fun zap(lastZapAtMs: Long, nowMs: Long, pendingDelta: Int, delta: Int): ZapDecision =
+        if (lastZapAtMs == 0L || nowMs - lastZapAtMs > 600L) {
+            ZapDecision(true, delta, 0L)
+        } else {
+            ZapDecision(false, pendingDelta + delta, 300L)
+        }
+
+    fun shouldSeekLiveEdge(errorCode: Int, alreadyTried: Boolean): Boolean =
+        errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !alreadyTried
+
+    /** Hashed channel -> backup-server memory (no URL/host stored). */
+    fun updateServerMemory(raw: String, channelKey: String, useBackup: Boolean): String {
+        val map = raw.split(';').mapNotNull {
+            val p = it.split('=', limit = 2)
+            if (p.size == 2 && p[0].isNotBlank()) p[0] to p[1] else null
+        }.toMap().toMutableMap()
+        if (useBackup) map[channelKey] = "backup" else map.remove(channelKey)
+        return map.entries.takeLast(100).joinToString(";") { "${it.key}=${it.value}" }
+    }
+    fun prefersBackup(raw: String, channelKey: String): Boolean =
+        raw.split(';').any { it == "$channelKey=backup" }
+
+    fun firstFrameMs(startedAtMs: Long, readyAtMs: Long): Long =
+        if (startedAtMs <= 0L || readyAtMs < startedAtMs) -1L else readyAtMs - startedAtMs
+}

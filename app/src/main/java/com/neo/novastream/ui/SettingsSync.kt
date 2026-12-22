@@ -217,7 +217,7 @@ internal fun SyncBridgeCard(
         else -> "Off • Favorites, Continue, resume every device"
     }
     SettingsGroupCard(
-        title = "Streamora Sync",
+        title = L10n.t("Streamora Sync"),
         subtitle = summary,
         icon = "sync",
         expanded = expanded,
@@ -248,7 +248,7 @@ internal fun SyncBridgeCard(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        "Streamora Sync",
+                        L10n.t("Streamora Sync"),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -301,7 +301,7 @@ internal fun SyncBridgeCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            "Pairing code",
+                            L10n.t("Pairing code"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
@@ -399,7 +399,7 @@ internal fun SyncBridgeCard(
                         },
                     )
                     GlassButton(
-                        text = "Join with code",
+                        text = L10n.t("Join with code"),
                         small = true,
                         compact = true,
                         modifier = Modifier.weight(1f),
@@ -412,7 +412,7 @@ internal fun SyncBridgeCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GlassButton(
-                        text = "Sync now",
+                        text = L10n.t("Sync now"),
                         icon = Icons.Filled.Refresh,
                         small = true,
                         compact = true,
@@ -428,7 +428,7 @@ internal fun SyncBridgeCard(
                         onClick = { showJoin = true },
                     )
                     GlassButton(
-                        text = "New code",
+                        text = L10n.t("New code"),
                         small = true,
                         compact = true,
                         modifier = Modifier.weight(1f),
@@ -446,11 +446,11 @@ internal fun SyncBridgeCard(
         NovaDialog(
             onDismissRequest = { showJoin = false },
             icon = Icons.Filled.Sync,
-            title = "Join with code",
-            subtitle = "Streamora Sync",
+            title = L10n.t("Join with code"),
+            subtitle = L10n.t("Streamora Sync"),
             buttons = {
                 GlassButton(
-                    text = "Cancel",
+                    text = L10n.t("Cancel"),
                     onClick = { showJoin = false },
                     modifier = Modifier.weight(1f), compact = true,
                 )
@@ -512,7 +512,7 @@ internal fun SyncBridgeCard(
             onDismissRequest = { showNewCode = false },
             icon = Icons.Filled.Refresh,
             title = "Create a new code?",
-            subtitle = "Streamora Sync",
+            subtitle = L10n.t("Streamora Sync"),
             danger = true,
             buttons = {
                 GlassButton(
@@ -521,7 +521,7 @@ internal fun SyncBridgeCard(
                     modifier = Modifier.weight(1f), compact = true,
                 )
                 GradientButton(
-                    text = "New code",
+                    text = L10n.t("New code"),
                     fitText = true,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -570,7 +570,7 @@ internal fun BridgeToggle(
             .pressBounce(interaction, 0.94f)
             .semantics {
                 role = Role.Switch
-                contentDescription = "Streamora Sync"
+                contentDescription = L10n.t("Streamora Sync")
             }
             .clickable(
                 interactionSource = interaction,
@@ -701,14 +701,14 @@ internal fun bridgeDevicesText(bridge: BridgeUiState): String {
 }
 
 internal val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
-    "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility",
-    "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on background audio lock screen bluetooth notification cast chromecast brightness volume",
-    "sync" to "Streamora Sync Favorites, Continue, resume every device sync bridge pairing code copy generate join encrypted favorites continue resume history settings devices debug export safe report",
-    "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account",
-    "downloads" to "Downloads & storage Folder • Wi-Fi only • schedule • speed download folder storage wifi wi-fi only schedule hours night speed limit kbps mbps pause resume share export orphan cleanup free space total metered data saver",
-    "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language",
-    "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock",
-    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics support log",
+    "appearance" to "Appearance Theme • accent • animations design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility المظهر الثيم اللون اللغة العربية الانجليزية الحركة التباين",
+    "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on background audio lock screen bluetooth notification cast chromecast brightness volume التشغيل التخزين المؤقت الصيغة البث",
+    "sync" to "Streamora Sync Favorites, Continue, resume every device sync bridge pairing code copy generate join encrypted favorites continue resume history settings devices debug export safe report المزامنة المفضلة المتابعة الأجهزة",
+    "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account الكتالوج التحديث الخادم الصحة",
+    "downloads" to "Downloads & storage Folder • Wi-Fi only • schedule • speed download folder storage wifi wi-fi only schedule hours night speed limit kbps mbps pause resume share export orphan cleanup free space total metered data saver التنزيلات التخزين الترجمة العربية الحد حذف المشاهدة الحزمة الحلقات",
+    "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language الترجمة الصوت تخطي المقدمة العربية",
+    "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock الأمان الأطفال القفل الرقم السري",
+    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics support log البيانات النسخ الاحتياطي التشخيصات السجل الخصوصية",
     "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u licenses ffmpeg open source lgpl"
 ).mapValues { it.value.lowercase() }
 
@@ -1444,7 +1444,7 @@ internal fun AppearanceLivePreview(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "Play",
+                    L10n.t("Play"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,

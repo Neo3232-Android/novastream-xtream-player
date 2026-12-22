@@ -71,6 +71,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1827,7 +1830,7 @@ fun QualityPickerButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Quality",
+            L10n.t("Quality"),
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
@@ -3565,7 +3568,7 @@ fun StartupSplash() {
             Text("Streamora", style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(8.dp))
-            Text("Your cinema, instantly", style = MaterialTheme.typography.bodyMedium,
+            Text(L10n.t("Your cinema, instantly"), style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.65f))
             Spacer(Modifier.height(30.dp))
             Canvas(Modifier.width(150.dp).height(5.dp)) {
@@ -3732,6 +3735,10 @@ fun NovaSlider(
     LaunchedEffect(value) {
         if (sliderState.value != value) sliderState.value = value
     }
+    // Physical LTR always: a slider's fill/thumb/gesture must
+    // not mirror in RTL (min stays left, max right), matching
+    // the player seek bar. Design/animation unchanged.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Slider(
         state = sliderState,
         onValueChange = onValueChange,
@@ -3770,6 +3777,7 @@ fun NovaSlider(
             ) {
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterLeft)
                         .fillMaxWidth(fraction)
                         .height(6.dp)
                         .clip(RoundedCornerShape(50))
@@ -3780,7 +3788,7 @@ fun NovaSlider(
                         val tickFraction = i.toFloat() / (state.steps + 1)
                         Box(
                             modifier = Modifier
-                                .align(Alignment.CenterStart)
+                                .align(Alignment.CenterLeft)
                                 .offset(x = (maxWidth - 5.dp) * tickFraction)
                                 .size(5.dp)
                                 .clip(CircleShape)
@@ -3798,6 +3806,7 @@ fun NovaSlider(
             }
         },
     )
+    }
 }
 
 /** Compose colour for a stored subtitle colour name. */

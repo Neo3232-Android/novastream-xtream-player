@@ -99,7 +99,7 @@ internal fun SettingsAboutGroup(vm: AppViewModel, refs: SettingsRefs) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Open-source licenses",
+                    L10n.t("Open-source licenses"),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )

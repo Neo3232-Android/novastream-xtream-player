@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -213,7 +215,7 @@ fun PlayerAudioDelayDialog(refs: PlayerRefs) {
     if (refs.showAudioDelayDialog) {
         PlayerSheet(
             onDismissRequest = { refs.showAudioDelayDialog = false },
-            title = { Text("Audio delay / lip-sync") },
+            title = { Text(L10n.t("Audio delay / lip-sync")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
@@ -263,7 +265,7 @@ fun PlayerAudioDelayDialog(refs: PlayerRefs) {
                             )
                         }
                         NovaChip(
-                            label = "Reset",
+                            label = L10n.t("Reset"),
                             selected = refs.audioDelayMs == 0L,
                             modifier = Modifier.weight(1f),
                             fillWidth = true,
@@ -395,7 +397,7 @@ fun PlayerKeypadDialog(refs: PlayerRefs) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { refs.showKeypad = false }) { Text("Cancel") }
+                TextButton(onClick = { refs.showKeypad = false }) { Text(L10n.t("Cancel")) }
             },
         )
     }
@@ -415,7 +417,7 @@ fun PlayerQualityDialog(refs: PlayerRefs) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetOption(
-                        label = "Auto",
+                        label = L10n.t("Auto"),
                         subtitle = "Best quality the stream offers",
                         icon = Icons.Filled.Info,
                     ) {
@@ -558,7 +560,7 @@ fun PlayerEqDialog(refs: PlayerRefs) {
                         color = NovaColors.TextSecondary,
                     )
                     SheetOption(
-                        label = "Off",
+                        label = L10n.t("Off"),
                         subtitle = "Original sound",
                         selected = refs.eqPreset == "Off",
                         icon = Icons.Filled.GraphicEq,
@@ -569,7 +571,7 @@ fun PlayerEqDialog(refs: PlayerRefs) {
                         refs.showEqDialog = false
                     }
                     SheetOption(
-                        label = "Dialogue boost",
+                        label = L10n.t("Dialogue boost"),
                         subtitle = "Louder, clearer voices " +
                             "(remembered)",
                         selected = refs.dialogueBoost,

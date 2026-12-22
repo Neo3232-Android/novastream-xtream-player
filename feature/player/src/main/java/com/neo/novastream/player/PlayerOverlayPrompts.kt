@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -78,7 +80,7 @@ fun BoxScope.PlayerSkipSegmentsOverlay(refs: PlayerRefs) {
                     ),
             ) {
                 Text(
-                    "Skip Intro",
+                    L10n.t("Skip Intro"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                 )
@@ -135,7 +137,7 @@ fun BoxScope.PlayerAutoNextOverlay(refs: PlayerRefs) {
                 )
                 Row {
                     TextButton(onClick = { refs.autoNextCountdown = -1 }) {
-                        Text("Cancel")
+                        Text(L10n.t("Cancel"))
                     }
                     TextButton(onClick = {
                         refs.autoNextCountdown = -1
@@ -168,7 +170,7 @@ fun BoxScope.PlayerErrorOverlay(refs: PlayerRefs) {
                     refs.loadPlaybackUrl(
                         refs.activePlaybackUrl, refs.recoveryResumeMs(),
                     )
-                }) { Text("Retry") }
+                }) { Text(L10n.t("Retry")) }
                 TextButton(onClick = refs.exitPlayer) { Text(stringResource(R.string.back)) }
             }
         }

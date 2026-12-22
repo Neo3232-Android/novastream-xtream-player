@@ -674,11 +674,12 @@ private val NovaShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-private fun scaledTypography(scale: Float): Typography {
-    if (scale == 1f) return NovaTypography
+private fun scaledTypography(scale: Float, arabic: Boolean = false): Typography {
+    if (scale == 1f && !arabic) return NovaTypography
     fun TextStyle.scaled() = copy(
         fontSize = fontSize * scale,
-        lineHeight = lineHeight * scale,
+        lineHeight = if (arabic) maxOf(lineHeight * scale, fontSize * scale * 1.45f) else lineHeight * scale,
+        letterSpacing = if (arabic) 0.sp else letterSpacing,
     )
     val t = NovaTypography
     return Typography(
@@ -703,6 +704,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // Reduce motion (opt-in, default off): calms bouncy/ambient
     // animation through the same gate as Data saver. Animation v2
     // itself is untouched — with the toggle off nothing changes.
+    L10n.arabic = settings.appLanguage.startsWith("ar") || (settings.appLanguage.isBlank() && java.util.Locale.getDefault().language == "ar")
     AnimationPrefs.bouncy = settings.bouncyAnimations &&
         !settings.dataSaver && !settings.reduceMotion
     DataSaverPrefs.enabled = settings.dataSaver
@@ -840,7 +842,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(
             colorScheme = effectiveScheme,
-            typography = remember(settings.fontScale) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.6f)) },
+            typography = remember(settings.fontScale, settings.appLanguage) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.6f), settings.appLanguage.startsWith("ar") || (settings.appLanguage.isBlank() && java.util.Locale.getDefault().language == "ar")) },
             shapes = NovaShapes,
         ) {
             // Surface sets LocalContentColor from the scheme. Without it,
