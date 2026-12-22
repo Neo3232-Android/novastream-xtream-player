@@ -75,7 +75,7 @@ internal object CatalogQueryPeople {
                 name.trim().lowercase(), java.text.Normalizer.Form.NFKC,
             ),
             java.text.Normalizer.Form.NFD,
-        ).filterNot { ch -> isArabicMark(ch) }.map { ch ->
+        ).filterNot { ch -> CatalogQuery.isArabicMark(ch) }.map { ch ->
             when (ch) {
                 in '٠'..'٩' -> ('0' + (ch - '٠'))
                 in '۰'..'۹' -> ('0' + (ch - '۰'))
