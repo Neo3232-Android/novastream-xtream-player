@@ -48,18 +48,19 @@ fun BoxScope.PlayerSkipSegmentsOverlay(refs: PlayerRefs) {
         refs.skipSegments?.let { SkipSegments.validate(it, refs.durationMs) }
     } else null
     val introSeg = activeSegments?.intro
+    val introEndMs = introSeg?.endMs
     val creditsSeg = activeSegments?.credits
     val hasNextEpisode = refs.request.episodeIndex in 0 until refs.request.episodes.lastIndex
     val segmentLandscape =
         LocalConfiguration.current.screenWidthDp >
             LocalConfiguration.current.screenHeightDp
     when {
-        introSeg?.endMs != null &&
-            refs.positionMs >= introSeg.startMs && refs.positionMs < introSeg.endMs -> {
+        introSeg != null && introEndMs != null &&
+            refs.positionMs >= introSeg.startMs && refs.positionMs < introEndMs -> {
             TextButton(
                 onClick = {
-                    refs.exactPhoneSeekTo(introSeg.endMs, toleranceMs = 0L)
-                    refs.positionMs = introSeg.endMs
+                    refs.exactPhoneSeekTo(introEndMs, toleranceMs = 0L)
+                    refs.positionMs = introEndMs
                     refs.gestureHint = "Intro skipped"
                 },
                 modifier = Modifier
