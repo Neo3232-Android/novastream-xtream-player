@@ -17,12 +17,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -83,7 +88,14 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = NovaTokens.TouchTarget)
                     .pressBounce(frequencyInteraction, 0.985f)
+                    .novaFocusRing(RoundedCornerShape(22.dp))
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription =
+                            L10n.t("Change refresh frequency")
+                    }
                     .clickable(
                         interactionSource = frequencyInteraction,
                         indication = null,
@@ -93,18 +105,18 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Automatic refresh",
+                        L10n.t("Automatic refresh"),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "On app open when due, never mid-session",
+                        L10n.t("On app open when due, never mid-session"),
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.TextSecondary,
                     )
                 }
                 Text(
-                    settings.autoRefresh,
+                    L10n.t(settings.autoRefresh),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = NovaColors.Cyan,
@@ -113,7 +125,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "Change refresh frequency",
+                    contentDescription = null,
                     tint = NovaColors.TextSecondary,
                     modifier = Modifier
                         .size(24.dp)
@@ -152,6 +164,11 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                                     .pressBounce(
                                         optionInteraction, 0.98f,
                                     )
+                                    .novaFocusRing(RoundedCornerShape(14.dp))
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        this.selected = selected
+                                    }
                                     .clickable(
                                         interactionSource =
                                             optionInteraction,
@@ -172,7 +189,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                                     Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    option,
+                                    L10n.t(option),
                                     modifier = Modifier.weight(1f),
                                     style = MaterialTheme
                                         .typography.bodyLarge,
@@ -225,14 +242,14 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Updated " +
+                    L10n.t("Updated " +
                         formatCatalogTimestamp(fetchedAt) +
                         if (nextAuto != null) {
                             " · Next " +
                                 formatCatalogTimestamp(nextAuto)
                         } else {
                             " · Manual only"
-                        },
+                        }),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = NovaColors.TextSecondary,
@@ -246,7 +263,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
             modifier = Modifier.fillMaxWidth(),
         )
         Text(
-            "Live TV, then Movies, then Series",
+            L10n.t("Live TV, then Movies, then Series"),
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextTertiary,
@@ -261,13 +278,15 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Server health",
+                    L10n.t("Server health"),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    refs.healthResult
-                        ?: "Ping server, check account",
+                    L10n.t(
+                        refs.healthResult
+                            ?: "Ping server, check account",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
                 )

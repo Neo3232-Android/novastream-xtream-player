@@ -74,11 +74,12 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                 )
             }
             Text(
-                "Fallback skip: ${skipLocal.toInt()}s",
+                L10n.t("Fallback skip: ${skipLocal.toInt()}s"),
                 style = MaterialTheme.typography.bodyLarge,
             )
             NovaSlider(
                 value = skipLocal,
+                description = "Skip Intro",
                 onValueChange = { v -> skipLocal = v },
                 onValueChangeFinished = {
                     vm.updateSettings {
@@ -122,11 +123,12 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                 outline = settings.subtitleOutline,
             )
             Text(
-                "Size: ${subSizeLocal.toInt()}sp",
+                L10n.t("Size: ${subSizeLocal.toInt()}sp"),
                 style = MaterialTheme.typography.bodyLarge,
             )
             NovaSlider(
                 value = subSizeLocal,
+                description = "Size",
                 onValueChange = { v -> subSizeLocal = v },
                 onValueChangeFinished = {
                     vm.updateSettings {
@@ -192,6 +194,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                     if (lang.isBlank()) "Auto"
                     else lang.uppercase(),
                     settings.preferredAudioLanguage == lang,
+                    description = L10n.languageName(lang),
                 ) {
                     vm.updateSettings {
                         it.copy(preferredAudioLanguage = lang)
@@ -209,6 +212,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
                     if (lang.isBlank()) "Auto (Arabic)"
                     else lang.uppercase(),
                     settings.preferredSubtitleLanguage == lang,
+                    description = L10n.languageName(lang),
                 ) {
                     vm.updateSettings {
                         it.copy(preferredSubtitleLanguage = lang)

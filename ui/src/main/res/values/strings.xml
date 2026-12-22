@@ -105,4 +105,39 @@
     <string name="a11y_live_channel">Live channel</string>
     <string name="a11y_watched">Watched</string>
     <string name="a11y_selected">Selected</string>
+
+    <!-- Audit D: plurals + accessibility descriptions.
+         Runtime code uses L10n equivalents for interpolated
+         strings; these resources are the resource-side parity
+         for Compose stringResource/pluralStringResource use. -->
+    <string name="a11y_seek_bar">Seek bar</string>
+    <string name="a11y_back_10_seconds">Back 10 seconds</string>
+    <string name="a11y_forward_10_seconds">Forward 10 seconds</string>
+    <string name="a11y_expanded">Expanded</string>
+    <string name="a11y_collapsed">Collapsed</string>
+    <string name="a11y_picture_in_picture">Picture in picture</string>
+    <string name="a11y_lock_controls">Lock controls</string>
+    <string name="a11y_unlock_controls">Unlock controls</string>
+    <string name="a11y_next_channel">Next channel</string>
+    <string name="a11y_previous_channel">Previous channel</string>
+    <plurals name="count_downloads">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+    <plurals name="count_episodes">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+    <plurals name="count_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="count_profiles">
+        <item quantity="one">%d profile</item>
+        <item quantity="other">%d profiles</item>
+    </plurals>
+    <plurals name="count_copies">
+        <item quantity="one">%d copy</item>
+        <item quantity="other">%d copies</item>
+    </plurals>
 </resources>

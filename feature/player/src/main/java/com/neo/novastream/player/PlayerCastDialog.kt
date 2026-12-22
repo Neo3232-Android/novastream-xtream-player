@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -775,6 +776,13 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                             }
                         }
                         // ---- Chromecast (compact) ----
+                        // Audit C: explicit consent to send a
+                        // credential-bearing URL direct, armed
+                        // only after the warning below was shown
+                        // for THIS stream; never persisted.
+                        var directConsent by remember(
+                            refs.activePlaybackUrl,
+                        ) { mutableStateOf(false) }
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 verticalArrangement =
@@ -814,80 +822,219 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 "Tap the Cast icon and " +
                                                     "choose a device first."
                                         } else {
-                                            // One cast owner: DLNA
-                                            // stops before Chromecast
-                                            // starts (max-1 too).
-                                            if (CastOwnership
-                                                    .mustStopOther(
-                                                        CastOwnership
-                                                            .Owner
-                                                            .CHROMECAST,
-                                                        refs.dlnaDevice != null,
-                                                        refs.castActive,
+                                            // Audit C: route through
+                                            // the phone relay (token
+                                            // URL, LAN-only) so the
+                                            // credential-bearing
+                                            // stream URL never
+                                            // reaches the TV. Direct
+                                            // only with explicit
+                                            // warned consent.
+                                            val credential =
+                                                CastCredentialGuard
+                                                    .isCredentialBearing(
+                                                        refs
+                                                            .activePlaybackUrl,
                                                     )
+                                            val relay = if (
+                                                directConsent
                                             ) {
-                                                DlnaRelay.stop(
-                                                    preserveEnded = true,
+                                                null
+                                            } else {
+                                                DlnaRelay.start(
+                                                    context = refs.context,
+                                                    upstreamUrl =
+                                                        refs
+                                                            .activePlaybackUrl,
+                                                    ext = refs.request.ext,
+                                                    userAgent = refs
+                                                        .settings
+                                                        .effectiveUserAgent(),
+                                                    headers = refs.request
+                                                        .httpHeaders,
+                                                    isLive = refs.isLive,
                                                 )
-                                                DlnaCastService
-                                                    .stop(refs.context)
-                                                refs.dlnaDevice = null
                                             }
-                                            val castClaim = refs.claimCast(
-                                                CastOwnership.Owner
-                                                    .CHROMECAST,
-                                            )
-                                            val castStartMs =
-                                                refs.player.currentPosition
-                                            refs.player.pause(); refs.player.stop()
-                                            CastSupport.load(
-                                                session = session,
-                                                url = refs.activePlaybackUrl,
-                                                title = refs.request.title,
-                                                posterUrl = refs.request.icon,
-                                                ext = refs.request.ext,
-                                                isLive = refs.isLive,
-                                                startMs = castStartMs,
-                                                subtitleUrl =
-                                                    refs.lastSubtitleUrl,
-                                                subtitleLanguage =
-                                                    refs.lastSubtitleLanguage,
-                                            ) { ok, message ->
-                                                if (!CastGate.isCurrent(
-                                                        castClaim,
-                                                    )
+                                            val route =
+                                                CastCredentialGuard.route(
+                                                    refs.activePlaybackUrl,
+                                                    relay?.url.orEmpty(),
+                                                    directConsent,
+                                                )
+                                            if (route ==
+                                                CastCredentialGuard
+                                                    .Route
+                                                    .NEEDS_CONSENT ||
+                                                route ==
+                                                CastCredentialGuard
+                                                    .Route.UNSUPPORTED
+                                            ) {
+                                                // Phone keeps playing
+                                                // untouched; arm the
+                                                // explicit choice.
+                                                if (route ==
+                                                    CastCredentialGuard
+                                                        .Route
+                                                        .NEEDS_CONSENT
                                                 ) {
-                                                    return@load
+                                                    directConsent = true
+                                                    refs.castStatus =
+                                                        CastCredentialGuard
+                                                            .DIRECT_WARNING
+                                                } else {
+                                                    DlnaRelay.stop()
+                                                    refs.castStatus =
+                                                        CastSupport
+                                                            .formatWarning(
+                                                                refs.request
+                                                                    .url,
+                                                                refs.request
+                                                                    .ext,
+                                                            ) ?: "This " +
+                                                            "stream can't " +
+                                                            "be cast."
                                                 }
-                                                refs.castActive = ok
-                                                refs.castStatus = message
-                                                if (!ok) {
-                                                    refs.releaseCast(
-                                                        castClaim,
-                                                    )
-                                                    refs.player.prepare()
-                                                    if (!refs.isLive &&
-                                                        castStartMs > 0
-                                                    ) {
-                                                        refs.exactPhoneSeekTo(
-                                                            castStartMs,
+                                            } else {
+                                                // One cast owner: DLNA
+                                                // stops before
+                                                // Chromecast starts
+                                                // (max-1 too).
+                                                if (CastOwnership
+                                                        .mustStopOther(
+                                                            CastOwnership
+                                                                .Owner
+                                                                .CHROMECAST,
+                                                            refs.dlnaDevice !=
+                                                                null,
+                                                            refs.castActive,
                                                         )
-                                                    }
-                                                    refs.player.play()
+                                                ) {
+                                                    DlnaCastService
+                                                        .stop(refs.context)
+                                                    refs.dlnaDevice = null
                                                 }
+                                                val castClaim =
+                                                    refs.claimCast(
+                                                        CastOwnership.Owner
+                                                            .CHROMECAST,
+                                                    )
+                                                // Exact resume spot,
+                                                // same rule as DLNA.
+                                                val castStartMs = maxOf(
+                                                    refs.player
+                                                        .currentPosition
+                                                        .coerceAtLeast(0L),
+                                                    refs.positionMs,
+                                                ).takeIf { it > 0L }
+                                                    ?: refs.request
+                                                        .resumePositionMs
+                                                refs.player.pause()
+                                                refs.player.stop()
+                                                CastSupport.load(
+                                                    session = session,
+                                                    url = relay?.url
+                                                        ?: refs
+                                                            .activePlaybackUrl,
+                                                    title =
+                                                        refs.request.title,
+                                                    posterUrl =
+                                                        refs.request.icon,
+                                                    ext = refs.request.ext,
+                                                    isLive = refs.isLive,
+                                                    startMs = castStartMs,
+                                                    subtitleUrl =
+                                                        refs.lastSubtitleUrl,
+                                                    subtitleLanguage =
+                                                        refs
+                                                            .lastSubtitleLanguage,
+                                                    allowCredentialDirect =
+                                                        directConsent &&
+                                                            credential,
+                                                ) { ok, message ->
+                                                    if (!CastGate
+                                                            .isCurrent(
+                                                                castClaim,
+                                                            )
+                                                    ) {
+                                                        return@load
+                                                    }
+                                                    refs.castActive = ok
+                                                    if (ok) {
+                                                        directConsent =
+                                                            false
+                                                        refs.castStatus =
+                                                            message
+                                                    } else {
+                                                        refs.releaseCast(
+                                                            castClaim,
+                                                        )
+                                                        DlnaRelay.stop()
+                                                        refs.player
+                                                            .prepare()
+                                                        if (!refs.isLive &&
+                                                            castStartMs > 0
+                                                        ) {
+                                                            refs
+                                                                .exactPhoneSeekTo(
+                                                                    castStartMs,
+                                                                )
+                                                        }
+                                                        refs.player.play()
+                                                        if (relay != null &&
+                                                            credential
+                                                        ) {
+                                                            // Receiver
+                                                            // could not
+                                                            // fetch the
+                                                            // relay: gate
+                                                            // the direct
+                                                            // send behind
+                                                            // the warning.
+                                                            directConsent =
+                                                                true
+                                                            refs.castStatus =
+                                                                CastCredentialGuard
+                                                                    .DIRECT_WARNING
+                                                        } else {
+                                                            refs.castStatus =
+                                                                message
+                                                        }
+                                                    }
+                                                }
+                                                refs.castStatus =
+                                                    "Sending to " +
+                                                        CastSupport
+                                                            .deviceName(
+                                                                session,
+                                                            )
+                                                            .ifBlank {
+                                                                "TV"
+                                                            } + "…"
                                             }
-                                            refs.castStatus = "Sending to " +
-                                                CastSupport
-                                                    .deviceName(session)
-                                                    .ifBlank { "TV" } + "…"
                                         }
                                     }) {
                                         Text(
-                                            L10n.t("Send"),
+                                            if (directConsent) {
+                                                "Send anyway"
+                                            } else {
+                                                L10n.t("Send")
+                                            },
                                             maxLines = 1,
                                             softWrap = false,
                                         )
                                     }
+                                }
+                                if (CastCredentialGuard
+                                        .isCredentialBearing(
+                                            refs.activePlaybackUrl,
+                                        ) && !refs.castActive
+                                ) {
+                                    Text(
+                                        CastCredentialGuard.RELAY_NOTE,
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = NovaColors.TextSecondary,
+                                    )
                                 }
                                 CastSupport.formatWarning(
                                     refs.request.url, refs.request.ext,
@@ -985,6 +1132,10 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 session?.let {
                                                     CastSupport.stop(it)
                                                 }
+                                                // Audit C: the relay
+                                                // token dies with the
+                                                // cast it served.
+                                                DlnaRelay.stop()
                                                 refs.releaseCast(stopToken)
                                                 refs.castTitleMismatch = false
                                                 if (!stopMismatch &&
@@ -1052,6 +1203,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 }
                                                 refs.releaseCast(stopToken)
                                                 refs.castTitleMismatch = false
+                                                DlnaRelay.stop()
                                                 CastSupport
                                                     .disconnect(refs.context)
                                                 val ownPos = if (

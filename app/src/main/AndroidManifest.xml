@@ -27,6 +27,13 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- largeHeap DECISION (integration K): KEEP for now.
+         The full ~60k catalog + item index stay retained
+         for instant browse/search (Room is a mirror, not
+         the browse source), plus poster bitmaps; removing
+         it unmeasured risks OOM on low-RAM devices.
+         Revisit only with a GT 6 heap profile showing
+         headroom without it; do not flip blind. -->
     <application
         android:allowBackup="false"
         android:largeHeap="true"
@@ -105,6 +112,27 @@
         <receiver
             android:name=".data.ReminderReceiver"
             android:exported="false" />
+
+        <!-- Live recording capture (audit P2): foreground dataSync
+             service, started by the recording alarm / user tap.
+             The stream URL is resolved inside the service and is
+             never carried in an intent. -->
+        <service
+            android:name=".ui.RecordingCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Recording alarm + re-arm after reboot / app update.
+             System broadcasts only; exported is required for
+             BOOT_COMPLETED. -->
+        <receiver
+            android:name=".ui.RecordingAlarmReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- EPG reminder re-arm on boot / app replacement. System
              broadcasts only; exported is required for BOOT_COMPLETED. -->

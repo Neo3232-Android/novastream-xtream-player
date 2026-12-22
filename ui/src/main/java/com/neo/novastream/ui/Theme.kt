@@ -103,6 +103,34 @@ object AnimationPrefs {
 }
 
 /**
+ * Consolidated design tokens (audit D): the sizes/radii/colors
+ * the button/chip/pill/toast components used to hardcode inline.
+ * Values are byte-identical to the literals they replace — this
+ * is consolidation only, no design change. New components read
+ * tokens from here instead of inventing one-off numbers.
+ */
+object NovaTokens {
+    /** Minimum touch target (Material / TalkBack / D-pad). */
+    val TouchTarget = 48.dp
+    val ButtonMinHeight = 50.dp
+    val ChipVisualHeight = 42.dp
+    val PillRadiusPercent = 50
+    val OptionRowRadius = 18.dp
+    val FocusRingWidth = 2.dp
+    /** Section/quality pill surface (was 0xFF1C1E3E inline). */
+    val PillSurface = Color(0xFF1C1E3E)
+    val PillSurfaceAlpha = 0.72f
+    /** Destructive gradient (was inline in DangerButton). */
+    val DangerStart = Color(0xFF8E2DE2)
+    val DangerEnd = Color(0xFFFF416C)
+    val dangerGradient: Brush
+        get() = Brush.horizontalGradient(listOf(DangerStart, DangerEnd))
+    /** Toast pill gradient ends (was inline in NovaToastHost). */
+    val ToastSurfaceStart = Color(0xFF17142E)
+    val ToastSurfaceEnd = Color(0xFF0B1030)
+}
+
+/**
  * NovaStream design tokens — cinematic streaming look:
  * near-black surfaces, violet → magenta → cyan accent gradient,
  * glass panels with hairline borders.

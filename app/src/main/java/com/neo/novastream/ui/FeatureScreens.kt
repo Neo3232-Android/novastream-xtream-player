@@ -44,6 +44,9 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +62,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +82,11 @@ import com.neo.novastream.data.PersonBio
 import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.EpgProgram
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.EpgGuide
+import com.neo.novastream.data.PlayRequest
+import com.neo.novastream.data.ProfileType
+import com.neo.novastream.data.RecordingRule
+import kotlinx.coroutines.launch
 
 @Composable
 private fun OverlayHeader(title: String, onBack: () -> Unit) {
@@ -748,136 +757,710 @@ fun MyListScreen(
     }
 }
 
-/** TV guide: EPG timeline for favorite live channels. */
+/**
+ * TV guide (audit P2 integration): EpgGuide rows over a 6-hour
+ * window — favorites / recent / all-live scopes, programme
+ * search, now/next with progress, reminder toggle and
+ * record-from-guide. Exact existing design: OverlayHeader,
+ * GlassCard channel rows (PosterImage 72x44 as before),
+ * NovaChip scopes, GlassButton actions, NovaDialog programme
+ * sheet. Animation v2 untouched. Preview owed: Mohammed has
+ * not seen this guide layout yet.
+ *
+ * EPG fetching stays bounded: only the visible page of
+ * channels is fetched (30, Show more pages further), through
+ * the ViewModel's cached/semaphore-capped fetchers (Stalker
+ * profiles use the portal short-EPG instead).
+ */
 @Composable
 fun TvGuideScreen(
     vm: AppViewModel,
     state: UiState,
     onBack: () -> Unit,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onPlay: (PlayRequest) -> Unit = {},
+    onOpenMultiView: () -> Unit = {},
+    onOpenRecordings: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val channels = remember(
-        state.favorites, state.activeProfileId, state.itemIndex,
+    val scope = rememberCoroutineScope()
+    var guideScope by remember { mutableStateOf("favorites") }
+    var windowOffsetHours by remember { mutableIntStateOf(0) }
+    var query by remember { mutableStateOf("") }
+    var visibleCount by remember(guideScope) {
+        mutableIntStateOf(30)
+    }
+    var selected by remember {
+        mutableStateOf<Pair<StreamItem, EpgProgram>?>(null)
+    }
+    val nowSec = remember(windowOffsetHours) {
+        System.currentTimeMillis() / 1000
+    }
+    val windowStart = nowSec - 1800 + windowOffsetHours * 3600L
+    val windowEnd = windowStart + 6 * 3600L
+
+    val allLive = remember(
+        state.catalog?.fetchedAt, state.activeProfileId,
         state.settings.parentalEnabled, state.adultUnlocked,
         state.hiddenCategories,
+    ) { vm.visibleLiveChannels() }
+    val channels = remember(
+        guideScope, allLive, state.favorites,
+        state.activeProfileId, state.itemIndex,
     ) {
-        state.favorites
-            .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
-            .mapNotNull { state.itemIndex["${it.type}_${it.itemId}"] }
-            .filter {
-                Visibility.isVisible(it, adultHidden(state), hiddenKeys(state))
+        when (guideScope) {
+            "recent" -> {
+                val byId = allLive.associateBy { it.id }
+                vm.recentLiveIds().mapNotNull { byId[it] }
             }
-            .take(30)
+            "all" -> allLive
+            else -> state.favorites
+                .filter {
+                    it.profileId == state.activeProfileId &&
+                        it.type == ContentType.LIVE
+                }
+                .mapNotNull {
+                    state.itemIndex["${it.type}_${it.itemId}"]
+                }
+                .filter {
+                    Visibility.isVisible(
+                        it, adultHidden(state), hiddenKeys(state),
+                    )
+                }
+        }
     }
-    val guide by produceState<Map<String, List<EpgProgram>>>(
-        initialValue = emptyMap(), channels,
+    val visibleChannels = channels.take(visibleCount)
+    val profile = state.activeProfile
+    val guideState by produceState<
+        Pair<Map<String, List<EpgProgram>>, Set<String>>
+        >(
+        initialValue = emptyMap<String, List<EpgProgram>>() to
+            emptySet(),
+        visibleChannels.map { it.id },
+        windowOffsetHours, profile?.id,
     ) {
         val result = mutableMapOf<String, List<EpgProgram>>()
-        for (channel in channels) {
-            result[channel.id] = vm.fetchShortEpg(channel.id)
-            value = result.toMap()
+        val loaded = mutableSetOf<String>()
+        for (channel in visibleChannels) {
+            val programs = runCatching {
+                when {
+                    profile?.type == ProfileType.STALKER ->
+                        StalkerIntegration.shortEpg(
+                            profile, channel,
+                        )
+                    windowOffsetHours == 0 ->
+                        vm.fetchShortEpg(channel.id)
+                    else -> vm.fetchFullEpg(channel.id)
+                }
+            }.getOrDefault(emptyList())
+            result[EpgGuide.guideKey(channel)] = programs
+            loaded += channel.id
+            value = result.toMap() to loaded.toSet()
         }
     }
+    val (programsByKey, loadedIds) = guideState
+    val rows = remember(
+        visibleChannels, programsByKey, windowStart, windowEnd,
+    ) {
+        EpgGuide.build(
+            channels = visibleChannels,
+            programsByKey = programsByKey,
+            windowStartEpochSec = windowStart,
+            windowEndEpochSec = windowEnd,
+            nowEpochSec = nowSec,
+        )
+    }
+    val hits = remember(rows, query, nowSec) {
+        if (query.isBlank()) {
+            emptyList()
+        } else {
+            EpgGuide.search(rows, query, nowSec)
+        }
+    }
+
+    fun watch(channel: StreamItem) {
+        scope.launch {
+            val request = if (
+                profile?.type == ProfileType.STALKER
+            ) {
+                runCatching {
+                    StalkerIntegration.resolvePlayRequest(
+                        profile, channel, channels,
+                    )
+                }.getOrNull()
+            } else {
+                vm.playRequestFor(channel, channels)
+            }
+            if (request != null) {
+                onPlay(request)
+            } else {
+                NovaToast.makeText(
+                    context,
+                    "This channel could not be loaded.",
+                    NovaToast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("TV Guide", onBack)
-        if (channels.isEmpty()) {
-            EmptyState("Favorite some live channels and their programme guide will appear here.")
-            return@Column
-        }
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize(),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(channels, key = { it.id }, contentType = { "channel" }) { channel ->
-                val programs = guide[channel.id]
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 20.dp,
-                    onClick = { onOpenItem(channel, channels) },
-                ) {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PosterImage(
-                                url = channel.icon, type = ContentType.LIVE,
-                                title = channel.name, fitLogo = true,
-                                modifier = Modifier
-                                    .size(width = 72.dp, height = 44.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                channel.name,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        when {
-                            programs == null -> Text(
-                                "Loading guide…",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            programs.isEmpty() -> Text(
-                                "No guide data for this channel.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            else -> programs.take(3).forEach { program ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(vertical = 3.dp),
-                                ) {
+            GlassButton(
+                text = "Multi-view",
+                icon = Icons.Filled.GridView,
+                small = true,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenMultiView,
+            )
+            GlassButton(
+                text = "Recordings",
+                icon = Icons.Filled.FiberManualRecord,
+                small = true,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenRecordings,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text(L10n.t("Search programmes")) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = novaFieldColors(),
+        )
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            item {
+                NovaChip(
+                    label = "Favorites",
+                    selected = guideScope == "favorites",
+                    onClick = { guideScope = "favorites" },
+                )
+            }
+            item {
+                NovaChip(
+                    label = "Recent",
+                    selected = guideScope == "recent",
+                    onClick = { guideScope = "recent" },
+                )
+            }
+            item {
+                NovaChip(
+                    label = "All live",
+                    selected = guideScope == "all",
+                    onClick = { guideScope = "all" },
+                )
+            }
+            item {
+                NovaChip(
+                    label = "Now",
+                    selected = windowOffsetHours == 0,
+                    onClick = { windowOffsetHours = 0 },
+                )
+            }
+            item {
+                NovaChip(
+                    label = "Later",
+                    selected = windowOffsetHours == 6,
+                    onClick = { windowOffsetHours = 6 },
+                )
+            }
+            item {
+                NovaChip(
+                    label = "Tomorrow",
+                    selected = windowOffsetHours == 24,
+                    onClick = { windowOffsetHours = 24 },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        when {
+            channels.isEmpty() -> EmptyState(
+                when (guideScope) {
+                    "recent" -> "Channels you watch will " +
+                        "appear here with their programme guide."
+                    "all" -> "No live channels are available " +
+                        "on this profile."
+                    else -> "Favorite some live channels and " +
+                        "their programme guide will appear here."
+                },
+                icon = Icons.Filled.LiveTv,
+            )
+            query.isNotBlank() -> {
+                if (hits.isEmpty()) {
+                    EmptyState(
+                        "No programmes match \"$query\" in " +
+                            "the loaded guide.",
+                        icon = Icons.Filled.LiveTv,
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(
+                            hits,
+                            key = {
+                                "${it.channel.id}|" +
+                                    "${it.program.start}|" +
+                                    it.program.title
+                            },
+                            contentType = { "guideHit" },
+                        ) { hit ->
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 20.dp,
+                                onClick = {
+                                    selected =
+                                        hit.channel to hit.program
+                                },
+                            ) {
+                                Column {
                                     Text(
-                                        "${formatEpochTime(program.start)}–${formatEpochTime(program.end)}",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        program.title,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        hit.program.title,
+                                        style = MaterialTheme
+                                            .typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
+                                        overflow =
+                                            TextOverflow.Ellipsis,
                                     )
-                                    if (program.start > System.currentTimeMillis() / 1000) {
-                                        IconButton(
-                                            onClick = {
-                                                val ok = vm.addReminder(channel, program)
-                                                NovaToast.makeText(
-                                                    context,
-                                                    if (ok) "Reminder set for ${program.title}"
-                                                    else "Too late for a reminder",
-                                                    NovaToast.LENGTH_SHORT,
-                                                ).show()
+                                    Text(
+                                        "${hit.channel.name} · " +
+                                            "${formatEpochTime(hit.program.start)}–" +
+                                            formatEpochTime(
+                                                hit.program.end,
+                                            ) +
+                                            if (hit.isNow) {
+                                                " · On now"
+                                            } else {
+                                                ""
                                             },
-                                            modifier = Modifier.size(48.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Notifications,
-                                                contentDescription = "Remind me",
-                                                modifier = Modifier.size(19.dp),
-                                            )
-                                        }
-                                    }
+                                        style = MaterialTheme
+                                            .typography.bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow =
+                                            TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+            else -> LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(
+                    rows, key = { it.channel.id },
+                    contentType = { "guideRow" },
+                ) { row ->
+                    val channel = row.channel
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 20.dp,
+                    ) {
+                        Column {
+                            Row(
+                                verticalAlignment =
+                                    Alignment.CenterVertically,
+                                modifier = Modifier.clickable {
+                                    onOpenItem(channel, channels)
+                                },
+                            ) {
+                                PosterImage(
+                                    url = channel.icon,
+                                    type = ContentType.LIVE,
+                                    title = channel.name,
+                                    fitLogo = true,
+                                    modifier = Modifier
+                                        .size(
+                                            width = 72.dp,
+                                            height = 44.dp,
+                                        )
+                                        .clip(
+                                            RoundedCornerShape(10.dp),
+                                        ),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        channel.name,
+                                        color = MaterialTheme
+                                            .colorScheme.onSurface,
+                                        style = MaterialTheme
+                                            .typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow =
+                                            TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        when {
+                                            channel.id !in
+                                                loadedIds ->
+                                                "Loading guide…"
+                                            row.nowProgram != null ->
+                                                "Now: " +
+                                                    row.nowProgram
+                                                        .title
+                                            row.nextProgram !=
+                                                null ->
+                                                "Next: " +
+                                                    row.nextProgram
+                                                        .title
+                                            else ->
+                                                "No guide data " +
+                                                    "for this channel."
+                                        },
+                                        style = MaterialTheme
+                                            .typography.bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow =
+                                            TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { watch(channel) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription =
+                                            L10n.t("Watch"),
+                                        tint = NovaColors.Magenta,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            if (channel.id in loadedIds &&
+                                row.cells.any { !it.isGap }
+                            ) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(
+                                            rememberScrollState(),
+                                        ),
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(8.dp),
+                                ) {
+                                    row.cells.forEach { cell ->
+                                        GuideCell(
+                                            cell = cell,
+                                            onClick = {
+                                                cell.program?.let {
+                                                    selected =
+                                                        channel to it
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (visibleCount < channels.size) {
+                    item(contentType = { "guideMore" }) {
+                        GlassButton(
+                            text = "Show more channels",
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { visibleCount += 30 },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    selected?.let { (channel, program) ->
+        GuideProgramDialog(
+            vm = vm,
+            state = state,
+            channel = channel,
+            program = program,
+            onDismiss = { selected = null },
+            onWatch = {
+                selected = null
+                watch(channel)
+            },
+        )
+    }
+}
+
+@Composable
+private fun GuideCell(
+    cell: EpgGuide.Cell,
+    onClick: () -> Unit,
+) {
+    val widthDp = ((cell.durationSec / 60) * 2)
+        .toInt().coerceIn(84, 320).dp
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .width(widthDp)
+            .clip(shape)
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant
+                    .copy(alpha = 0.55f),
+            )
+            .border(
+                width = if (cell.isNow && !cell.isGap) {
+                    1.5.dp
+                } else {
+                    1.dp
+                },
+                color = if (cell.isNow && !cell.isGap) {
+                    NovaColors.Magenta
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                shape = shape,
+            )
+            .clickable(enabled = !cell.isGap) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            cell.program?.title ?: "No guide data",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (cell.isNow) {
+                FontWeight.Bold
+            } else {
+                FontWeight.SemiBold
+            },
+            color = if (cell.isGap) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.heightIn(min = 40.dp),
+        )
+        Text(
+            "${formatEpochTime(cell.startEpochSec)}–" +
+                formatEpochTime(cell.endEpochSec),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (cell.isNow && !cell.isGap) {
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        MaterialTheme.colorScheme.outlineVariant,
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(cell.progress.coerceIn(0f, 1f))
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient),
+                )
+            }
         }
     }
 }
 
+@Composable
+private fun GuideProgramDialog(
+    vm: AppViewModel,
+    state: UiState,
+    channel: StreamItem,
+    program: EpgProgram,
+    onDismiss: () -> Unit,
+    onWatch: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var weekly by remember(program.start, channel.id) {
+        mutableStateOf(false)
+    }
+    val nowMs = System.currentTimeMillis()
+    val existingReminder = state.reminders.firstOrNull {
+        it.profileId == state.activeProfileId &&
+            it.channelId == channel.id &&
+            it.startEpochSec == program.start
+    }
+    val canRemind = existingReminder != null ||
+        EpgGuide.reminderFor(
+            state.activeProfileId, channel, program, nowMs,
+        ) != null
+    val canRecord = program.end * 1000 > nowMs
+    NovaDialog(
+        onDismissRequest = onDismiss,
+        icon = Icons.Filled.LiveTv,
+        title = program.title,
+        subtitle = "${channel.name} · " +
+            "${formatEpochTime(program.start)}–" +
+            formatEpochTime(program.end),
+        buttons = {
+            GlassButton(
+                text = "Close", onClick = onDismiss,
+                modifier = Modifier.weight(1f), compact = true,
+            )
+            GradientButton(
+                text = "Watch",
+                icon = Icons.Filled.PlayArrow,
+                fitText = true,
+                modifier = Modifier.weight(1.15f),
+                onClick = onWatch,
+            )
+        },
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (program.description.isNotBlank()) {
+                NovaDialogText(program.description)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NovaChip(
+                    label = "Once",
+                    selected = !weekly,
+                    onClick = { weekly = false },
+                )
+                NovaChip(
+                    label = "Weekly",
+                    selected = weekly,
+                    onClick = { weekly = true },
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassButton(
+                    text = if (existingReminder != null) {
+                        "Reminder set"
+                    } else {
+                        "Remind me"
+                    },
+                    icon = Icons.Filled.Notifications,
+                    small = true,
+                    enabled = canRemind,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (existingReminder != null) {
+                            vm.removeReminder(existingReminder)
+                            NovaToast.makeText(
+                                context, "Reminder removed",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        } else if (
+                            vm.addReminder(channel, program)
+                        ) {
+                            NovaToast.makeText(
+                                context,
+                                "Reminder set for " +
+                                    program.title,
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            NovaToast.makeText(
+                                context,
+                                "Too late for a reminder",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
+                GlassButton(
+                    text = "Record",
+                    icon = Icons.Filled.FiberManualRecord,
+                    small = true,
+                    enabled = canRecord,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        scope.launch {
+                            val weekday = java.time.Instant
+                                .ofEpochSecond(program.start)
+                                .atZone(
+                                    java.time.ZoneId
+                                        .systemDefault(),
+                                ).dayOfWeek
+                            val rule = RecordingRule.fromProgram(
+                                id = RecordingEngine.ruleIdFor(
+                                    state.activeProfileId,
+                                    channel.id, program.start,
+                                ),
+                                profileId =
+                                    state.activeProfileId,
+                                channel = channel,
+                                program = program,
+                                weeklyDaysMask = if (weekly) {
+                                    RecordingRule.dayBit(weekday)
+                                } else {
+                                    0
+                                },
+                                createdAtMs =
+                                    System.currentTimeMillis(),
+                            )
+                            val refusal = RecordingEngine
+                                .scheduleRule(
+                                    context, rule,
+                                    maxConcurrent = state.catalog
+                                        ?.account
+                                        ?.maxConnections
+                                        ?: state.homeAccount
+                                            ?.maxConnections
+                                        ?: 1,
+                                )
+                            NovaToast.makeText(
+                                context,
+                                refusal
+                                    ?: "Recording scheduled",
+                                NovaToast.LENGTH_SHORT,
+                            ).show()
+                            if (refusal == null) onDismiss()
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+
 /** App lock gate: PIN, plus biometric when the device offers it. */
 @Composable
 fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
+    // FLAG_SECURE while locked (integration K).
+    SecureWindowEffect(true)
     val context = LocalContext.current
     var showPin by remember { mutableStateOf(false) }
     val biometricAvailable = remember {
@@ -1136,7 +1719,7 @@ fun KidsScreen(
                                 if (streamItem.type == ContentType.SERIES) {
                                     onOpenItem(streamItem, emptyList())
                                 } else {
-                                    onPlay(vm.playRequestFor(streamItem, emptyList()))
+                                    vm.playItem(streamItem, emptyList(), onPlay = onPlay)
                                 }
                             },
                             onToggleFavorite = { },

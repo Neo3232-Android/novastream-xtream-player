@@ -42,7 +42,7 @@ internal fun SettingsPlaybackGroup(vm: AppViewModel, settings: AppSettings, refs
             }
         }
         Text(
-            "Higher buffer = fewer stalls, slower start.",
+            L10n.t("Higher buffer = fewer stalls, slower start."),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextTertiary,
         )

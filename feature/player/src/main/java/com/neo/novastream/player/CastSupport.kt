@@ -40,10 +40,14 @@ class CastOptionsProvider : OptionsProvider {
 
 /**
  * Chromecast sender (v1.2.63) using Google's Default Media Receiver.
- * The TV fetches the stream itself: HLS/MP4 work best, raw TS is
- * unreliable, MKV is not supported by the default receiver, and
- * streams needing custom headers/CORS may fail on TV even though
- * they play on the phone. The player UI states this honestly.
+ * HLS/MP4 work best, raw TS is unreliable, and MKV is not
+ * supported by the default receiver. Audit C: the stream is
+ * served through the phone relay ([DlnaRelay] token URL,
+ * LAN-only) so the credential-bearing Xtream URL never reaches
+ * the TV; a direct credential send needs explicit warned
+ * consent ([CastCredentialGuard]). Relay HLS still depends on
+ * the receiver fetching LAN playlists/segments, so a load
+ * failure falls back to that consent gate, never silently.
  */
 /** Survives episode change so "cast next episode" can auto-load. */
 var pendingCastNextEpisode: Boolean = false
@@ -190,6 +194,134 @@ object CastGate {
     }
 }
 
+/**
+ * Chromecast credential gate (audit C).
+ *
+ * An Xtream stream URL carries the account login in the path
+ * (/movie/USER/PASS/id.mkv) or query. Handing that URL to a
+ * Chromecast receiver gives the login to the TV (and anything
+ * that can read the receiver's media session), so it must never
+ * be sent silently. The phone relay ([DlnaRelay]) already
+ * serves the stream on the LAN behind a random token path with
+ * a LAN-only allowlist, keeping the credential URL on the
+ * phone — Chromecast now routes through it exactly like DLNA.
+ * Only when no relay is available (no LAN address) or the
+ * receiver cannot fetch the relay may the direct URL go out,
+ * and then only after the user explicitly taps "Send anyway"
+ * having been told the login is in the URL.
+ *
+ * Pure + unit-tested; parsing is manual so it runs on the JVM.
+ */
+object CastCredentialGuard {
+
+    enum class Route {
+        /** Serve through the phone relay token URL. */
+        RELAY,
+
+        /** No credentials in the URL: direct send is safe. */
+        DIRECT,
+
+        /** Credential URL and no relay: warn, need consent. */
+        NEEDS_CONSENT,
+
+        /** Receiver can never fetch this (phone storage). */
+        UNSUPPORTED,
+    }
+
+    private val sensitiveKeys = setOf(
+        "username", "user", "password", "pass", "pwd", "token",
+        "access_token", "auth", "api_key", "apikey", "session",
+        "signature", "sig", "key",
+    )
+
+    private val xtreamTypes = setOf(
+        "live", "movie", "series", "timeshift",
+    )
+
+    /**
+     * True when [url] embeds a login/secret: URL userinfo, a
+     * sensitive query parameter, or the Xtream
+     * /live|movie|series/USER/PASS/… path shape. The relay's
+     * own /s/TOKEN/video.ext URL is deliberately NOT flagged:
+     * it is a short-lived LAN-only token, not the account
+     * login, and flagging it would block the safe route.
+     */
+    fun isCredentialBearing(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        val schemeEnd = trimmed.indexOf("://")
+        if (schemeEnd < 0) return false
+        val rest = trimmed.substring(schemeEnd + 3)
+        val authority = rest.substringBefore('/')
+            .substringBefore('?').substringBefore('#')
+        if ('@' in authority) return true
+        val pathAndQuery = rest.substring(authority.length)
+        val path = pathAndQuery.substringBefore('?')
+            .substringBefore('#')
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        if (segments.size >= 4 &&
+            segments[0].lowercase() in xtreamTypes
+        ) {
+            return true
+        }
+        val query = pathAndQuery.substringAfter('?', "")
+            .substringBefore('#')
+        if (query.isNotEmpty()) {
+            for (pair in query.split('&', ';')) {
+                val key = pair.substringBefore('=')
+                    .trim().lowercase()
+                if (key in sensitiveKeys) return true
+            }
+        }
+        val lower = trimmed.lowercase()
+        return "username=" in lower || "password=" in lower
+    }
+
+    /**
+     * Decide how a cast load may proceed. [relayUrl] is the
+     * phone-relay LAN URL when the relay started, else blank.
+     * [directConsent] is true only after the user was warned
+     * and explicitly chose to send the credential URL direct.
+     */
+    fun route(
+        url: String,
+        relayUrl: String,
+        directConsent: Boolean,
+    ): Route = when {
+        url.startsWith("file:") || url.startsWith("content:") ->
+            Route.UNSUPPORTED
+        relayUrl.startsWith("http") && !directConsent ->
+            Route.RELAY
+        isCredentialBearing(url) && !directConsent ->
+            Route.NEEDS_CONSENT
+        else -> Route.DIRECT
+    }
+
+    /**
+     * Poster/subtitle URL safe to hand the receiver, or "" to
+     * omit it: non-http and credential-bearing aux URLs are
+     * dropped rather than leaked alongside the stream.
+     */
+    fun safeAuxUrl(url: String): String =
+        if (url.startsWith("http") && !isCredentialBearing(url)) {
+            url
+        } else {
+            ""
+        }
+
+    /** Warning shown before a direct credential send. */
+    const val DIRECT_WARNING: String =
+        "Couldn't play through your phone, and this stream's " +
+            "address contains your server login. Sending it " +
+            "directly gives that login to the TV. Tap " +
+            "\"Send anyway\" only if you trust this TV."
+
+    /** Info shown when the relay route protects the login. */
+    const val RELAY_NOTE: String =
+        "Plays through your phone so your server login never " +
+            "reaches the TV. Keep Streamora open while casting."
+}
+
 object CastSupport {
 
     /**
@@ -248,12 +380,27 @@ object CastSupport {
         startMs: Long,
         subtitleUrl: String = "",
         subtitleLanguage: String = "",
+        // Audit C: only an explicit, warned user choice may
+        // send a credential-bearing URL to the receiver. Every
+        // other path must pass the relay token URL instead.
+        allowCredentialDirect: Boolean = false,
         onResult: (Boolean, String) -> Unit,
     ) {
+        if (!allowCredentialDirect &&
+            CastCredentialGuard.isCredentialBearing(url)
+        ) {
+            onResult(false, CastCredentialGuard.DIRECT_WARNING)
+            return
+        }
+        // Aux URLs get the same protection: a credential
+        // poster/subtitle is omitted, never leaked.
+        val safePosterUrl = CastCredentialGuard.safeAuxUrl(posterUrl)
+        val safeSubtitleUrl =
+            CastCredentialGuard.safeAuxUrl(subtitleUrl)
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, title)
-            if (posterUrl.startsWith("http")) {
-                addImage(WebImage(Uri.parse(posterUrl)))
+            if (safePosterUrl.startsWith("http")) {
+                addImage(WebImage(Uri.parse(safePosterUrl)))
             }
         }
         val mediaInfo = MediaInfo.Builder(url)
@@ -267,8 +414,8 @@ object CastSupport {
             .apply {
                 // External subtitle track where the receiver supports
                 // it (remote SRT/VTT URL only; local files can't cast).
-                if (subtitleUrl.startsWith("http")) {
-                    val mime = if (subtitleUrl.contains(".vtt", true)) {
+                if (safeSubtitleUrl.startsWith("http")) {
+                    val mime = if (safeSubtitleUrl.contains(".vtt", true)) {
                         "text/vtt"
                     } else {
                         "application/x-subrip"
@@ -276,7 +423,7 @@ object CastSupport {
                     setMediaTracks(
                         listOf(
                             MediaTrack.Builder(1L, MediaTrack.TYPE_TEXT)
-                                .setContentId(subtitleUrl)
+                                .setContentId(safeSubtitleUrl)
                                 .setContentType(mime)
                                 .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
                                 .setLanguage(
@@ -294,7 +441,7 @@ object CastSupport {
             .setAutoplay(true)
             .setCurrentTime(if (isLive) 0L else startMs.coerceAtLeast(0L))
             .apply {
-                if (subtitleUrl.startsWith("http")) {
+                if (safeSubtitleUrl.startsWith("http")) {
                     setActiveTrackIds(longArrayOf(1L))
                 }
             }

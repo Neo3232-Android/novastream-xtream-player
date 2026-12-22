@@ -18,6 +18,14 @@ import kotlinx.coroutines.flow.StateFlow
  * Implementations are thin delegations: no behaviour, timing,
  * caching or threading change versus the direct calls they
  * replace. AppContainer is the one construction site.
+ *
+ * Boundary contract (audit E): no Room, DataStore, SQLite or
+ * OkHttp type appears in any repository interface -- persistence
+ * and transport stay inside :data, behind Store/XtreamApi. The
+ * one deliberate exception is PagingData in
+ * [CatalogRepository.orderedPagingFlow], because the browse grid
+ * consumes it directly. V227AuditETest enforces this by
+ * reflection so the boundary cannot silently leak again.
  */
 
 // ---------------------------------------------------------------- catalog
@@ -83,6 +91,11 @@ class DefaultCatalogRepository(
     @Volatile
     private var cachedApi: Pair<String, XtreamApi>? = null
 
+    // Synchronized so the interface contract ("one shared client
+    // per user-agent") actually holds under concurrent first
+    // calls: the previous check-then-act could build two clients
+    // (two connection pools) and keep whichever wrote last.
+    @Synchronized
     override fun api(userAgent: String): XtreamApi {
         val cached = cachedApi
         if (cached != null && cached.first == userAgent) {
@@ -139,25 +152,28 @@ class DefaultCatalogRepository(
         type: ContentType,
         ordered: List<StreamItem>,
         pageSize: Int,
-    ): Flow<PagingData<StreamItem>> = Pager(
-        config = PagingConfig(
-            pageSize = pageSize,
-            initialLoadSize = minOf(pageSize, 90),
-            // Load well ahead of the viewport so an append never
-            // lands mid-fling; placeholders stay off so the grid
-            // never shows a placeholder card of the wrong height
-            // (masonry natural-aspect posters). The UI keeps the
-            // in-memory grid painted until the first Room page
-            // is ready, then swaps by identical item keys.
-            prefetchDistance = 60,
-            enablePlaceholders = false,
-        ),
-        pagingSourceFactory = {
-            OrderedCatalogPagingSource(ordered) { ids ->
-                store.catalogItemsByIds(profileId, type, ids)
-            }
-        },
-    ).flow
+    ): Flow<PagingData<StreamItem>> {
+        require(pageSize > 0) { "pageSize must be positive" }
+        return Pager(
+            config = PagingConfig(
+                pageSize = pageSize,
+                initialLoadSize = minOf(pageSize, 90),
+                // Load well ahead of the viewport so an append never
+                // lands mid-fling; placeholders stay off so the grid
+                // never shows a placeholder card of the wrong height
+                // (masonry natural-aspect posters). The UI keeps the
+                // in-memory grid painted until the first Room page
+                // is ready, then swaps by identical item keys.
+                prefetchDistance = 60,
+                enablePlaceholders = false,
+            ),
+            pagingSourceFactory = {
+                OrderedCatalogPagingSource(ordered) { ids ->
+                    store.catalogItemsByIds(profileId, type, ids)
+                }
+            },
+        ).flow
+    }
 }
 
 /**
@@ -194,6 +210,14 @@ class OrderedCatalogPagingSource(
         params: LoadParams<Int>,
     ): LoadResult<Int, StreamItem> {
         val start = params.key ?: 0
+        if (start < 0) {
+            // Paging never sends a negative key, but a bad key must
+            // be a load error (UI falls back to the in-memory grid),
+            // never a subList crash escaping load().
+            return LoadResult.Error(
+                IllegalStateException("Negative paging key: $start"),
+            )
+        }
         if (start >= ordered.size) {
             return LoadResult.Page(
                 data = emptyList(),

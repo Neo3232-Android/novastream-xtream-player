@@ -268,11 +268,12 @@ class SmartCollectionsSubtitleWatchTest {
 
     @Test
     fun watchTogetherCryptoTopicAndSync() {
-        val code = "ABCD-2345"
+        // 12-char code (legacy 8-char codes no longer join).
+        val code = "ABCD-EFGH-JKMN"
         val encrypted = WatchTogether.encrypt(code, "hello room")
         assertFalse(encrypted.contains("hello"))
         assertEquals("hello room", WatchTogether.decrypt(code, encrypted))
-        assertEquals(null, WatchTogether.decrypt("WXYZ-9999", encrypted))
+        assertEquals(null, WatchTogether.decrypt("WXYZ-2345-6789", encrypted))
         assertFalse(WatchTogether.topicFor(code).contains("ABCD"))
         // No speed correction: only pause / scheduled resume / hard seek.
         assertEquals(

@@ -55,4 +55,54 @@ object DownloadsViewModel {
             entry.sizeBytes <= 0L
         if (interrupted) entry.copy(paused = true) else entry
     }
+
+    /**
+     * Entries interrupted by process death that were NOT paused
+     * by the user: these auto-resume once the catalog can
+     * re-resolve them (audit integration H). User-paused entries
+     * are never auto-resumed — pause is an explicit choice.
+     * Same interruption predicate as [markInterruptedAsPaused],
+     * which still marks them paused in storage until the
+     * auto-resume actually starts, so a second death before
+     * the catalog loads loses nothing.
+     */
+    fun autoResumeEntries(
+        entries: List<DownloadEntry>,
+        activeIds: Set<Long>,
+        completedIds: Set<Long>,
+    ): List<DownloadEntry> = entries.filter { entry ->
+        entry.downloadId < 0 &&
+            !entry.paused &&
+            entry.downloadId !in activeIds &&
+            entry.downloadId !in completedIds &&
+            entry.storageUri.isBlank() &&
+            entry.sizeBytes <= 0L
+    }
+
+    /**
+     * True when [entry] has no usable bundled subtitle in
+     * [language] (the download-subtitle setting; blank = the
+     * feature is off, so nothing is ever "missing").
+     */
+    fun needsSubtitle(entry: DownloadEntry, language: String): Boolean {
+        if (language.isBlank()) return false
+        return entry.subtitles.none {
+            it.language.equals(language, ignoreCase = true) &&
+                it.fileName.isNotBlank()
+        }
+    }
+
+    /**
+     * Newest entries still missing their bundled subtitle,
+     * bounded so a startup retry pass can never burst the
+     * subtitle provider (audit integration H).
+     */
+    fun subtitleRetryEntries(
+        entries: List<DownloadEntry>,
+        language: String,
+        cap: Int = 10,
+    ): List<DownloadEntry> = entries
+        .filter { needsSubtitle(it, language) }
+        .sortedByDescending { it.createdAt }
+        .take(cap.coerceAtLeast(0))
 }

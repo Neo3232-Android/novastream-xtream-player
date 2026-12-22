@@ -289,9 +289,11 @@ class SyncViewModel(
                         currentSnapshot, localAtStart, nowMs,
                     )
                 }
+                // Cross-platform winner rule (integration K):
+                // identical tie-breaks on every platform.
                 val merged = BridgeSync.normalize(
-                    BridgeCrypto.mergeStates(
-                        result.state, currentPrepared.state,
+                    BridgeSync.mergeCrossPlatform(
+                        result.state, currentPrepared.state, nowMs,
                     ),
                     nowMs,
                     currentSnapshot.deviceId,

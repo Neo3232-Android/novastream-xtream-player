@@ -1,0 +1,28 @@
+# Streamora detekt overrides (audit J), layered on the default
+# config via buildUponDefaultConfig in the root build file.
+# Keep this small: pre-existing findings belong in the per-module
+# baselines, not in disabled rules. Generate/refresh baselines
+# with ./gradlew detektBaseline, review the diff, then commit.
+config:
+  validation: true
+  warningsAsErrors: false
+build:
+  maxIssues: 0
+style:
+  # Compose layout code legitimately runs long; line length is
+  # already kept readable by hand and lint. Magic numbers and
+  # wildcard imports stay on (defaults).
+  MaxLineLength:
+    active: false
+complexity:
+  LongMethod:
+    active: true
+    threshold: 120
+    ignoreAnnotated:
+      - 'Composable'
+  LongParameterList:
+    active: true
+    functionThreshold: 10
+    constructorThreshold: 12
+    ignoreAnnotated:
+      - 'Composable'

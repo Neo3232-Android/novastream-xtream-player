@@ -47,6 +47,9 @@ data class AuthTestOutcome(
     val primaryErrorMessage: String? = null,
 )
 
+/** Cleartext-login risk level (see XtreamApi.cleartextLoginRisk). */
+enum class CleartextLoginRisk { NONE, LOCAL_NETWORK, PUBLIC }
+
 /**
  * Xtream Codes player_api.php client + M3U playlist parser.
  * Credentials are only ever sent to the server the user entered, and are never logged.
@@ -116,6 +119,77 @@ class XtreamApi(private val userAgent: String) {
             val host = if (url.host.contains(':')) "[${url.host}]" else url.host
             return "${url.scheme}://$host$portPart"
         }
+
+        /**
+         * Cleartext-login risk of a user-entered server (audit F).
+         * Xtream credentials ride in the request URL, so any http
+         * server exposes them on the path. The old UI check only
+         * matched an explicit "http://" prefix, but a scheme-less
+         * "host:8080" normalizes to http too and warned about
+         * nothing. LOCAL_NETWORK (loopback/private/.local) still
+         * warns, with softer wording available to the UI.
+         */
+        fun cleartextLoginRisk(rawServer: String): CleartextLoginRisk {
+            val normalized = normalizeServer(rawServer)
+            if (normalized.isBlank()) return CleartextLoginRisk.NONE
+            val url = normalized.toHttpUrlOrNull()
+                ?: return CleartextLoginRisk.NONE
+            if (url.scheme != "http") return CleartextLoginRisk.NONE
+            val host = url.host.lowercase()
+            val local = host == "localhost" || host.endsWith(".local") ||
+                host == "::1" || host.startsWith("127.") ||
+                host.startsWith("10.") || host.startsWith("192.168.") ||
+                Regex("""172\.(1[6-9]|2\d|3[01])\..*""").matches(host) ||
+                host.startsWith("169.254.") ||
+                (host.startsWith("fc") && ':' in host) ||
+                (host.startsWith("fd") && ':' in host) ||
+                host.startsWith("fe80:")
+            return if (local) {
+                CleartextLoginRisk.LOCAL_NETWORK
+            } else {
+                CleartextLoginRisk.PUBLIC
+            }
+        }
+
+        /** True when the login form must show the unencrypted-
+         *  credentials warning for [rawServer] (primary or backup). */
+        fun needsCleartextLoginWarning(rawServer: String): Boolean =
+            cleartextLoginRisk(rawServer) != CleartextLoginRisk.NONE
+
+        /**
+         * First-load incremental publish (audit F): a partial
+         * catalog holding the sections fetched so far, so Live can
+         * paint while Movies/Series still download instead of the
+         * loading screen holding until the slowest section lands.
+         * Unfetched sections stay empty and [Catalog.fetchedAt]
+         * stays 0 — a partial must never be cached or treated as
+         * fresh. Only for a genuine first load (no usable previous
+         * catalog); a refresh keeps showing the whole old catalog
+         * until the whole new one is ready.
+         */
+        fun shouldPublishPartial(previous: Catalog?): Boolean =
+            previous == null ||
+                (previous.live.isEmpty() && previous.vod.isEmpty() &&
+                    previous.series.isEmpty())
+
+        fun partialCatalog(
+            account: AccountInfo?,
+            liveCategories: List<Category> = emptyList(),
+            live: List<StreamItem> = emptyList(),
+            vodCategories: List<Category> = emptyList(),
+            vod: List<StreamItem> = emptyList(),
+            seriesCategories: List<Category> = emptyList(),
+            series: List<StreamItem> = emptyList(),
+        ): Catalog = Catalog(
+            liveCategories = liveCategories,
+            vodCategories = vodCategories,
+            seriesCategories = seriesCategories,
+            live = live,
+            vod = CanonicalId.enrich(vod),
+            series = CanonicalId.enrich(series),
+            account = account,
+            fetchedAt = 0L,
+        )
 
         fun liveUrl(profile: Profile, password: String, streamId: String, format: StreamFormat): String {
             val ext = if (format == StreamFormat.TS) "ts" else "m3u8"
@@ -199,9 +273,6 @@ class XtreamApi(private val userAgent: String) {
         }
         return count
     }
-
-    private suspend fun getText(url: String, label: String = "Server"): String =
-        getTextWithMeta(url, label).text
 
     private suspend fun getTextWithMeta(
         url: String,
@@ -742,8 +813,12 @@ class XtreamApi(private val userAgent: String) {
                 isAdult = o.bool("is_adult"),
                 canonicalId = CanonicalId.fromFields(
                     mapOf(
-                        "imdb_id" to o.firstStr("imdb_id", "imdb"),
-                        "tmdb_id" to o.firstStr("tmdb_id", "tmdb"),
+                        "imdb_id" to o.firstStr(
+                            "imdb_id", "imdb", "imdbId", "imdb_code",
+                        ),
+                        "tmdb_id" to o.firstStr(
+                            "tmdb_id", "tmdb", "tmdbId", "themoviedb_id",
+                        ),
                     ),
                     type,
                 ),
@@ -819,6 +894,7 @@ class XtreamApi(private val userAgent: String) {
         onBytes: (step: String, received: Long, total: Long) -> Unit = { _, _, _ -> },
         onSectionBytes: (step: String, bytes: Long) -> Unit = { _, _ -> },
         onWarning: (message: String) -> Unit = {},
+        onPartial: (Catalog) -> Unit = {},
     ): Catalog {
         val account = authenticate(profile, password)
         onProgress("account", 0)
@@ -885,12 +961,28 @@ class XtreamApi(private val userAgent: String) {
         val live = section(
             "live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live,
         )
+        if (shouldPublishPartial(previous)) {
+            onPartial(
+                partialCatalog(
+                    account, liveCategories = liveCats, live = live,
+                )
+            )
+        }
         val vodCats = categories(
             "get_vod_categories", ContentType.VOD, previous?.vodCategories,
         )
         val vod = section(
             "vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod,
         )
+        if (shouldPublishPartial(previous)) {
+            onPartial(
+                partialCatalog(
+                    account,
+                    liveCategories = liveCats, live = live,
+                    vodCategories = vodCats, vod = vod,
+                )
+            )
+        }
         val seriesCats = categories(
             "get_series_categories", ContentType.SERIES, previous?.seriesCategories,
         )
@@ -902,8 +994,8 @@ class XtreamApi(private val userAgent: String) {
             vodCategories = vodCats,
             seriesCategories = seriesCats,
             live = live,
-            vod = vod,
-            series = series,
+            vod = CanonicalId.enrich(vod),
+            series = CanonicalId.enrich(series),
             account = account,
             // A catalog with any fallen-back section is NOT fresh:
             // keep the previous timestamp so auto-refresh retries
@@ -937,6 +1029,19 @@ class XtreamApi(private val userAgent: String) {
                 backdropCandidates(info) + listOf(item.backdrop),
                 info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
             ),
+            canonicalId = item.canonicalId.ifBlank {
+                CanonicalId.fromFields(
+                    mapOf(
+                        "imdb_id" to info.firstStr(
+                            "imdb_id", "imdb", "imdbId", "imdb_code",
+                        ),
+                        "tmdb_id" to info.firstStr(
+                            "tmdb_id", "tmdb", "tmdbId", "themoviedb_id",
+                        ),
+                    ),
+                    item.type,
+                )
+            },
         )
     }
 
@@ -983,6 +1088,19 @@ class XtreamApi(private val userAgent: String) {
                 backdropCandidates(info) + listOf(item.backdrop),
                 info.firstStr("cover", "cover_big").ifBlank { item.icon },
             ),
+            canonicalId = item.canonicalId.ifBlank {
+                CanonicalId.fromFields(
+                    mapOf(
+                        "imdb_id" to info.firstStr(
+                            "imdb_id", "imdb", "imdbId", "imdb_code",
+                        ),
+                        "tmdb_id" to info.firstStr(
+                            "tmdb_id", "tmdb", "tmdbId", "themoviedb_id",
+                        ),
+                    ),
+                    item.type,
+                )
+            },
         ) else item
 
         val episodes = mutableListOf<Episode>()

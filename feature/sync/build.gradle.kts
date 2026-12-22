@@ -13,6 +13,15 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    // Audit E: lint is a gate in every module (CI runs
+    // lintDebug+lintRelease per module), not just :app. Errors
+    // fail; warnings stay warnings until the existing backlog is
+    // triaged -- flipping warningsAsErrors blind would turn CI
+    // red on pre-existing findings nobody has reviewed.
+    lint {
+        abortOnError = true
+        checkDependencies = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -26,6 +35,8 @@ kotlin {
 }
 
 dependencies {
-    api(project(":data"))
-    api(libs.kotlinx.coroutines.android)
+    // implementation throughout (audit E): the only consumer is
+    // :app, which declares :data and coroutines itself.
+    implementation(project(":data"))
+    implementation(libs.kotlinx.coroutines.android)
 }

@@ -65,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -545,8 +546,46 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                             fontWeight = FontWeight.ExtraBold,
                         )
                     }
+                    // Scrub thumbnail: local downloads only
+                    // (ScrubThumbnails policy), bucket-keyed
+                    // so dragging does not extract per pixel.
+                    val scrubContext =
+                        androidx.compose.ui.platform
+                            .LocalContext.current
+                    val scrubBucket = if (refs.scrubbing) {
+                        PlayerAuditC.scrubThumbnailBucketMs(
+                            (refs.scrubValue * refs.durationMs)
+                                .toLong(),
+                            refs.durationMs,
+                        )
+                    } else {
+                        -1L
+                    }
+                    val scrubThumb by produceState<
+                        androidx.compose.ui.graphics.ImageBitmap?
+                    >(
+                        initialValue = null,
+                        refs.request.url, scrubBucket,
+                        refs.durationMs,
+                    ) {
+                        value = if (scrubBucket >= 0L) {
+                            ScrubThumbnails.thumbnail(
+                                scrubContext,
+                                refs.request.url,
+                                scrubBucket,
+                                refs.durationMs,
+                            )
+                        } else {
+                            null
+                        }
+                    }
                     NovaSeekBar(
                         compact = landscape,
+                        scrubThumbnail = scrubThumb,
+                        reserveThumbnailSpace =
+                            ScrubThumbnails.allowed(
+                                refs.request.url,
+                            ),
                         positionMs = refs.positionMs,
                         durationMs = refs.durationMs,
                         bufferedMs = refs.bufferedMs,

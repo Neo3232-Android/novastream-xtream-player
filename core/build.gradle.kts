@@ -14,6 +14,15 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    // Audit E: lint is a gate in every module (CI runs
+    // lintDebug+lintRelease per module), not just :app. Errors
+    // fail; warnings stay warnings until the existing backlog is
+    // triaged -- flipping warningsAsErrors blind would turn CI
+    // red on pre-existing findings nobody has reviewed.
+    lint {
+        abortOnError = true
+        checkDependencies = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -27,8 +36,14 @@ kotlin {
 }
 
 dependencies {
+    // api: @Serializable models and their generated serializers are
+    // the public surface every consumer compiles against.
     api(libs.kotlinx.serialization.json)
-    // Models carry @Immutable for Compose stability; annotation only.
+    // Models carry @Immutable for Compose stability. This stays
+    // api (audit E, deliberately): the annotation is on the
+    // public model classes, and :feature:sync compiles against
+    // those models without declaring Compose itself, so demoting
+    // it is not proven compile-safe for that consumer.
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)
 }

@@ -32,8 +32,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 230
-        versionName = "1.2.226"
+        versionCode = 231
+        versionName = "1.2.227"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
@@ -91,6 +91,16 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Audit E coverage: JaCoCo unit-test coverage is opt-in
+            // (-Pstreamora.coverage=true, CI report step on push /
+            // manual runs only) so the normal unit-test gate never
+            // pays the instrumentation overhead or timing noise.
+            // Report-only: no threshold until a baseline exists.
+            enableUnitTestCoverage =
+                providers.gradleProperty("streamora.coverage")
+                    .map { it.toBoolean() }
+                    .orElse(false)
+                    .get()
             // Always the default debug key, even when the production
             // keystore env vars are present: debug/instrumented APKs
             // must never be signed with the production key.
@@ -109,6 +119,17 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // Audit E: lint is a gate in every module. CI lints each
+    // module explicitly (debug + release), so :app does not also
+    // lint its dependencies (checkDependencies stays off to avoid
+    // double-reporting the same library findings). Errors fail;
+    // warnings stay warnings until the existing backlog is
+    // triaged.
+    lint {
+        abortOnError = true
+        checkDependencies = false
     }
 
     buildFeatures {
@@ -198,17 +219,18 @@ dependencies {
     implementation(project(":feature:detail"))
     implementation(project(":feature:player"))
     implementation(project(":feature:sync"))
-    implementation(libs.androidx.room3.runtime)
-    implementation(libs.androidx.room3.paging)
+    // No Room/SQLite/DataStore here (audit E): persistence is a
+    // :data implementation detail behind Store/repositories, and
+    // nothing in :app (main, test or androidTest) imports those
+    // libraries. Paging stays: the browse grid consumes
+    // PagingData/LazyPagingItems directly.
     implementation(libs.androidx.paging.runtime)
     implementation(libs.androidx.paging.compose)
-    implementation(libs.androidx.sqlite.framework)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.biometric)
 
     implementation(platform(libs.compose.bom))

@@ -23,7 +23,7 @@ internal fun SettingsSecurityGroup(vm: AppViewModel, settings: AppSettings, refs
     ) {
         if (settings.appLockEnabled) {
             Text(
-                "App lock is on (PIN + fingerprint/face when available).",
+                L10n.t("App lock is on (PIN + fingerprint/face when available)."),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -61,7 +61,7 @@ internal fun SettingsSecurityGroup(vm: AppViewModel, settings: AppSettings, refs
     ) {
         if (settings.parentalEnabled) {
             Text(
-                "Adult categories are hidden behind your PIN.",
+                L10n.t("Adult categories are hidden behind your PIN."),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -70,7 +70,7 @@ internal fun SettingsSecurityGroup(vm: AppViewModel, settings: AppSettings, refs
             }
         } else {
             Text(
-                "Hide adult categories and channels behind a 4-digit PIN.",
+                L10n.t("Hide adult categories and channels behind a 4-digit PIN."),
                 style = MaterialTheme.typography.bodyMedium,
             )
             GlassButton(text = "Set PIN and enable", small = true, compact = true, onClick = { refs.showPinSetup = true })

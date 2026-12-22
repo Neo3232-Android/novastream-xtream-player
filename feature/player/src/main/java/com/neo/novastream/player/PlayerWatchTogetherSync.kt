@@ -8,8 +8,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.SubtitleSearch
@@ -177,34 +181,17 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
             WatchTogether.SyncAction.NONE -> Unit
         }
     }
-    // Buffering: guest tells room; host pauses room, then scheduled
-    // resume for everyone when the guest is ready again.
-    var wtWasBuffering by remember { mutableStateOf(false) }
+    // Buffering (audit C): BOTH roles report local buffering
+    // through noteLocalBuffering — a buffering host pauses the
+    // room exactly like a buffering guest (previously only
+    // guests signalled and guests played ahead of a buffering
+    // host until the next state hard-seeked them back).
+    // Transition-only inside the session, so reporting every
+    // change is safe. Resume stays host-authoritative via the
+    // roomPausedForBuffering effect below / host state.
     LaunchedEffect(refs.isBuffering, refs.wtSession.code) {
-        if (!WatchTogetherSession.active || refs.wtSession.isHost) {
-            return@LaunchedEffect
-        }
-        if (refs.isBuffering && !wtWasBuffering) {
-            wtWasBuffering = true
-            WatchTogetherSession.send(
-                WatchTogether.Message(
-                    kind = "buffering",
-                    memberId = WatchTogetherSession.memberId,
-                    memberName = "Guest",
-                    sentAtHostMs = System.currentTimeMillis(),
-                )
-            )
-        } else if (!refs.isBuffering && wtWasBuffering) {
-            wtWasBuffering = false
-            WatchTogetherSession.send(
-                WatchTogether.Message(
-                    kind = "ready",
-                    memberId = WatchTogetherSession.memberId,
-                    memberName = "Guest",
-                    sentAtHostMs = System.currentTimeMillis(),
-                )
-            )
-        }
+        if (!WatchTogetherSession.active) return@LaunchedEffect
+        WatchTogetherSession.noteLocalBuffering(refs.isBuffering)
     }
     // Scheduled room pause (Room options): host sets it, the
     // schedule rides every host state, and BOTH sides pause
@@ -239,7 +226,14 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
         if (!WatchTogetherSession.active || !refs.wtSession.isHost) {
             return@LaunchedEffect
         }
-        if (refs.wtSession.roomPausedForBuffering && refs.player.isPlaying) {
+        // playWhenReady, not isPlaying: a buffering host is
+        // not "playing" yet must still pause the room and
+        // scheduled-resume it; an intentionally paused host
+        // (playWhenReady false) is never force-resumed when a
+        // member finishes buffering.
+        if (refs.wtSession.roomPausedForBuffering &&
+            refs.player.playWhenReady
+        ) {
             wtHostPausedForBuffer = true
             refs.player.pause()
             refs.gestureHint = "Watch Together: paused, a member is buffering"
@@ -255,14 +249,98 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
     }
 }
 
+/**
+ * Sheet host + session persistence/invite wiring (audit C),
+ * exact sheet design untouched: the sheet itself is unchanged,
+ * this host owns storage around it.
+ *
+ * Persistence: the active room (code/role/name only — never a
+ * signing key, see WatchTogether.PersistedSession) is stored
+ * in private SharedPreferences and restored once when the
+ * player is entered after process death, so a guest rejoins
+ * the same room and a host re-creates it. Leaving the room
+ * clears storage; an expired/legacy record never restores.
+ *
+ * Invite: creating a room copies the shareable invite text
+ * (title + grouped code + deep link) so it can be pasted
+ * anywhere; the sheet's tap-to-copy code card is unchanged.
+ * Pasting an invite joins via
+ * AppViewModel.joinWatchTogetherInvite / WatchTogether
+ * .parseInvite.
+ */
 @androidx.media3.common.util.UnstableApi
 @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerWatchTogetherSheetHost(refs: PlayerRefs) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val session by WatchTogetherSession.state.collectAsState()
+    val prefs = remember(context) {
+        context.getSharedPreferences(
+            "watch_together", android.content.Context.MODE_PRIVATE,
+        )
+    }
+    var restoreDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!WatchTogetherSession.active) {
+            val persisted = prefs.getString("persisted_session", null)
+                ?.let { WatchTogether.decodePersistedSession(it) }
+            if (persisted != null) {
+                WatchTogetherSession.start(
+                    code = persisted.code,
+                    isHost = persisted.isHost,
+                    memberName = persisted.memberName.ifBlank {
+                        if (persisted.isHost) "Host" else "Guest"
+                    },
+                )
+                refs.gestureHint =
+                    "Watch Together: rejoined room " +
+                        persisted.code
+            } else {
+                prefs.edit().remove("persisted_session").apply()
+            }
+        }
+        restoreDone = true
+    }
+    LaunchedEffect(
+        restoreDone, session.code, session.isHost,
+        WatchTogetherSession.active,
+    ) {
+        if (!restoreDone) return@LaunchedEffect
+        if (WatchTogetherSession.active &&
+            WatchTogether.isJoinableRoomCode(session.code)
+        ) {
+            prefs.edit().putString(
+                "persisted_session",
+                WatchTogether.encodePersistedSession(
+                    WatchTogether.PersistedSession(
+                        code = session.code,
+                        isHost = session.isHost,
+                        memberName = session.members[
+                            WatchTogetherSession.memberId
+                        ].orEmpty(),
+                        savedAtMs = System.currentTimeMillis(),
+                    ),
+                ),
+            ).apply()
+        } else if (!WatchTogetherSession.active) {
+            prefs.edit().remove("persisted_session").apply()
+        }
+    }
     if (refs.showWatchTogether) {
         WatchTogetherSheet(
             onDismiss = { refs.showWatchTogether = false },
-            onRoomCreated = { code -> refs.gestureHint = "Room $code created" },
+            onRoomCreated = { code ->
+                clipboard.setText(
+                    AnnotatedString(
+                        WatchTogether.inviteText(
+                            code, refs.request.title,
+                        ),
+                    ),
+                )
+                refs.gestureHint =
+                    "Room $code created — invite copied"
+            },
         )
     }
 }

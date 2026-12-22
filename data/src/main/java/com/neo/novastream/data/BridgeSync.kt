@@ -28,12 +28,22 @@ import java.net.URI
  *
  * Identity boundary: local profile/viewer UUIDs differ per device, so
  * records are scoped by a hash of profile type+name and viewer
- * name+maturity. On apply, rows are remapped to the matching local
- * profile/viewer (falling back to the active profile/default viewer),
- * preserving local-only fields such as directUrl. Downloads are
- * entirely local and never enter Bridge sync (v1.2.191).
+ * name+maturity. On apply, rows are remapped ONLY to a strictly
+ * matching local profile (sync UUID, scope, legacy scope, or unique
+ * name+type) — never to the active profile (audit v1.2.226: unknown-
+ * profile rows polluted the active profile). Unknown-profile records
+ * are held in the vault/shadow untouched until that profile exists
+ * here. A known profile's unknown viewer is created (name/maturity/
+ * settings propagate) instead of being folded into the default
+ * viewer; only the legacy unnamed/"Main" adult viewer maps to the
+ * default. Local-only fields such as directUrl are preserved.
+ * Downloads are entirely local and never enter Bridge sync
+ * (v1.2.191).
  */
 object BridgeSync {
+
+    /** Newest favorites kept per profile+viewer scope in the vault. */
+    const val MAX_FAVORITES_PER_SCOPE = 1000
 
     data class Snapshot(
         val profiles: List<Profile>,
@@ -46,6 +56,19 @@ object BridgeSync {
         val globalSettings: AppSettings,
         val deviceId: String,
         val deviceName: String,
+        /** App version stamped into locally written records
+         *  (CrossPlatformSync xp_app). "" until the host passes
+         *  it; stamping still records protocol/platform/caps. */
+        val appVersion: String = "",
+        // Watched / My List groups / hidden categories / taste
+        // (integration K): transported as per-row records in
+        // the settings collection (kinds watched/fav-group/
+        // hidden-category/taste) so reference clients preserve
+        // them instead of dropping an unknown collection.
+        val watched: List<FavItem> = emptyList(),
+        val favGroups: List<FavGroup> = emptyList(),
+        val hiddenCategories: List<HiddenCategory> = emptyList(),
+        val tasteSignals: List<TasteEntry> = emptyList(),
     )
 
     data class PreparedLocal(
@@ -64,14 +87,26 @@ object BridgeSync {
         val profiles: List<Profile> = emptyList(),
         val representedIds: Map<String, List<String>>,
         val deviceNames: List<String>,
+        /** Newer-protocol records held (not applied, not
+         *  represented, never tombstoned) per collection. They
+         *  stay in the caller's shadow/vault untouched. */
+        val heldRecordIds: Map<String, List<String>> = emptyMap(),
+        val watched: List<FavItem> = emptyList(),
+        val favGroups: List<FavGroup> = emptyList(),
+        val hiddenCategories: List<HiddenCategory> = emptyList(),
+        val tasteSignals: List<TasteEntry> = emptyList(),
     )
 
-    // Security/device-local fields, plus the per-viewer subset
-    // (accent, subtitles, My List, followed actors...): the subset
-    // syncs in viewer records, so the global record must neither
-    // carry its photo URLs/pinned profile ids nor overwrite it
-    // with stripped defaults on apply.
-    private val excludedGlobalSettings = SettingsRegistry.excludedFromGlobalSync
+    // Only explicitly GLOBAL-classified fields may enter/leave a
+    // global settings record (SettingsRegistry, audit v1.2.226):
+    // viewer, secret, device-local AND not-yet-classified fields
+    // are all excluded, so a future secret-shaped field cannot
+    // leak by default. The per-viewer subset syncs in viewer
+    // records, so the global record must neither carry its photo
+    // URLs/pinned profile ids nor overwrite it on apply.
+    private fun isGlobalSetting(field: String): Boolean =
+        SettingsRegistry.classify(field) ==
+            SettingsRegistry.SyncClass.GLOBAL
 
     // ------------------------------------------------------------ scopes
 
@@ -159,6 +194,32 @@ object BridgeSync {
         return Triple(pScope, vScope, viewer)
     }
 
+    /** Scope identity fields every per-row record carries. */
+    private fun scopeFields(
+        snapshot: Snapshot,
+        profileId: String,
+        viewerId: String,
+    ): JsonObject {
+        val (pScope, vScope, viewer) =
+            rowScopes(snapshot, profileId, viewerId)
+        val profile = snapshot.profiles
+            .firstOrNull { it.id == profileId }
+        return buildJsonObject {
+            put("profileScope", pScope)
+            put("profileName", profile?.name.orEmpty())
+            put("profileType", profile?.type?.name.orEmpty())
+            put("viewerScope", vScope)
+            put("viewerName", viewer?.name ?: "Main")
+            put("viewerMaturity", viewer?.maturity?.name ?: "ADULT")
+            put("profileSyncId", profile?.syncId.orEmpty())
+            put("viewerSyncId", viewer?.syncId.orEmpty())
+            put(
+                "profileLegacyScope",
+                profile?.let { profileLegacyScope(it) }.orEmpty(),
+            )
+        }
+    }
+
     // ------------------------------------------------------------ helpers
 
     private fun JsonObject.str(key: String): String =
@@ -214,6 +275,17 @@ object BridgeSync {
      * unchanged record keeps its shadow/event timestamp so merely
      * opening the app never overwrites another device's newer edit.
      */
+    /** Record data without CrossPlatformSync xp_* metadata, so
+     *  stamping/origin differences never look like a content
+     *  edit (which would re-timestamp and clobber a peer). */
+    private fun withoutXp(data: JsonObject): JsonObject =
+        JsonObject(data.filterKeys {
+            it != CrossPlatformSync.KEY_PROTOCOL &&
+                it != CrossPlatformSync.KEY_PLATFORM &&
+                it != CrossPlatformSync.KEY_APP &&
+                it != CrossPlatformSync.KEY_CAPS
+        })
+
     private fun localTimestamp(
         shadow: BridgeRecord?,
         data: JsonObject,
@@ -221,7 +293,15 @@ object BridgeSync {
         nowMs: Long,
         preferRemoteFirst: Boolean,
     ): Long = when {
-        shadow != null && shadow.data == data && !shadow.deleted ->
+        shadow != null && !shadow.deleted &&
+            withoutXp(shadow.data).let { shadowData ->
+                // Unknown fields from another platform are not a
+                // local edit either: compare only keys this build
+                // writes (the local data's keys).
+                JsonObject(shadowData.filterKeys { it in data }) ==
+                    withoutXp(data) &&
+                    data.keys.all { it in shadowData }
+            } ->
             BridgeCrypto.timestampMs(shadow.updatedAt)
         shadow != null -> maxOf(nowMs, eventMs)
         preferRemoteFirst && eventMs <= 0L -> 0L
@@ -242,6 +322,22 @@ object BridgeSync {
 
     private fun progressId(pScope: String, vScope: String, row: ContinueItem) =
         "prog:$pScope:$vScope:${row.key}"
+
+    private fun watchedId(pScope: String, vScope: String, row: FavItem) =
+        "watched:$pScope:$vScope:${row.type.name}:${row.itemId}"
+
+    private fun favGroupId(
+        pScope: String,
+        vScope: String,
+        row: FavGroup,
+    ) = "favgroup:$pScope:$vScope:" +
+        BridgeCrypto.sha256Hex(normalizedName(row.name)).take(16)
+
+    private fun hiddenId(pScope: String, row: HiddenCategory) =
+        "hidden:$pScope:${row.type.name}:${row.categoryId}"
+
+    private fun tasteId(pScope: String, vScope: String, row: TasteEntry) =
+        "taste:$pScope:$vScope:${row.type.name}:${row.itemId}"
 
 
     // ------------------------------------------------------------ settings
@@ -269,13 +365,17 @@ object BridgeSync {
         val encoded = BridgeCrypto.json.encodeToJsonElement(
             AppSettings.serializer(), settings,
         ).jsonObject
-        return JsonObject(encoded.filterKeys { it !in excludedGlobalSettings })
+        return JsonObject(encoded.filterKeys { isGlobalSetting(it) })
     }
 
     fun safeViewerSettings(settings: ViewerSettings): JsonObject {
+        // Only classified viewer fields travel; a future
+        // ViewerSettings field stays local until classified.
         val encoded = BridgeCrypto.json.encodeToJsonElement(
             ViewerSettings.serializer(), settings,
-        ).jsonObject.toMutableMap()
+        ).jsonObject.filterKeys {
+            it in SettingsRegistry.viewerFields
+        }.toMutableMap()
         encoded["followedActors"] = JsonArray(
             sanitizeFollowedActors(settings.followedActors).map(::JsonPrimitive),
         )
@@ -298,7 +398,7 @@ object BridgeSync {
             AppSettings.serializer(), current,
         ).jsonObject.toMutableMap()
         data.forEach { (key, value) ->
-            if (key !in excludedGlobalSettings && key in merged) {
+            if (isGlobalSetting(key) && key in merged) {
                 merged[key] = value
             }
         }
@@ -320,6 +420,8 @@ object BridgeSync {
             appLockPinLockUntilMs = current.appLockPinLockUntilMs,
             downloadFolderUri = current.downloadFolderUri,
             downloadFolderName = current.downloadFolderName,
+            diagnosticsEnabled = current.diagnosticsEnabled,
+            schemaVersion = current.schemaVersion,
             userAgentCustom = current.userAgentCustom,
             accent = current.accent,
             gridColumns = current.gridColumns,
@@ -360,7 +462,11 @@ object BridgeSync {
             ViewerSettings.serializer(), current,
         ).jsonObject.toMutableMap()
         data.forEach { (key, value) ->
-            if (key in merged) merged[key] = value
+            if (key in SettingsRegistry.viewerFields &&
+                key in merged
+            ) {
+                merged[key] = value
+            }
         }
         val decoded = runCatching {
             BridgeCrypto.json.decodeFromJsonElement(
@@ -395,6 +501,121 @@ object BridgeSync {
             homeRowOrder = decoded.homeRowOrder.take(50),
         )
     }
+
+    // ------------------------------------------------- cross-platform
+
+    /** Field names this build writes into Bridge records. A
+     *  shadow key outside this set (and outside the local data)
+     *  belongs to another platform and survives a local rewrite;
+     *  a known key absent locally is a deliberate delete. */
+    private val knownRecordKeys = setOf(
+        "profileScope", "profileName", "profileType", "viewerScope",
+        "viewerName", "viewerMaturity", "profileSyncId",
+        "viewerSyncId", "profileLegacyScope", "type", "itemId",
+        "name", "icon", "ext", "categoryId", "isAdult",
+        "canonicalId", "releaseYear", "addedAt", "watchedAt",
+        "finished", "positionMs", "durationMs", "key", "title",
+        "episodeId", "positionSec", "durationSec", "completed",
+        "updatedAtMs", "kind", "values", "group", "deviceId",
+        "platform", "lastSeenAtMs", "groupName", "itemKeys",
+        "genre", "cast", "director", "signal",
+        CrossPlatformSync.KEY_PROTOCOL,
+        CrossPlatformSync.KEY_PLATFORM,
+        CrossPlatformSync.KEY_APP,
+        CrossPlatformSync.KEY_CAPS,
+    )
+
+    private fun mergePreservingUnknownFields(
+        localData: JsonObject,
+        shadowData: JsonObject,
+    ): JsonObject {
+        val merged = CrossPlatformSync.mergePreservingUnknown(
+            localData, shadowData,
+            knownKeys = knownRecordKeys + localData.keys,
+        ).toMutableMap()
+        // Settings records nest their payload under "values":
+        // preserve unknown settings keys the same way.
+        val localValues = localData["values"] as? JsonObject
+        val shadowValues = shadowData["values"] as? JsonObject
+        if (localValues != null && shadowValues != null) {
+            merged["values"] =
+                CrossPlatformSync.mergePreservingUnknown(
+                    localValues, shadowValues,
+                    knownKeys = SettingsRegistry.classifiedFields +
+                        localValues.keys,
+                )
+        }
+        return JsonObject(merged)
+    }
+
+    /**
+     * Merge two vault states with the cross-platform winner
+     * rule: newer updatedAt wins, exact ties break by deviceId,
+     * then tombstone beats edit — identical on every platform.
+     * Far-future timestamps are clamped to now+1day first (a
+     * broken clock must not win forever), matching
+     * BridgeCrypto.mergeStates. Held newer-protocol records
+     * merge by the same rule and stay held at apply time.
+     *
+     * Integration: callers merging vault states should use this
+     * instead of BridgeCrypto.mergeStates (see report).
+     */
+    fun mergeCrossPlatform(
+        a: BridgeState,
+        b: BridgeState,
+        nowMs: Long = System.currentTimeMillis(),
+    ): BridgeState {
+        fun clamped(record: BridgeRecord): BridgeRecord {
+            val ts = BridgeCrypto.timestampMs(record.updatedAt)
+            val cap = nowMs + 86_400_000L
+            return if (ts > cap) {
+                record.copy(updatedAt = BridgeCrypto.timestamp(cap))
+            } else {
+                record
+            }
+        }
+        fun mergeCollection(
+            left: Map<String, BridgeRecord>,
+            right: Map<String, BridgeRecord>,
+        ): Map<String, BridgeRecord> {
+            val out = LinkedHashMap<String, BridgeRecord>()
+            (left.keys + right.keys).sorted().forEach { id ->
+                val ra = left[id]?.let(::clamped)
+                val rb = right[id]?.let(::clamped)
+                out[id] = when {
+                    ra == null -> rb!!
+                    rb == null -> ra
+                    else -> CrossPlatformSync.winner(ra, rb)
+                }
+            }
+            return out
+        }
+        return BridgeState(
+            favorites = mergeCollection(a.favorites, b.favorites),
+            progress = mergeCollection(a.progress, b.progress),
+            history = mergeCollection(a.history, b.history),
+            settings = mergeCollection(a.settings, b.settings),
+        )
+    }
+
+    /** Negotiate against every peer record in a vault state. */
+    fun negotiatePeer(
+        state: BridgeState,
+    ): CrossPlatformSync.Negotiation =
+        CrossPlatformSync.negotiate(
+            BridgeCrypto.COLLECTIONS.flatMap { collection ->
+                state.collection(collection).values
+            }.map { CrossPlatformSync.metaOf(it) },
+        )
+
+    /** Newer-protocol records in [state], per collection. */
+    fun heldRecordIds(
+        state: BridgeState,
+    ): Map<String, List<String>> =
+        BridgeCrypto.COLLECTIONS.associateWith { collection ->
+            CrossPlatformSync.partition(state.collection(collection))
+                .second.keys.sorted()
+        }.filterValues { it.isNotEmpty() }
 
     // ------------------------------------------------------------ prepare
 
@@ -630,6 +851,117 @@ object BridgeSync {
             mark("settings", id)
         }
 
+        // Watched / groups / hidden / taste (integration K):
+        // per-row settings-kind records, same scope identity
+        // and deletion/held rules as favorites. directUrl
+        // never travels.
+        snapshot.watched.forEach { row ->
+            val (pScope, vScope, _) =
+                rowScopes(snapshot, row.profileId, row.viewerId)
+            val id = watchedId(pScope, vScope, row)
+            val data = buildJsonObject {
+                put("kind", "watched")
+                scopeFields(snapshot, row.profileId, row.viewerId)
+                    .forEach { (k, v) -> put(k, v) }
+                put("type", row.type.name)
+                put("itemId", row.itemId)
+                put("name", row.name)
+                put("icon", sanitizeArtUrl(row.icon))
+                put("ext", row.ext)
+                put("categoryId", row.categoryId)
+                put("isAdult", row.isAdult)
+                put("canonicalId", row.canonicalId)
+                put("releaseYear", row.releaseYear)
+                put("addedAt", row.addedAt)
+            }
+            settings[id] = record(
+                id,
+                localTimestamp(
+                    shadow.settings[id], data, row.addedAt, nowMs,
+                    local.preferRemoteOnFirstSync,
+                ),
+                snapshot.deviceId, data,
+            )
+            mark("settings", id)
+        }
+        snapshot.favGroups.forEach { row ->
+            val (pScope, vScope, _) =
+                rowScopes(snapshot, row.profileId, row.viewerId)
+            val id = favGroupId(pScope, vScope, row)
+            val data = buildJsonObject {
+                put("kind", "fav-group")
+                scopeFields(snapshot, row.profileId, row.viewerId)
+                    .forEach { (k, v) -> put(k, v) }
+                put("groupName", row.name)
+                put(
+                    "itemKeys",
+                    JsonArray(row.itemKeys.take(5000).map {
+                        JsonPrimitive(it)
+                    }),
+                )
+            }
+            settings[id] = record(
+                id,
+                localTimestamp(
+                    shadow.settings[id], data, 0L, nowMs,
+                    local.preferRemoteOnFirstSync,
+                ),
+                snapshot.deviceId, data,
+            )
+            mark("settings", id)
+        }
+        snapshot.hiddenCategories.forEach { row ->
+            val (pScope, _, _) =
+                rowScopes(snapshot, row.profileId, "")
+            val id = hiddenId(pScope, row)
+            val data = buildJsonObject {
+                put("kind", "hidden-category")
+                scopeFields(snapshot, row.profileId, "")
+                    .forEach { (k, v) -> put(k, v) }
+                put("type", row.type.name)
+                put("categoryId", row.categoryId)
+            }
+            settings[id] = record(
+                id,
+                localTimestamp(
+                    shadow.settings[id], data, 0L, nowMs,
+                    local.preferRemoteOnFirstSync,
+                ),
+                snapshot.deviceId, data,
+            )
+            mark("settings", id)
+        }
+        snapshot.tasteSignals.forEach { row ->
+            val (pScope, vScope, _) =
+                rowScopes(snapshot, row.profileId, row.viewerId)
+            val id = tasteId(pScope, vScope, row)
+            val data = buildJsonObject {
+                put("kind", "taste")
+                scopeFields(snapshot, row.profileId, row.viewerId)
+                    .forEach { (k, v) -> put(k, v) }
+                put("type", row.type.name)
+                put("itemId", row.itemId)
+                put("name", row.name)
+                put("icon", sanitizeArtUrl(row.icon))
+                put("genre", row.genre)
+                put("cast", row.cast)
+                put("director", row.director)
+                put("categoryId", row.categoryId)
+                put("signal", row.signal.name)
+                put("isAdult", row.isAdult)
+                put("updatedAtMs", row.updatedAt)
+            }
+            settings[id] = record(
+                id,
+                localTimestamp(
+                    shadow.settings[id], data, row.updatedAt, nowMs,
+                    local.preferRemoteOnFirstSync,
+                ),
+                snapshot.deviceId, data,
+            )
+            mark("settings", id)
+        }
+
         val deviceRecordId = "device:${snapshot.deviceId}"
         val previousDevice = shadow.settings[deviceRecordId]
         val previousLastSeen = previousDevice?.data?.long("lastSeenAtMs") ?: 0L
@@ -675,14 +1007,95 @@ object BridgeSync {
                 .filter { it !in nowRepresented }
                 .forEach { id ->
                     val previous = shadow.collection(collection)[id]
-                    records[id] = record(
-                        id = id,
-                        updatedAtMs = nowMs,
-                        deviceId = snapshot.deviceId,
-                        data = previous?.data ?: JsonObject(emptyMap()),
-                        deleted = true,
-                    )
+                    // Hold, never tombstone, a record whose
+                    // profile does not exist on this device
+                    // (audit v1.2.226): absence here means "this
+                    // device never had that server", not "the
+                    // user deleted this row". The record stays in
+                    // the vault until the profile is added here.
+                    // Records with no profile identity at all
+                    // (global/device settings) tombstone normally.
+                    val data = previous?.data
+                    val hasProfileIdentity = data != null && (
+                        data.str("profileScope").isNotBlank() ||
+                            data.str("profileSyncId").isNotBlank() ||
+                            data.str("profileName").isNotBlank()
+                        )
+                    if (previous != null && data != null &&
+                        hasProfileIdentity &&
+                        resolveProfile(snapshot, data) == null
+                    ) {
+                        records[id] = previous
+                    } else {
+                        records[id] = record(
+                            id = id,
+                            updatedAtMs = nowMs,
+                            deviceId = snapshot.deviceId,
+                            data = previous?.data
+                                ?: JsonObject(emptyMap()),
+                            deleted = true,
+                        )
+                    }
                 }
+        }
+
+        // Cross-platform contract (audit P2 integration):
+        //  - a newer-protocol shadow record is HELD verbatim: a
+        //    local row with the same id must not downgrade,
+        //    restamp or tombstone it before an app update can
+        //    understand it, and it is not marked represented;
+        //  - an unchanged represented record keeps the shadow
+        //    verbatim (origin platform + unknown fields intact,
+        //    no sync-loop diff);
+        //  - a changed/new local record preserves unknown fields
+        //    from the shadow, then is stamped xp_*;
+        //  - a locally created tombstone is stamped too;
+        //  - preserved peer records are never restamped.
+        collections.forEach { (collection, records) ->
+            val shadowRecords = shadow.collection(collection)
+            val representedIds =
+                represented[collection].orEmpty().toMutableSet()
+            val lastLocal =
+                local.lastLocalIds[collection].orEmpty().toSet()
+            records.keys.toList().forEach { id ->
+                val record = records.getValue(id)
+                val previous = shadowRecords[id]
+                when {
+                    previous != null &&
+                        CrossPlatformSync.decisionFor(previous) ==
+                        CrossPlatformSync.ApplyDecision
+                            .HOLD_NEWER_PROTOCOL -> {
+                        records[id] = previous
+                        representedIds.remove(id)
+                    }
+                    id in representedIds && previous != null &&
+                        !previous.deleted && !record.deleted &&
+                        record.updatedAt == previous.updatedAt &&
+                        withoutXp(previous.data).let { shadowData ->
+                            JsonObject(
+                                shadowData.filterKeys {
+                                    it in record.data
+                                },
+                            ) == withoutXp(record.data)
+                        } -> records[id] = previous
+                    id in representedIds ||
+                        (record.deleted && id in lastLocal) -> {
+                        val mergedData = if (previous == null) {
+                            record.data
+                        } else {
+                            mergePreservingUnknownFields(
+                                record.data, previous.data,
+                            )
+                        }
+                        records[id] = CrossPlatformSync.stamp(
+                            record.copy(data = mergedData),
+                            appVersion = snapshot.appVersion,
+                        )
+                    }
+                    else -> Unit // preserved peer record: verbatim
+                }
+            }
+            represented[collection] = representedIds.toMutableList()
         }
 
         val state = normalize(
@@ -746,6 +1159,12 @@ object BridgeSync {
         }
 
         val history = cap(state.history, 100) { scopeOf(it) }
+        // Favorites were uncapped against the 3 MB vault limit
+        // (audit v1.2.226): newest 1000 per profile+viewer scope
+        // survive, excess becomes tombstones like history/progress.
+        val favorites = cap(state.favorites, MAX_FAVORITES_PER_SCOPE) {
+            scopeOf(it)
+        }
         var progress = cap(state.progress, 50) { scopeOf(it) }
         // One Continue card per series per viewer: newest episode wins.
         progress = cap(progress, 1) { record ->
@@ -773,7 +1192,7 @@ object BridgeSync {
             return records.filterValues { !it.deleted || it.id in keep }
         }
         return BridgeState(
-            favorites = compact(state.favorites),
+            favorites = compact(favorites),
             progress = compact(progress),
             history = compact(history),
             settings = compact(state.settings),
@@ -851,6 +1270,47 @@ object BridgeSync {
                     put("releaseYear", row.releaseYear)
                 }
             }.sortedBy { it.toString() }))
+            put("watched", JsonArray(snapshot.watched.map { row ->
+                buildJsonObject {
+                    put("profileId", row.profileId)
+                    put("viewerId", row.viewerId)
+                    put("type", row.type.name)
+                    put("itemId", row.itemId)
+                    put("name", row.name)
+                    put("addedAt", row.addedAt)
+                }
+            }.sortedBy { it.toString() }))
+            put("favGroups", JsonArray(snapshot.favGroups.map { row ->
+                buildJsonObject {
+                    put("profileId", row.profileId)
+                    put("viewerId", row.viewerId)
+                    put("name", row.name)
+                    put(
+                        "itemKeys",
+                        JsonArray(row.itemKeys.map { JsonPrimitive(it) }),
+                    )
+                }
+            }.sortedBy { it.toString() }))
+            put(
+                "hiddenCategories",
+                JsonArray(snapshot.hiddenCategories.map { row ->
+                    buildJsonObject {
+                        put("profileId", row.profileId)
+                        put("type", row.type.name)
+                        put("categoryId", row.categoryId)
+                    }
+                }.sortedBy { it.toString() }),
+            )
+            put("taste", JsonArray(snapshot.tasteSignals.map { row ->
+                buildJsonObject {
+                    put("profileId", row.profileId)
+                    put("viewerId", row.viewerId)
+                    put("type", row.type.name)
+                    put("itemId", row.itemId)
+                    put("signal", row.signal.name)
+                    put("updatedAt", row.updatedAt)
+                }
+            }.sortedBy { it.toString() }))
             put("globalSettings", safeGlobalSettings(snapshot.globalSettings))
             put("viewerSettings", JsonArray(snapshot.viewers.map { viewer ->
                 buildJsonObject {
@@ -866,6 +1326,13 @@ object BridgeSync {
 
     // ------------------------------------------------------------ apply
 
+    /**
+     * Strict profile match (audit v1.2.226): sync UUID, scope,
+     * legacy scope, or a UNIQUE name+type. No active/first-profile
+     * fallback — an unknown or ambiguous profile returns null and
+     * the record is held in the vault, never applied to whichever
+     * profile happens to be active.
+     */
     private fun resolveProfile(
         snapshot: Snapshot,
         data: JsonObject,
@@ -873,45 +1340,133 @@ object BridgeSync {
         if (snapshot.profiles.isEmpty()) return null
         val scope = data.str("profileScope")
         val syncId = data.str("profileSyncId")
-        return snapshot.profiles.firstOrNull {
-            syncId.isNotBlank() && it.syncId == syncId
-        } ?: snapshot.profiles.firstOrNull { profileScope(it) == scope }
-            ?: snapshot.profiles.firstOrNull {
-                data.str("profileLegacyScope").isNotBlank() &&
-                    profileLegacyScope(it) == data.str("profileLegacyScope")
-            }
-            ?: snapshot.profiles.firstOrNull {
-                normalizedName(it.name) ==
-                    normalizedName(data.str("profileName")) &&
-                    (data.str("profileType").isBlank() ||
-                        it.type.name == data.str("profileType"))
-            }
-            ?: snapshot.profiles.firstOrNull { it.id == snapshot.activeProfileId }
-            ?: snapshot.profiles.first()
+        fun unique(matches: List<Profile>): Profile? =
+            matches.singleOrNull()
+        if (syncId.isNotBlank()) {
+            unique(snapshot.profiles.filter { it.syncId == syncId })
+                ?.let { return it }
+        }
+        if (scope.isNotBlank()) {
+            unique(
+                snapshot.profiles.filter { profileScope(it) == scope },
+            )?.let { return it }
+        }
+        val legacyScope = data.str("profileLegacyScope")
+        if (legacyScope.isNotBlank()) {
+            unique(
+                snapshot.profiles.filter {
+                    profileLegacyScope(it) == legacyScope
+                },
+            )?.let { return it }
+        }
+        val name = normalizedName(data.str("profileName"))
+        if (name.isNotBlank()) {
+            return unique(
+                snapshot.profiles.filter {
+                    normalizedName(it.name) == name &&
+                        (data.str("profileType").isBlank() ||
+                            it.type.name == data.str("profileType"))
+                },
+            )
+        }
+        return null
     }
 
+    /**
+     * Strict viewer match within [profile]: sync UUID, scope,
+     * legacy scope, or unique name+maturity. The legacy unnamed /
+     * "Main" adult viewer maps to the default viewer (that is who
+     * pre-viewer and independently-created-default records belong
+     * to, and their sync UUIDs then converge via adoption). Any
+     * other unknown viewer returns null here and is created by
+     * [resolveOrCreateViewer] instead of polluting the default.
+     */
     private fun resolveViewer(
         snapshot: Snapshot,
         profile: Profile,
         data: JsonObject,
     ): ViewerProfile? {
         val siblings = ViewerProfiles.forServer(snapshot.viewers, profile.id)
+        if (siblings.isEmpty()) return null
         val pScope = profileScope(profile)
         val syncId = data.str("viewerSyncId")
-        return siblings.firstOrNull {
-            syncId.isNotBlank() && it.syncId == syncId
-        } ?: siblings.firstOrNull {
-            viewerScope(pScope, it) == data.str("viewerScope")
-        } ?: siblings.firstOrNull {
-            viewerLegacyScope(profileLegacyScope(profile), it) ==
-                data.str("viewerScope")
-        } ?: siblings.firstOrNull {
-            normalizedName(it.name) ==
-                normalizedName(data.str("viewerName")) &&
-                (data.str("viewerMaturity").isBlank() ||
-                    it.maturity.name == data.str("viewerMaturity"))
-        } ?: siblings.firstOrNull { it.isDefault }
-            ?: siblings.firstOrNull()
+        if (syncId.isNotBlank()) {
+            siblings.filter { it.syncId == syncId }.singleOrNull()
+                ?.let { return it }
+        }
+        val vScope = data.str("viewerScope")
+        if (vScope.isNotBlank()) {
+            siblings.filter {
+                viewerScope(pScope, it) == vScope
+            }.singleOrNull()?.let { return it }
+            siblings.filter {
+                viewerLegacyScope(profileLegacyScope(profile), it) ==
+                    vScope
+            }.singleOrNull()?.let { return it }
+        }
+        val name = normalizedName(data.str("viewerName"))
+        val maturity = data.str("viewerMaturity")
+        if (name.isNotBlank()) {
+            siblings.filter {
+                normalizedName(it.name) == name &&
+                    (maturity.isBlank() || it.maturity.name == maturity)
+            }.singleOrNull()?.let { return it }
+        }
+        val isLegacyDefault = (name.isBlank() || name == "main") &&
+            (maturity.isBlank() ||
+                maturity == ViewerMaturity.ADULT.name)
+        if (isLegacyDefault) {
+            return siblings.firstOrNull { it.isDefault }
+                ?: siblings.firstOrNull()
+        }
+        return null
+    }
+
+    /**
+     * Resolve, or create, the viewer a record belongs to under a
+     * KNOWN profile (audit v1.2.226: new viewers did not
+     * propagate). Creation is bounded by the per-server cap and
+     * refused when the name+maturity match is ambiguous; in both
+     * cases null is returned and the record is held, not folded
+     * into another viewer. [viewers] is the working list the
+     * caller is building; a created viewer is appended to it.
+     */
+    private fun resolveOrCreateViewer(
+        snapshot: Snapshot,
+        profile: Profile,
+        data: JsonObject,
+        viewers: MutableList<ViewerProfile>,
+        nowMs: Long,
+    ): ViewerProfile? {
+        val working = snapshot.copy(viewers = viewers)
+        resolveViewer(working, profile, data)?.let { return it }
+        val siblings = ViewerProfiles.forServer(viewers, profile.id)
+        if (siblings.size >= ViewerProfiles.MAX_PER_SERVER) return null
+        val name = ViewerProfiles.sanitizeName(data.str("viewerName"))
+        val maturity = ViewerMaturity.entries.firstOrNull {
+            it.name == data.str("viewerMaturity")
+        } ?: ViewerMaturity.ADULT
+        // Ambiguous existing name+maturity: hold, do not duplicate.
+        if (name.isNotBlank() && siblings.any {
+                normalizedName(it.name) == normalizedName(name) &&
+                    it.maturity == maturity
+            }
+        ) {
+            return null
+        }
+        val created = ViewerProfile(
+            id = java.util.UUID.randomUUID().toString(),
+            serverProfileId = profile.id,
+            name = name.ifBlank { "Viewer" },
+            avatar = ViewerAvatars.suggest(siblings),
+            maturity = maturity,
+            isDefault = siblings.isEmpty(),
+            createdAt = nowMs,
+            settings = ViewerSettings(),
+            syncId = data.str("viewerSyncId"),
+        )
+        viewers.add(created)
+        return created
     }
 
     private fun contentType(value: String): ContentType =
@@ -922,11 +1477,103 @@ object BridgeSync {
         mergedInput: BridgeState,
         nowMs: Long,
     ): Applied {
-        val merged = normalize(mergedInput, nowMs, snapshot.deviceId)
+        // Cross-platform partition first: newer-protocol records
+        // are held — not applied, not represented, and normalize
+        // must not tombstone them for exceeding a cap. They stay
+        // in the caller's shadow/vault (mergedInput) untouched
+        // until an app update understands them. A held tombstone
+        // likewise never deletes a local row.
+        val held = heldRecordIds(mergedInput)
+        val applicable = BridgeState(
+            favorites = CrossPlatformSync.partition(
+                mergedInput.favorites,
+            ).first,
+            progress = CrossPlatformSync.partition(
+                mergedInput.progress,
+            ).first,
+            history = CrossPlatformSync.partition(
+                mergedInput.history,
+            ).first,
+            settings = CrossPlatformSync.partition(
+                mergedInput.settings,
+            ).first,
+        )
+        val merged = normalize(applicable, nowMs, snapshot.deviceId)
         val represented = mutableMapOf<String, MutableList<String>>()
         fun mark(collection: String, id: String) {
             represented.getOrPut(collection) { mutableListOf() }.add(id)
         }
+
+        // Working viewer list: viewer records are applied FIRST so
+        // a viewer created on another device exists (with its
+        // settings) before its favorites/history/progress rows are
+        // resolved to it. Unknown-profile viewer records are held
+        // (not marked represented, kept in the shadow/vault).
+        val viewers = snapshot.viewers.toMutableList()
+        merged.settings.values
+            .filter { !it.deleted && it.data.str("kind") == "viewer" }
+            .sortedBy { BridgeCrypto.timestampMs(it.updatedAt) }
+            .forEach { record ->
+                val profile = resolveProfile(snapshot, record.data)
+                    ?: return@forEach
+                val viewer = resolveOrCreateViewer(
+                    snapshot, profile, record.data, viewers, nowMs,
+                ) ?: return@forEach
+                val values = record.data["values"] as? JsonObject
+                    ?: return@forEach
+                val index = viewers.indexOfFirst { it.id == viewer.id }
+                if (index >= 0) {
+                    viewers[index] = viewers[index].copy(
+                        settings = applyViewerSettings(
+                            viewers[index].settings, values, profile.id,
+                        ),
+                    )
+                }
+                mark("settings", record.id)
+            }
+
+        // Local rows whose profile is not on this device are kept
+        // exactly as they are (unless their own record is an
+        // explicit tombstone): applying a merge must never delete
+        // rows it cannot attribute to a known profile.
+        val knownProfileIds = snapshot.profiles.mapTo(HashSet()) { it.id }
+        // Held newer-protocol rows are kept exactly as they are
+        // locally too: holding must neither apply the peer edit
+        // nor delete the local row (held tombstone included).
+        val heldIds = held.mapValues { it.value.toSet() }
+        fun orphanFavorites(): List<FavItem> =
+            snapshot.favorites.filter { row ->
+                val (pScope, vScope, _) =
+                    rowScopes(snapshot, row.profileId, row.viewerId)
+                val id = favoriteId(pScope, vScope, row)
+                when {
+                    id in heldIds["favorites"].orEmpty() -> true
+                    row.profileId in knownProfileIds -> false
+                    else -> merged.favorites[id]?.deleted != true
+                }
+            }
+        fun orphanHistory(): List<HistoryItem> =
+            snapshot.history.filter { row ->
+                val (pScope, vScope, _) =
+                    rowScopes(snapshot, row.profileId, row.viewerId)
+                val id = historyId(pScope, vScope, row)
+                when {
+                    id in heldIds["history"].orEmpty() -> true
+                    row.profileId in knownProfileIds -> false
+                    else -> merged.history[id]?.deleted != true
+                }
+            }
+        fun orphanContinue(): List<ContinueItem> =
+            snapshot.continueWatching.filter { row ->
+                val (pScope, vScope, _) =
+                    rowScopes(snapshot, row.profileId, row.viewerId)
+                val id = progressId(pScope, vScope, row)
+                when {
+                    id in heldIds["progress"].orEmpty() -> true
+                    row.profileId in knownProfileIds -> false
+                    else -> merged.progress[id]?.deleted != true
+                }
+            }
 
         val currentFavoritesByIdentity = snapshot.favorites.associateBy {
             "${it.type.name}|${it.itemId}|${normalizedName(it.name)}"
@@ -934,13 +1581,15 @@ object BridgeSync {
         val favorites = if (snapshot.profiles.isEmpty()) {
             snapshot.favorites
         } else {
-            merged.favorites.values.filter { !it.deleted }
+            val rows = merged.favorites.values.filter { !it.deleted }
                 .sortedByDescending { BridgeCrypto.timestampMs(it.updatedAt) }
                 .mapNotNull { record ->
                     val data = record.data
                     val profile = resolveProfile(snapshot, data)
                         ?: return@mapNotNull null
-                    val viewer = resolveViewer(snapshot, profile, data)
+                    val viewer = resolveOrCreateViewer(
+                        snapshot, profile, data, viewers, nowMs,
+                    ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentFavoritesByIdentity[
                         "${type.name}|${data.str("itemId")}|" +
@@ -961,7 +1610,7 @@ object BridgeSync {
                             ?: BridgeCrypto.timestampMs(record.updatedAt),
                         categoryId = data.str("categoryId"),
                         isAdult = data.bool("isAdult"),
-                        viewerId = viewer?.id.orEmpty(),
+                        viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
                             .ifBlank { current?.canonicalId.orEmpty() },
                         releaseYear = data.long("releaseYear").toInt()
@@ -970,6 +1619,15 @@ object BridgeSync {
                 }.distinctBy {
                     "${it.profileId}|${it.viewerId}|${it.type.name}|${it.itemId}"
                 }
+            // Same per-(profile, viewer) cap normalize() enforces
+            // in the vault, so an applied list cannot bounce back.
+            val counts = mutableMapOf<Pair<String, String>, Int>()
+            rows.filter { row ->
+                val key = row.profileId to row.viewerId
+                val count = (counts[key] ?: 0) + 1
+                counts[key] = count
+                count <= MAX_FAVORITES_PER_SCOPE
+            } + orphanFavorites()
         }
 
         val currentHistoryByIdentity = snapshot.history.associateBy {
@@ -984,7 +1642,9 @@ object BridgeSync {
                     val data = record.data
                     val profile = resolveProfile(snapshot, data)
                         ?: return@mapNotNull null
-                    val viewer = resolveViewer(snapshot, profile, data)
+                    val viewer = resolveOrCreateViewer(
+                        snapshot, profile, data, viewers, nowMs,
+                    ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentHistoryByIdentity[
                         "${type.name}|${data.str("itemId")}|" +
@@ -1007,7 +1667,7 @@ object BridgeSync {
                         durationMs = data.long("durationMs"),
                         categoryId = data.str("categoryId"),
                         isAdult = data.bool("isAdult"),
-                        viewerId = viewer?.id.orEmpty(),
+                        viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
                             .ifBlank { current?.canonicalId.orEmpty() },
                         releaseYear = data.long("releaseYear").toInt()
@@ -1021,7 +1681,7 @@ object BridgeSync {
                 val count = (counts[key] ?: 0) + 1
                 counts[key] = count
                 count <= 100
-            }
+            } + orphanHistory()
         }
 
         val currentContinueByIdentity = snapshot.continueWatching.associateBy {
@@ -1036,7 +1696,9 @@ object BridgeSync {
                     val data = record.data
                     val profile = resolveProfile(snapshot, data)
                         ?: return@mapNotNull null
-                    val viewer = resolveViewer(snapshot, profile, data)
+                    val viewer = resolveOrCreateViewer(
+                        snapshot, profile, data, viewers, nowMs,
+                    ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentContinueByIdentity[
                         "${type.name}|${data.str("itemId")}|" +
@@ -1064,7 +1726,7 @@ object BridgeSync {
                             ?: BridgeCrypto.timestampMs(record.updatedAt),
                         categoryId = data.str("categoryId"),
                         isAdult = data.bool("isAdult"),
-                        viewerId = viewer?.id.orEmpty(),
+                        viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
                             .ifBlank { current?.canonicalId.orEmpty() },
                         releaseYear = data.long("releaseYear").toInt()
@@ -1077,7 +1739,232 @@ object BridgeSync {
                 val count = (counts[key] ?: 0) + 1
                 counts[key] = count
                 count <= 50
+            } + orphanContinue()
+        }
+
+        // Watched / groups / hidden / taste (integration K).
+        // No records of a kind at all (old vault / old peer)
+        // keeps local rows untouched; tombstones count as
+        // records, so a real deletion still applies. Rows for
+        // unknown profiles and held newer-protocol rows are
+        // kept exactly as favorites orphans are.
+        fun kindRecords(kind: String): List<BridgeRecord> =
+            merged.settings.values.filter {
+                it.data.str("kind") == kind
             }
+        val heldSettings = heldIds["settings"].orEmpty()
+        fun <T> orphanRows(
+            rows: List<T>,
+            idOf: (T) -> String,
+            profileIdOf: (T) -> String,
+        ): List<T> = rows.filter { row ->
+            val id = idOf(row)
+            when {
+                id in heldSettings -> true
+                profileIdOf(row) in knownProfileIds -> false
+                else -> merged.settings[id]?.deleted != true
+            }
+        }
+        val watchedRecords = kindRecords("watched")
+        val watched = if (
+            snapshot.profiles.isEmpty() || watchedRecords.isEmpty()
+        ) {
+            snapshot.watched
+        } else {
+            val currentByIdentity = snapshot.watched.associateBy {
+                "${it.type.name}|${it.itemId}|${normalizedName(it.name)}"
+            }
+            watchedRecords.filter { !it.deleted }
+                .sortedByDescending {
+                    BridgeCrypto.timestampMs(it.updatedAt)
+                }
+                .mapNotNull { record ->
+                    val data = record.data
+                    val profile = resolveProfile(snapshot, data)
+                        ?: return@mapNotNull null
+                    val viewer = resolveOrCreateViewer(
+                        snapshot, profile, data, viewers, nowMs,
+                    ) ?: return@mapNotNull null
+                    val type = contentType(data.str("type"))
+                    val current = currentByIdentity[
+                        "${type.name}|${data.str("itemId")}|" +
+                            normalizedName(data.str("name"))
+                    ]
+                    mark("settings", record.id)
+                    FavItem(
+                        profileId = profile.id,
+                        type = type,
+                        itemId = data.str("itemId"),
+                        name = data.str("name"),
+                        icon = sanitizeArtUrl(data.str("icon"))
+                            .ifBlank { current?.icon.orEmpty() },
+                        ext = data.str("ext"),
+                        directUrl = current?.directUrl.orEmpty(),
+                        addedAt = data.long("addedAt")
+                            .takeIf { it > 0 }
+                            ?: BridgeCrypto.timestampMs(
+                                record.updatedAt,
+                            ),
+                        categoryId = data.str("categoryId"),
+                        isAdult = data.bool("isAdult"),
+                        viewerId = viewer.id,
+                        canonicalId = data.str("canonicalId")
+                            .ifBlank { current?.canonicalId.orEmpty() },
+                        releaseYear = data.long("releaseYear")
+                            .toInt().takeIf { it > 0 }
+                            ?: current?.releaseYear ?: 0,
+                    )
+                }.distinctBy {
+                    "${it.profileId}|${it.viewerId}|" +
+                        "${it.type.name}|${it.itemId}"
+                } + orphanRows(
+                    snapshot.watched,
+                    { row ->
+                        val (pScope, vScope, _) = rowScopes(
+                            snapshot, row.profileId, row.viewerId,
+                        )
+                        watchedId(pScope, vScope, row)
+                    },
+                    { it.profileId },
+                )
+        }
+        val groupRecords = kindRecords("fav-group")
+        val favGroups = if (
+            snapshot.profiles.isEmpty() || groupRecords.isEmpty()
+        ) {
+            snapshot.favGroups
+        } else {
+            groupRecords.filter { !it.deleted }
+                .sortedByDescending {
+                    BridgeCrypto.timestampMs(it.updatedAt)
+                }
+                .mapNotNull { record ->
+                    val data = record.data
+                    val profile = resolveProfile(snapshot, data)
+                        ?: return@mapNotNull null
+                    val viewer = resolveOrCreateViewer(
+                        snapshot, profile, data, viewers, nowMs,
+                    ) ?: return@mapNotNull null
+                    val name = data.str("groupName")
+                    if (name.isBlank()) return@mapNotNull null
+                    mark("settings", record.id)
+                    // Keep the local group id when this device
+                    // already has the group, so UI state keyed
+                    // by id survives; otherwise a stable
+                    // sync-derived id both devices agree on.
+                    val localId = snapshot.favGroups.firstOrNull {
+                        it.profileId == profile.id &&
+                            it.viewerId == viewer.id &&
+                            normalizedName(it.name) ==
+                            normalizedName(name)
+                    }?.id
+                    FavGroup(
+                        id = localId ?: "sync-" +
+                            BridgeCrypto.sha256Hex(record.id)
+                                .take(16),
+                        profileId = profile.id,
+                        name = name,
+                        itemKeys = data.stringList("itemKeys")
+                            .take(5000),
+                        viewerId = viewer.id,
+                    )
+                }.distinctBy {
+                    "${it.profileId}|${it.viewerId}|" +
+                        normalizedName(it.name)
+                } + orphanRows(
+                    snapshot.favGroups,
+                    { row ->
+                        val (pScope, vScope, _) = rowScopes(
+                            snapshot, row.profileId, row.viewerId,
+                        )
+                        favGroupId(pScope, vScope, row)
+                    },
+                    { it.profileId },
+                )
+        }
+        val hiddenRecords = kindRecords("hidden-category")
+        val hiddenCategories = if (
+            snapshot.profiles.isEmpty() || hiddenRecords.isEmpty()
+        ) {
+            snapshot.hiddenCategories
+        } else {
+            hiddenRecords.filter { !it.deleted }
+                .mapNotNull { record ->
+                    val data = record.data
+                    val profile = resolveProfile(snapshot, data)
+                        ?: return@mapNotNull null
+                    if (data.str("categoryId").isBlank()) {
+                        return@mapNotNull null
+                    }
+                    mark("settings", record.id)
+                    HiddenCategory(
+                        profileId = profile.id,
+                        type = contentType(data.str("type")),
+                        categoryId = data.str("categoryId"),
+                    )
+                }.distinct() + orphanRows(
+                    snapshot.hiddenCategories,
+                    { row ->
+                        val (pScope, _, _) = rowScopes(
+                            snapshot, row.profileId, "",
+                        )
+                        hiddenId(pScope, row)
+                    },
+                    { it.profileId },
+                )
+        }
+        val tasteRecords = kindRecords("taste")
+        val tasteSignals = if (
+            snapshot.profiles.isEmpty() || tasteRecords.isEmpty()
+        ) {
+            snapshot.tasteSignals
+        } else {
+            tasteRecords.filter { !it.deleted }
+                .sortedByDescending {
+                    BridgeCrypto.timestampMs(it.updatedAt)
+                }
+                .mapNotNull { record ->
+                    val data = record.data
+                    val profile = resolveProfile(snapshot, data)
+                        ?: return@mapNotNull null
+                    val viewer = resolveOrCreateViewer(
+                        snapshot, profile, data, viewers, nowMs,
+                    ) ?: return@mapNotNull null
+                    mark("settings", record.id)
+                    TasteEntry(
+                        profileId = profile.id,
+                        type = contentType(data.str("type")),
+                        itemId = data.str("itemId"),
+                        name = data.str("name"),
+                        icon = sanitizeArtUrl(data.str("icon")),
+                        genre = data.str("genre"),
+                        cast = data.str("cast"),
+                        director = data.str("director"),
+                        categoryId = data.str("categoryId"),
+                        signal = runCatching {
+                            TasteSignal.valueOf(data.str("signal"))
+                        }.getOrDefault(TasteSignal.LIKE),
+                        updatedAt = data.long("updatedAtMs")
+                            .takeIf { it > 0 }
+                            ?: BridgeCrypto.timestampMs(
+                                record.updatedAt,
+                            ),
+                        isAdult = data.bool("isAdult"),
+                        viewerId = viewer.id,
+                    )
+                }.distinctBy {
+                    "${it.profileId}|${it.viewerId}|" +
+                        "${it.type.name}|${it.itemId}"
+                } + orphanRows(
+                    snapshot.tasteSignals,
+                    { row ->
+                        val (pScope, vScope, _) = rowScopes(
+                            snapshot, row.profileId, row.viewerId,
+                        )
+                        tasteId(pScope, vScope, row)
+                    },
+                    { it.profileId },
+                )
         }
 
         // Downloads stay entirely local and untouched by Bridge.
@@ -1104,29 +1991,7 @@ object BridgeSync {
                 mark("settings", record.id)
             }
 
-        var viewers = snapshot.viewers
-        merged.settings.values
-            .filter { !it.deleted && it.data.str("kind") == "viewer" }
-            .forEach { record ->
-                val profile = resolveProfile(snapshot, record.data)
-                    ?: return@forEach
-                val viewer = resolveViewer(snapshot, profile, record.data)
-                    ?: return@forEach
-                val values = record.data["values"] as? JsonObject
-                    ?: return@forEach
-                viewers = viewers.map {
-                    if (it.id == viewer.id) {
-                        it.copy(
-                            settings = applyViewerSettings(
-                                it.settings, values, profile.id,
-                            ),
-                        )
-                    } else {
-                        it
-                    }
-                }
-                mark("settings", record.id)
-            }
+        // Viewer records were applied first (see above).
 
         val deviceNames = merged.settings.values
             .filter { !it.deleted && it.data.str("kind") == "device" }
@@ -1140,7 +2005,7 @@ object BridgeSync {
         // Adopt convergent sync UUIDs from records matched to local
         // profiles/viewers (by UUID, legacy scope or name).
         var adoptedProfiles = snapshot.profiles
-        var adoptedViewers = viewers
+        var adoptedViewers: List<ViewerProfile> = viewers
         merged.settings.values
             .filter { !it.deleted }
             .forEach { record ->
@@ -1163,7 +2028,10 @@ object BridgeSync {
                     }
                 }
                 if (remoteViewer.isNotBlank()) {
-                    val viewer = resolveViewer(snapshot, profile, record.data)
+                    val viewer = resolveViewer(
+                        snapshot.copy(viewers = adoptedViewers),
+                        profile, record.data,
+                    )
                     if (viewer != null) {
                         adoptedViewers = adoptedViewers.map {
                             if (it.id == viewer.id) {
@@ -1190,6 +2058,11 @@ object BridgeSync {
             viewers = adoptedViewers,
             representedIds = represented.mapValues { it.value.distinct() },
             deviceNames = deviceNames,
+            heldRecordIds = held,
+            watched = watched,
+            favGroups = favGroups,
+            hiddenCategories = hiddenCategories,
+            tasteSignals = tasteSignals,
         )
     }
 

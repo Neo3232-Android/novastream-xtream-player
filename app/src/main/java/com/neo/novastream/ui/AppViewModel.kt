@@ -133,180 +133,16 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
-data class TestProfileResult(
-    val account: AccountInfo?,
-    val viaBackup: Boolean = false,
-    val userAgentPreset: String = "",
-    val primaryErrorMessage: String? = null,
-)
-
-/**
- * Hot catalog-load progress, split out of [UiState] (structural
- * phase 3): percent ticks during a download used to copy the whole
- * UiState and recompose the root. Only CatalogLoadingScreen
- * collects this. showLoadingScreen/catalogUpdating stay in UiState
- * because NovaApp branches on them and they change rarely.
- */
-data class CatalogLoadState(
-    val loadStep: String = "",
-    val loadedLiveCount: Int = -1,
-    val loadedVodCount: Int = -1,
-    val loadedSeriesCount: Int = -1,
-    /** Per-section download percent 0..100 (v1.2.60). */
-    val loadLivePercent: Int = 0,
-    val loadVodPercent: Int = 0,
-    val loadSeriesPercent: Int = 0,
-)
-
-/**
- * Hot updater state, split out of [UiState] (structural phase 3):
- * download-percent ticks recomposed the whole app. Collected only
- * by the update dialog host, the nav badge wrappers and the
- * Settings update row.
- */
-data class UpdateState(
-    /** All releases newer than installed, newest first (skipped included). */
-    val availableUpdates: List<ReleaseInfo> = emptyList(),
-    val showUpdateDialog: Boolean = false,
-    val updateChecking: Boolean = false,
-    /** Download progress 0..100, -1 = not downloading / unknown. */
-    val updateProgress: Int = -1,
-    val updateStatus: String = "",
-) {
-    val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()
-}
-
-/**
- * Hot metadata-cache state, split out of [UiState] (structural
- * phase): person photos / TMDB cast / filmography / trailer
- * entries resolve continuously while browsing and opening
- * titles; in UiState every resolved photo copied the whole root
- * state and recomposed the app. Collected only by the detail
- * and actor leaves that read them.
- */
-data class MetadataState(
-    /** personKey -> Wikipedia/Wikidata photo URL (cached misses prefixed "!"). */
-    val personPhotos: Map<String, String> = emptyMap(),
-    /** itemKey -> TMDB cast with photos (one request per title). */
-    val tmdbCast: Map<String, List<CastMember>> = emptyMap(),
-    /** personKey -> catalog titles matched from external filmography. */
-    val externalActorTitles: Map<String, List<StreamItem>> = emptyMap(),
-    /** personKeys whose external filmography is currently loading. */
-    val filmographyLoading: Set<String> = emptySet(),
-    /** Detail-open cast index entries (actor search/photos). */
-    val castIndex: List<CastIndexEntry> = emptyList(),
-)
-
-/**
- * Hot downloads state, split out of [UiState] (structural
- * phase): progress ticks during a download copied the whole
- * root state. Collected only by the Downloads screen and the
- * Settings downloads row.
- */
-data class DownloadsState(
-    val downloads: List<DownloadEntry> = emptyList(),
-)
-
-/**
- * Hot progress state, split out of [UiState] (structural
- * phase): Continue/History publish every ~5s during playback;
- * in UiState each tick copied the root state and re-invoked
- * the player screen with fresh lambdas. Collected only by
- * Home, title detail, Settings counts and Live Now.
- */
-data class ProgressState(
-    val history: List<HistoryItem> = emptyList(),
-    val continueWatching: List<ContinueItem> = emptyList(),
-)
-
-data class UiState(
-    val profiles: List<Profile> = emptyList(),
-    val activeProfileId: String = "",
-    /** Viewers under the active server profile (switcher grid). */
-    val viewerProfiles: List<ViewerProfile> = emptyList(),
-    val activeViewerId: String = "",
-    val settings: AppSettings = AppSettings(),
-    val catalog: Catalog? = null,
-    val catalogLoading: Boolean = false,
-    val catalogError: String? = null,
-    val favorites: List<FavItem> = emptyList(),
-    val adultUnlocked: Boolean = false,
-    val ready: Boolean = false,
-    /** O(1) favorite lookups: "TYPE_id" keys for the active profile. */
-    val favoriteKeys: Set<String> = emptySet(),
-    /** Precomputed off-main so Home never sorts ~48k items in composition. */
-    val heroItems: List<StreamItem> = emptyList(),
-    /** True when [heroItems] is the TMDB Featured selection (stable). */
-    val heroIsFeatured: Boolean = false,
-    /** Profile [heroItems] belongs to (never show another profile's). */
-    val heroProfileId: String = "",
-    val visibleCounts: Triple<Int, Int, Int> = Triple(0, 0, 0),
-    /** Cached account for instant Home paint; fresh catalog replaces it. */
-    val homeAccount: AccountInfo? = null,
-    /** O(1) item lookup by "TYPE_id" (favorites/history rows). */
-    val itemIndex: Map<String, StreamItem> = emptyMap(),
-    // ---- v1.2.0 ----
-    val watchlist: List<FavItem> = emptyList(),
-    val watchlistKeys: Set<String> = emptySet(),
-    val favGroups: List<FavGroup> = emptyList(),
-    val hiddenCategories: List<HiddenCategory> = emptyList(),
-    val searchHistory: List<String> = emptyList(),
-    val watched: List<FavItem> = emptyList(),
-    val watchedKeys: Set<String> = emptySet(),
-    val reminders: List<EpgReminder> = emptyList(),
-    val lastLiveKey: String = "",
-    val recentlyAdded: List<StreamItem> = emptyList(),
-    val topRated: List<StreamItem> = emptyList(),
-    /** Home category spotlight (name + windowed items), precomputed off-main. */
-    val spotlightTitle: String = "",
-    val spotlightItems: List<StreamItem> = emptyList(),
-    /**
-     * Smart Home rows retained in ViewModel state (v1.2.68). They used
-     * to live in produceState inside HomeScreen, so opening a title
-     * disposed them and returning recomputed from empty over ~48k
-     * titles — rows vanished, then popped in seconds later.
-     */
-    val smartCollections: List<SmartCollections.Collection> = emptyList(),
-    /** Cache key: profile|catalogFetchedAt|hideAdult for smart rows. */
-    val smartCollectionsKey: String = "",
-    /** False while derived home rows are being computed (shimmer shown). */
-    val derivedReady: Boolean = false,
-    val serverNotice: String? = null,
-    /** Dedicated loading screen state (manual refresh / first load). */
-    val showLoadingScreen: Boolean = false,
-    val catalogUpdating: Boolean = false,
-    val pendingAutoRefresh: Boolean = false,
-    /** Due-refresh prompt B while browsing; never while playing. */
-    val catalogRefreshPrompt: Boolean = false,
-    /** Catalog title index for instant filmography matching, off-main. */
-    val titleIndex: CatalogQuery.TitleIndex? = null,
-    // ---- Batch C discovery ----
-    /** Like / Not for me / Hide signals (all profiles). */
-    val tasteSignals: List<TasteEntry> = emptyList(),
-    /** Active profile itemKey -> signal, O(1) card/detail lookups. */
-    val tasteByKey: Map<String, TasteSignal> = emptyMap(),
-    /** "New since your last visit" diff, precomputed off-main. */
-    val catalogDiff: Discovery.CatalogDiff = Discovery.CatalogDiff(),
-    /** itemKey -> every quality copy (only multi-copy titles). */
-    val versionsByItemKey: Map<String, List<StreamItem>> = emptyMap(),
-    /** "profileId_SERIES_id" -> exact new episode ids. */
-    val newEpisodeIds: Map<String, Set<String>> = emptyMap(),
-) {
-    val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
-    val activeViewer: ViewerProfile?
-        get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
-}
-
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = com.neo.novastream.di.AppContainer(application)
-    private val store get() = container.store
+    internal val store get() = container.store
     private val catalogRepository get() = container.catalogRepository
     private val metadataRepository get() = container.metadataRepository
     private val downloadsRepository get() = container.downloadsRepository
     private val syncRepository get() = container.syncRepository
     private val castDb get() = container.castDb
-    private val _state = MutableStateFlow(UiState())
+    internal val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     // Per-screen slices (v1.2.212): projections of UiState with
@@ -443,7 +279,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _metadataState = MutableStateFlow(MetadataState())
     val metadataState: StateFlow<MetadataState> =
         _metadataState.asStateFlow()
-    private val _downloadsState = MutableStateFlow(DownloadsState())
+    internal val _downloadsState = MutableStateFlow(DownloadsState())
     val downloadsState: StateFlow<DownloadsState> =
         _downloadsState.asStateFlow()
     /** Downloaded identity keys only (v1.2.217): Browse
@@ -465,7 +301,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Private Bridge (opt-in encrypted sync) ----
     // Extracted to SyncViewModel (audit batch); this host supplies
     // snapshots/readiness/persistence, behaviour unchanged.
-    private val sync = SyncViewModel(object : SyncViewModel.Host {
+    internal val sync = SyncViewModel(object : SyncViewModel.Host {
         override val scope: kotlinx.coroutines.CoroutineScope
             get() = viewModelScope
         override fun snapshot(): BridgeSync.Snapshot = bridgeSnapshot()
@@ -480,7 +316,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }, syncRepository)
     val bridgeUiState: StateFlow<BridgeUiState> = sync.uiState
     private var bridgeDownloadsReady = false
-    private var bridgeContinueReady = false
+    // Downloads interrupted by process death (not user-paused):
+    // auto-resumed once a full catalog can re-resolve them.
+    private var pendingAutoResumeIds: Set<Long> = emptySet()
+    private var autoResumeRunning = false
+    private var subtitleRetryStarted = false
+    internal var bridgeContinueReady = false
 
     fun setBridgeEnabled(enabled: Boolean) = sync.setEnabled(enabled)
     fun generateBridgeCode(): Boolean = sync.generateCode()
@@ -572,9 +413,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ViewerProfiles.replaceSlice, so clear/toggle/cap on one
     // viewer cannot wipe another. Backup and server-profile
     // deletion read the full lists.
-    private var allFavorites: List<FavItem> = emptyList()
-    private var allHistory: List<HistoryItem> = emptyList()
-    private var allContinue: List<ContinueItem> = emptyList()
+    internal var allFavorites: List<FavItem> = emptyList()
+    internal var allHistory: List<HistoryItem> = emptyList()
+    internal var allContinue: List<ContinueItem> = emptyList()
 
     // ---- Continue/History persistence coalescer (phase 1) ----
     // In-memory lists above are always exact and synchronous.
@@ -701,7 +542,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * coalesced write so it cannot resurrect deleted rows, and
      * record the replacement as the persisted baseline.
      */
-    private fun invalidateContinueHistoryPersist(
+    internal fun invalidateContinueHistoryPersist(
         continueWatching: List<ContinueItem>,
         history: List<HistoryItem>,
     ) {
@@ -713,18 +554,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         lastPersistedContinueHistory = continueWatching to history
         lastContinuePersistMs = System.currentTimeMillis()
     }
-    private var allWatched: List<FavItem> = emptyList()
-    private var allFavGroups: List<FavGroup> = emptyList()
-    private var allTaste: List<TasteEntry> = emptyList()
-    private var allViewers: List<ViewerProfile> = emptyList()
-    private var rememberedViewers: Map<String, String> = emptyMap()
+    internal var allWatched: List<FavItem> = emptyList()
+    internal var allFavGroups: List<FavGroup> = emptyList()
+    internal var allTaste: List<TasteEntry> = emptyList()
+    internal var allViewers: List<ViewerProfile> = emptyList()
+    internal var rememberedViewers: Map<String, String> = emptyMap()
     /** Settings as persisted (viewer subset stripped out). */
-    private var globalSettings: AppSettings = AppSettings()
-    private var coreReady = false
-    private var viewersReady = false
-    private var activeViewersReady = false
+    internal var globalSettings: AppSettings = AppSettings()
+    internal var coreReady = false
+    internal var viewersReady = false
+    internal var activeViewersReady = false
 
-    private fun currentViewer(): ViewerProfile? =
+    internal fun currentViewer(): ViewerProfile? =
         ViewerProfiles.resolveActive(
             allViewers, _state.value.activeProfileId,
             rememberedViewers[_state.value.activeProfileId],
@@ -748,7 +589,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * until viewers have loaded, so a slow first read can
      * never create a duplicate default.
      */
-    private fun ensureViewerDefaults() {
+    internal fun ensureViewerDefaults() {
         if (!viewersReady) return
         val servers = _state.value.profiles
         if (servers.isEmpty()) return
@@ -814,7 +655,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * playback saves never trigger a catalog pass or a
      * recomposition storm — the equality guard returns first.
      */
-    private fun publishViewerState() {
+    internal fun publishViewerState() {
         val st = _state.value
         val serverId = st.activeProfileId
         val viewer = currentViewer()
@@ -1048,6 +889,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _deepLink.value = null
     }
 
+    /**
+     * Join a Watch Together room from pasted invite text, a
+     * streamora://watch deep link, or a bare room code
+     * (audit C invite paste). Legacy 8-char codes never join.
+     * Returns the grouped code joined, or null when the text
+     * holds no joinable code. Credentials never enter the
+     * room; the guest streams from their own account.
+     */
+    fun joinWatchTogetherInvite(text: String): String? {
+        val code = WatchTogether.parseInvite(text) ?: return null
+        com.neo.novastream.data.WatchTogetherSession.start(
+            code = code,
+            isHost = false,
+            memberName = _state.value.activeViewer?.name
+                ?: _state.value.activeProfile?.name ?: "Guest",
+        )
+        return code
+    }
+
+    /** Shareable invite text for [code] (audit C share). */
+    fun watchTogetherInviteText(
+        code: String,
+        title: String = "",
+    ): String = WatchTogether.inviteText(code, title)
+
     // ---- Batch D: metered Data-saver gate ----
     private fun netSnapshot(): NetSnapshot =
         NetworkMonitor.current(getApplication<Application>())
@@ -1111,6 +977,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Watch Together persistence (integration K): restore a
+     * room saved before process death (24h expiry in
+     * decodePersistedSession), then mirror the live session
+     * to encrypted storage. Leaving from ANY surface (player
+     * sheet, Home dialog) stops the session, and the mirror
+     * clears the persisted room — a left room never rejoins
+     * itself on next launch.
+     */
+    private fun watchTogetherPersistence() {
+        viewModelScope.launch {
+            val stored = store.watchTogetherSession.first()
+            if (stored.isNotBlank() &&
+                !WatchTogetherSession.active
+            ) {
+                val plain = Crypto.decrypt(stored)
+                val persisted =
+                    WatchTogether.decodePersistedSession(plain)
+                if (persisted != null) {
+                    WatchTogetherSession.restoreSession(persisted)
+                } else {
+                    store.saveWatchTogetherSession("")
+                }
+            }
+            var lastSaved = ""
+            WatchTogetherSession.state.collect { session ->
+                val snapshot = WatchTogetherSession.snapshot()
+                val encoded = snapshot?.let {
+                    WatchTogether.encodePersistedSession(
+                        it.copy(savedAtMs = 0L),
+                    )
+                }.orEmpty()
+                // savedAtMs excluded from the change key so
+                // chat/member ticks do not rewrite storage.
+                if (encoded == lastSaved) return@collect
+                lastSaved = encoded
+                if (snapshot == null) {
+                    // Leave (or a failed join) ends persistence:
+                    // no room may resurrect on next launch.
+                    store.saveWatchTogetherSession("")
+                } else {
+                    val encrypted = Crypto.encrypt(
+                        WatchTogether.encodePersistedSession(
+                            snapshot,
+                        ),
+                    )
+                    if (encrypted != null) {
+                        store.saveWatchTogetherSession(encrypted)
+                    }
+                }
+            }
+        }
+    }
+
     private fun cancelTrailerPreloads() {
         val jobs = synchronized(trailerPreloadInFlight) {
             trailerPreloadJobs.values.toList()
@@ -1119,6 +1039,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        watchTogetherPersistence()
         // FIRST: persisted Home/Featured snapshot, so Featured paints
         // instantly on open before any other collector/catalog work
         // can race ahead of it (v1.2.10).
@@ -1302,6 +1223,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val completedIds = list
                         .filter { downloadFile(it) != null }
                         .map { it.downloadId }.toSet()
+                    // Interrupted-but-not-user-paused entries
+                    // auto-resume once the catalog lands (see
+                    // maybeAutoResumeDownloads); they stay
+                    // marked paused in storage until then.
+                    pendingAutoResumeIds = DownloadsViewModel
+                        .autoResumeEntries(
+                            list, activeIds, completedIds,
+                        ).map { it.downloadId }.toSet()
                     val restored = DownloadsViewModel
                         .markInterruptedAsPaused(
                             list, activeIds, completedIds,
@@ -1321,6 +1250,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _downloadsState.update { it.copy(downloads = list) }
                 }
                 bridgeDownloadsReady = true
+                maybeAutoResumeDownloads()
+                maybeRetryMissingDownloadSubtitles()
             }
         }
         viewModelScope.launch {
@@ -2124,6 +2055,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     client.fetchM3u(profile.m3uUrl)
                     Result.success(TestProfileResult(account = null, userAgentPreset = preset))
                 }
+                ProfileType.STALKER -> {
+                    // plainPassword carries the MAC from the
+                    // editor when unsaved; saved profiles use
+                    // the encrypted MAC.
+                    val mac = plainPassword.ifBlank {
+                        StalkerIntegration.macFor(profile)
+                    }
+                    val portal = StalkerIntegration.testProfile(
+                        profile.server, mac,
+                    ) ?: throw StalkerException(
+                        "The portal did not accept this MAC address.",
+                    )
+                    Result.success(
+                        TestProfileResult(
+                            account = AccountInfo(
+                                status = portal.status.ifBlank {
+                                    "Active"
+                                },
+                                expDate = portal.expiryEpochSec,
+                            ),
+                            userAgentPreset = preset,
+                        ),
+                    )
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -2136,10 +2091,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val toSave = if (plainPassword != null) {
                 // On encryption failure keep the previously saved password
-                // instead of silently wiping it.
+                // instead of silently wiping it. For a MAG portal
+                // the secret is the MAC, stored in stalkerMacEnc.
                 val encrypted = Crypto.encrypt(plainPassword)
-                if (encrypted != null) profile.copy(passwordEnc = encrypted) else profile
+                when {
+                    encrypted == null -> profile
+                    profile.type == ProfileType.STALKER ->
+                        profile.copy(stalkerMacEnc = encrypted)
+                    else -> profile.copy(passwordEnc = encrypted)
+                }
             } else profile
+            if (toSave.type == ProfileType.STALKER) {
+                StalkerIntegration.forgetSession(toSave.id)
+            }
             val current = _state.value.profiles.toMutableList()
             val idx = current.indexOfFirst { it.id == toSave.id }
             if (idx >= 0) current[idx] = toSave else current.add(toSave)
@@ -2158,6 +2122,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun newProfileId(): String = UUID.randomUUID().toString()
 
     fun deleteProfile(id: String) {
+        StalkerIntegration.forgetSession(id)
         // Stop an in-flight load for this profile FIRST (synchronously,
         // before any async delete): its cache write checks the guard
         // at commit time, so the deleted cache cannot resurrect, and
@@ -2199,7 +2164,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 hiddenCategories = st.hiddenCategories,
                 reminders = st.reminders,
                 castIndex = _metadataState.value.castIndex,
-                downloads = emptyList(), // local-only, excluded from Bridge
+                // Local-only (excluded from Bridge) but NOT empty:
+                // passing emptyList() here and saving the result
+                // wiped every download entry on profile delete
+                // (audit v1.2.226 P0). Other profiles' and legacy
+                // unstamped downloads must survive.
+                downloads = _downloadsState.value.downloads,
                 lastLiveKey = st.lastLiveKey,
                 homeSnapshotProfileId = lastHomeSnapshot?.profileId ?: "",
             )
@@ -2221,6 +2191,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveReminders(cleaned.reminders)
             metadataRepository.saveCastIndex(cleaned.castIndex)
             downloadsRepository.saveEntries(cleaned.downloads)
+            _downloadsState.update {
+                it.copy(downloads = cleaned.downloads)
+            }
             allFavorites = cleaned.favorites
             allWatched = cleaned.watched
             allHistory = cleaned.history
@@ -2331,7 +2304,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Adult hidden by parental lock OR a restricted viewer. */
-    private fun adultHiddenNow(): Boolean =
+    internal fun adultHiddenNow(): Boolean =
         (_state.value.settings.parentalEnabled &&
             !_state.value.adultUnlocked) ||
             MaturityFilter.hidesAdult(
@@ -2415,6 +2388,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         profileId: String = catalogProfileId,
         adultMarked: Boolean = false,
         catalogRefresh: Boolean = false,
+        /**
+         * First-load partial (audit F onPartial): sections so
+         * far only, fetchedAt == 0. Paints Home/browse early
+         * but must never reconcile/purge saved rows, persist
+         * a Home snapshot, seed baselines/diff, build indexes
+         * or fetch Featured against an incomplete catalog —
+         * the full publish that follows does all of that.
+         */
+        partial: Boolean = false,
     ) {
         // Detail/episode ids are server-specific: a primary<->backup
         // routing change invalidates cached details.
@@ -2453,6 +2435,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 publishCatalog(
                     marked, profileId, adultMarked = true,
                     catalogRefresh = catalogRefresh,
+                    partial = partial,
                 )
             }
             return
@@ -2460,7 +2443,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val catalog = rawCatalog
         if (searchIndexCatalog !== catalog) clearSearchIndex()
         catalogProfileId = profileId
-        val baselineJob = ensureVisitBaseline(profileId, catalog)
+        val baselineJob = if (partial) null else
+            ensureVisitBaseline(profileId, catalog)
         val hiddenKeys = hiddenKeysNow()
         _state.update { it.copy(catalog = catalog, catalogError = null) }
         derivedJob?.cancel()
@@ -2474,7 +2458,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         derivedJob = viewModelScope.launch {
             val startNs = System.nanoTime()
             val key = smartKey(profileId, catalog.fetchedAt, hideAdult)
-            val retainedSmart = _state.value.smartCollections
+            val retainedSmart = if (partial) null else
+                _state.value.smartCollections
                 .takeIf { _state.value.smartCollectionsKey == key && it.isNotEmpty() }
                 ?: lastHomeSnapshot?.takeIf {
                     it.profileId == profileId && it.hideAdult == hideAdult &&
@@ -2496,13 +2481,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // re-upload changes the stream id; Featured/Home rows
             // and Continue/History/Favorites used to keep playing
             // the removed copy forever.
-            val snapshotAtPublish = lastHomeSnapshot?.takeIf {
+            val snapshotAtPublish = if (partial) null else
+                lastHomeSnapshot?.takeIf {
                 it.profileId == profileId && it.hideAdult == hideAdult &&
                     it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
                     snapshotViewerMatches(it)
             }
             val stateAtPublish = _state.value
-            val rawFeatured = when {
+            val rawFeatured = if (partial) emptyList() else when {
                 stateAtPublish.heroIsFeatured &&
                     stateAtPublish.heroProfileId == profileId &&
                     stateAtPublish.heroItems.isNotEmpty() ->
@@ -2679,22 +2665,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val rec = derivedAll.d
             val snapshot = snapshotAtPublish
             val st = _state.value
-            val keepRows = snapshot != null &&
+            val keepRows = !partial && snapshot != null &&
                 snapshot.catalogFetchedAt == catalog.fetchedAt &&
                 st.recentlyAdded.isNotEmpty()
-            val displayedFeatured = rec.featured.items
+            // Partial: hero comes from this partial catalog's
+            // own derivation below, never reconciled rows.
+            val displayedFeatured = if (partial) {
+                home.heroItems
+            } else {
+                rec.featured.items
+            }
             val displayedFeaturedDay = if (displayedFeatured.isEmpty()) {
                 -1
             } else {
                 snapshot?.featuredDay ?: -1
             }
-            val featuredNeedsRepair =
+            val featuredNeedsRepair = !partial && (
                 rec.featured.purged > 0 ||
-                    (rec.rawFeaturedCount > 0 && displayedFeatured.size < 3)
+                    (rec.rawFeaturedCount > 0 &&
+                        displayedFeatured.size < 3))
             _state.update {
                 it.copy(
                     heroItems = displayedFeatured,
-                    heroIsFeatured = displayedFeatured.isNotEmpty(),
+                    heroIsFeatured = !partial &&
+                        displayedFeatured.isNotEmpty(),
                     heroProfileId = profileId,
                     visibleCounts = home.visibleCounts,
                     homeAccount = catalog.account ?: it.homeAccount,
@@ -2702,6 +2696,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // Empty derivation never blanks a painted Home,
                     // but retained rows are the RECONCILED ones.
                     recentlyAdded = when {
+                        partial -> home.recentlyAdded
                         keepRows -> rec.snapshotRecent
                             .ifEmpty { rec.stateRecent }
                         home.recentlyAdded.isEmpty() &&
@@ -2709,6 +2704,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         else -> home.recentlyAdded
                     },
                     topRated = when {
+                        partial -> home.topRated
                         keepRows -> rec.snapshotTop.ifEmpty { rec.stateTop }
                         home.topRated.isEmpty() &&
                             it.topRated.isNotEmpty() -> rec.stateTop
@@ -2723,6 +2719,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         home.spotlightTitle
                     },
                     spotlightItems = when {
+                        partial -> home.spotlightItems
                         keepRows -> rec.snapshotSpotlight
                             .ifEmpty { rec.stateSpotlight }
                         home.spotlightItems.isEmpty() &&
@@ -2730,7 +2727,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             rec.stateSpotlight
                         else -> home.spotlightItems
                     },
-                    smartCollections = smartCollections,
+                    smartCollections = if (partial) {
+                        emptyList()
+                    } else {
+                        smartCollections
+                    },
                     smartCollectionsKey = key,
                     // Keep previous diff/versions until the deferred
                     // idle pass replaces them: no row/pill flicker.
@@ -2742,7 +2743,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Saved rows remap onto re-uploaded copies in the same
             // publish, so Continue/My List/Recently Watched play
             // the current id from this frame on.
-            applyPublishReconcile(catalog, profileId, hideAdult, hiddenKeys, rec)
+            if (!partial) {
+                applyPublishReconcile(
+                    catalog, profileId, hideAdult, hiddenKeys, rec,
+                )
+                // Catalog can re-resolve interrupted downloads now.
+                maybeAutoResumeDownloads()
+                maybeRetryMissingDownloadSubtitles()
+            }
             fun snapshotWith(
                 hero: List<StreamItem>,
                 isFeatured: Boolean,
@@ -2794,6 +2802,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // (purged): never when the snapshot simply has not
             // emitted yet (v1.2.10).
             when {
+                partial -> Unit // never persist a partial snapshot
                 displayedFeatured.isNotEmpty() -> persistSnapshot(
                     snapshotWith(
                         displayedFeatured, true, displayedFeaturedDay,
@@ -2808,8 +2817,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
             }
             // Featured refresh: famous/popular only (TMDB trending+
-            // popular matched to his catalog).
-            launch {
+            // popular matched to his catalog). Full catalog only.
+            if (!partial) launch {
                 val day = java.util.Calendar.getInstance()
                     .get(java.util.Calendar.DAY_OF_YEAR)
                 // Today's Featured already on screen and every id
@@ -2871,14 +2880,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // Else keep repaired Featured; retry next launch.
                 }
             }
-            buildIndexesAsync(catalog)
+            if (!partial) buildIndexesAsync(catalog)
             // Deferred catalog work (polish audit): diff, versions
             // index, rating-prefetch plan and similar-warm used to
             // fire in parallel with Home derivation at publish —
             // six full-catalog passes saturating Default exactly
             // when scrolling starts. Now serialized after Home
             // paints, gated on scroll-idle + poster-quiet.
-            launch {
+            // Full catalog only: diff/baseline/smart/rating work
+            // against a partial would seed wrong state.
+            if (!partial) launch {
                 var effectiveSmart = smartCollections
                 suspend fun buildSmartIfNeeded() {
                 if (effectiveSmart.isEmpty()) {
@@ -3155,12 +3166,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // pay decode+JIT on entering cards. Gated
                     // on the same idle/scroll gate; enqueue
                     // only, never blocks a frame.
-                    awaitBackgroundIdle()
-                    if (_state.value.catalog === catalog &&
-                        gateAllowed(GateAction.PREFETCH)
-                    ) {
-                        prewarmFirstPosters(catalog, hideAdult, hiddenKeys)
-                    }
+                    // Poster prewarm is browse-order now
+                    // (Screens/PosterPrewarm, audit B): the old
+                    // raw-catalog-order prewarmFirstPosters here
+                    // warmed titles the grid may never show
+                    // first (sort/dedupe/hidden), so it is gone.
                 }
                 // Similar-warm: 8 titles (was 30), each gated on
                 // idle so it never competes with a fling.
@@ -3177,51 +3187,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-        }
-    }
-
-    private suspend fun prewarmFirstPosters(
-        catalog: Catalog,
-        hideAdult: Boolean,
-        hiddenKeys: Set<String>,
-    ) {
-        val urls = withContext(Dispatchers.Default) {
-            (catalog.vod.asSequence()
-                .filter {
-                    it.icon.isNotBlank() &&
-                        Visibility.isVisible(it, hideAdult, hiddenKeys)
-                }
-                .take(36) + catalog.series.asSequence()
-                .filter {
-                    it.icon.isNotBlank() &&
-                        Visibility.isVisible(it, hideAdult, hiddenKeys)
-                }
-                .take(36))
-                .map { it.icon }
-                .distinct()
-                .toList()
-        }
-        if (urls.isEmpty()) return
-        val context = getApplication<Application>()
-        val density = context.resources.displayMetrics.density
-        val decode = com.neo.novastream.data.PosterDecodeSize.grid(
-            density, thumb = false, fitLogo = false,
-            dataSaver = DataSaverPrefs.enabled,
-        )
-        val loader = coil3.SingletonImageLoader.get(context)
-        for (url in urls) {
-            val key = "$url|${decode.first}x${decode.second}"
-            if (loader.memoryCache?.get(
-                    coil3.memory.MemoryCache.Key(key),
-                ) != null
-            ) continue
-            loader.enqueue(
-                coil3.request.ImageRequest.Builder(context)
-                    .data(url)
-                    .size(decode.first, decode.second)
-                    .memoryCacheKey(key)
-                    .build(),
-            )
         }
     }
 
@@ -3279,7 +3244,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Recompute adult-dependent derived data after PIN/settings changes. */
-    private fun refreshDerived() {
+    internal fun refreshDerived() {
         val catalog = _state.value.catalog ?: return
         // Clear derived rows first so newly hidden/adult titles
         // never flash while recomputation runs.
@@ -3894,6 +3859,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(serverNotice = message) }
                 }
             }
+            // First-load incremental publish (audit F): with no
+            // usable cache, Live (then Movies) paint as soon as
+            // their section lands instead of the loading screen
+            // holding for Series. XtreamApi already gates
+            // onPartial to previous == null/empty; the partial
+            // publish path never reconciles/persists (see
+            // publishCatalog partial), and the full catalog
+            // publish below replaces it atomically. A refresh
+            // with a cache never partial-publishes.
+            val onPartial: (Catalog) -> Unit = partial@{ partialCatalog ->
+                if (!isCurrent() ||
+                    _state.value.activeProfileId != profile.id ||
+                    !XtreamApi.shouldPublishPartial(cached)
+                ) {
+                    return@partial
+                }
+                if (partialCatalog.live.isEmpty() &&
+                    partialCatalog.vod.isEmpty() &&
+                    partialCatalog.series.isEmpty()
+                ) {
+                    return@partial
+                }
+                publishCatalog(
+                    partialCatalog, profile.id, partial = true,
+                )
+                // Browse what landed; the updating pill (not the
+                // full loading screen) covers the rest.
+                _state.update {
+                    it.copy(
+                        showLoadingScreen = false,
+                        catalogUpdating = true,
+                    )
+                }
+            }
             suspend fun fetch(p: Profile): Catalog = when (p.type) {
                 ProfileType.XTREAM -> api().fetchCatalog(
                     p, passwordFor(p),
@@ -3902,6 +3901,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     onBytes = onBytes,
                     onSectionBytes = { step, bytes -> sectionBytes[step] = bytes },
                     onWarning = onWarning,
+                    onPartial = onPartial,
                 )
                 ProfileType.M3U -> api().fetchM3u(p.m3uUrl) { received, total ->
                     sectionBytes["all"] = received
@@ -3911,6 +3911,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     onProgress("vod", c.vod.size)
                     onProgress("series", c.series.size)
                 }
+                ProfileType.STALKER ->
+                    StalkerIntegration.fetchCatalog(p).also { c ->
+                        onProgress("live", c.live.size)
+                        onProgress("vod", c.vod.size)
+                        onProgress("series", c.series.size)
+                    }
             }
             try {
                 val fresh = try {
@@ -5589,7 +5595,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val profile = _state.value.activeProfile ?: return emptyList()
         val key = "${profile.id}|short|$streamId"
         cachedEpg(key)?.let { return it }
-        val programs = if (profile.type == ProfileType.M3U) {
+        val programs = if (profile.type == ProfileType.STALKER) {
+            val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
+            if (item == null) {
+                emptyList()
+            } else {
+                runCatching {
+                    StalkerIntegration.shortEpg(profile, item)
+                }.getOrDefault(emptyList())
+            }
+        } else if (profile.type == ProfileType.M3U) {
             val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
             val nowSec = System.currentTimeMillis() / 1000
             fetchM3uGuidePrograms(item)
@@ -5622,7 +5637,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val profile = _state.value.activeProfile ?: return emptyList()
         val key = "${profile.id}|full|$streamId"
         cachedEpg(key)?.let { return it }
-        val programs = if (profile.type == ProfileType.M3U) {
+        val programs = if (profile.type == ProfileType.STALKER) {
+            // Portal short-EPG is the only guide a MAG portal
+            // exposes here; same rows, no catch-up window.
+            val item = _state.value.itemIndex["${ContentType.LIVE}_$streamId"]
+            if (item == null) {
+                emptyList()
+            } else {
+                runCatching {
+                    StalkerIntegration.shortEpg(profile, item)
+                }.getOrDefault(emptyList())
+            }
+        } else if (profile.type == ProfileType.M3U) {
             // Full guide includes PAST programmes (catch-up
             // browser); the shared guide cache already retains
             // the archive window.
@@ -5745,6 +5771,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun streamUrlFor(item: StreamItem): String {
         if (item.directUrl.isNotBlank()) return item.directUrl
         val profile = _state.value.activeProfile ?: return ""
+        // Stalker links are minted per play (create_link);
+        // there is no synchronous URL and an Xtream-shaped
+        // URL would be wrong. See resolvePlayRequest.
+        if (profile.type == ProfileType.STALKER) return ""
         return streamUrlOn(effectiveProfile(profile), profile, item)
     }
 
@@ -5756,6 +5786,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun fallbackStreamUrlFor(item: StreamItem): String {
         if (item.directUrl.isNotBlank()) return ""
         val profile = _state.value.activeProfile ?: return ""
+        if (profile.type == ProfileType.STALKER) return ""
         val fallback = fallbackProfile(profile) ?: return ""
         return streamUrlOn(fallback, profile, item)
     }
@@ -5893,6 +5924,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Async play resolution (integration K): Stalker channels
+     * mint a short-lived link via create_link; every other
+     * profile resolves synchronously exactly as before.
+     * Null = could not resolve (caller toasts, never plays a
+     * blank/wrong URL).
+     */
+    suspend fun resolvePlayRequest(
+        item: StreamItem,
+        siblings: List<StreamItem> = emptyList(),
+    ): PlayRequest? {
+        val profile = _state.value.activeProfile
+        if (profile?.type == ProfileType.STALKER &&
+            item.type == ContentType.LIVE
+        ) {
+            val visibleSiblings = siblings.filter {
+                Visibility.isVisible(
+                    it, adultHiddenNow(), hiddenKeysNow(),
+                )
+            }.ifEmpty { listOf(item) }
+            val request = runCatching {
+                StalkerIntegration.resolvePlayRequest(
+                    profile, item, visibleSiblings,
+                )
+            }.getOrNull() ?: return null
+            viewModelScope.launch {
+                store.setLastLiveKey(
+                    "${_state.value.activeProfileId}|" +
+                        "${_state.value.activeViewerId}|${item.id}",
+                )
+            }
+            return request
+        }
+        return playRequestFor(item, siblings)
+    }
+
+    /** Fire-and-forget [resolvePlayRequest] for tap handlers. */
+    fun playItem(
+        item: StreamItem,
+        siblings: List<StreamItem> = emptyList(),
+        onError: () -> Unit = {},
+        onPlay: (PlayRequest) -> Unit,
+    ) {
+        val profile = _state.value.activeProfile
+        if (profile?.type != ProfileType.STALKER) {
+            onPlay(playRequestFor(item, siblings))
+            return
+        }
+        viewModelScope.launch {
+            val request = resolvePlayRequest(item, siblings)
+            if (request != null) onPlay(request) else onError()
+        }
+    }
+
+    /**
      * Featured hero Play (v1.2.62 root-cause fix): a SERIES hero item
      * has no direct stream URL — playRequestFor returns url="" for
      * series, so Featured series always showed "Playback failed".
@@ -5933,7 +6018,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val currentItem = exact ?: item
         if (currentItem.type != ContentType.SERIES) {
-            onPlay(playRequestFor(currentItem, siblings))
+            playItem(
+                currentItem, siblings,
+                onError = { onFallback(currentItem) },
+                onPlay = onPlay,
+            )
             return
         }
         viewModelScope.launch {
@@ -6008,7 +6097,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         exactEpisode: Boolean = false,
     ): PlayRequest? {
         if (item.type != ContentType.SERIES) {
-            return playRequestFor(item).copy(
+            return resolvePlayRequest(item)?.copy(
                 resumePositionMs = resumePositionMs,
             )
         }
@@ -6401,6 +6490,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Go Live: leave catch-up and rejoin the live edge. */
     fun goLiveRequest(current: PlayRequest): PlayRequest? {
+        // Stalker go-live goes through playItem (async
+        // create_link); this sync path must not mint an
+        // Xtream-shaped URL for a portal channel.
+        if (_state.value.activeProfile?.type ==
+            ProfileType.STALKER
+        ) {
+            return null
+        }
         val item = liveItemFor(current) ?: return null
         val siblings = visibleLiveChannels()
             .ifEmpty { current.liveSiblings }
@@ -6465,6 +6562,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val full = allWatched
         viewModelScope.launch { store.saveWatched(full) }
+        sync.schedule()
     }
 
     private fun updateHistory(transform: (List<HistoryItem>) -> List<HistoryItem>) {
@@ -6507,6 +6605,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (next == _state.value.hiddenCategories) return
         _state.update { it.copy(hiddenCategories = next) }
         viewModelScope.launch { store.saveHiddenCategories(next) }
+        sync.schedule()
         if (_state.value.catalog != null) refreshDerived()
     }
 
@@ -6849,7 +6948,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Downloads ----
 
-    private val downloadIdCounter = java.util.concurrent.atomic.AtomicLong(0)
+    internal val downloadIdCounter = java.util.concurrent.atomic.AtomicLong(0)
 
     /**
      * Download a whole season: queues every episode not already
@@ -6909,6 +7008,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Boolean) -> Unit = {},
     ) {
         viewModelScope.launch {
+            onResult(retryDownloadSuspend(entry))
+        }
+    }
+
+    private suspend fun retryDownloadSuspend(
+        entry: DownloadEntry,
+    ): Boolean {
             val item = _state.value.itemIndex[
                 "${entry.type}_${entry.itemId}"
             ]
@@ -6935,9 +7041,136 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 entry.type == ContentType.VOD -> playRequestFor(item)
                 else -> null
             }
-            onResult(
-                request != null && startDownload(request, reuseEntry = entry)
-            )
+            return request != null &&
+                startDownload(request, reuseEntry = entry)
+    }
+
+    /**
+     * Auto-resume downloads interrupted by process death
+     * (audit integration H): only entries that were running/
+     * queued when the process died — never user-paused ones.
+     * Runs once a full catalog is published (retry re-resolves
+     * from the active profile's catalog, so other profiles'
+     * entries wait for their profile), sequentially so series
+     * detail fetches never burst the server. A failed
+     * re-resolve re-marks the entry paused/resumable instead
+     * of leaving it unpaused with no live job. The download
+     * service gate still honours Wi-Fi-only/schedule/Data
+     * saver, exactly like a manual resume.
+     */
+    private fun maybeAutoResumeDownloads() {
+        if (autoResumeRunning || pendingAutoResumeIds.isEmpty()) {
+            return
+        }
+        val catalog = _state.value.catalog ?: return
+        if (catalog.fetchedAt <= 0L) return // partial: wait full
+        val activeProfileId = _state.value.activeProfileId
+        val entries = _downloadsState.value.downloads.filter {
+            it.downloadId in pendingAutoResumeIds &&
+                (it.profileId.isBlank() ||
+                    it.profileId == activeProfileId) &&
+                !downloadsRepository.isActive(it.downloadId)
+        }
+        if (entries.isEmpty()) return
+        autoResumeRunning = true
+        viewModelScope.launch {
+            try {
+                for (entry in entries) {
+                    pendingAutoResumeIds =
+                        pendingAutoResumeIds - entry.downloadId
+                    updateDownloads {
+                        DownloadsViewModel.markPaused(
+                            it, entry.downloadId, false,
+                        )
+                    }
+                    downloadsRepository.resume(entry.downloadId)
+                    val started = retryDownloadSuspend(
+                        entry.copy(paused = false),
+                    )
+                    if (!started) {
+                        updateDownloads {
+                            DownloadsViewModel.markPaused(
+                                it, entry.downloadId, true,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                autoResumeRunning = false
+            }
+        }
+    }
+
+    /**
+     * Retry the bundled subtitle for one download (audit
+     * integration H surface for the Downloads UI): same
+     * search/store path as the download-start bundle, for
+     * entries whose first attempt found nothing or failed.
+     * False when the subtitle language is off or no subtitle
+     * was found/stored.
+     */
+    fun retryDownloadSubtitle(
+        entry: DownloadEntry,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = bundleSubtitleForEntry(entry)
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    private suspend fun bundleSubtitleForEntry(
+        entry: DownloadEntry,
+    ): Boolean {
+        val language = _state.value.settings
+            .downloadSubtitleLanguage.ifBlank { return false }
+        val item = _state.value.itemIndex[
+            "${entry.type}_${entry.itemId}"
+        ]
+        val imdbId = item?.let {
+            runCatching { ImdbRatings.ensureImdbId(it) }.getOrNull()
+        }
+        val (season, episodeNum) =
+            if (entry.season > 0 && entry.episodeNum > 0) {
+                entry.season to entry.episodeNum
+            } else {
+                DownloadGroups.seasonEpisode(entry)
+            }
+        return fetchAndStoreDownloadSubtitle(
+            downloadId = entry.downloadId,
+            title = entry.title.substringBefore(" —"),
+            language = language,
+            imdbId = imdbId,
+            season = season.takeIf { it > 0 },
+            episode = episodeNum.takeIf { it > 0 },
+        )
+    }
+
+    /**
+     * One bounded startup pass over downloads still missing
+     * their bundled subtitle (newest first, sequential,
+     * prefetch-gated so Data saver/metered never pays for
+     * it). Manual retry stays available per entry via
+     * [retryDownloadSubtitle].
+     */
+    private fun maybeRetryMissingDownloadSubtitles() {
+        // coreReady: settings (subtitle language) actually
+        // loaded, never the AppSettings default.
+        if (subtitleRetryStarted || !coreReady) return
+        val language = _state.value.settings
+            .downloadSubtitleLanguage.ifBlank { return }
+        if (!gateAllowed(GateAction.PREFETCH)) return
+        val entries = DownloadsViewModel.subtitleRetryEntries(
+            _downloadsState.value.downloads, language,
+        )
+        subtitleRetryStarted = true
+        if (entries.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (entry in entries) {
+                if (watchingNow) break
+                runCatching { bundleSubtitleForEntry(entry) }
+                delay(250)
+            }
         }
     }
 
@@ -7087,26 +7320,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun bundleDownloadSubtitle(downloadId: Long, request: PlayRequest) {
         val language = _state.value.settings.downloadSubtitleLanguage.ifBlank { return }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val episode = request.episodes.getOrNull(request.episodeIndex)
-                val item = _state.value.itemIndex["${request.type}_${request.itemId}"]
-                val imdbId = item?.let { runCatching { ImdbRatings.ensureImdbId(it) }.getOrNull() }
-                val title = request.seriesName.ifBlank { request.title.substringBefore(" —") }
-                val result = SubtitleSearch.search(title, language, imdbId, episode?.season, episode?.episodeNum).firstOrNull() ?: return@runCatching
-                val context = getApplication<Application>()
-                val downloaded = SubtitleSearch.download(result, context.cacheDir, 0L)
-                val dir = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "subtitles").apply { mkdirs() }
-                val fileName = "${downloadId}_${language}.srt"
-                val target = java.io.File(dir, fileName)
-                val srt = SubtitleSearch.toSrt(downloaded.readBytes(), result.format)
-                if (srt.isBlank()) return@runCatching
-                target.writeText(srt, Charsets.UTF_8)
-                updateDownloads { list -> list.map { entry ->
-                    if (entry.downloadId == downloadId) entry.copy(subtitles = listOf(DownloadSubtitle(language, result.label, fileName, "", target.length()))) else entry
-                } }
-            }
+            val episode = request.episodes.getOrNull(request.episodeIndex)
+            val item = _state.value.itemIndex["${request.type}_${request.itemId}"]
+            val imdbId = item?.let { runCatching { ImdbRatings.ensureImdbId(it) }.getOrNull() }
+            val title = request.seriesName.ifBlank { request.title.substringBefore(" —") }
+            fetchAndStoreDownloadSubtitle(
+                downloadId = downloadId,
+                title = title,
+                language = language,
+                imdbId = imdbId,
+                season = episode?.season,
+                episode = episode?.episodeNum,
+            )
         }
     }
+
+    /**
+     * Search + store one bundled subtitle (download-start
+     * bundle and [retryDownloadSubtitle] share this). Keeps
+     * other languages already bundled; replaces only the
+     * same-language entry. True only when a subtitle was
+     * actually stored on the entry.
+     */
+    private suspend fun fetchAndStoreDownloadSubtitle(
+        downloadId: Long,
+        title: String,
+        language: String,
+        imdbId: String?,
+        season: Int?,
+        episode: Int?,
+    ): Boolean = runCatching {
+        val result = SubtitleSearch.search(
+            title, language, imdbId, season, episode,
+        ).firstOrNull() ?: return@runCatching false
+        val context = getApplication<Application>()
+        val downloaded = SubtitleSearch.download(
+            result, context.cacheDir, 0L,
+        )
+        val dir = java.io.File(
+            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+            "subtitles",
+        ).apply { mkdirs() }
+        val fileName = "${downloadId}_${language}.srt"
+        val target = java.io.File(dir, fileName)
+        val srt = SubtitleSearch.toSrt(
+            downloaded.readBytes(), result.format,
+        )
+        if (srt.isBlank()) return@runCatching false
+        target.writeText(srt, Charsets.UTF_8)
+        var stored = false
+        updateDownloads { list -> list.map { entry ->
+            if (entry.downloadId == downloadId) {
+                stored = true
+                entry.copy(
+                    subtitles = entry.subtitles.filterNot {
+                        it.language.equals(
+                            language, ignoreCase = true,
+                        )
+                    } + DownloadSubtitle(
+                        language, result.label, fileName, "",
+                        target.length(),
+                    ),
+                )
+            } else {
+                entry
+            }
+        } }
+        stored
+    }.getOrDefault(false)
 
     /**
      * Local file for a download, or null when missing/incomplete.
@@ -7570,7 +7851,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * attempt counters are read-modify-written under the mutex so
      * a double submit cannot lose a failure count.
      */
-    private val pinMutex = Mutex()
+    internal val pinMutex = Mutex()
 
     suspend fun setParentalPin(pin: String) {
         val hash = withContext(Dispatchers.Default) {
@@ -7794,6 +8075,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         synchronized(similarCache) { similarCache.clear() }
         val full = allTaste
         viewModelScope.launch { store.saveTasteSignals(full) }
+        sync.schedule()
     }
 
     /**
@@ -7812,6 +8094,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(favGroups = next) }
         val full = allFavGroups
         viewModelScope.launch { store.saveFavGroups(full) }
+        sync.schedule()
     }
 
     fun createFavGroup(name: String) {
@@ -7933,6 +8216,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     api().fetchM3u(profile.m3uUrl)
                     null
                 }
+                ProfileType.STALKER -> {
+                    val portal = StalkerIntegration.testProfile(
+                        profile.server,
+                        StalkerIntegration.macFor(profile),
+                    ) ?: throw StalkerException(
+                        "The portal did not accept this MAC address.",
+                    )
+                    AccountInfo(
+                        status = portal.status.ifBlank { "Active" },
+                        expDate = portal.expiryEpochSec,
+                    )
+                }
             }
             val ms = System.currentTimeMillis() - started
             Result.success(
@@ -8009,687 +8304,4 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Private Bridge (opt-in encrypted sync) ----
-
-    private fun bridgeSnapshot(): BridgeSync.Snapshot {
-        // Stable sync UUIDs: assign once, persist, rename-proof.
-        val (profilesWithIds, viewersWithIds) = BridgeSync.ensureSyncIds(
-            _state.value.profiles, allViewers,
-        ) { UUID.randomUUID().toString() }
-        if (profilesWithIds != _state.value.profiles) {
-            _state.update { it.copy(profiles = profilesWithIds) }
-            viewModelScope.launch { store.saveProfiles(profilesWithIds) }
-        }
-        if (viewersWithIds != allViewers) {
-            allViewers = viewersWithIds
-            viewModelScope.launch { store.saveViewerProfiles(viewersWithIds) }
-        }
-        return BridgeSync.Snapshot(
-            profiles = profilesWithIds,
-            viewers = viewersWithIds,
-            activeProfileId = _state.value.activeProfileId,
-            favorites = allFavorites,
-            history = allHistory,
-            continueWatching = allContinue,
-            downloads = emptyList(), // local-only, excluded from Bridge
-            globalSettings = globalSettings,
-            deviceId = sync.ensureDeviceId(),
-            deviceName = sync.local.deviceName.ifBlank { sync.deviceName() },
-        )
-    }
-
-    private fun bridgeDataReady(): Boolean =
-        coreReady && viewersReady && activeViewersReady &&
-            bridgeContinueReady && sync.ready
-
-    private suspend fun applyBridgeApplied(applied: BridgeSync.Applied) {
-        sync.applying = true
-        try {
-            allFavorites = applied.favorites
-            allHistory = applied.history
-            allContinue = applied.continueWatching
-            allViewers = applied.viewers
-            if (applied.profiles.isNotEmpty() &&
-                applied.profiles != _state.value.profiles
-            ) {
-                _state.update { it.copy(profiles = applied.profiles) }
-                store.saveProfiles(applied.profiles)
-            }
-            globalSettings = applied.globalSettings
-            invalidateContinueHistoryPersist(
-                applied.continueWatching, applied.history,
-            )
-            publishViewerState()
-            store.saveFavorites(applied.favorites)
-            store.saveContinueAndHistory(
-                applied.continueWatching, applied.history,
-            )
-            store.saveSettings(applied.globalSettings)
-            store.saveViewerProfiles(applied.viewers)
-        } finally {
-            sync.applying = false
-        }
-    }
-
-    /** Safe Bridge debug report (no credentials, URLs or pairing code). */
-    fun bridgeDebugExport(): String {
-        val st = _state.value
-        return BridgeSync.debugExport(
-            BridgeSync.DebugInput(
-                appVersion = installedVersion(),
-                androidSdk = android.os.Build.VERSION.SDK_INT,
-                deviceModel = "${android.os.Build.MANUFACTURER} " +
-                    android.os.Build.MODEL,
-                catalogCounts = st.visibleCounts,
-                catalogFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
-                catalogLoading = st.catalogLoading,
-                catalogUpdating = st.catalogUpdating,
-                pendingAutoRefresh = st.pendingAutoRefresh,
-                catalogRefreshPrompt = st.catalogRefreshPrompt,
-                autoRefresh = st.settings.autoRefresh,
-                catalogDiff = st.catalogDiff,
-                newEpisodeIds = st.newEpisodeIds,
-                snapshot = bridgeSnapshot(),
-                bridge = sync.local,
-                nowMs = System.currentTimeMillis(),
-            ),
-        )
-    }
-
-    /** Shareable diagnostics (no credentials/URLs/titles). */
-    fun diagnosticsExport(): String {
-        val st = _state.value
-        val context = getApplication<Application>()
-        val version = runCatching {
-            context.packageManager
-                .getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty()
-        val s = st.settings
-        return MediumLater.diagnosticsReport(
-            appVersion = version,
-            androidSdk = android.os.Build.VERSION.SDK_INT,
-            deviceModel = "${android.os.Build.MANUFACTURER} " +
-                android.os.Build.MODEL,
-            profileCount = st.profiles.size,
-            activeProfileType = st.activeProfile?.type?.name.orEmpty(),
-            catalogCounts = st.visibleCounts,
-            catalogFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
-            settingsSummary = mapOf(
-                "designTheme" to s.designTheme,
-                "themePack" to s.themePack,
-                "accent" to s.accent,
-                "streamFormat" to s.streamFormat.name,
-                "bufferProfile" to s.bufferProfile.name,
-                "refreshRate" to s.refreshRate,
-                "matchFrameRate" to s.matchFrameRate.toString(),
-                "autoPip" to s.autoPip.toString(),
-                "dataSaver" to s.dataSaver.toString(),
-                "reduceMotion" to s.reduceMotion.toString(),
-                "highContrast" to s.highContrast.toString(),
-                "appLanguage" to s.appLanguage.ifBlank { "system" },
-                "autoRefresh" to s.autoRefresh,
-            ),
-            cacheBytes = cacheSizeBytes(),
-            nowMs = System.currentTimeMillis(),
-        ) + if (s.diagnosticsEnabled) "\n" + Diagnostics.snapshotText() else "\nDiagnostics collection is off (opt-in)."
-    }
-
-    fun clearDiagnostics() = Diagnostics.clear()
-    fun diagnosticsPreview(): String =
-        if (_state.value.settings.diagnosticsEnabled) Diagnostics.snapshotText()
-        else "Diagnostics collection is off. Turn it on to record local, redacted events."
-
-    suspend fun setAppLockPin(pin: String) {
-        val hash = withContext(Dispatchers.Default) {
-            PinSecurity.hashPin(pin)
-        }
-        updateSettings {
-            it.copy(
-                appLockEnabled = true,
-                appLockPinHash = hash,
-                appLockPinFailCount = 0,
-                appLockPinLockUntilMs = 0L,
-            )
-        }
-    }
-
-    fun disableAppLock() {
-        updateSettings {
-            it.copy(
-                appLockEnabled = false, appLockPinHash = "",
-                appLockPinFailCount = 0, appLockPinLockUntilMs = 0L,
-            )
-        }
-    }
-
-    suspend fun tryAppLock(pin: String): Boolean = pinMutex.withLock {
-        val settings = _state.value.settings
-        val now = System.currentTimeMillis()
-        val attempts = PinSecurity.AttemptState(
-            settings.appLockPinFailCount, settings.appLockPinLockUntilMs,
-        )
-        if (attempts.isLocked(now)) return@withLock false
-        val (ok, upgradedHash) = withContext(Dispatchers.Default) {
-            val verified = PinSecurity.verify(
-                pin, settings.appLockPinHash, "novastream-lock",
-            )
-            val upgraded = if (
-                verified && PinSecurity.needsUpgrade(settings.appLockPinHash)
-            ) {
-                PinSecurity.hashPin(pin)
-            } else {
-                null
-            }
-            verified to upgraded
-        }
-        if (ok) {
-            updateSettings {
-                it.copy(
-                    appLockPinHash = upgradedHash ?: it.appLockPinHash,
-                    appLockPinFailCount = 0,
-                    appLockPinLockUntilMs = 0L,
-                )
-            }
-        } else {
-            val next = PinSecurity.onFailure(attempts, now)
-            updateSettings {
-                it.copy(
-                    appLockPinFailCount = next.failCount,
-                    appLockPinLockUntilMs = next.lockUntilMs,
-                )
-            }
-        }
-        ok
-    }
-
-    fun lastLiveItem(): StreamItem? {
-        val key = _state.value.lastLiveKey
-        // "serverId|viewerId|channelId"; legacy "serverId|channelId"
-        // belongs to the default viewer, like every legacy row.
-        val parts = key.split("|")
-        val channelId = when {
-            parts.size == 3 &&
-                parts[0] == _state.value.activeProfileId &&
-                parts[1] == _state.value.activeViewerId -> parts[2]
-            parts.size == 2 &&
-                parts[0] == _state.value.activeProfileId &&
-                currentViewer()?.isDefault == true -> parts[1]
-            else -> return null
-        }
-        val item = _state.value.itemIndex["${ContentType.LIVE}_$channelId"]
-            ?: return null
-        return item.takeIf {
-            Visibility.isVisible(it, adultHiddenNow(), hiddenKeysNow())
-        }
-    }
-
-    // ---- Backup (complete; Batch D) ----
-    // Plain export: passwords stripped, credential URLs redacted.
-    // Encrypted export (passphrase): complete, passwords included.
-    // Import always goes through a preview first in the UI.
-
-    /** Strip credential query params / userinfo from URLs before export. */
-    private fun redactUrl(value: String): String =
-        com.neo.novastream.data.CredentialUrls.redact(value)
-
-    /**
-     * Build the complete backup payload. [includeSecrets] is
-     * only true for the encrypted flavour: profile passwords
-     * are decrypted from the device keystore into the payload
-     * (which is then passphrase-encrypted before it touches
-     * disk) and URLs stay unredacted. PIN/kids/app-lock state
-     * and the SAF folder grant are device-local and stripped
-     * either way.
-     */
-    private fun buildBackup(includeSecrets: Boolean): BackupData {
-        val s = _state.value
-        fun url(value: String): String =
-            if (includeSecrets) value else redactUrl(value)
-        return BackupData(
-            exportedAtMs = System.currentTimeMillis(),
-            appVersion = installedVersion(),
-            includesPasswords = includeSecrets,
-            profiles = s.profiles.map { profile ->
-                profile.copy(
-                    passwordEnc = if (includeSecrets) {
-                        // Plain password inside the encrypted
-                        // envelope; re-encrypted with the new
-                        // device's keystore on import. The stored
-                        // keystore ciphertext would be useless on
-                        // another device.
-                        passwordFor(profile)
-                    } else {
-                        ""
-                    },
-                    server = url(profile.server),
-                    m3uUrl = url(profile.m3uUrl),
-                    backupServer = url(profile.backupServer),
-                )
-            },
-            activeProfileId = s.activeProfileId,
-            // Global base settings: each viewer's subset travels
-            // inside viewerProfiles below, not flattened here.
-            settings = globalSettings.copy(
-                parentalPinHash = "", parentalEnabled = false,
-                parentalPinFailCount = 0, parentalPinLockUntilMs = 0L,
-                appLockPinHash = "", appLockEnabled = false,
-                appLockPinFailCount = 0, appLockPinLockUntilMs = 0L,
-                kidsMode = false,
-                downloadFolderUri = "", downloadFolderName = "",
-            ),
-            // Full lists (every viewer, every server), with
-            // their viewerId stamps intact.
-            favorites = allFavorites.map {
-                it.copy(directUrl = url(it.directUrl))
-            },
-            history = allHistory.map {
-                it.copy(directUrl = url(it.directUrl))
-            },
-            continueWatching = allContinue.map {
-                it.copy(directUrl = url(it.directUrl))
-            },
-            watched = allWatched.map {
-                it.copy(directUrl = url(it.directUrl))
-            },
-            favGroups = allFavGroups,
-            viewerProfiles = allViewers,
-            activeViewers = rememberedViewers,
-            tasteSignals = allTaste,
-            hiddenCategories = s.hiddenCategories,
-            searchHistory = s.searchHistory,
-            reminders = s.reminders,
-            // Metadata only: files do not travel, and the SAF
-            // document URI is meaningless on another device.
-            downloads = _downloadsState.value.downloads.map { it.copy(storageUri = "") },
-        )
-    }
-
-    /** Plain complete backup (no passwords, redacted URLs). */
-    fun exportBackup(): String =
-        JsonUtil.json.encodeToString(
-            BackupData.serializer(), buildBackup(includeSecrets = false),
-        )
-
-    /**
-     * Passphrase-encrypted complete backup (passwords included).
-     * PBKDF2 runs off-main; returns the envelope JSON to write.
-     */
-    suspend fun exportBackupEncrypted(passphrase: String): String =
-        withContext(Dispatchers.Default) {
-            val plain = JsonUtil.json.encodeToString(
-                BackupData.serializer(),
-                buildBackup(includeSecrets = true),
-            )
-            JsonUtil.json.encodeToString(
-                EncryptedBackup.serializer(),
-                BackupCrypto.encrypt(plain, passphrase),
-            )
-        }
-
-    fun isEncryptedBackup(text: String): Boolean =
-        BackupCrypto.isEncrypted(text)
-
-    /**
-     * Parse (and decrypt when needed) a backup WITHOUT merging
-     * anything, for the import preview. Failure messages are
-     * user-safe: wrong passphrase is distinguished from a file
-     * that is not a backup at all.
-     */
-    suspend fun previewBackup(
-        text: String,
-        passphrase: String = "",
-    ): Result<BackupPreview> = withContext(Dispatchers.Default) {
-        try {
-            require(text.length <= BackupLimits.MAX_TEXT_CHARS) {
-                "backup too large"
-            }
-            val encrypted = BackupCrypto.isEncrypted(text)
-            val plain = if (encrypted) {
-                val envelope = JsonUtil.json.decodeFromString(
-                    EncryptedBackup.serializer(), text,
-                )
-                BackupCrypto.decrypt(envelope, passphrase)
-                    ?: return@withContext Result.failure(
-                        Exception(
-                            "Wrong passphrase for this encrypted backup",
-                        ),
-                    )
-            } else {
-                require(
-                    "\"profiles\"" in text || "\"settings\"" in text,
-                ) { "not a backup" }
-                text
-            }
-            require(plain.length <= BackupLimits.MAX_TEXT_CHARS) {
-                "backup too large"
-            }
-            val backup = JsonUtil.json.decodeFromString(
-                BackupData.serializer(), plain,
-            )
-            BackupLimits.validate(backup)?.let { reason ->
-                return@withContext Result.failure(
-                    Exception("That backup is too large: $reason"),
-                )
-            }
-            // A plain file claiming to include passwords is not
-            // trusted: only the encrypted envelope proves it.
-            val trusted = if (encrypted) {
-                backup
-            } else {
-                backup.copy(includesPasswords = false)
-            }
-            Result.success(BackupPreview.of(trusted, encrypted))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(
-                Exception("That file is not a Streamora backup"),
-            )
-        }
-    }
-
-    private val importMutex = Mutex()
-
-    /** Back-compat entry: parse + import without a preview. */
-    suspend fun importBackup(text: String): Result<Int> {
-        val preview = previewBackup(text).getOrElse {
-            return Result.failure(it)
-        }
-        return importBackup(preview)
-    }
-
-    /**
-     * Import a previewed backup and AWAIT every save before
-     * reporting the result (audit v1.2.83). Every profile-scoped
-     * row is remapped to its final profile id; rows for unknown
-     * profiles are dropped instead of orphaned. Returns how
-     * many profiles were ADDED.
-     */
-    suspend fun importBackup(preview: BackupPreview): Result<Int> =
-        importMutex.withLock {
-            try {
-                val backup = preview.backup
-                val current = _state.value
-                // Encrypted backups carry plain passwords: encrypt
-                // them with THIS device's keystore before merge.
-                // Plain backups have passwords stripped by merge.
-                val importProfiles = if (preview.encrypted &&
-                    backup.includesPasswords
-                ) {
-                    withContext(Dispatchers.Default) {
-                        backup.profiles.map { profile ->
-                            profile.copy(
-                                passwordEnc = if (
-                                    profile.passwordEnc.isBlank()
-                                ) {
-                                    ""
-                                } else {
-                                    Crypto.encrypt(profile.passwordEnc)
-                                        ?: ""
-                                },
-                            )
-                        }
-                    }
-                } else {
-                    backup.profiles
-                }
-                val merge = BackupMerge.mergeProfiles(
-                    current.profiles, importProfiles,
-                    keepPasswords = preview.encrypted &&
-                        backup.includesPasswords,
-                )
-                val existingIds = current.profiles.mapTo(HashSet()) { it.id }
-                // Viewers merge first: row stamps remap through
-                // the result, and legacy unstamped rows are
-                // stamped to the backup's default viewer.
-                val viewerMerge = BackupMerge.mergeViewers(
-                    allViewers, backup.viewerProfiles,
-                    merge.idMap, existingIds,
-                )
-                val viewerRemap = viewerMerge.remap
-                fun <T> merged(
-                    currentRows: List<T>,
-                    importedRows: List<T>,
-                    key: (T) -> Any,
-                ): List<T> =
-                    (currentRows + importedRows).distinctBy(key)
-
-                // Full current lists (every viewer), identity
-                // includes the viewer: the same title hearted by
-                // two viewers is two rows, never a collision.
-                val mergedFavorites = merged(
-                    allFavorites,
-                    BackupMerge.remapFavorites(
-                        backup.favorites, merge.idMap, existingIds,
-                        viewerRemap,
-                    ),
-                ) { listOf(it.profileId, it.viewerId, it.type, it.itemId) }
-                val mergedHistory = ViewerProfiles.capPerViewer(
-                    merged(
-                        allHistory,
-                        BackupMerge.remapHistory(
-                            backup.history, merge.idMap, existingIds,
-                            viewerRemap,
-                        ),
-                    ) {
-                        listOf(it.profileId, it.viewerId, it.type, it.itemId)
-                    },
-                    cap = 100,
-                    rowServerId = { it.profileId },
-                    rowViewerId = { it.viewerId },
-                )
-                val mergedContinue = merged(
-                    allContinue,
-                    BackupMerge.remapContinue(
-                        backup.continueWatching, merge.idMap,
-                        existingIds, viewerRemap,
-                    ),
-                ) { Triple(it.profileId, it.viewerId, it.key) }
-                val mergedWatched = merged(
-                    allWatched,
-                    BackupMerge.remapFavorites(
-                        backup.watched, merge.idMap, existingIds,
-                        viewerRemap,
-                    ),
-                ) { listOf(it.profileId, it.viewerId, it.type, it.itemId) }
-                val mergedGroups = merged(
-                    allFavGroups,
-                    BackupMerge.remapGroups(
-                        backup.favGroups, merge.idMap, existingIds,
-                        viewerRemap,
-                    ),
-                ) { it.profileId to it.id }
-                val mergedTaste = ViewerProfiles.capPerViewer(
-                    merged(
-                        allTaste,
-                        BackupMerge.remapTaste(
-                            backup.tasteSignals, merge.idMap,
-                            existingIds, viewerRemap,
-                        ),
-                    ) {
-                        listOf(it.profileId, it.viewerId, it.type, it.itemId)
-                    },
-                    cap = 2000,
-                    rowServerId = { it.profileId },
-                    rowViewerId = { it.viewerId },
-                )
-                val mergedHidden = merged(
-                    current.hiddenCategories,
-                    BackupMerge.remapHidden(
-                        backup.hiddenCategories, merge.idMap, existingIds,
-                    ),
-                ) { Triple(it.profileId, it.type, it.categoryId) }
-                val mergedSearch = (backup.searchHistory +
-                    current.searchHistory)
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .distinctBy { it.lowercase() }
-                    .take(30)
-                val nowMs = System.currentTimeMillis()
-                val mergedReminders = ReminderScheduler.futureReminders(
-                    merged(
-                        current.reminders,
-                        BackupMerge.remapReminders(
-                            backup.reminders, merge.idMap, existingIds,
-                        ),
-                    ) { it.id },
-                    nowMs,
-                )
-                val mergedDownloads = merged(
-                    _downloadsState.value.downloads,
-                    BackupMerge.remapDownloads(
-                        backup.downloads, merge.idMap, existingIds,
-                    ) {
-                        -(System.currentTimeMillis() * 1000L +
-                            downloadIdCounter.incrementAndGet() % 1000L)
-                    },
-                ) {
-                    listOf(
-                        it.profileId, it.type, it.itemId,
-                        it.episodeId, it.fileName,
-                    )
-                }.take(100)
-                val mergedSettings = backup.settings.copy(
-                    gridColumns = backup.settings.gridColumns.coerceIn(2, 6),
-                    fontScale = backup.settings.fontScale.coerceIn(0.85f, 1.6f),
-                    skipIntroSeconds =
-                        backup.settings.skipIntroSeconds.coerceIn(10, 180),
-                    subtitleSizeSp =
-                        backup.settings.subtitleSizeSp.coerceIn(12, 32),
-                    themePack = backup.settings.themePack
-                        .takeIf { it in AppSettings.THEME_PACKS } ?: "Nova",
-                    accent = backup.settings.accent
-                        .takeIf { it in AppSettings.ACCENTS } ?: "indigo",
-                    designTheme = backup.settings.designTheme
-                        .takeIf { it in AppSettings.DESIGN_THEMES }
-                        ?: "Nebula Silk",
-                    autoRefresh = backup.settings.autoRefresh
-                        .takeIf { it in AppSettings.AUTO_REFRESH_OPTIONS }
-                        ?: "Daily",
-                    downloadScheduleStartHour =
-                        backup.settings.downloadScheduleStartHour
-                            .coerceIn(0, 23),
-                    downloadScheduleEndHour =
-                        backup.settings.downloadScheduleEndHour
-                            .coerceIn(0, 23),
-                    downloadSpeedLimitKbps =
-                        backup.settings.downloadSpeedLimitKbps
-                            .takeIf {
-                                it in AppSettings
-                                    .DOWNLOAD_SPEED_OPTIONS_KBPS
-                            } ?: 0,
-                    // Device-local state never travels: PINs, kids
-                    // mode and the SAF folder grant stay as-is.
-                    parentalPinHash = globalSettings.parentalPinHash,
-                    parentalEnabled = globalSettings.parentalEnabled,
-                    parentalPinFailCount =
-                        globalSettings.parentalPinFailCount,
-                    parentalPinLockUntilMs =
-                        globalSettings.parentalPinLockUntilMs,
-                    appLockPinHash = globalSettings.appLockPinHash,
-                    appLockEnabled = globalSettings.appLockEnabled,
-                    appLockPinFailCount =
-                        globalSettings.appLockPinFailCount,
-                    appLockPinLockUntilMs =
-                        globalSettings.appLockPinLockUntilMs,
-                    kidsMode = globalSettings.kidsMode,
-                    downloadFolderUri = globalSettings.downloadFolderUri,
-                    downloadFolderName =
-                        globalSettings.downloadFolderName,
-                )
-                // Activate the backup's profile only on a fresh
-                // setup; merging into an existing one never
-                // hijacks the active profile.
-                val restoredActiveId = if (
-                    current.profiles.isEmpty()
-                ) {
-                    BackupMerge.remapProfileId(
-                        backup.activeProfileId, merge.idMap, existingIds,
-                    ) ?: merge.profiles.firstOrNull()?.id.orEmpty()
-                } else {
-                    current.activeProfileId
-                }
-                // Adopt merged full lists, then publish only the
-                // active viewer's slice + effective settings.
-                allFavorites = mergedFavorites
-                allHistory = mergedHistory
-                allContinue = mergedContinue
-                allWatched = mergedWatched
-                allFavGroups = mergedGroups
-                allTaste = mergedTaste
-                allViewers = viewerMerge.viewers
-                globalSettings = mergedSettings
-                // Remembered active viewers: this device's choice
-                // wins; the backup fills servers it has none for
-                // (fresh restore brings the active viewer back).
-                val mergedRemembered = rememberedViewers.toMutableMap()
-                for ((serverId, viewerId) in backup.activeViewers) {
-                    val finalServer = BackupMerge.remapProfileId(
-                        serverId, merge.idMap, existingIds,
-                    ) ?: continue
-                    if (finalServer in mergedRemembered) continue
-                    val finalViewer =
-                        viewerRemap.viewerIdMap[viewerId] ?: viewerId
-                    if (allViewers.any {
-                            it.id == finalViewer &&
-                                it.serverProfileId == finalServer
-                        }
-                    ) {
-                        mergedRemembered[finalServer] = finalViewer
-                    }
-                }
-                rememberedViewers = mergedRemembered
-                _state.update {
-                    it.copy(
-                        profiles = merge.profiles,
-                        activeProfileId = restoredActiveId,
-                        hiddenCategories = mergedHidden,
-                        searchHistory = mergedSearch,
-                        reminders = mergedReminders,
-                    )
-                }
-                _downloadsState.update {
-                    it.copy(downloads = mergedDownloads)
-                }
-                ensureViewerDefaults()
-                publishViewerState()
-                if (_state.value.catalog != null) refreshDerived()
-                invalidateContinueHistoryPersist(
-                    mergedContinue, mergedHistory,
-                )
-                // One atomic edit for the whole import: a failure
-                // or process death mid-import can no longer leave
-                // half the backup applied (structural phase).
-                store.saveImportBatch(
-                    profiles = merge.profiles,
-                    activeProfileId = restoredActiveId.takeIf {
-                        it != current.activeProfileId && it.isNotBlank()
-                    },
-                    settings = mergedSettings,
-                    viewerProfiles = allViewers,
-                    activeViewers = rememberedViewers,
-                    tasteSignals = mergedTaste,
-                    favorites = mergedFavorites,
-                    continueWatching = mergedContinue,
-                    history = mergedHistory,
-                    watched = mergedWatched,
-                    favGroups = mergedGroups,
-                    hiddenCategories = mergedHidden,
-                    searchHistory = mergedSearch,
-                    reminders = mergedReminders,
-                    downloads = mergedDownloads,
-                )
-                // Restored reminders need their alarms armed now,
-                // not after the next reboot.
-                ReminderScheduler.rearmAll(
-                    getApplication<Application>(), mergedReminders,
-                )
-                sync.schedule()
-                Result.success(merge.added)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(Exception("That file is not a Streamora backup"))
-            }
-        }
 }

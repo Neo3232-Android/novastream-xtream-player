@@ -32,6 +32,58 @@ import com.neo.novastream.data.ViewerProfile
  * Settings shows does not recompose it either.
  */
 
+/**
+ * Root projection (v1.2.227 audit B): exactly what NovaApp
+ * itself reads — gates, section/profile identity, catalog
+ * generation, refresh prompt/updating, taste/hidden inputs
+ * for browse prewarm, favorite keys for the kids boundary.
+ * Root previously collected the full UiState, so every
+ * unrelated update (search history, reminders, hero rows,
+ * versions…) recomposed the whole app shell during cold
+ * scroll. Screens that still take UiState (Profiles, Kids,
+ * My List, TV Guide, catalog loading) collect it in their
+ * own hosts, only while shown. Favorites project as keys:
+ * root only membership-tests them.
+ */
+class RootSlice(
+    val ready: Boolean = false,
+    val showLoadingScreen: Boolean = false,
+    val settings: AppSettings = AppSettings(),
+    val profiles: List<Profile> = emptyList(),
+    val activeProfileId: String = "",
+    val viewerProfiles: List<ViewerProfile> = emptyList(),
+    val activeViewerId: String = "",
+    val catalog: Catalog? = null,
+    val adultUnlocked: Boolean = false,
+    val favoriteKeys: Set<String> = emptySet(),
+    val hiddenCategories: List<HiddenCategory> = emptyList(),
+    val tasteByKey: Map<String, TasteSignal> = emptyMap(),
+    val catalogUpdating: Boolean = false,
+    val catalogRefreshPrompt: Boolean = false,
+    val catalogDiff: Discovery.CatalogDiff = Discovery.CatalogDiff(),
+) {
+    override fun equals(other: Any?): Boolean =
+        other is RootSlice && sameAs(other)
+    override fun hashCode(): Int =
+        ready.hashCode() * 31 + showLoadingScreen.hashCode() * 31 +
+            settings.hashCode() * 31 +
+            System.identityHashCode(profiles) * 31 +
+            activeProfileId.hashCode() * 31 +
+            System.identityHashCode(viewerProfiles) * 31 +
+            activeViewerId.hashCode() * 31 +
+            System.identityHashCode(catalog) * 31 +
+            adultUnlocked.hashCode() * 31 +
+            System.identityHashCode(favoriteKeys) * 31 +
+            System.identityHashCode(hiddenCategories) * 31 +
+            System.identityHashCode(tasteByKey) * 31 +
+            catalogUpdating.hashCode() * 31 +
+            catalogRefreshPrompt.hashCode() * 31 +
+            System.identityHashCode(catalogDiff)
+
+    val activeViewer: ViewerProfile?
+        get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
+}
+
 class HomeSlice(
     val activeProfileId: String = "",
     val activeViewerId: String = "",
@@ -200,6 +252,23 @@ class DownloadsSlice(
 // per slice on Main at every catalog publish (cold-scroll
 // hitch). Primitives/strings/settings compare by value.
 
+fun RootSlice.sameAs(other: RootSlice): Boolean =
+    ready == other.ready &&
+    showLoadingScreen == other.showLoadingScreen &&
+    settings == other.settings &&
+    profiles === other.profiles &&
+    activeProfileId == other.activeProfileId &&
+    viewerProfiles === other.viewerProfiles &&
+    activeViewerId == other.activeViewerId &&
+    catalog === other.catalog &&
+    adultUnlocked == other.adultUnlocked &&
+    favoriteKeys === other.favoriteKeys &&
+    hiddenCategories === other.hiddenCategories &&
+    tasteByKey === other.tasteByKey &&
+    catalogUpdating == other.catalogUpdating &&
+    catalogRefreshPrompt == other.catalogRefreshPrompt &&
+    catalogDiff === other.catalogDiff
+
 fun HomeSlice.sameAs(other: HomeSlice): Boolean =
     activeProfileId == other.activeProfileId &&
     activeViewerId == other.activeViewerId &&
@@ -297,6 +366,24 @@ fun DownloadsSlice.sameAs(other: DownloadsSlice): Boolean =
     adultUnlocked == other.adultUnlocked &&
     hiddenCategories === other.hiddenCategories &&
     itemIndex === other.itemIndex
+
+fun UiState.toRootSlice(): RootSlice = RootSlice(
+    ready = ready,
+    showLoadingScreen = showLoadingScreen,
+    settings = settings,
+    profiles = profiles,
+    activeProfileId = activeProfileId,
+    viewerProfiles = viewerProfiles,
+    activeViewerId = activeViewerId,
+    catalog = catalog,
+    adultUnlocked = adultUnlocked,
+    favoriteKeys = favoriteKeys,
+    hiddenCategories = hiddenCategories,
+    tasteByKey = tasteByKey,
+    catalogUpdating = catalogUpdating,
+    catalogRefreshPrompt = catalogRefreshPrompt,
+    catalogDiff = catalogDiff,
+)
 
 fun UiState.toDownloadsSlice(): DownloadsSlice = DownloadsSlice(
     activeProfileId = activeProfileId,

@@ -33,6 +33,8 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.neo.novastream.data.PosterLoads
+import com.neo.novastream.data.DataUiBridge
+import com.neo.novastream.data.UiData
 import okhttp3.Interceptor
 import com.google.android.gms.cast.framework.CastContext
 import okhttp3.OkHttpClient
@@ -43,6 +45,47 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
 
     // Same activity-scoped instance Compose uses via viewModel().
     private val vm: AppViewModel by viewModels()
+
+    // Cold-init staging (v1.2.227 audit B): Cast discovery and
+    // the updater check used to run before/with the first
+    // frame, competing with cold composition + first scroll.
+    // Both now wait for first-frame + main-thread idle, with a
+    // bounded fallback so a long fling cannot starve them.
+    private var castInitDone = false
+    private var updateCheckForwardedAtMs = 0L
+
+    private fun runWhenIdle(fallbackMs: Long, block: () -> Unit) {
+        var ran = false
+        fun runOnce() {
+            if (!ran) {
+                ran = true
+                block()
+            }
+        }
+        window.decorView.post {
+            android.os.Looper.myQueue().addIdleHandler {
+                runOnce()
+                false
+            }
+            window.decorView.postDelayed({ runOnce() }, fallbackMs)
+        }
+    }
+
+    private fun initCastDeferred() {
+        if (castInitDone) return
+        castInitDone = true
+        // Chromecast discovery/session resume (v1.2.63). Async
+        // init; missing Play services module must never crash.
+        // Shared executor + applicationContext: a fresh executor
+        // per activity creation leaked a thread each time, and
+        // the singleton must never retain this activity.
+        // CastSupport reads are nullable-safe before this lands.
+        runCatching {
+            CastContext.getSharedInstance(
+                applicationContext, CastSupport.executor,
+            )
+        }
+    }
 
     /**
      * Coil loader with a descriptive User-Agent for Wikimedia hosts.
@@ -144,6 +187,9 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Gated logging: debug builds only, URLs redacted.
+        // :ui reads data singletons through the :core bridge
+        // (integration K); install before first composition.
+        UiData.bridge = DataUiBridge
         AppLog.init(this)
         Diagnostics.init(this)
         PlaybackTuning.memoryClassMb = memoryClassMb(this)
@@ -151,16 +197,6 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
         vm.onDeepLink(DeepLink.fromIntent(intent))
         // Defensive: edge-to-edge must never take the app down at startup.
         runCatching { enableEdgeToEdge() }
-        // Chromecast discovery/session resume (v1.2.63). Async init;
-        // missing Play services module must never crash startup.
-        // Shared executor + applicationContext: a fresh executor
-        // per activity creation leaked a thread each time, and
-        // the singleton must never retain this activity.
-        runCatching {
-            CastContext.getSharedInstance(
-                applicationContext, CastSupport.executor,
-            )
-        }
         setContent {
             val vm: AppViewModel = viewModel()
             Box(modifier = Modifier.fillMaxSize()) {
@@ -169,6 +205,9 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
                 NovaToastHost()
             }
         }
+        // After first frame + idle (4s fallback): Cast init
+        // must not compete with cold composition/scroll.
+        runWhenIdle(fallbackMs = 4_000) { initCastDeferred() }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -180,9 +219,25 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
 
     override fun onResume() {
         super.onResume()
-        // Auto-pop the update dialog on every foreground when a newer
+        // Auto-pop the update dialog on foreground when a newer
         // version exists (manual check in Settings also remains).
-        vm.checkForUpdatesOnForeground()
+        // Staged (v1.2.227 audit B): first check waits for
+        // first-frame/idle instead of landing in the cold-init
+        // herd, and rapid resume cycles (dialogs, PiP, split
+        // screen) coalesce instead of stacking delayed checks.
+        // The dialog state itself lives in the ViewModel, so a
+        // coalesced resume never loses a known update.
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - updateCheckForwardedAtMs >= 30_000L) {
+            updateCheckForwardedAtMs = nowMs
+            if (castInitDone) {
+                vm.checkForUpdatesOnForeground()
+            } else {
+                runWhenIdle(fallbackMs = 4_000) {
+                    vm.checkForUpdatesOnForeground()
+                }
+            }
+        }
         // Kill any stale auto-enter PiP params when browsing: PiP must
         // never trigger outside an actively playing player.
         if (!PlayerHolder.playerActive &&

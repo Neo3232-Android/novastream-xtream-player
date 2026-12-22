@@ -275,6 +275,47 @@ object BackdropArt {
         return listOf(cleaned, translit).filter { it.isNotBlank() }.distinct()
     }
 
+    /** True when a title carries Arabic-script letters. */
+    fun hasArabicScript(raw: String): Boolean =
+        raw.any { it.code in 0x0600..0x06FF || it.code in 0x0750..0x077F }
+
+    /**
+     * Search queries for external metadata (ratings/cast/art).
+     * Latin titles keep the single clean-title query. Arabic-only
+     * titles (audit F) previously searched only the folded
+     * titleKey and matched only Latin meta names, so they cached
+     * a 30-day miss and never got rating/cast chips: they now try
+     * the raw Arabic title first (TMDB/Cinemeta index Arabic
+     * names), then the transliterated key.
+     */
+    fun metadataSearchQueries(rawTitle: String): List<String> =
+        if (hasArabicScript(rawTitle)) {
+            searchQueries(rawTitle)
+        } else {
+            listOf(
+                CatalogQuery.titleKey(rawTitle)
+                    .split(' ')
+                    .joinToString(" ") {
+                        it.replaceFirstChar { c -> c.uppercase() }
+                    }
+                    .ifBlank { rawTitle.trim() }
+            )
+        }
+
+    /** Meta-name match for one catalog title: normalized Latin
+     *  key equality, or Arabic-script equality (folded) so an
+     *  Arabic meta name matches an Arabic-only catalog title. */
+    fun metadataTitleMatches(metaName: String, title: String): Boolean {
+        if (CatalogQuery.titleKey(metaName) ==
+            CatalogQuery.titleKey(title)
+        ) {
+            return true
+        }
+        val metaArabic = arabicKey(metaName)
+        return metaArabic.isNotBlank() &&
+            metaArabic == arabicKey(title)
+    }
+
     fun arabicKey(raw: String): String = raw.lowercase()
         .replace(Regex("""[ً-ٰٟ]"""), "")
         .replace('أ','ا').replace('إ','ا').replace('آ','ا')
@@ -291,14 +332,11 @@ object BackdropArt {
 
     fun matchArt(search: JsonObject, title: String, year: Int?): Art? {
         val metas = search["metas"] as? JsonArray ?: return null
-        val wantedKey = CatalogQuery.titleKey(title)
         var exactAnyYear: Art? = null
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
-            val arabicMatch = arabicKey(name).isNotBlank() &&
-                arabicKey(name) == arabicKey(title)
-            if (!arabicMatch && CatalogQuery.titleKey(name) != wantedKey) continue
+            if (!metadataTitleMatches(name, title)) continue
             val art = Art(
                 backdrop = downscale(
                     (meta["background"] as? JsonPrimitive)?.content.orEmpty()

@@ -24,7 +24,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.HorizontalDivider
@@ -44,9 +44,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.horizontalScroll
@@ -128,9 +130,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -185,6 +185,51 @@ import kotlinx.coroutines.withContext
 // ---------------------------------------------------------------- Detail
 
 /**
+ * Sensitive clipboard copy (audit D): pairing code is a
+ * password-equivalent, so mark the clip sensitive on
+ * Android 13+ (hides it from clipboard preview/history UI).
+ */
+internal fun copySensitiveText(
+    context: android.content.Context,
+    label: String,
+    text: String,
+) {
+    val manager = context.getSystemService(
+        android.content.Context.CLIPBOARD_SERVICE,
+    ) as android.content.ClipboardManager
+    val clip = android.content.ClipData.newPlainText(label, text)
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(
+                android.content.ClipDescription.EXTRA_IS_SENSITIVE, true,
+            )
+        }
+    }
+    manager.setPrimaryClip(clip)
+}
+
+/**
+ * FLAG_SECURE while sensitive Settings UI is visible
+ * (passphrase dialogs, pairing code): blocks screenshots /
+ * screen recording / recents thumbnail for that window only,
+ * restoring the previous flag state on dispose.
+ */
+@Composable
+internal fun SecureWindowEffect(enabled: Boolean) {
+    val context = LocalContext.current
+    androidx.compose.runtime.DisposableEffect(enabled) {
+        val window = (context as? android.app.Activity)?.window
+        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        val wasSet = window != null &&
+            (window.attributes.flags and flag) != 0
+        if (enabled) window?.addFlags(flag)
+        onDispose {
+            if (enabled && !wasSet) window?.clearFlags(flag)
+        }
+    }
+}
+
+/**
  * Streamora Sync group (v1.2.190, expandable like every other
  * Settings group since v1.2.193): collapsed summary header,
  * expanded Nebula controls with vertical accent-gradient line,
@@ -203,7 +248,8 @@ internal fun SyncBridgeCard(
     // recompose only this card, never the whole Settings list.
     val bridge by vm.bridgeUiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    // Pairing code visible while expanded: secure window.
+    SecureWindowEffect(expanded)
     var showJoin by remember { mutableStateOf(false) }
     var showNewCode by remember { mutableStateOf(false) }
     val summary = when {
@@ -251,11 +297,17 @@ internal fun SyncBridgeCard(
                         L10n.t("Streamora Sync"),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = if (
+                            LocalDensity.current.fontScale >= 1.3f
+                        ) {
+                            2
+                        } else {
+                            1
+                        },
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "Favorites, Continue, resume every device",
+                        L10n.t("Favorites, Continue, resume every device"),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 13.sp, lineHeight = 17.sp,
                         ),
@@ -270,8 +322,10 @@ internal fun SyncBridgeCard(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Encrypted on this phone before it leaves. " +
-                    "Streamora Sync only ever stores scrambled data.",
+                L10n.t(
+                    "Encrypted on this phone before it leaves. " +
+                        "Streamora Sync only ever stores scrambled data.",
+                ),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp, lineHeight = 20.sp,
                 ),
@@ -322,8 +376,9 @@ internal fun SyncBridgeCard(
                         fitText = true,
                         minHeight = 42.dp,
                         onClick = {
-                            clipboard.setText(
-                                AnnotatedString(bridge.pairingCode),
+                            copySensitiveText(
+                                context, L10n.t("Pairing code"),
+                                bridge.pairingCode,
                             )
                             NovaToast.makeText(
                                 context,
@@ -364,7 +419,7 @@ internal fun SyncBridgeCard(
             if (statusText.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    statusText,
+                    L10n.t(statusText),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp, lineHeight = 17.sp,
                     ),
@@ -475,11 +530,13 @@ internal fun SyncBridgeCard(
             },
         ) {
             NovaDialogText(
-                "Enter the pairing code from your other device. " +
-                    "This phone joins that vault and pulls its " +
-                    "favorites, Continue, resume, history, " +
-                    "settings. Treat the code " +
-                    "like a password — anyone with it can join.",
+                L10n.t(
+                    "Enter the pairing code from your other device. " +
+                        "This phone joins that vault and pulls its " +
+                        "favorites, Continue, resume, history, " +
+                        "settings. Treat the code " +
+                        "like a password — anyone with it can join.",
+                ),
             )
             Spacer(Modifier.height(14.dp))
             OutlinedTextField(
@@ -498,7 +555,7 @@ internal fun SyncBridgeCard(
             if (joinError.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    joinError,
+                    L10n.t(joinError),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = NovaColors.Magenta,
@@ -511,7 +568,7 @@ internal fun SyncBridgeCard(
         NovaDialog(
             onDismissRequest = { showNewCode = false },
             icon = Icons.Filled.Refresh,
-            title = "Create a new code?",
+            title = L10n.t("Create a new code?"),
             subtitle = L10n.t("Streamora Sync"),
             danger = true,
             buttons = {
@@ -539,11 +596,13 @@ internal fun SyncBridgeCard(
             },
         ) {
             NovaDialogText(
-                "This phone starts a fresh vault with a new " +
-                    "pairing code. Your other devices keep the " +
-                    "old code and stop syncing with this phone " +
-                    "until you enter the new code on them. " +
-                    "Nothing on this phone is deleted.",
+                L10n.t(
+                    "This phone starts a fresh vault with a new " +
+                        "pairing code. Your other devices keep the " +
+                        "old code and stop syncing with this phone " +
+                        "until you enter the new code on them. " +
+                        "Nothing on this phone is deleted.",
+                ),
             )
         }
     }
@@ -564,18 +623,23 @@ internal fun BridgeToggle(
         },
         label = "bridgeToggle",
     )
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Box(
         modifier = Modifier
-            .size(width = 56.dp, height = 48.dp)
+            .size(width = 56.dp, height = NovaTokens.TouchTarget)
             .pressBounce(interaction, 0.94f)
-            .semantics {
-                role = Role.Switch
+            .novaFocusRing(RoundedCornerShape(50))
+            .semantics(mergeDescendants = true) {
                 contentDescription = L10n.t("Streamora Sync")
             }
-            .clickable(
+            // toggleable: one TalkBack switch node with
+            // on/off state (was clickable + role only).
+            .toggleable(
+                value = checked,
                 interactionSource = interaction,
                 indication = null,
-            ) { onCheckedChange(!checked) },
+                role = Role.Switch,
+            ) { onCheckedChange(it) },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -602,7 +666,10 @@ internal fun BridgeToggle(
                 Modifier
                     .size(26.dp)
                     .graphicsLayer {
-                        translationX = thumbOffset.dp.toPx()
+                        // Mirrored in RTL: thumb travels toward
+                        // the end edge, like Material Switch.
+                        translationX = thumbOffset.dp.toPx() *
+                            if (rtl) -1f else 1f
                     }
                     .clip(CircleShape)
                     .background(Color.White),
@@ -618,13 +685,19 @@ internal fun BridgeRow(
     onClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = NovaTokens.TouchTarget)
             .then(
                 if (onClick != null) {
                     Modifier
                         .pressBounce(interaction, 0.98f)
+                        .novaFocusRing(RoundedCornerShape(18.dp))
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                        }
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
@@ -639,17 +712,17 @@ internal fun BridgeRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            label,
+            L10n.t(label),
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = 16.sp, lineHeight = 20.sp,
             ),
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
-            maxLines = 1,
+            maxLines = if (largeFont) 2 else 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            value,
+            L10n.t(value),
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 14.sp, lineHeight = 18.sp,
             ),
@@ -681,7 +754,7 @@ internal fun bridgeLastSyncedText(bridge: BridgeUiState): String {
         ageMs < 3_600_000L -> "${ageMs / 60_000L}m ago"
         ageMs < 86_400_000L -> "${ageMs / 3_600_000L}h ago"
         else -> java.text.SimpleDateFormat(
-            "d MMM, HH:mm", java.util.Locale.getDefault(),
+            "d MMM, HH:mm", L10n.locale(),
         ).format(java.util.Date(bridge.lastSyncedAtMs))
     }
     val device = bridge.deviceName
@@ -772,7 +845,7 @@ internal fun SettingsSearchField(value: String, onValueChange: (String) -> Unit)
         }
         if (value.isEmpty()) {
             Text(
-                "try \"buffer\"",
+                L10n.t("try \"buffer\""),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -819,8 +892,15 @@ internal fun SettingsGroupCard(
         )
         if (!expanded) contentComposed = false
     }
+    // Automirrored chevron points left in RTL, so it rotates
+    // -90 (to down) there instead of +90.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val chevronRotation = animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
+        targetValue = if (expanded) {
+            if (rtl) -90f else 90f
+        } else {
+            0f
+        },
         animationSpec = if (AnimationPrefs.bouncy) {
             spring(dampingRatio = 0.55f, stiffness = 420f)
         } else {
@@ -864,10 +944,25 @@ internal fun SettingsGroupCard(
             }
             .border(1.dp, NovaColors.auroraRim, shape),
     ) {
+        val largeFont = LocalDensity.current.fontScale >= 1.3f
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = NovaTokens.TouchTarget)
                 .pressBounce(interaction, 0.98f)
+                .novaFocusRing(shape)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = L10n.t(title) +
+                        if (subtitle.isNotBlank()) {
+                            ", " + L10n.t(subtitle)
+                        } else {
+                            ""
+                        }
+                    stateDescription = L10n.t(
+                        if (expanded) "Expanded" else "Collapsed",
+                    )
+                }
                 .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
                 .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -876,20 +971,20 @@ internal fun SettingsGroupCard(
             SettingsGroupIcon(icon)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    title,
+                    L10n.t(title),
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 23.sp),
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = if (largeFont) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    subtitle,
+                    L10n.t(subtitle),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.sp,
                         lineHeight = 17.sp,
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (largeFont) 3 else 2,
                     softWrap = true,
                 )
             }
@@ -902,12 +997,8 @@ internal fun SettingsGroupCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Filled.KeyboardArrowRight,
-                    contentDescription = stringResource(
-                        if (expanded) R.string.settings_collapse
-                        else R.string.settings_expand,
-                        title,
-                    ),
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
                     modifier = Modifier
                         .size(22.dp)
                         // Draw-phase read: rotation never recomposes.
@@ -1182,28 +1273,31 @@ internal fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = NovaTokens.TouchTarget)
             .padding(vertical = 4.dp)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             .pressBounce(interaction, 0.98f)
+            .novaFocusRing(shape)
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(L10n.t(title), style = MaterialTheme.typography.titleMedium)
             if (subtitle.isNotBlank()) {
                 Text(
-                    subtitle,
+                    L10n.t(subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         Icon(
-            Icons.Filled.KeyboardArrowRight,
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp),
@@ -1218,11 +1312,30 @@ internal fun SettingsSwitch(
     checked: Boolean,
     onChecked: (Boolean) -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable { onChecked(!checked) }
+            .heightIn(min = NovaTokens.TouchTarget)
+            .novaFocusRing(RoundedCornerShape(18.dp))
+            .semantics(mergeDescendants = true) {
+                contentDescription = L10n.t(title) +
+                    if (subtitle.isNotBlank()) {
+                        ", " + L10n.t(subtitle)
+                    } else {
+                        ""
+                    }
+            }
+            // Single TalkBack node (audit D): the whole row is
+            // the switch; the Material Switch below is visual
+            // only (onCheckedChange = null), so TalkBack no
+            // longer stops on row + switch separately.
+            .toggleable(
+                value = checked,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Switch,
+            ) { onChecked(it) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1231,10 +1344,10 @@ internal fun SettingsSwitch(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(L10n.t(title), style = MaterialTheme.typography.bodyLarge)
             if (subtitle.isNotBlank()) {
                 Text(
-                    subtitle,
+                    L10n.t(subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1242,7 +1355,7 @@ internal fun SettingsSwitch(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onChecked,
+            onCheckedChange = null,
             thumbContent = if (checked) {
                 {
                     Icon(
@@ -1292,7 +1405,7 @@ fun UpdateSettingsRow(vm: AppViewModel) {
         }
         if (status.isNotBlank()) {
             Text(
-                status,
+                L10n.t(status),
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1315,7 +1428,7 @@ internal fun ExtrasSectionHeader(title: String) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            title,
+            L10n.t(title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
         )
@@ -1367,7 +1480,7 @@ internal fun PlaybackPickerRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            label,
+            L10n.t(label),
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
@@ -1417,7 +1530,7 @@ internal fun AppearanceLivePreview(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                settings.designTheme,
+                L10n.t(settings.designTheme),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,

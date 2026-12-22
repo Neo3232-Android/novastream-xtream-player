@@ -97,20 +97,67 @@ object TrailerSearch {
 
     private val videoIdRegex = Regex("""[A-Za-z0-9_-]{11}""")
 
-    /** Extract a YouTube video id from an id, watch URL, or embed URL. */
+    /** Extract a YouTube video id from an id, watch URL, or embed URL.
+     *  URL forms must really be on a YouTube host: a provider field
+     *  pointing at evil.example/watch?v=… must not mint an id. */
     fun extractVideoId(raw: String): String {
         val text = raw.trim()
         if (text.matches(videoIdRegex)) return text
         val patterns = listOf(
-            Regex("""[?&]v=([A-Za-z0-9_-]{11})"""),
-            Regex("""youtu\.be/([A-Za-z0-9_-]{11})"""),
-            Regex("""youtube\.com/embed/([A-Za-z0-9_-]{11})"""),
-            Regex("""youtube\.com/shorts/([A-Za-z0-9_-]{11})"""),
+            Regex(
+                """(?i)^https?://(?:www\.|m\.)?youtube(?:-nocookie)?\.com/""" +
+                    """(?:watch\?(?:[^#]*&)?v=|embed/|shorts/|live/)([A-Za-z0-9_-]{11})"""
+            ),
+            Regex(
+                """(?i)^https?://youtu\.be/([A-Za-z0-9_-]{11})"""
+            ),
         )
         for (pattern in patterns) {
             pattern.find(text)?.groupValues?.getOrNull(1)?.let { return it }
         }
         return ""
+    }
+
+    // ---- WebView fallback allowlist (audit F) ----
+    // The trailer WebView runs JavaScript; its navigation must be
+    // pinned to YouTube embed hosts so a compromised/redirecting
+    // embed can never wander to an arbitrary site inside the app.
+    // The UI WebViewClient shouldOverrideUrlLoading delegates here.
+
+    private val webViewHosts = setOf(
+        "www.youtube-nocookie.com", "youtube-nocookie.com",
+        "www.youtube.com", "youtube.com", "m.youtube.com",
+        "consent.youtube.com",
+    )
+
+    /** Embed URL for the WebView fallback, "" for an invalid id. */
+    fun webViewEmbedUrl(videoId: String): String =
+        if (videoId.matches(videoIdRegex)) {
+            "https://www.youtube-nocookie.com/embed/$videoId" +
+                "?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+        } else {
+            ""
+        }
+
+    /**
+     * True only for https navigations to an allowlisted YouTube
+     * host (exact host match — youtube-nocookie.com.evil.example
+     * and userinfo tricks fail), plus about:blank for teardown.
+     * http, javascript:, data:, file:, intent: and non-443 ports
+     * are all refused.
+     */
+    fun isAllowedWebViewUrl(rawUrl: String?): Boolean {
+        val url = rawUrl?.trim().orEmpty()
+        if (url == "about:blank") return true
+        val parsed = runCatching { java.net.URI(url) }.getOrNull()
+            ?: return false
+        if (!parsed.scheme.equals("https", ignoreCase = true)) {
+            return false
+        }
+        if (parsed.userInfo != null) return false
+        if (parsed.port != -1 && parsed.port != 443) return false
+        val host = parsed.host?.lowercase() ?: return false
+        return host in webViewHosts
     }
 
     private fun enc(value: String): String =

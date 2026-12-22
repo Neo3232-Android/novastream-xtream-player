@@ -57,13 +57,15 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    if (summary == null) {
-                        "Measuring…"
-                    } else {
-                        DownloadStorage
-                            .formatBytes(summary.totalBytes) +
-                            " used"
-                    },
+                    L10n.t(
+                        if (summary == null) {
+                            "Measuring…"
+                        } else {
+                            DownloadStorage
+                                .formatBytes(summary.totalBytes) +
+                                " used"
+                        },
+                    ),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = NovaColors.Cyan,
@@ -95,7 +97,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
             }
         }
         Text(
-            if (summary == null) {
+            L10n.t(if (summary == null) {
                 "Measuring download storage…"
             } else {
                 summary.downloadCount.toString() +
@@ -110,7 +112,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                     } else {
                         ""
                     }
-            },
+            }),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
         )
@@ -122,17 +124,19 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Folder",
+                    L10n.t("Folder"),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    if (settings.downloadFolderUri.isBlank()) {
-                        "App folder (private)"
-                    } else {
-                        settings.downloadFolderName
-                            .ifBlank { "Chosen folder" }
-                    },
+                    L10n.t(
+                        if (settings.downloadFolderUri.isBlank()) {
+                            "App folder (private)"
+                        } else {
+                            settings.downloadFolderName
+                                .ifBlank { "Chosen folder" }
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
                     maxLines = 1,
@@ -196,7 +200,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
         // Conditional: hour pickers only when schedule on.
         if (settings.downloadScheduleEnabled) {
             Text(
-                "Start hour",
+                L10n.t("Start hour"),
                 style = MaterialTheme.typography.bodyLarge,
             )
             FadeEdgeChipRow {
@@ -214,7 +218,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                 }
             }
             Text(
-                "End hour",
+                L10n.t("End hour"),
                 style = MaterialTheme.typography.bodyLarge,
             )
             FadeEdgeChipRow {
@@ -275,6 +279,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                         else -> lang.uppercase()
                     },
                     settings.downloadSubtitleLanguage == lang,
+                    description = L10n.languageName(lang),
                 ) {
                     vm.updateSettings {
                         it.copy(downloadSubtitleLanguage = lang)
@@ -344,14 +349,14 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    summary.orphanCount.toString() +
+                    L10n.t(summary.orphanCount.toString() +
                         " orphaned file" +
                         if (summary.orphanCount == 1) {
                             ""
                         } else {
                             "s"
                         } + " · " + DownloadStorage
-                            .formatBytes(summary.orphanBytes),
+                            .formatBytes(summary.orphanBytes)),
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
                     modifier = Modifier.weight(1f),

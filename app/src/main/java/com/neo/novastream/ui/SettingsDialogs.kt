@@ -29,6 +29,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Unit, refs: SettingsRefs) {
+    // Passphrase entry: secure window (no screenshots/recents).
+    SecureWindowEffect(
+        refs.showExportPassphrase || refs.pendingImportText != null,
+    )
     if (refs.showLicenses) {
         val clipboard = LocalClipboardManager.current
         val ffmpegSourceUrl =
@@ -40,7 +44,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             onDismissRequest = { refs.showLicenses = false },
             icon = Icons.Filled.Description,
             title = L10n.t("Open-source licenses"),
-            subtitle = "FFmpeg • LGPL-2.1-or-later",
+            subtitle = L10n.t("FFmpeg • LGPL-2.1-or-later"),
             buttons = {
                 GlassButton(
                     text = "Copy source link",
@@ -68,7 +72,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
                     .verticalScroll(rememberScrollState()),
             ) {
                 Text(
-                    refs.licensesText.ifBlank { "Loading notices…" },
+                    refs.licensesText.ifBlank { L10n.t("Loading notices…") },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -108,10 +112,12 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             },
         ) {
             NovaDialogText(
-                "The backup is locked with this passphrase and " +
-                    "includes profile passwords. Without the " +
-                    "passphrase it cannot be restored — there is " +
-                    "no recovery.",
+                L10n.t(
+                    "The backup is locked with this passphrase and " +
+                        "includes profile passwords. Without the " +
+                        "passphrase it cannot be restored — there is " +
+                        "no recovery.",
+                ),
             )
             OutlinedTextField(
                 value = passphrase,
@@ -147,7 +153,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             onDismissRequest = { refs.pendingImportText = null },
             icon = Icons.Filled.Folder,
             title = L10n.t("Encrypted backup"),
-            subtitle = "Import backup",
+            subtitle = L10n.t("Import backup"),
             buttons = {
                 GlassButton(
                     text = L10n.t("Cancel"),
@@ -180,9 +186,11 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
             },
         ) {
             NovaDialogText(
-                "This backup is encrypted. Enter its passphrase " +
-                    "to preview what it contains — nothing is " +
-                    "imported yet.",
+                L10n.t(
+                    "This backup is encrypted. Enter its passphrase " +
+                        "to preview what it contains — nothing is " +
+                        "imported yet.",
+                ),
             )
             OutlinedTextField(
                 value = passphrase,
@@ -201,12 +209,14 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
         NovaDialog(
             onDismissRequest = { refs.backupPreview = null },
             icon = Icons.Filled.Download,
-            title = "Import this backup?",
-            subtitle = if (preview.encrypted) {
-                "Encrypted backup preview"
-            } else {
-                "Backup preview"
-            },
+            title = L10n.t("Import this backup?"),
+            subtitle = L10n.t(
+                if (preview.encrypted) {
+                    "Encrypted backup preview"
+                } else {
+                    "Backup preview"
+                },
+            ),
             buttons = {
                 GlassButton(
                     text = L10n.t("Cancel"),
@@ -257,28 +267,34 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
         ) {
             if (preview.profileNames.isNotEmpty()) {
                 NovaDialogText(
-                    "Profiles: " +
-                        preview.profileNames.joinToString(", "),
+                    L10n.t(
+                        "Profiles: " +
+                            preview.profileNames.joinToString(", "),
+                    ),
                 )
             }
             preview.counts.forEach { (label, count) ->
-                NovaDialogText("$label: $count")
+                NovaDialogText(
+                    L10n.t(label) + ": " + L10n.digits(count),
+                )
             }
             if (preview.backup.exportedAtMs > 0) {
                 NovaDialogText(
-                    "Exported " + java.text.SimpleDateFormat(
-                        "dd MMM yyyy HH:mm", java.util.Locale.US,
-                    ).format(
+                    L10n.t(
+                        "Exported " + java.text.SimpleDateFormat(
+                            "dd MMM yyyy HH:mm", L10n.locale(),
+                        ).format(
                         java.util.Date(preview.backup.exportedAtMs),
-                    ) + if (preview.backup.appVersion.isNotBlank()) {
-                        " · Streamora " + preview.backup.appVersion
-                    } else {
-                        ""
-                    },
+                        ) + if (preview.backup.appVersion.isNotBlank()) {
+                            " · Streamora " + preview.backup.appVersion
+                        } else {
+                            ""
+                        },
+                    ),
                 )
             }
             preview.warnings.forEach { warning ->
-                NovaDialogText("• $warning")
+                NovaDialogText(L10n.t("• $warning"))
             }
         }
     }
@@ -295,7 +311,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
     }
     if (refs.showPinSetup) {
         PinDialog(
-            title = "Set parental PIN",
+            title = L10n.t("Set parental PIN"),
             onDismiss = { refs.showPinSetup = false },
             onSubmit = { pin ->
                 vm.setParentalPin(pin)
@@ -321,7 +337,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
     }
     if (refs.showAppLockDisable) {
         PinDialog(
-            title = "Enter app PIN to turn off",
+            title = L10n.t("Enter app PIN to turn off"),
             onDismiss = { refs.showAppLockDisable = false },
             onSubmit = { pin ->
                 val ok = vm.tryAppLock(pin)
@@ -336,7 +352,7 @@ internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles:
     }
     if (refs.showPinDisable) {
         PinDialog(
-            title = "Enter PIN to turn off",
+            title = L10n.t("Enter PIN to turn off"),
             onDismiss = { refs.showPinDisable = false },
             onSubmit = { pin ->
                 val ok = vm.tryUnlockAdult(pin)

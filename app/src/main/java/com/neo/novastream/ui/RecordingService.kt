@@ -1,0 +1,983 @@
+package com.neo.novastream.ui
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.StatFs
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.neo.novastream.data.Crypto
+import com.neo.novastream.data.ProfileType
+import com.neo.novastream.data.RecordingJob
+import com.neo.novastream.data.RecordingJobState
+import com.neo.novastream.data.RecordingOccurrence
+import com.neo.novastream.data.RecordingPlanner
+import com.neo.novastream.data.RecordingRule
+import com.neo.novastream.data.Store
+import com.neo.novastream.data.StreamFormat
+import com.neo.novastream.data.XtreamApi
+import java.io.File
+import java.io.FileOutputStream
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Live recording scheduler + capture (audit P2 integration).
+ *
+ * Rules/jobs persist in Store (device-local, never synced).
+ * The stream URL is resolved inside the capture service from
+ * the stored profile + catalog cache at capture time — it is
+ * never put in an alarm/service intent, never persisted in a
+ * rule/job, and never logged. Stalker links come from
+ * create_link at capture time, like playback.
+ *
+ * Container, not quality: Xtream captures use the .ts form of
+ * the same live stream (the panel serves the same bitrate;
+ * .m3u8 is only a playlist wrapper). No variant/quality is
+ * ever picked automatically — an HLS master playlist is
+ * refused with a visible reason instead of choosing a rung.
+ *
+ * Scheduling uses AlarmManager.setAlarmClock (no exact-alarm
+ * permission declared; the next recording shows as the system
+ * alarm). If the foreground start is refused, a notification
+ * asks the user to open Streamora and the due job starts on
+ * next launch / Recordings open via [scheduleAll].
+ */
+object RecordingEngine {
+
+    const val ACTION_START = "com.neo.novastream.action.RECORD_START"
+    const val ACTION_STOP = "com.neo.novastream.action.RECORD_STOP"
+    const val EXTRA_JOB_ID = "jobId"
+
+    fun recordingsDir(context: Context): File =
+        File(context.filesDir, "recordings").apply { mkdirs() }
+
+    fun fileFor(context: Context, job: RecordingJob): File? =
+        job.fileName.takeIf { it.isNotBlank() }
+            ?.let { File(recordingsDir(context), it) }
+
+    fun usableBytes(context: Context): Long = runCatching {
+        StatFs(recordingsDir(context).absolutePath).availableBytes
+    }.getOrDefault(-1L)
+
+    fun jobIdFor(ruleId: String, programStartEpochSec: Long): String =
+        "$ruleId@$programStartEpochSec"
+
+    fun ruleIdFor(
+        profileId: String,
+        channelId: String,
+        programStartEpochSec: Long,
+    ): String = "rec:$profileId:$channelId:$programStartEpochSec"
+
+    /**
+     * Save [rule] and its next job after a planner check against
+     * existing scheduled/recording jobs, the provider connection
+     * budget and free space. Returns a user-visible refusal
+     * reason, or null when scheduled (capture may already have
+     * started for an in-progress programme).
+     */
+    suspend fun scheduleRule(
+        context: Context,
+        rule: RecordingRule,
+        maxConcurrent: Int = 1,
+    ): String? {
+        val store = Store(context.applicationContext)
+        val nowSec = System.currentTimeMillis() / 1000
+        val occurrence = RecordingPlanner.nextOccurrences(
+            rule, fromEpochSec = nowSec, count = 1,
+        ).firstOrNull()
+            ?: return "That programme has already finished."
+        val jobs = store.recordingJobs.first()
+        val others = jobs.filter {
+            it.state == RecordingJobState.SCHEDULED ||
+                it.state == RecordingJobState.RECORDING
+        }.filterNot { it.occurrence.ruleId == rule.id }
+            .map { it.occurrence }
+        val plan = RecordingPlanner.plan(
+            others + occurrence,
+            nowEpochSec = nowSec,
+            maxConcurrent = maxConcurrent.coerceAtLeast(1),
+            usableBytes = usableBytes(context),
+        )
+        val rejected = plan.rejected.firstOrNull {
+            it.first.ruleId == rule.id &&
+                it.first.programStartEpochSec ==
+                occurrence.programStartEpochSec
+        }
+        if (rejected != null) {
+            return when (rejected.second) {
+                RecordingPlanner.ConflictReason
+                    .TOO_MANY_CONCURRENT ->
+                    "Another recording already uses your " +
+                        "connection at that time."
+                RecordingPlanner.ConflictReason
+                    .NOT_ENOUGH_STORAGE ->
+                    "Not enough free space for this recording."
+                RecordingPlanner.ConflictReason.IN_PAST ->
+                    "That programme has already finished."
+            }
+        }
+        val rules = store.recordingRules.first()
+            .filterNot { it.id == rule.id } + rule
+        store.saveRecordingRules(rules)
+        ensureJobAndArm(context, store, rule, occurrence)
+        return null
+    }
+
+    /**
+     * Re-arm every enabled rule (app launch, boot, Recordings
+     * open, after a capture finishes so weekly rules roll to
+     * their next occurrence). Due jobs start capturing now.
+     */
+    suspend fun scheduleAll(context: Context) {
+        val app = context.applicationContext
+        val store = Store(app)
+        val nowSec = System.currentTimeMillis() / 1000
+        // A job left RECORDING by a killed process is failed
+        // honestly instead of pretending it still captures;
+        // its partial file stays playable.
+        val jobs = store.recordingJobs.first()
+        val stale = jobs.filter {
+            it.state == RecordingJobState.RECORDING &&
+                it.occurrence.captureEndEpochSec <= nowSec
+        }
+        if (stale.isNotEmpty()) {
+            store.saveRecordingJobs(
+                jobs.map { job ->
+                    if (job in stale) {
+                        job.copy(
+                            state = RecordingJobState.FAILED,
+                            failureReason =
+                                "Recording was interrupted.",
+                            sizeBytes = fileFor(app, job)
+                                ?.length() ?: job.sizeBytes,
+                            updatedAtMs =
+                                System.currentTimeMillis(),
+                        )
+                    } else {
+                        job
+                    }
+                },
+            )
+        }
+        for (rule in store.recordingRules.first()) {
+            if (!rule.enabled) continue
+            val occurrence = RecordingPlanner.nextOccurrences(
+                rule, fromEpochSec = nowSec, count = 1,
+            ).firstOrNull() ?: continue
+            ensureJobAndArm(app, store, rule, occurrence)
+        }
+    }
+
+    private suspend fun ensureJobAndArm(
+        context: Context,
+        store: Store,
+        rule: RecordingRule,
+        occurrence: RecordingOccurrence,
+    ) {
+        val jobId = jobIdFor(rule.id, occurrence.programStartEpochSec)
+        val jobs = store.recordingJobs.first()
+        val existing = jobs.firstOrNull { it.id == jobId }
+        val job = existing ?: RecordingJob(
+            id = jobId,
+            occurrence = occurrence,
+            fileName = RecordingPlanner.fileNameFor(occurrence),
+            updatedAtMs = System.currentTimeMillis(),
+        ).also { created ->
+            store.saveRecordingJobs(jobs + created)
+        }
+        if (job.state != RecordingJobState.SCHEDULED) return
+        val nowSec = System.currentTimeMillis() / 1000
+        if (occurrence.captureStartEpochSec <= nowSec) {
+            startCapture(context, job.id)
+        } else {
+            armAlarm(context, job)
+        }
+    }
+
+    fun armAlarm(context: Context, job: RecordingJob) {
+        val alarm = context.getSystemService(Context.ALARM_SERVICE)
+            as AlarmManager
+        val triggerMs = job.occurrence.captureStartEpochSec * 1000L
+        val pending = PendingIntent.getBroadcast(
+            context,
+            job.id.hashCode(),
+            Intent(context, RecordingAlarmReceiver::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_JOB_ID, job.id),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        runCatching {
+            val show = PendingIntent.getActivity(
+                context,
+                job.id.hashCode() + 1,
+                Intent().setClassName(
+                    context.packageName,
+                    "com.neo.novastream.MainActivity",
+                ),
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE,
+            )
+            alarm.setAlarmClock(
+                AlarmManager.AlarmClockInfo(triggerMs, show),
+                pending,
+            )
+        }.recoverCatching {
+            alarm.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP, triggerMs, pending,
+            )
+        }
+    }
+
+    fun cancelAlarm(context: Context, jobId: String) {
+        val alarm = context.getSystemService(Context.ALARM_SERVICE)
+            as AlarmManager
+        val pending = PendingIntent.getBroadcast(
+            context,
+            jobId.hashCode(),
+            Intent(context, RecordingAlarmReceiver::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_JOB_ID, jobId),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        runCatching { alarm.cancel(pending) }
+    }
+
+    /** Start the capture FGS for [jobId]; false when Android
+     *  refuses a background foreground start. */
+    fun startCapture(context: Context, jobId: String): Boolean =
+        runCatching {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, RecordingCaptureService::class.java)
+                    .setAction(ACTION_START)
+                    .putExtra(EXTRA_JOB_ID, jobId),
+            )
+            true
+        }.getOrDefault(false)
+
+    fun stopCapture(context: Context, jobId: String) {
+        runCatching {
+            context.startService(
+                Intent(context, RecordingCaptureService::class.java)
+                    .setAction(ACTION_STOP)
+                    .putExtra(EXTRA_JOB_ID, jobId),
+            )
+        }
+    }
+
+    suspend fun cancelRule(context: Context, ruleId: String) {
+        val app = context.applicationContext
+        val store = Store(app)
+        val jobs = store.recordingJobs.first()
+        jobs.filter {
+            it.occurrence.ruleId == ruleId &&
+                it.state == RecordingJobState.SCHEDULED
+        }.forEach { cancelAlarm(app, it.id) }
+        jobs.filter {
+            it.occurrence.ruleId == ruleId &&
+                it.state == RecordingJobState.RECORDING
+        }.forEach { stopCapture(app, it.id) }
+        store.saveRecordingRules(
+            store.recordingRules.first()
+                .filterNot { it.id == ruleId },
+        )
+        store.saveRecordingJobs(
+            jobs.map { job ->
+                if (job.occurrence.ruleId == ruleId &&
+                    job.state == RecordingJobState.SCHEDULED
+                ) {
+                    job.transition(
+                        RecordingJobState.CANCELLED,
+                        System.currentTimeMillis(),
+                    )
+                } else {
+                    job
+                }
+            },
+        )
+    }
+
+    /** Delete a finished/cancelled job and its file. */
+    suspend fun deleteJob(context: Context, jobId: String) {
+        val app = context.applicationContext
+        val store = Store(app)
+        val jobs = store.recordingJobs.first()
+        val job = jobs.firstOrNull { it.id == jobId } ?: return
+        if (job.state == RecordingJobState.RECORDING) {
+            stopCapture(app, jobId)
+        }
+        cancelAlarm(app, jobId)
+        fileFor(app, job)?.let { runCatching { it.delete() } }
+        store.saveRecordingJobs(jobs.filterNot { it.id == jobId })
+    }
+
+    /**
+     * Manual retention cleanup (Recordings screen button):
+     * delete completed recordings older than [keepDays].
+     * Never runs automatically — deleting a user's recordings
+     * is their tap, not a background surprise.
+     */
+    suspend fun cleanupOld(
+        context: Context,
+        keepDays: Int = 30,
+    ): Int {
+        val app = context.applicationContext
+        val store = Store(app)
+        val jobs = store.recordingJobs.first()
+        val prune = RecordingPlanner.retentionPrune(
+            jobs, System.currentTimeMillis(), keepDays = keepDays,
+        )
+        prune.forEach { job ->
+            fileFor(app, job)?.let { runCatching { it.delete() } }
+        }
+        if (prune.isNotEmpty()) {
+            val ids = prune.map { it.id }.toSet()
+            store.saveRecordingJobs(
+                jobs.filterNot { it.id in ids },
+            )
+        }
+        return prune.size
+    }
+
+    // ------------------------------------------------------ HLS parsing
+
+    sealed interface HlsPlaylist {
+        /** Master playlist: variants exist and choosing one
+         *  would be automatic quality picking — refused. */
+        data object Master : HlsPlaylist
+        data class Media(
+            val segments: List<String>,
+            val targetDurationSec: Long,
+            val mediaSequence: Long,
+            val encrypted: Boolean,
+        ) : HlsPlaylist
+    }
+
+    /** Parse an HLS playlist; null when it is not a playlist. */
+    fun parseHlsPlaylist(text: String, baseUrl: String): HlsPlaylist? {
+        val lines = text.lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() }.toList()
+        if (lines.firstOrNull() != "#EXTM3U") return null
+        if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
+            return HlsPlaylist.Master
+        }
+        var target = 6L
+        var sequence = 0L
+        var encrypted = false
+        val segments = mutableListOf<String>()
+        for (line in lines) {
+            when {
+                line.startsWith("#EXT-X-TARGETDURATION:") ->
+                    target = line.substringAfter(':')
+                        .toLongOrNull() ?: target
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") ->
+                    sequence = line.substringAfter(':')
+                        .toLongOrNull() ?: sequence
+                line.startsWith("#EXT-X-KEY:") &&
+                    !line.contains("METHOD=NONE") ->
+                    encrypted = true
+                line.startsWith("#") -> Unit
+                else -> resolveUrl(baseUrl, line)
+                    ?.let { segments += it }
+            }
+        }
+        return HlsPlaylist.Media(
+            segments = segments,
+            targetDurationSec = target.coerceAtLeast(1),
+            mediaSequence = sequence,
+            encrypted = encrypted,
+        )
+    }
+
+    private fun resolveUrl(base: String, ref: String): String? =
+        runCatching { URI(base).resolve(ref).toString() }
+            .getOrNull()
+            ?.takeIf {
+                it.startsWith("http://") || it.startsWith("https://")
+            }
+}
+
+/** Alarm + boot entry: re-arm rules, start due captures. */
+class RecordingAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            -> {
+                val pending = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                    .launch {
+                        try {
+                            RecordingEngine.scheduleAll(app)
+                        } catch (_: Exception) {
+                            // Next app launch re-arms again.
+                        } finally {
+                            pending.finish()
+                        }
+                    }
+            }
+            RecordingEngine.ACTION_START -> {
+                val jobId = intent.getStringExtra(
+                    RecordingEngine.EXTRA_JOB_ID,
+                ).orEmpty()
+                if (jobId.isBlank()) return
+                if (!RecordingEngine.startCapture(app, jobId)) {
+                    // Background FGS refused: tell the user, the
+                    // job stays SCHEDULED and scheduleAll starts
+                    // it (joining in progress) on next open.
+                    RecordingNotifications.postStartRefused(app)
+                }
+            }
+        }
+    }
+}
+
+object RecordingNotifications {
+    private const val CHANNEL = "recordings"
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(
+            Context.NOTIFICATION_SERVICE,
+        ) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL, "Recordings",
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
+    }
+
+    fun recording(
+        context: Context,
+        job: RecordingJob,
+        sizeBytes: Long,
+    ): Notification {
+        ensureChannel(context)
+        val stop = PendingIntent.getService(
+            context,
+            job.id.hashCode() + 2,
+            Intent(context, RecordingCaptureService::class.java)
+                .setAction(RecordingEngine.ACTION_STOP)
+                .putExtra(RecordingEngine.EXTRA_JOB_ID, job.id),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Recording ${job.occurrence.title}")
+            .setContentText(
+                "${sizeBytes / (1024 * 1024)} MB recorded",
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(
+                android.R.drawable.ic_media_pause, "Stop", stop,
+            )
+            .build()
+    }
+
+    fun postStartRefused(context: Context) {
+        ensureChannel(context)
+        val open = PendingIntent.getActivity(
+            context,
+            7101,
+            Intent().setClassName(
+                context.packageName,
+                "com.neo.novastream.MainActivity",
+            ).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(
+            context, CHANNEL,
+        )
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Recording ready to start")
+            .setContentText(
+                "Open Streamora to start the scheduled recording.",
+            )
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        runCatching {
+            (context.getSystemService(
+                Context.NOTIFICATION_SERVICE,
+            ) as NotificationManager).notify(7101, notification)
+        }
+    }
+}
+
+/**
+ * Foreground capture service (dataSync). One job per start;
+ * concurrent jobs share the service and the last finisher
+ * leaves foreground. The stream URL exists only in memory
+ * here, resolved from Store at capture time.
+ */
+class RecordingCaptureService : Service() {
+
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
+    private val active = HashMap<String, Job>()
+    private val lock = Any()
+    private var latestStartId = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        val jobId = intent?.getStringExtra(
+            RecordingEngine.EXTRA_JOB_ID,
+        ).orEmpty()
+        if (intent?.action == RecordingEngine.ACTION_STOP) {
+            synchronized(lock) { active[jobId]?.cancel() }
+            if (synchronized(lock) { active.isEmpty() }) {
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        synchronized(lock) { latestStartId = startId }
+        if (jobId.isBlank() ||
+            synchronized(lock) { active.containsKey(jobId) }
+        ) {
+            if (synchronized(lock) { active.isEmpty() }) {
+                // Satisfy the FGS contract, then stop.
+                runCatching {
+                    startForegroundCompat(
+                        NOTIF_ID,
+                        RecordingNotifications.recording(
+                            this,
+                            RecordingJob(
+                                id = "none",
+                                occurrence = RecordingOccurrence(
+                                    "", "", "Recording",
+                                    0, 0, 0, 0,
+                                ),
+                            ),
+                            0,
+                        ),
+                    )
+                }
+                runCatching {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        // LAZY + register before start: a fast-failing capture
+        // must not finish before it is in the active map.
+        lateinit var job: Job
+        job = scope.launch(
+            start = kotlinx.coroutines.CoroutineStart.LAZY,
+        ) {
+            try {
+                capture(jobId)
+            } finally {
+                val last = synchronized(lock) {
+                    active.remove(jobId)
+                    active.isEmpty()
+                }
+                if (last) {
+                    runCatching {
+                        stopForeground(STOP_FOREGROUND_DETACH)
+                    }
+                    stopSelf(latestStartId)
+                }
+            }
+        }
+        synchronized(lock) { active[jobId] = job }
+        if (!job.start()) {
+            synchronized(lock) { active.remove(jobId) }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scopeJob.cancel()
+        super.onDestroy()
+    }
+
+    private fun startForegroundCompat(
+        id: Int,
+        notification: Notification,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                id, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            startForeground(id, notification)
+        }
+    }
+
+    private suspend fun updateJob(
+        store: Store,
+        jobId: String,
+        transform: (RecordingJob) -> RecordingJob,
+    ): RecordingJob? {
+        val jobs = store.recordingJobs.first()
+        val current = jobs.firstOrNull { it.id == jobId }
+            ?: return null
+        val updated = transform(current)
+        store.saveRecordingJobs(
+            jobs.map { if (it.id == jobId) updated else it },
+        )
+        return updated
+    }
+
+    private suspend fun capture(jobId: String) {
+        val store = Store(applicationContext)
+        val job = store.recordingJobs.first()
+            .firstOrNull { it.id == jobId } ?: return
+        if (job.state != RecordingJobState.SCHEDULED) return
+        val rule = store.recordingRules.first()
+            .firstOrNull { it.id == job.occurrence.ruleId }
+        if (rule == null || !rule.enabled) {
+            updateJob(store, jobId) {
+                it.transition(
+                    RecordingJobState.CANCELLED,
+                    System.currentTimeMillis(),
+                )
+            }
+            return
+        }
+        val file = RecordingEngine.fileFor(this, job)
+            ?: File(
+                RecordingEngine.recordingsDir(this),
+                RecordingPlanner.fileNameFor(job.occurrence),
+            )
+        runCatching {
+            startForegroundCompat(
+                NOTIF_ID,
+                RecordingNotifications.recording(this, job, 0),
+            )
+        }
+        updateJob(store, jobId) {
+            it.copy(fileName = file.name).transition(
+                RecordingJobState.RECORDING,
+                System.currentTimeMillis(),
+            )
+        }
+        var failure: String? = null
+        var cancelled = false
+        try {
+            val (url, headers) = resolveStream(store, rule)
+            captureStream(url, headers, file, job)
+        } catch (e: CancellationException) {
+            cancelled = true
+        } catch (e: RecordingFailure) {
+            failure = e.message
+        } catch (_: Exception) {
+            // Generic on purpose: exception text can carry the
+            // credential-bearing stream URL.
+            failure = "Recording failed. Check the connection " +
+                "and try again."
+        }
+        val size = if (file.exists()) file.length() else 0L
+        updateJob(store, jobId) { current ->
+            val now = System.currentTimeMillis()
+            when {
+                cancelled -> current.copy(sizeBytes = size)
+                    .transition(RecordingJobState.CANCELLED, now)
+                failure != null && size == 0L ->
+                    current.copy(sizeBytes = size).transition(
+                        RecordingJobState.FAILED, now,
+                        failureReason = failure,
+                    )
+                // Partial capture with bytes is a usable
+                // recording; keep the reason visible.
+                failure != null -> current.copy(
+                    sizeBytes = size, failureReason = failure,
+                ).transition(RecordingJobState.COMPLETED, now)
+                else -> current.copy(sizeBytes = size)
+                    .transition(RecordingJobState.COMPLETED, now)
+            }
+        }
+        // Weekly rules roll to their next occurrence.
+        runCatching { RecordingEngine.scheduleAll(this) }
+    }
+
+    private class RecordingFailure(message: String) :
+        Exception(message)
+
+    /** Resolve the live URL + headers from Store. In-memory only. */
+    private suspend fun resolveStream(
+        store: Store,
+        rule: RecordingRule,
+    ): Pair<String, Map<String, String>> {
+        val profile = store.profiles.first()
+            .firstOrNull { it.id == rule.profileId }
+            ?: throw RecordingFailure(
+                "The recording's profile no longer exists.",
+            )
+        val settings = store.settings.first()
+        val catalog = store.loadCatalogCache(profile.id)
+        val channel = catalog?.live
+            ?.firstOrNull { it.id == rule.channelId }
+            ?: throw RecordingFailure(
+                "The channel is no longer in the catalog. " +
+                    "Refresh the catalog and try again.",
+            )
+        val headers = LinkedHashMap(channel.httpHeaders)
+        if (headers.keys.none {
+                it.equals("User-Agent", ignoreCase = true)
+            }
+        ) {
+            headers["User-Agent"] = settings.effectiveUserAgent()
+        }
+        val url = when (profile.type) {
+            ProfileType.STALKER -> {
+                headers.putAll(
+                    StalkerIntegration.clientFor(profile)
+                        .playHeaders(),
+                )
+                StalkerIntegration.resolveUrl(profile, channel)
+            }
+            ProfileType.M3U -> channel.directUrl
+            ProfileType.XTREAM -> if (
+                channel.directUrl.isNotBlank()
+            ) {
+                channel.directUrl
+            } else {
+                // Same stream, .ts container (see class doc):
+                // no quality/variant is chosen here.
+                XtreamApi.liveUrl(
+                    profile,
+                    Crypto.decrypt(profile.passwordEnc),
+                    channel.id,
+                    StreamFormat.TS,
+                )
+            }
+        }
+        if (url.isBlank()) {
+            throw RecordingFailure(
+                "Could not resolve the channel stream.",
+            )
+        }
+        return url to headers
+    }
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private fun request(
+        url: String,
+        headers: Map<String, String>,
+    ): Request {
+        val builder = Request.Builder().url(url)
+        headers.forEach { (name, value) ->
+            runCatching { builder.header(name, value) }
+        }
+        return builder.build()
+    }
+
+    private suspend fun captureStream(
+        url: String,
+        headers: Map<String, String>,
+        file: File,
+        job: RecordingJob,
+    ) = withContext(Dispatchers.IO) {
+        val deadlineMs = job.occurrence.captureEndEpochSec * 1000L
+        FileOutputStream(file, true).use { out ->
+            // Probe once: HLS playlist or raw TS?
+            val probe = http.newCall(request(url, headers))
+                .execute()
+            if (!probe.isSuccessful) {
+                probe.close()
+                throw RecordingFailure(
+                    "The channel stream refused the recording.",
+                )
+            }
+            val contentType = probe.header("Content-Type")
+                .orEmpty().lowercase()
+            val looksHls = "mpegurl" in contentType ||
+                url.substringBefore('?').endsWith(
+                    ".m3u8", ignoreCase = true,
+                )
+            if (looksHls) {
+                val text = probe.body?.string().orEmpty()
+                probe.close()
+                captureHls(url, text, headers, out, deadlineMs, job)
+            } else {
+                copyTs(probe, out, deadlineMs, job)
+                // Reconnect a dropped TS stream until the
+                // capture window ends (bounded).
+                var retries = 0
+                while (isActive &&
+                    System.currentTimeMillis() < deadlineMs - 5_000 &&
+                    retries < 5
+                ) {
+                    retries++
+                    delay(2_000L * retries)
+                    val again = runCatching {
+                        http.newCall(request(url, headers)).execute()
+                    }.getOrNull() ?: continue
+                    if (!again.isSuccessful) {
+                        again.close()
+                        continue
+                    }
+                    copyTs(again, out, deadlineMs, job)
+                }
+            }
+            out.flush()
+        }
+    }
+
+    private suspend fun copyTs(
+        response: okhttp3.Response,
+        out: FileOutputStream,
+        deadlineMs: Long,
+        job: RecordingJob,
+    ) {
+        response.use { reply ->
+            val input = reply.body?.byteStream()
+                ?: throw RecordingFailure(
+                    "The channel stream sent no data.",
+                )
+            val buffer = ByteArray(64 * 1024)
+            var written = 0L
+            var lastNotify = 0L
+            while (System.currentTimeMillis() < deadlineMs) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                written += read
+                val now = System.currentTimeMillis()
+                if (now - lastNotify > 10_000) {
+                    lastNotify = now
+                    notifyProgress(job, written)
+                }
+            }
+        }
+    }
+
+    private suspend fun captureHls(
+        playlistUrl: String,
+        firstText: String,
+        headers: Map<String, String>,
+        out: FileOutputStream,
+        deadlineMs: Long,
+        job: RecordingJob,
+    ) {
+        var text = firstText
+        val seen = HashSet<String>()
+        var written = 0L
+        while (System.currentTimeMillis() < deadlineMs) {
+            when (val playlist = RecordingEngine.parseHlsPlaylist(
+                text, playlistUrl,
+            )) {
+                null -> throw RecordingFailure(
+                    "The channel stream was not a playable " +
+                        "playlist.",
+                )
+                RecordingEngine.HlsPlaylist.Master ->
+                    throw RecordingFailure(
+                        "This channel offers several qualities " +
+                            "and recording will not choose one " +
+                            "for you. Set the stream format to " +
+                            "TS and record again.",
+                    )
+                is RecordingEngine.HlsPlaylist.Media -> {
+                    if (playlist.encrypted) {
+                        throw RecordingFailure(
+                            "This channel's stream is encrypted " +
+                                "and cannot be recorded.",
+                        )
+                    }
+                    playlist.segments.forEachIndexed { index, seg ->
+                        val key =
+                            "${playlist.mediaSequence + index}|$seg"
+                        if (!seen.add(key)) return@forEachIndexed
+                        if (System.currentTimeMillis() >=
+                            deadlineMs
+                        ) {
+                            return@forEachIndexed
+                        }
+                        http.newCall(request(seg, headers))
+                            .execute().use { reply ->
+                                if (!reply.isSuccessful) {
+                                    throw RecordingFailure(
+                                        "A stream segment " +
+                                            "failed to download.",
+                                    )
+                                }
+                                val bytes = reply.body?.bytes()
+                                    ?: ByteArray(0)
+                                out.write(bytes)
+                                written += bytes.size
+                            }
+                    }
+                    out.flush()
+                    notifyProgress(job, written)
+                    val waitMs = (playlist.targetDurationSec *
+                        500).coerceIn(1_000, 5_000)
+                    delay(waitMs)
+                }
+            }
+            if (System.currentTimeMillis() >= deadlineMs) break
+            text = http.newCall(request(playlistUrl, headers))
+                .execute().use { reply ->
+                    if (!reply.isSuccessful) {
+                        throw RecordingFailure(
+                            "The channel playlist stopped " +
+                                "responding.",
+                        )
+                    }
+                    reply.body?.string().orEmpty()
+                }
+        }
+    }
+
+    private fun notifyProgress(job: RecordingJob, sizeBytes: Long) {
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE)
+                as NotificationManager).notify(
+                NOTIF_ID,
+                RecordingNotifications.recording(
+                    this, job, sizeBytes,
+                ),
+            )
+        }
+    }
+
+    private companion object {
+        const val NOTIF_ID = 7100
+    }
+}

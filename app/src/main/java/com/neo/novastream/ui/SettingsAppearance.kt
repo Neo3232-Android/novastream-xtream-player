@@ -90,7 +90,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         ExtrasSectionHeader(L10n.t("Language"))
         Text(stringResource(R.string.app_language), style = MaterialTheme.typography.bodyLarge)
         Text(
-            "Arabic includes full RTL layout, Arabic search and Arabic subtitle defaults.",
+            L10n.t("Arabic includes full RTL layout, Arabic search and Arabic subtitle defaults."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -107,8 +107,10 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         )
         ExtrasSectionHeader(L10n.t("Colors"))
         Text(
-            "Nebula Silk: glowy aurora artwork. Aurora: " +
-                "glass, moving lights. Classic: previous look.",
+            L10n.t(
+                "Nebula Silk: glowy aurora artwork. Aurora: " +
+                    "glass, moving lights. Classic: previous look.",
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -152,7 +154,9 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             AppSettings.ACCENTS.forEach { accent ->
                 val accentLabel = stringResource(
                     R.string.a11y_accent,
-                    accent.replaceFirstChar { c -> c.uppercase() },
+                    L10n.t(
+                        accent.replaceFirstChar { c -> c.uppercase() },
+                    ),
                 )
                 Box(
                     modifier = Modifier
@@ -211,7 +215,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             }
         }
         Text(
-            if (hzInfo.first > 0f) {
+            L10n.t(if (hzInfo.first > 0f) {
                 String.format(java.util.Locale.US,
                     "Now running at %.0fHz · panel max %.0fHz at this resolution",
                     hzInfo.first, hzInfo.second) +
@@ -220,7 +224,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
                     ) " (device may cap it in display settings)" else ""
             } else {
                 "Auto uses your panel's highest rate (120/90Hz if available)."
-            },
+            }),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -269,6 +273,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         )
         NovaSlider(
             value = fontScaleLocal,
+            description = "Font size",
             onValueChange = { v -> fontScaleLocal = v },
             onValueChangeFinished = {
                 vm.updateSettings { it.copy(fontScale = fontScaleLocal) }
@@ -284,6 +289,7 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
         )
         NovaSlider(
             value = gridLocal,
+            description = "Grid columns",
             onValueChange = { v -> gridLocal = v },
             onValueChangeFinished = {
                 vm.updateSettings {

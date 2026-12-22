@@ -30,6 +30,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -211,6 +212,7 @@ import com.neo.novastream.ui.NovaLogo
 import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.NovaColors
 import com.neo.novastream.ui.popEntrance
+import com.neo.novastream.ui.novaSeekSemantics
 import com.neo.novastream.ui.pressBounce
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.delay
@@ -888,6 +890,11 @@ fun NovaSeekBar(
     onScrub: (Float) -> Unit,
     onScrubEnd: () -> Unit,
     onTapSeek: (Float) -> Unit,
+    // Local-download scrub thumbnail (integration K,
+    // PREVIEW OWED): rides inside the existing time bubble.
+    // Null (remote/live) keeps the exact current design.
+    scrubThumbnail: androidx.compose.ui.graphics.ImageBitmap? = null,
+    reserveThumbnailSpace: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val playedFraction = CatalogQuery.seekFraction(positionMs, durationMs)
@@ -920,7 +927,43 @@ fun NovaSeekBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (compact) 38.dp else 52.dp)
+                // TalkBack seek semantics (audit D): one
+                // focusable node, spoken position, set-progress
+                // and ±10s actions. minTouchHeight pins the
+                // exact current visual height (38/52dp) — no
+                // design change.
+                .novaSeekSemantics(
+                    positionMs = if (scrubbing) {
+                        (scrubValue * durationMs).toLong()
+                    } else {
+                        positionMs
+                    },
+                    durationMs = durationMs,
+                    onSeekToFraction = onTapSeek,
+                    onSeekByMs = { deltaMs ->
+                        if (durationMs > 0L) {
+                            val baseMs = if (scrubbing) {
+                                (scrubValue * durationMs).toLong()
+                            } else {
+                                positionMs
+                            }
+                            onTapSeek(
+                                ((baseMs + deltaMs).toFloat() /
+                                    durationMs.toFloat())
+                                    .coerceIn(0f, 1f),
+                            )
+                        }
+                    },
+                    minTouchHeight = if (compact) 38.dp else 52.dp,
+                )
+                .height(
+                    when {
+                        scrubbing && reserveThumbnailSpace ->
+                            if (compact) 114.dp else 128.dp
+                        compact -> 38.dp
+                        else -> 52.dp
+                    },
+                )
                 .pointerInput(durationMs) {
                     detectTapGestures { offset ->
                         val fraction = (offset.x / size.width.toFloat())
@@ -961,21 +1004,80 @@ fun NovaSeekBar(
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(bubbleX.roundToPx(), 0) }
-                        .clip(RoundedCornerShape(50))
+                        .clip(
+                            RoundedCornerShape(
+                                if (reserveThumbnailSpace) {
+                                    18.dp
+                                } else {
+                                    50.dp
+                                },
+                            ),
+                        )
                         .background(Color.Black.copy(alpha = 0.72f))
                         .border(
                             1.dp, Color.White.copy(alpha = 0.25f),
-                            RoundedCornerShape(50),
+                            RoundedCornerShape(
+                                if (reserveThumbnailSpace) {
+                                    18.dp
+                                } else {
+                                    50.dp
+                                },
+                            ),
                         )
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
-                    Text(
-                        "${formatTime(previewMs)} / -${formatTime(durationMs - previewMs)}",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = tabular,
-                        maxLines = 1,
-                    )
+                    Column(
+                        horizontalAlignment =
+                            Alignment.CenterHorizontally,
+                    ) {
+                        if (reserveThumbnailSpace) {
+                            // Same 124dp bubble width; frame
+                            // above the exact existing time
+                            // text. Empty space (not a spinner)
+                            // until the local frame lands, so
+                            // the bubble never jumps.
+                            Box(
+                                modifier = Modifier
+                                    .size(
+                                        width = 100.dp,
+                                        height = 56.dp,
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Color.White.copy(
+                                            alpha = 0.10f,
+                                        ),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                scrubThumbnail?.let { thumb ->
+                                    Image(
+                                        bitmap = thumb,
+                                        contentDescription = null,
+                                        contentScale =
+                                            androidx.compose.ui
+                                                .layout.ContentScale
+                                                .Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(
+                                                RoundedCornerShape(
+                                                    12.dp,
+                                                ),
+                                            ),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(5.dp))
+                        }
+                        Text(
+                            "${formatTime(previewMs)} / -${formatTime(durationMs - previewMs)}",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = tabular,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             // Track

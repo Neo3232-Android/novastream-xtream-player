@@ -178,15 +178,36 @@ object TmdbRatings {
     }
 
     private fun fetchRating(item: StreamItem): Pair<Double, List<String>>? {
-        val cleanTitle = CatalogQuery.titleKey(item.name)
-            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { item.name.trim() }
         val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
-        val search = getJson(
-            "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
-                enc(cleanTitle) + ".json"
-        ) ?: throw java.io.IOException("TMDB addon search failed")
-        return matchTmdb(search, item.name, CatalogQuery.yearOf(item))
+        // Canonical id first (audit F): Arabic-only titles with a
+        // provider tmdb/imdb id resolve by meta id directly.
+        val metaId = CanonicalId.imdbId(item.canonicalId)
+            ?: CanonicalId.tmdbMetaId(item.canonicalId)
+        if (metaId != null) {
+            val root = getJson(
+                "https://tmdb.elfhosted.com/meta/$catalogType/$metaId.json"
+            ) ?: throw java.io.IOException("TMDB addon meta failed")
+            parseMetaRating(root)?.let { return it }
+        }
+        for (query in BackdropArt.metadataSearchQueries(item.name)) {
+            val search = getJson(
+                "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
+                    enc(query) + ".json"
+            ) ?: throw java.io.IOException("TMDB addon search failed")
+            matchTmdb(search, item.name, CatalogQuery.yearOf(item))
+                ?.let { return it }
+        }
+        return null
+    }
+
+    /** Rating + genres from a TMDB addon meta root (by-id fetch);
+     *  rating 0.0 when matched but not believable yet, mirroring
+     *  [matchTmdb]. Null when the root carries no meta. */
+    fun parseMetaRating(root: JsonObject): Pair<Double, List<String>>? {
+        val meta = root["meta"] as? JsonObject ?: return null
+        val rating = (meta["imdbRating"] as? JsonPrimitive)?.content
+            ?.toDoubleOrNull()?.takeIf { plausible(it) } ?: 0.0
+        return rating to parseMetaGenres(meta)
     }
 
     // ---- Pure matching (unit-tested) ----
@@ -211,7 +232,6 @@ object TmdbRatings {
         year: Int?,
     ): Pair<Double, List<String>>? {
         val metas = search["metas"] as? JsonArray ?: return null
-        val wantedKey = CatalogQuery.titleKey(title)
         // Count exact titles BEFORE the plausibility filter, so a
         // hidden fake 10.0 remake cannot make the other remake look
         // like the unique exact match (Fight for My Way 2017/2026).
@@ -221,7 +241,7 @@ object TmdbRatings {
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
-            if (CatalogQuery.titleKey(name) != wantedKey) continue
+            if (!BackdropArt.metadataTitleMatches(name, title)) continue
             exactCount++
             // Addon maps TMDB vote_average into imdbRating.
             val rating = (meta["imdbRating"] as? JsonPrimitive)?.content

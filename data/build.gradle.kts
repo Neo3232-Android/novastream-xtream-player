@@ -18,6 +18,15 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    // Audit E: lint is a gate in every module (CI runs
+    // lintDebug+lintRelease per module), not just :app. Errors
+    // fail; warnings stay warnings until the existing backlog is
+    // triaged -- flipping warningsAsErrors blind would turn CI
+    // red on pre-existing findings nobody has reviewed.
+    lint {
+        abortOnError = true
+        checkDependencies = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -31,23 +40,38 @@ kotlin {
 }
 
 dependencies {
+    // api only where the type is in a public signature consumers
+    // compile against (audit E): :core models everywhere,
+    // Json/JsonObject (BridgeCrypto/BridgeSync), Flow/StateFlow
+    // (repository interfaces) and PagingData
+    // (CatalogRepository.orderedPagingFlow). Everything else is an
+    // implementation detail of this module -- Room/DataStore/SQLite
+    // persistence, OkHttp, Media3 caches, notifications -- and
+    // consumers that use those libraries declare them themselves
+    // (:app and :feature:player both do). In particular there is
+    // deliberately no media3-exoplayer here: :data imports only
+    // media3 common/datasource/database, never the player.
     api(project(":core"))
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.coroutines.android)
-    api(libs.okhttp)
-    api(libs.androidx.core.ktx)
-    api(libs.androidx.datastore.preferences)
-    api(libs.androidx.room3.runtime)
-    api(libs.androidx.room3.paging)
     api(libs.androidx.paging.runtime)
-    api(libs.androidx.sqlite.framework)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.room3.runtime)
+    // room3-paging dropped (integration K): the dead DAO
+    // PagingSource queries are gone (audit J); the UI pages
+    // via OrderedCatalogPagingSource + itemsByIds, which
+    // needs only paging-runtime (api above) + room3-runtime.
+    implementation(libs.androidx.sqlite.framework)
     ksp(libs.androidx.room3.compiler)
-    api(libs.media3.common)
-    api(libs.media3.datasource)
-    api(libs.media3.database)
-    api(libs.media3.exoplayer)
-    api(libs.media3.datasource.okhttp)
-    // Poster/rating state holders use Compose snapshot state.
-    api(platform(libs.compose.bom))
-    api(libs.compose.runtime)
+    implementation(libs.media3.common)
+    implementation(libs.media3.datasource)
+    implementation(libs.media3.database)
+    implementation(libs.media3.datasource.okhttp)
+    // Poster/rating state holders use Compose snapshot state;
+    // consumers read them from Compose code that already carries
+    // the Compose runtime.
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.runtime)
 }

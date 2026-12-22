@@ -259,19 +259,28 @@ object ImdbRatings {
     }
 
     private fun fetchRating(item: StreamItem): Triple<Double, String, List<String>>? {
-        val cleanTitle = CatalogQuery.titleKey(item.name)
-            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { item.name.trim() }
         val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
+        // Canonical id first (audit F): an Arabic-only title with a
+        // provider imdb_id resolves by id, no title search at all.
+        // Otherwise search each metadata query (raw Arabic, then
+        // transliterated) until one matches.
         // getJson null = network/HTTP failure: throw so callers do
         // not cache it as a definitive miss. No match / no rating
         // in a successful response stays a definitive null.
-        val search = getJson(
-            "https://v3-cinemeta.strem.io/catalog/$catalogType/top/search=" +
-                enc(cleanTitle) + ".json"
-        ) ?: throw java.io.IOException("Cinemeta search failed")
-        val imdbId = matchCinemeta(search, item.name, CatalogQuery.yearOf(item))
-            ?: return null
+        var imdbId = CanonicalId.imdbId(item.canonicalId)
+        if (imdbId == null) {
+            for (query in BackdropArt.metadataSearchQueries(item.name)) {
+                val search = getJson(
+                    "https://v3-cinemeta.strem.io/catalog/$catalogType/top/search=" +
+                        enc(query) + ".json"
+                ) ?: throw java.io.IOException("Cinemeta search failed")
+                imdbId = matchCinemeta(
+                    search, item.name, CatalogQuery.yearOf(item),
+                )
+                if (imdbId != null) break
+            }
+        }
+        if (imdbId == null) return null
         val meta = getJson(
             "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
         ) ?: throw java.io.IOException("Cinemeta meta failed")
@@ -290,12 +299,11 @@ object ImdbRatings {
      */
     fun matchCinemeta(search: JsonObject, title: String, year: Int?): String? {
         val metas = search["metas"] as? JsonArray ?: return null
-        val wantedKey = CatalogQuery.titleKey(title)
         val exact = mutableListOf<Pair<String, Int?>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
-            if (CatalogQuery.titleKey(name) != wantedKey) continue
+            if (!BackdropArt.metadataTitleMatches(name, title)) continue
             val imdbId = (meta["imdb_id"] as? JsonPrimitive)?.content
                 ?: (meta["id"] as? JsonPrimitive)?.content.orEmpty()
             if (!imdbId.startsWith("tt")) continue

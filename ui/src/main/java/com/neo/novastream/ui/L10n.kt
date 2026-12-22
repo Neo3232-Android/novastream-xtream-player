@@ -1,10 +1,220 @@
 package com.neo.novastream.ui
 
-/** Runtime Arabic UI dictionary for core/high-traffic labels. */
+/**
+ * Runtime Arabic UI dictionary (audit subset D: full Settings /
+ * notifications / toasts / player descriptions). Exact phrases
+ * live in [MAP]; interpolated strings (counts, versions, sizes,
+ * health/backup/sync summaries) are handled by the template
+ * rules in [template], so a concatenated English string passed
+ * through [t] at its display point still localizes whole.
+ * Arabic plurals follow CLDR categories (zero/one/two/few
+ * 3-10/many 11-99/other); counts render in Arabic-Indic digits,
+ * technical units (MB/GB/Hz/sp) stay Latin to avoid bidi noise.
+ */
 object L10n {
     @Volatile var arabic: Boolean = java.util.Locale.getDefault().language == "ar"
-    fun t(text: String): String = if (!arabic) text else MAP[text] ?: text
+        set(value) {
+            field = value
+            synchronized(cache) { cache.clear() }
+        }
+
+    /** Every exact key, for the missing-key guard test. */
+    val keys: Set<String> get() = MAP.keys
+
+    // t() runs inside composition; cache template results
+    // (bounded, eldest evicted) so regexes run once per string.
+    private val cache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, String>?,
+        ): Boolean = size > 512
+    }
+
+    fun t(text: String): String {
+        if (!arabic || text.isEmpty()) return text
+        MAP[text]?.let { return it }
+        synchronized(cache) { cache[text]?.let { return it } }
+        val out = template(text) ?: text
+        synchronized(cache) { cache[text] = out }
+        return out
+    }
+
+    /** True when [text] has an exact or template translation. */
+    fun hasTranslation(text: String): Boolean =
+        text in MAP || template(text) != null
+
+    fun locale(): java.util.Locale =
+        if (arabic) java.util.Locale.forLanguageTag("ar-EG")
+        else java.util.Locale.getDefault()
+
+    /** ASCII digits -> Arabic-Indic (٠١٢٣٤٥٦٧٨٩) in Arabic mode. */
+    fun digits(value: Any): String {
+        val s = value.toString()
+        if (!arabic) return s
+        return buildString(s.length) {
+            for (c in s) append(if (c in '0'..'9') '٠' + (c - '0') else c)
+        }
+    }
+
+    fun number(value: Long): String =
+        java.text.NumberFormat.getIntegerInstance(locale()).format(value)
+
+    fun date(epochMs: Long): String =
+        java.text.SimpleDateFormat("d MMM yyyy", locale())
+            .format(java.util.Date(epochMs))
+
+    fun dateTime(epochMs: Long): String =
+        java.text.SimpleDateFormat("d MMM yyyy HH:mm", locale())
+            .format(java.util.Date(epochMs))
+
+    fun time(epochMs: Long): String =
+        java.text.SimpleDateFormat("HH:mm", locale())
+            .format(java.util.Date(epochMs))
+
+    /** Forward chevron glyph, mirrored in RTL. */
+    fun chevron(rtl: Boolean = arabic): String = if (rtl) "‹" else "›"
+
+    /** Back chevron glyph, mirrored in RTL. */
+    fun backChevron(rtl: Boolean = arabic): String = if (rtl) "›" else "‹"
+
+    /** CLDR Arabic plural pick; English falls back to one/other. */
+    fun plural(
+        count: Int,
+        zero: String, one: String, two: String,
+        few: String, many: String, other: String,
+        enOne: String, enOther: String,
+    ): String = if (!arabic) {
+        if (count == 1) enOne else enOther
+    } else when {
+        count == 0 -> zero
+        count == 1 -> one
+        count == 2 -> two
+        count % 100 in 3..10 -> few
+        count % 100 in 11..99 -> many
+        else -> other
+    }
+
+    private fun counted(
+        count: Int, en: String,
+        zero: String, one: String, two: String,
+        few: String, many: String, other: String,
+        enPlural: String = "${en}s",
+    ): String = plural(
+        count, zero, one, two,
+        "${digits(count)} $few", "${digits(count)} $many",
+        "${digits(count)} $other",
+        "1 $en", "$count $enPlural",
+    )
+
+    fun downloads(count: Int): String = counted(
+        count, "download", "لا تنزيلات", "تنزيل واحد", "تنزيلان",
+        "تنزيلات", "تنزيلًا", "تنزيل",
+    )
+
+    fun episodes(count: Int): String = counted(
+        count, "episode", "لا حلقات", "حلقة واحدة", "حلقتان",
+        "حلقات", "حلقةً", "حلقة",
+    )
+
+    fun minutes(count: Int): String = counted(
+        count, "minute", "لا دقائق", "دقيقة واحدة", "دقيقتان",
+        "دقائق", "دقيقةً", "دقيقة",
+    )
+
+    fun seconds(count: Int): String = counted(
+        count, "second", "لا ثوانٍ", "ثانية واحدة", "ثانيتان",
+        "ثوانٍ", "ثانيةً", "ثانية",
+    )
+
+    fun profiles(count: Int): String = counted(
+        count, "profile", "لا ملفات", "ملف واحد", "ملفان",
+        "ملفات", "ملفًا", "ملف",
+    )
+
+    fun copies(count: Int): String = counted(
+        count, "copy", "لا نسخ", "نسخة واحدة", "نسختان",
+        "نسخ", "نسخةً", "نسخة", enPlural = "copies",
+    )
+
+    /** "1h 5m" / "٤٥ دقيقة" style duration for descriptions. */
+    fun durationText(totalSecs: Long): String {
+        if (totalSecs <= 0) return ""
+        val h = (totalSecs / 3600).toInt()
+        val m = ((totalSecs % 3600) / 60).toInt()
+        val s = (totalSecs % 60).toInt()
+        if (!arabic) return when {
+            h > 0 -> "${h}h ${m}m"
+            m > 0 -> "${m}m"
+            else -> "${s}s"
+        }
+        val hours = when {
+            h == 0 -> ""
+            h == 1 -> "ساعة واحدة"
+            h == 2 -> "ساعتان"
+            h % 100 in 3..10 -> "${digits(h)} ساعات"
+            else -> "${digits(h)} ساعة"
+        }
+        val mins = if (m == 0) "" else minutes(m)
+        val secs = if (h == 0 && m == 0) seconds(s) else ""
+        return listOf(hours, mins, secs)
+            .filter { it.isNotBlank() }.joinToString(" و")
+    }
+
+    /** TalkBack label/state for the player seek bar. */
+    fun seekLabel(): String = t("Seek bar")
+
+    fun seekState(positionMs: Long, durationMs: Long): String {
+        val pos = durationText(positionMs / 1000)
+            .ifBlank { if (arabic) "البداية" else "start" }
+        if (durationMs <= 0) return pos
+        val total = durationText(durationMs / 1000)
+        val pct = (positionMs * 100 / durationMs).coerceIn(0, 100)
+        return if (arabic) {
+            "$pos من $total، ${digits(pct)}٪"
+        } else {
+            "$pos of $total, $pct percent"
+        }
+    }
+
+    fun languageName(code: String): String = when (code.lowercase()) {
+        "" -> t("Auto")
+        "en" -> if (arabic) "الإنجليزية" else "English"
+        "ar" -> if (arabic) "العربية" else "Arabic"
+        "fr" -> if (arabic) "الفرنسية" else "French"
+        "es" -> if (arabic) "الإسبانية" else "Spanish"
+        "de" -> if (arabic) "الألمانية" else "German"
+        "tr" -> if (arabic) "التركية" else "Turkish"
+        "hi" -> if (arabic) "الهندية" else "Hindi"
+        "ur" -> if (arabic) "الأردية" else "Urdu"
+        else -> code.uppercase()
+    }
     private val MAP: Map<String,String> = mapOf(
+        // Integration K: Stalker/multi-view/recording/
+        // WT share-paste/download-subtitle strings.
+        "Add MAG portal" to "إضافة بوابة MAG",
+        "Add channel" to "إضافة قناة",
+        "Change channel" to "تغيير القناة",
+        "Close channel" to "إغلاق القناة",
+        "Delete recording" to "حذف التسجيل",
+        "MAC address" to "عنوان MAC",
+        "MAG Portal" to "بوابة MAG",
+        "Multi-view" to "العرض المتعدد",
+        "Portal address" to "عنوان البوابة",
+        "Profile name" to "اسم الملف",
+        "Recordings" to "التسجيلات",
+        "Scheduled" to "مجدول",
+        "Search channels" to "ابحث في القنوات",
+        "Search programmes" to "ابحث في البرامج",
+        "Stop recording" to "إيقاف التسجيل",
+        "Swap with focused" to "التبديل مع المركّزة",
+        "This channel could not be loaded." to "تعذّر تحميل هذه القناة.",
+        "free" to "متاح",
+        "recorded" to "تم تسجيله",
+        "Share room code" to "مشاركة رمز الغرفة",
+        "Paste code" to "لصق الرمز",
+        "Retry subtitles" to "إعادة محاولة الترجمة",
+        "Searching subtitles…" to "جارٍ البحث عن الترجمة…",
+        "Subtitles added" to "تمت إضافة الترجمة",
+        "No subtitles found" to "لم يتم العثور على ترجمة",
         "Home" to "الرئيسية",
         "Live" to "مباشر",
         "Movies" to "أفلام",
@@ -318,7 +528,554 @@ object L10n {
         "Exact resume" to "استئناف دقيق",
         "Opt-in diagnostics" to "تشخيصات اختيارية",
         "No credentials or URLs" to "بدون بيانات دخول أو روابط",
-        "Clear diagnostics" to "مسح التشخيصات",
-        "Preview diagnostics" to "معاينة التشخيصات",
+        // ---- audit subset D: Settings groups & rows ----
+        "About" to "حول التطبيق",
+        "Version • check for updates" to "الإصدار • التحقق من التحديثات",
+        "Catalog refresh" to "تحديث الكتالوج",
+        "Auto-refresh • server health" to "تحديث تلقائي • حالة الخادم",
+        "Downloads & storage" to "التنزيلات والتخزين",
+        "Folder • Wi-Fi only • schedule • speed" to "المجلد • Wi-Fi فقط • الجدولة • السرعة",
+        "Player extras" to "إضافات المشغّل",
+        "Subtitles • audio • Skip Intro" to "الترجمة • الصوت • تخطي المقدمة",
+        "PIN • parental • kids mode" to "الرقم السري • الرقابة • وضع الأطفال",
+        "Cache • history • export / import" to "الذاكرة المؤقتة • السجل • تصدير / استيراد",
+        "Buffer • format • user agent" to "التخزين المؤقت • الصيغة • وكيل المستخدم",
+        "No settings found" to "لا توجد إعدادات مطابقة",
+        "Try “buffer”, “theme” or “PIN”" to "جرّب «buffer» أو «theme» أو «PIN»",
+        "Who's watching" to "من يشاهد؟",
+        "try \"buffer\"" to "جرّب «buffer»",
+        "Connected" to "متصل",
+        "Kids" to "أطفال",
+        "Teen" to "مراهقون",
+        "Adult" to "بالغون",
+        "On" to "مفعّل",
+        "Calmer animation everywhere" to "حركة أهدأ في كل مكان",
+        "Stronger text and borders" to "نص وحدود أوضح",
+        "Arabic includes full RTL layout, Arabic search and Arabic subtitle defaults." to "تشمل العربية تخطيط RTL كاملًا وبحثًا بالعربية وترجمة عربية افتراضية.",
+        "Nebula Silk: glowy aurora artwork. Aurora: glass, moving lights. Classic: previous look." to "Nebula Silk: أعمال فنية متوهجة. Aurora: زجاج وأضواء متحركة. Classic: المظهر السابق.",
+        "Wallpaper colors" to "ألوان الخلفية",
+        "Auto (max)" to "تلقائي (الأقصى)",
+        "Auto uses your panel's highest rate (120/90Hz if available)." to "يستخدم تلقائيًا أعلى معدل لشاشتك (120/90 هرتز إن توفر).",
+        "System default" to "افتراضي النظام",
+        "English" to "الإنجليزية",
+        "Classic" to "كلاسيك",
+        "Sunset" to "غروب",
+        "Ocean" to "محيط",
+        "Emerald" to "زمردي",
+        "Crimson" to "قرمزي",
+        "Royal" to "ملكي",
+        "Mono" to "أحادي",
+        "Indigo" to "نيلي",
+        "Teal" to "أخضر مزرق",
+        "Violet" to "بنفسجي",
+        "Amber" to "كهرماني",
+        "Rose" to "وردي",
+        "Low" to "منخفض",
+        "Default" to "افتراضي",
+        "High" to "عالٍ",
+        "Vod" to "أفلام",
+        "Custom" to "مخصص",
+        "Smart TV" to "تلفاز ذكي",
+        "Live format" to "صيغة البث المباشر",
+        "Buffer" to "التخزين المؤقت",
+        "Higher buffer = fewer stalls, slower start." to "تخزين مؤقت أكبر = توقفات أقل وبدء أبطأ.",
+        "Save user agent" to "حفظ وكيل المستخدم",
+        "User agent saved" to "تم حفظ وكيل المستخدم",
+        "Auto picture-in-picture" to "صورة داخل صورة تلقائيًا",
+        "Shrink to PiP when you leave the app" to "تصغير إلى PiP عند مغادرة التطبيق",
+        "Keep screen on" to "إبقاء الشاشة مضيئة",
+        "No screen sleep while playing" to "لا تنطفئ الشاشة أثناء التشغيل",
+        "Match frame rate" to "مطابقة معدل الإطارات",
+        "Display follows video fps (24fps film → 120/72/48Hz), less judder" to "تتبع الشاشة إطارات الفيديو (فيلم 24 إطارًا ← 120/72/48 هرتز)، اهتزاز أقل",
+        "Extra player gestures" to "إيماءات مشغّل إضافية",
+        "Long-press 2x • swipe to seek • pinch zoom" to "ضغط مطوّل 2x • اسحب للتنقل • قرّب بإصبعين",
+        "Keep listening minimized / locked, with notification controls" to "تابع الاستماع عند التصغير / القفل، مع تحكم بالإشعارات",
+        "Automatic refresh" to "التحديث التلقائي",
+        "On app open when due, never mid-session" to "عند فتح التطبيق عند الاستحقاق، أبدًا أثناء الجلسة",
+        "Change refresh frequency" to "تغيير تكرار التحديث",
+        "Refresh catalog now" to "تحديث الكتالوج الآن",
+        "Live TV, then Movies, then Series" to "البث المباشر، ثم الأفلام، ثم المسلسلات",
+        "Server health" to "حالة الخادم",
+        "Ping server, check account" to "اختبار الخادم والتحقق من الحساب",
+        "Check" to "فحص",
+        "Checking…" to "جارٍ الفحص…",
+        "Checking for updates…" to "جارٍ التحقق من التحديثات…",
+        "Check for updates" to "التحقق من التحديثات",
+        "Checks automatically • patch notes included" to "يتحقق تلقائيًا • ملاحظات التحديث مضمنة",
+        "No active profile" to "لا يوجد ملف نشط",
+        "Measuring…" to "جارٍ القياس…",
+        "Measuring download storage…" to "جارٍ قياس تخزين التنزيلات…",
+        "Folder" to "المجلد",
+        "App folder (private)" to "مجلد التطبيق (خاص)",
+        "Change" to "تغيير",
+        "Wait for Wi-Fi, pause if it drops" to "انتظار Wi-Fi، وإيقاف مؤقت عند انقطاعه",
+        "Download schedule" to "جدولة التنزيلات",
+        "Only run inside chosen hours" to "التشغيل داخل الساعات المختارة فقط",
+        "Start hour" to "ساعة البدء",
+        "End hour" to "ساعة الانتهاء",
+        "Downloads will use the app folder" to "ستستخدم التنزيلات مجلد التطبيق",
+        "Couldn't keep access to that folder" to "تعذّر الاحتفاظ بالوصول إلى ذلك المجلد",
+        "Auto-play next episode" to "تشغيل الحلقة التالية تلقائيًا",
+        "Countdown at episode end, tap to cancel" to "عدّ تنازلي في نهاية الحلقة، اضغط للإلغاء",
+        "Resume last live channel" to "استئناف آخر قناة مباشرة",
+        "Reopen it when the app starts" to "إعادة فتحها عند بدء التطبيق",
+        "Playback stats overlay" to "طبقة إحصائيات التشغيل",
+        "Resolution, bitrate, codec, buffer" to "الدقة ومعدل البت والترميز والتخزين المؤقت",
+        "Skip Intro & Next Episode" to "تخطي المقدمة والحلقة التالية",
+        "Exact timestamps only — no data, no button" to "طوابع زمنية دقيقة فقط — بلا بيانات، بلا زر",
+        "Dark box behind text" to "مربع داكن خلف النص",
+        "Thicker text" to "نص أسمك",
+        "Dark edge over bright scenes" to "حافة داكنة فوق المشاهد الساطعة",
+        // ---- audit subset D: security, data, backup, sync ----
+        "App lock is on (PIN + fingerprint/face when available)." to "قفل التطبيق مفعّل (رقم سري + بصمة/وجه عند التوفر).",
+        "Only favorites are shown; exit needs the parental PIN" to "تظهر المفضلة فقط؛ الخروج يحتاج رقم الرقابة الأبوية",
+        "Set a parental PIN first (below), then enable kids mode" to "عيّن رقم الرقابة الأبوية أولًا (بالأسفل)، ثم فعّل وضع الأطفال",
+        "Set a parental PIN first" to "عيّن رقم الرقابة الأبوية أولًا",
+        "Adult categories are hidden behind your PIN." to "الفئات الخاصة بالبالغين مخفية خلف رقمك السري.",
+        "Hide adult categories and channels behind a 4-digit PIN." to "إخفاء فئات وقنوات البالغين خلف رقم سري من ٤ أرقام.",
+        "Set PIN and enable" to "تعيين الرقم والتفعيل",
+        "Set parental PIN" to "تعيين رقم الرقابة الأبوية",
+        "Enter PIN to turn off" to "أدخل الرقم السري للإيقاف",
+        "Enter app PIN to turn off" to "أدخل رقم قفل التطبيق للإيقاف",
+        "Parental control on" to "تم تفعيل الرقابة الأبوية",
+        "App lock on" to "تم تفعيل قفل التطبيق",
+        "Cache" to "الذاكرة المؤقتة",
+        "Measuring cache…" to "جارٍ قياس الذاكرة المؤقتة…",
+        "Clear catalog" to "مسح الكتالوج",
+        "Clear media" to "مسح الوسائط",
+        "Clearing…" to "جارٍ المسح…",
+        "Catalog cache cleared — reloading catalog" to "تم مسح ذاكرة الكتالوج — جارٍ إعادة تحميله",
+        "Poster, trailer, playback & subtitle cache cleared" to "تم مسح ذاكرة الملصقات والمقاطع والتشغيل والترجمة",
+        "Downloads, settings and profiles are never touched by cache clears." to "التنزيلات والإعدادات والملفات لا تتأثر أبدًا بمسح الذاكرة المؤقتة.",
+        "Tap to clear that list." to "اضغط لمسح تلك القائمة.",
+        "Backup" to "النسخة الاحتياطية",
+        "Encrypted" to "مشفرة",
+        "Export excludes passwords • Encrypted includes them, locked with a passphrase • Import previews first." to "التصدير يستثني كلمات المرور • المشفرة تشملها مقفلة بعبارة مرور • الاستيراد يعاين أولًا.",
+        "History" to "السجل",
+        "Favorites" to "المفضلة",
+        "Continue" to "متابعة",
+        "History cleared" to "تم مسح السجل",
+        "Favorites cleared" to "تم مسح المفضلة",
+        "Cleared" to "تم المسح",
+        "Diagnostics cleared" to "تم مسح التشخيصات",
+        "Copy source link" to "نسخ رابط المصدر",
+        "FFmpeg source link copied" to "تم نسخ رابط مصدر FFmpeg",
+        "Loading notices…" to "جارٍ تحميل الإشعارات…",
+        "The backup is locked with this passphrase and includes profile passwords. Without the passphrase it cannot be restored — there is no recovery." to "النسخة مقفلة بعبارة المرور هذه وتشمل كلمات مرور الملفات. بدون عبارة المرور لا يمكن استعادتها — لا يوجد استرداد.",
+        "Import backup" to "استيراد نسخة احتياطية",
+        "Unlocking…" to "جارٍ فتح القفل…",
+        "This backup is encrypted. Enter its passphrase to preview what it contains — nothing is imported yet." to "هذه النسخة مشفرة. أدخل عبارة مرورها لمعاينة محتواها — لم يُستورد شيء بعد.",
+        "Import this backup?" to "استيراد هذه النسخة؟",
+        "Encrypted backup preview" to "معاينة النسخة المشفرة",
+        "Backup preview" to "معاينة النسخة",
+        "Importing…" to "جارٍ الاستيراد…",
+        "Backup imported" to "تم استيراد النسخة",
+        "Viewer profiles" to "ملفات المشاهدين",
+        "Taste signals" to "إشارات الذوق",
+        "My List groups" to "مجموعات قائمتي",
+        "Hidden categories" to "الفئات المخفية",
+        "Search history" to "سجل البحث",
+        "Reminders" to "التذكيرات",
+        "Downloads (metadata)" to "التنزيلات (بيانات وصفية)",
+        "Unnamed profile" to "ملف بلا اسم",
+        "Profile passwords are included and will be restored." to "كلمات مرور الملفات مضمنة وستُستعاد.",
+        "No passwords in this backup — re-enter each profile password after importing." to "لا كلمات مرور في هذه النسخة — أعد إدخال كلمة مرور كل ملف بعد الاستيراد.",
+        "Downloaded files are not in the backup; their entries return and Retry re-downloads them." to "الملفات المنزّلة ليست في النسخة؛ تعود إدخالاتها وإعادة المحاولة تنزّلها مجددًا.",
+        "Settings from the backup replace current settings. PINs, kids mode and the download folder stay as they are on this device." to "إعدادات النسخة تحل محل الإعدادات الحالية. الأرقام السرية ووضع الأطفال ومجلد التنزيلات تبقى كما هي على هذا الجهاز.",
+        "Catalog and rating caches are not backed up; they rebuild on the next refresh." to "ذاكرة الكتالوج والتقييمات لا تُنسخ؛ تُبنى مجددًا عند التحديث التالي.",
+        "Backup exported (no passwords)" to "تم تصدير النسخة (بدون كلمات مرور)",
+        "Encrypted backup exported (passwords included)" to "تم تصدير النسخة المشفرة (تشمل كلمات المرور)",
+        "Export failed" to "فشل التصدير",
+        "Import failed" to "فشل الاستيراد",
+        "Diagnostics exported (no credentials or URLs)" to "تم تصدير التشخيصات (بدون بيانات دخول أو روابط)",
+        "Safe debug report saved (no credentials or URLs)" to "تم حفظ تقرير تصحيح آمن (بدون بيانات دخول أو روابط)",
+        "FFmpeg audio decoder (LGPL)" to "مفكك صوت FFmpeg (LGPL)",
+        "IPTV player for your own Xtream / M3U subscription. No content included." to "مشغّل IPTV لاشتراك Xtream / M3U الخاص بك. لا يشمل أي محتوى.",
+        "Favorites, Continue, resume every device" to "المفضلة والمتابعة والاستئناف على كل جهاز",
+        "Syncing… • Favorites, Continue, resume every device" to "جارٍ المزامنة… • المفضلة والمتابعة والاستئناف على كل جهاز",
+        "On • Favorites, Continue, resume every device" to "مفعّلة • المفضلة والمتابعة والاستئناف على كل جهاز",
+        "Off • Favorites, Continue, resume every device" to "متوقفة • المفضلة والمتابعة والاستئناف على كل جهاز",
+        "Encrypted on this phone before it leaves. Streamora Sync only ever stores scrambled data." to "تُشفّر على هذا الهاتف قبل مغادرتها. مزامنة Streamora تخزّن بيانات مشوّشة فقط.",
+        "Copy" to "نسخ",
+        "Pairing code copied — keep it private" to "تم نسخ رمز الاقتران — حافظ على خصوصيته",
+        "Last synced" to "آخر مزامنة",
+        "Devices" to "الأجهزة",
+        "Debug export" to "تصدير التصحيح",
+        "Share a safe report" to "مشاركة تقرير آمن",
+        "Syncing…" to "جارٍ المزامنة…",
+        "Will sync after playback" to "ستتم المزامنة بعد التشغيل",
+        "Sync is off — your data stays on this phone" to "المزامنة متوقفة — بياناتك تبقى على هذا الهاتف",
+        "Create code" to "إنشاء رمز",
+        "Join code" to "رمز الانضمام",
+        "Join" to "انضم",
+        "Streamora Sync on — copy the code to your other device" to "تم تفعيل مزامنة Streamora — انسخ الرمز إلى جهازك الآخر",
+        "Joining Streamora Sync…" to "جارٍ الانضمام إلى مزامنة Streamora…",
+        "That code doesn't look complete — check it and try again." to "يبدو أن الرمز غير مكتمل — تحقق منه وحاول مجددًا.",
+        "Enter the pairing code from your other device. This phone joins that vault and pulls its favorites, Continue, resume, history, settings. Treat the code like a password — anyone with it can join." to "أدخل رمز الاقتران من جهازك الآخر. ينضم هذا الهاتف إلى تلك الخزنة ويسحب المفضلة والمتابعة والاستئناف والسجل والإعدادات. عامل الرمز ككلمة مرور — أي شخص لديه يمكنه الانضمام.",
+        "Create a new code?" to "إنشاء رمز جديد؟",
+        "Keep mine" to "الاحتفاظ برمزي",
+        "New code created — other devices need it to keep syncing" to "تم إنشاء رمز جديد — تحتاجه الأجهزة الأخرى لمواصلة المزامنة",
+        "This phone starts a fresh vault with a new pairing code. Your other devices keep the old code and stop syncing with this phone until you enter the new code on them. Nothing on this phone is deleted." to "يبدأ هذا الهاتف خزنة جديدة برمز اقتران جديد. تحتفظ أجهزتك الأخرى بالرمز القديم وتتوقف عن المزامنة مع هذا الهاتف حتى تدخل الرمز الجديد عليها. لا يُحذف شيء على هذا الهاتف.",
+        "Sync problem • Tap to check" to "مشكلة في المزامنة • اضغط للتحقق",
+        "Never" to "أبدًا",
+        "Just now" to "الآن",
+        "just now" to "الآن",
+        // ---- audit subset D: toasts, player descriptions,
+        // notifications, shared button/chip labels ----
+        "App language needs Android 13+" to "لغة التطبيق تحتاج Android 13+",
+        "Couldn't share this download" to "تعذّرت مشاركة هذا التنزيل",
+        "Download exported" to "تم تصدير التنزيل",
+        "Nothing was downloading" to "لم يكن هناك تنزيل جارٍ",
+        "Resuming download…" to "جارٍ استئناف التنزيل…",
+        "This stream can't be downloaded" to "لا يمكن تنزيل هذا البث",
+        "Too late for a reminder" to "فات وقت التذكير",
+        "Voice search is not available on this device" to "البحث الصوتي غير متاح على هذا الجهاز",
+        "Episodes still loading…" to "الحلقات ما زالت تُحمّل…",
+        "Picture in picture" to "صورة داخل صورة",
+        "Lock controls" to "قفل عناصر التحكم",
+        "Unlock controls" to "فتح عناصر التحكم",
+        "Back 10 seconds" to "رجوع ١٠ ثوانٍ",
+        "Forward 10 seconds" to "تقديم ١٠ ثوانٍ",
+        "Next channel" to "القناة التالية",
+        "Previous channel" to "القناة السابقة",
+        "Close channel list" to "إغلاق قائمة القنوات",
+        "TV volume" to "صوت التلفاز",
+        "Remind me" to "ذكّرني",
+        "Delete group" to "حذف المجموعة",
+        "Rename group" to "إعادة تسمية المجموعة",
+        "Save group name" to "حفظ اسم المجموعة",
+        "Export download" to "تصدير التنزيل",
+        "Retry download" to "إعادة محاولة التنزيل",
+        "Close see all" to "إغلاق عرض الكل",
+        "Hide/show categories" to "إخفاء/إظهار الفئات",
+        "Parental lock" to "قفل الرقابة الأبوية",
+        "Read full episode description" to "قراءة وصف الحلقة كاملًا",
+        "Remove from Live Now" to "إزالة من مباشر الآن",
+        "Selected season" to "الموسم المحدد",
+        "Toggle layout" to "تبديل التخطيط",
+        "See all" to "عرض الكل",
+        "Clear all" to "مسح الكل",
+        "Loading…" to "جارٍ التحميل…",
+        "Watch" to "مشاهدة",
+        "Dismiss" to "تجاهل",
+        "Seek bar" to "شريط التنقل",
+        "Expanded" to "موسّع",
+        "Collapsed" to "مطوي",
+        "FFmpeg • LGPL-2.1-or-later" to "FFmpeg • LGPL-2.1 أو أحدث",
+        // Genre chips (dynamic catalog values, central chip t()).
+        "Action" to "أكشن",
+        "Animation" to "رسوم متحركة",
+        "Sci-Fi" to "خيال علمي",
+        "Comedy" to "كوميديا",
+        "Drama" to "دراما",
+        "Horror" to "رعب",
+        "Romance" to "رومانسية",
+        "Thriller" to "إثارة",
+        "Crime" to "جريمة",
+        "Documentary" to "وثائقي",
+        "Family" to "عائلي",
+        "Fantasy" to "فانتازيا",
+        "Mystery" to "غموض",
+        "War" to "حرب",
+        "Western" to "غربي",
+        "Music" to "موسيقى",
+        "Adventure" to "مغامرات",
     )
+
+    /**
+     * Interpolated-string rules. Each returns null when the
+     * shape does not match; order is most-specific first.
+     * User content (titles, names, folder names) is carried
+     * through untouched inside the Arabic frame.
+     */
+    private fun template(text: String): String? {
+        // Catalog status pill.
+        Regex("""^Updated (.+) · Next (.+)$""").matchEntire(text)?.let {
+            return "تم التحديث ${it.groupValues[1]} · التالي ${it.groupValues[2]}"
+        }
+        Regex("""^Updated (.+) · Manual only$""").matchEntire(text)?.let {
+            return "تم التحديث ${it.groupValues[1]} · يدوي فقط"
+        }
+        // Cache breakdown segments.
+        Regex(
+            """^Catalog (.+) · Posters (.+) · Trailers (.+) · """ +
+                """Playback (.+) · Subtitles (.+?)(?: · Other (.+))?$""",
+        ).matchEntire(text)?.let {
+            val g = it.groupValues
+            return "الكتالوج ${g[1]} · الملصقات ${g[2]} · " +
+                "المقاطع ${g[3]} · التشغيل ${g[4]} · الترجمة ${g[5]}" +
+                if (g[6].isNotEmpty()) " · أخرى ${g[6]}" else ""
+        }
+        // Library clear buttons with counts.
+        Regex("""^(History|Favorites|Continue) \((\d+)\)$""")
+            .matchEntire(text)?.let {
+                return "${MAP[it.groupValues[1]]} " +
+                    "(${digits(it.groupValues[2])})"
+            }
+        Regex("""^Update available: v(.+)$""").matchEntire(text)?.let {
+            return "يتوفر تحديث: v${it.groupValues[1]}"
+        }
+        // Download storage summary / orphans / freed toast.
+        Regex("""^(\d+) downloads? · (.+) free$""").matchEntire(text)?.let {
+            return "${downloads(it.groupValues[1].toInt())} · " +
+                "${it.groupValues[2]} متاحة"
+        }
+        Regex("""^(\d+) orphaned files? · (.+)$""").matchEntire(text)?.let {
+            val n = it.groupValues[1].toInt()
+            val files = counted(
+                n, "file", "لا ملفات", "ملف يتيم واحد", "ملفان يتيمان",
+                "ملفات يتيمة", "ملفًا يتيمًا", "ملف يتيم",
+            )
+            return "$files · ${it.groupValues[2]}"
+        }
+        Regex("""^Freed (.+)$""").matchEntire(text)?.let {
+            return "تم تحرير ${it.groupValues[1]}"
+        }
+        Regex("""^(.+) used$""").matchEntire(text)?.let {
+            if (it.groupValues[1].last().isDigit() ||
+                it.groupValues[1].endsWith("B")
+            ) return "${it.groupValues[1]} مستخدمة"
+        }
+        Regex("""^(.+) total$""").matchEntire(text)?.let {
+            if (it.groupValues[1].endsWith("B")) {
+                return "${it.groupValues[1]} إجمالًا"
+            }
+        }
+        // Download schedule window.
+        Regex("""^Window (\S+)–(\S+)( \(all day\))?$""")
+            .matchEntire(text)?.let {
+                return "النافذة ${it.groupValues[1]}–${it.groupValues[2]}" +
+                    if (it.groupValues[3].isNotEmpty()) " (طوال اليوم)" else ""
+            }
+        Regex("""^Fallback skip: (\d+)s$""").matchEntire(text)?.let {
+            return "تخطٍّ احتياطي: ${seconds(it.groupValues[1].toInt())}"
+        }
+        Regex("""^Size: (\d+)sp$""").matchEntire(text)?.let {
+            return "الحجم: ${it.groupValues[1]}sp"
+        }
+        Regex(
+            """^Now running at ([\d.]+)Hz · panel max ([\d.]+)Hz """ +
+                """at this resolution( \(device may cap it in """ +
+                """display settings\))?$""",
+        ).matchEntire(text)?.let {
+            return "يعمل الآن بمعدل ${it.groupValues[1]} هرتز · " +
+                "أقصى حد للشاشة ${it.groupValues[2]} هرتز عند هذه الدقة" +
+                if (it.groupValues[3].isNotEmpty()) {
+                    " (قد يحدّ الجهاز منه في إعدادات الشاشة)"
+                } else ""
+        }
+        // Sync summary / relative time.
+        Regex("""^On • Synced (.+)$""").matchEntire(text)?.let {
+            return "مفعّلة • آخر مزامنة ${t(it.groupValues[1])}"
+        }
+        Regex("""^(\d+)m ago$""").matchEntire(text)?.let {
+            return "قبل ${minutes(it.groupValues[1].toInt())}"
+        }
+        Regex("""^(\d+)h ago$""").matchEntire(text)?.let {
+            val n = it.groupValues[1].toInt()
+            val hours = when {
+                n == 1 -> "ساعة واحدة"
+                n == 2 -> "ساعتان"
+                n % 100 in 3..10 -> "${digits(n)} ساعات"
+                else -> "${digits(n)} ساعة"
+            }
+            return "قبل $hours"
+        }
+        Regex("""^(.+) · This phone$""").matchEntire(text)?.let {
+            return "${t(it.groupValues[1])} · هذا الهاتف"
+        }
+        Regex("""^(\d+[mh] ago|Just now|Never|Syncing…) · (.+)$""")
+            .matchEntire(text)?.let {
+                return "${t(it.groupValues[1])} · ${it.groupValues[2]}"
+            }
+        // Profiles subtitle: name + maturity / connected.
+        Regex("""^(.+) • (Kids|Teen|Adult|Connected)$""")
+            .matchEntire(text)?.let {
+                return "${it.groupValues[1]} • ${MAP[it.groupValues[2]]}"
+            }
+        // Backup import toast / preview lines.
+        Regex(
+            """^Backup imported(?: \((\d+) profile\(s\) added\))?""" +
+                """(\. Passwords restored\.|\. Re-enter profile """ +
+                """passwords to use them\.)?$""",
+        ).matchEntire(text)?.let {
+            val added = it.groupValues[1]
+            val tail = when (it.groupValues[2]) {
+                ". Passwords restored." -> ". تمت استعادة كلمات المرور."
+                ". Re-enter profile passwords to use them." ->
+                    ". أعد إدخال كلمات مرور الملفات لاستخدامها."
+                else -> ""
+            }
+            return "تم استيراد النسخة" +
+                (if (added.isNotEmpty()) {
+                    " (أُضيف ${profiles(added.toInt())})"
+                } else "") + tail
+        }
+        Regex("""^Profiles: (.+)$""").matchEntire(text)?.let {
+            return "الملفات: ${it.groupValues[1]}"
+        }
+        Regex("""^Exported (.+?)(?: · Streamora (.+))?$""")
+            .matchEntire(text)?.let {
+                return "تم التصدير ${it.groupValues[1]}" +
+                    if (it.groupValues[2].isNotEmpty()) {
+                        " · Streamora ${it.groupValues[2]}"
+                    } else ""
+            }
+        Regex("""^• (.+)$""").matchEntire(text)?.let {
+            val inner = t(it.groupValues[1])
+            if (inner != it.groupValues[1]) return "• $inner"
+        }
+        // Server health result.
+        Regex(
+            """^Server responded in (\d+) ms""" +
+                """(?: · Status: ([^·]+))?""" +
+                """(?: · Connections: (\d+)/(\d+))?$""",
+        ).matchEntire(text)?.let {
+            val g = it.groupValues
+            return "استجاب الخادم خلال ${digits(g[1])} مللي ثانية" +
+                (if (g[2].isNotBlank()) {
+                    " · الحالة: ${MAP[g[2].trim()] ?: g[2].trim()}"
+                } else "") +
+                (if (g[3].isNotEmpty()) {
+                    " · الاتصالات: ${digits(g[3])}/${digits(g[4])}"
+                } else "")
+        }
+        // Toasts / descriptions carrying user content.
+        Regex("""^Reminder set for (.+)$""").matchEntire(text)?.let {
+            return "تم تعيين تذكير لـ ${it.groupValues[1]}"
+        }
+        Regex("""^Deleted (\d+) downloads?$""").matchEntire(text)?.let {
+            return "تم حذف ${downloads(it.groupValues[1].toInt())}"
+        }
+        Regex("""^Stopped (\d+) downloads?$""").matchEntire(text)?.let {
+            return "تم إيقاف ${downloads(it.groupValues[1].toInt())}"
+        }
+        Regex("""^Downloads will save to (.+)$""").matchEntire(text)?.let {
+            return if (it.groupValues[1] == "the chosen folder") {
+                "ستحفظ التنزيلات في المجلد المختار"
+            } else {
+                "ستحفظ التنزيلات في ${it.groupValues[1]}"
+            }
+        }
+        Regex(
+            """^Quality, currently (.+), (\d+) copies\. Tap to change$""",
+        ).matchEntire(text)?.let {
+            return "الجودة، حاليًا ${it.groupValues[1]}، " +
+                "${copies(it.groupValues[2].toInt())}. اضغط للتغيير"
+        }
+        Regex("""^(\d+) versions of (.+)$""").matchEntire(text)?.let {
+            val n = it.groupValues[1].toInt()
+            val versions = counted(
+                n, "version", "لا إصدارات", "إصدار واحد", "إصداران",
+                "إصدارات", "إصدارًا", "إصدار",
+            )
+            return "$versions من ${it.groupValues[2]}"
+        }
+        Regex("""^Catch-up for (.+)$""").matchEntire(text)?.let {
+            return "إعادة ${it.groupValues[1]}"
+        }
+        Regex("""^Remove (.+) from recent searches$""")
+            .matchEntire(text)?.let {
+                return "إزالة ${it.groupValues[1]} من عمليات البحث الأخيرة"
+            }
+        Regex("""^Rank (\d+) in Top 10 today$""").matchEntire(text)?.let {
+            return "المركز ${digits(it.groupValues[1])} في أفضل ١٠ اليوم"
+        }
+        Regex("""^Avatar (.+)$""").matchEntire(text)?.let {
+            return "الصورة ${digits(it.groupValues[1])}"
+        }
+        Regex("""^Play (.+)$""").matchEntire(text)?.let {
+            return "تشغيل ${it.groupValues[1]}"
+        }
+        Regex("""^Resume (.+)$""").matchEntire(text)?.let {
+            return "استئناف ${it.groupValues[1]}"
+        }
+        Regex("""^(.+) starts in 5 minutes$""").matchEntire(text)?.let {
+            return "${it.groupValues[1]} يبدأ خلال ٥ دقائق"
+        }
+        Regex("""^Next episode in (\d+)…$""").matchEntire(text)?.let {
+            return "الحلقة التالية خلال ${digits(it.groupValues[1])}…"
+        }
+        // Generic counted nouns.
+        Regex(
+            """^(\d+) (downloads?|episodes?|seasons?|channels?|""" +
+                """titles?|profiles?|minutes?|seconds?|copies|copy|""" +
+                """versions?|groups?|reminders?|files?)$""",
+        ).matchEntire(text)?.let {
+            val n = it.groupValues[1].toInt()
+            return when (it.groupValues[2].trimEnd('s')) {
+                "download" -> downloads(n)
+                "episode" -> episodes(n)
+                "minute" -> minutes(n)
+                "second" -> seconds(n)
+                "profile" -> profiles(n)
+                "copie", "copy" -> copies(n)
+                "season" -> counted(
+                    n, "season", "لا مواسم", "موسم واحد", "موسمان",
+                    "مواسم", "موسمًا", "موسم",
+                )
+                "channel" -> counted(
+                    n, "channel", "لا قنوات", "قناة واحدة", "قناتان",
+                    "قنوات", "قناةً", "قناة",
+                )
+                "title" -> counted(
+                    n, "title", "لا عناوين", "عنوان واحد", "عنوانان",
+                    "عناوين", "عنوانًا", "عنوان",
+                )
+                "version" -> counted(
+                    n, "version", "لا إصدارات", "إصدار واحد", "إصداران",
+                    "إصدارات", "إصدارًا", "إصدار",
+                )
+                "group" -> counted(
+                    n, "group", "لا مجموعات", "مجموعة واحدة", "مجموعتان",
+                    "مجموعات", "مجموعةً", "مجموعة",
+                )
+                "reminder" -> counted(
+                    n, "reminder", "لا تذكيرات", "تذكير واحد", "تذكيران",
+                    "تذكيرات", "تذكيرًا", "تذكير",
+                )
+                else -> counted(
+                    n, "file", "لا ملفات", "ملف واحد", "ملفان",
+                    "ملفات", "ملفًا", "ملف",
+                )
+            }
+        }
+        Regex("""^Expires today$""").matchEntire(text)?.let {
+            return "ينتهي اليوم"
+        }
+        Regex("""^Expires • (\d+)d$""").matchEntire(text)?.let {
+            val n = it.groupValues[1].toInt()
+            return "ينتهي خلال " + counted(
+                n, "day", "لا أيام", "يوم واحد", "يومان",
+                "أيام", "يومًا", "يوم",
+            )
+        }
+        Regex("""^Expires: (.+)$""").matchEntire(text)?.let {
+            return "ينتهي: ${it.groupValues[1]}"
+        }
+        Regex("""^Downloading update… (\d+)%$""").matchEntire(text)?.let {
+            return "جارٍ تنزيل التحديث… ${digits(it.groupValues[1])}٪"
+        }
+        Regex("""^No official trailer found for (.+)\.$""")
+            .matchEntire(text)?.let {
+                return "لم يتم العثور على مقطع رسمي لـ ${it.groupValues[1]}."
+            }
+        Regex("""^Too many wrong PINs\. Try again in (\d+)s\.$""")
+            .matchEntire(text)?.let {
+                return "محاولات خاطئة كثيرة. حاول مجددًا خلال " +
+                    seconds(it.groupValues[1].toInt()) + "."
+            }
+        Regex("""^Too many wrong PINs\. Try again in (\d+) min\.$""")
+            .matchEntire(text)?.let {
+                return "محاولات خاطئة كثيرة. حاول مجددًا خلال " +
+                    minutes(it.groupValues[1].toInt()) + "."
+            }
+        Regex("""^Season (\d+)$""").matchEntire(text)?.let {
+            return "الموسم ${digits(it.groupValues[1])}"
+        }
+        Regex("""^Episode (\d+)$""").matchEntire(text)?.let {
+            return "الحلقة ${digits(it.groupValues[1])}"
+        }
+        return null
+    }
 }

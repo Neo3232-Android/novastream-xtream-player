@@ -179,26 +179,80 @@ object BackgroundWorkGate {
  * instant sizes; density only scales DOWN on low-density devices.
  * Frame smoothness beats marginal sharpness (Mohammed).
  */
-object PosterDecodeSize {
-    fun grid(density: Float, thumb: Boolean, fitLogo: Boolean, dataSaver: Boolean): Pair<Int, Int> {
-        val d = density.coerceIn(1f, 4f)
-        return when {
-            thumb -> (96f * d).toInt().coerceIn(192, 288) to (56f * d).toInt().coerceIn(112, 168)
-            fitLogo -> (110f * d).toInt().coerceIn(220, 320) to (69f * d).toInt().coerceIn(138, 200)
-            dataSaver -> 180 to 270
-            else -> (120f * d).toInt().coerceIn(240, 300) to (180f * d).toInt().coerceIn(360, 450)
+/**
+ * Browse-order poster prewarm policy (v1.2.227 audit B).
+ * The old prewarm warmed raw catalog order (up to 72
+ * requests), which is not the order the grid shows after
+ * sort/dedupe/hidden filtering, so the first screenful
+ * still decoded cold. Selection now takes the prepared
+ * browse result in display order, bounded to the first
+ * screenfuls, distinct non-blank icons only. The caller
+ * enqueues with the exact grid decode size, cache key and
+ * hardware-bitmap flag the visible cards use, gated on
+ * scroll/poster idle, skipping memory-cache hits.
+ */
+object PosterPrewarm {
+    const val MAX_PER_SECTION = 24
+
+    fun select(
+        browseOrdered: List<StreamItem>,
+        cap: Int = MAX_PER_SECTION,
+    ): List<String> {
+        if (cap <= 0) return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<String>(minOf(cap, browseOrdered.size))
+        for (item in browseOrdered) {
+            val icon = item.icon
+            if (icon.isBlank() || !seen.add(icon)) continue
+            out += icon
+            if (out.size >= cap) break
         }
+        return out
     }
 
-    fun hero(density: Float, wide: Boolean): Pair<Int, Int> {
-        val d = density.coerceIn(1f, 4f)
-        return if (wide) {
-            (400f * d).toInt().coerceIn(800, 1152) to (225f * d).toInt().coerceIn(450, 648)
-        } else {
-            (200f * d).toInt().coerceIn(400, 512) to (300f * d).toInt().coerceIn(600, 768)
-        }
-    }
-
-    fun castPhoto(density: Float, sizeDp: Float): Int =
-        (sizeDp * density.coerceIn(1f, 4f)).toInt().coerceIn(160, 320)
+    /** Exact memory-cache key visible grid cards use. */
+    fun cacheKey(url: String, decode: Pair<Int, Int>): String =
+        "$url|${decode.first}x${decode.second}"
 }
+
+/**
+ * Browse window-expansion budget (v1.2.227 audit B, P2
+ * animation scheduling): expanding the lazy window mid-fling
+ * re-runs key mapping over the whole window and composes a
+ * burst of entering cards (each with Animation v2 entrance
+ * + press/dwell/rating effects). Expansions are coalesced
+ * to at most one per [MIN_INTERVAL_MS] while the window is
+ * comfortably ahead; when the viewport is within
+ * [URGENT_MARGIN] of the window end expansion is immediate,
+ * so the grid can never hit a blank end. No visual change:
+ * same chunk, same cards, same Animation v2.
+ */
+object BrowseWindow {
+    const val CHUNK = 150
+    const val NEAR_END_MARGIN = 60
+    const val URGENT_MARGIN = 15
+    const val MIN_INTERVAL_MS = 120L
+
+    fun shouldExpand(
+        nowMs: Long,
+        lastExpansionMs: Long,
+        lastVisibleIndex: Int,
+        visibleCount: Int,
+        total: Int,
+    ): Boolean {
+        if (visibleCount >= total) return false
+        if (lastVisibleIndex < visibleCount - NEAR_END_MARGIN) {
+            return false
+        }
+        if (lastVisibleIndex >= visibleCount - URGENT_MARGIN) {
+            return true
+        }
+        return nowMs - lastExpansionMs >= MIN_INTERVAL_MS
+    }
+
+    fun expandedCount(visibleCount: Int, total: Int): Int =
+        (visibleCount + CHUNK).coerceAtMost(total)
+}
+
+// PosterDecodeSize moved to :core (integration K,
+// same package) so :ui needs no :data edge for it.

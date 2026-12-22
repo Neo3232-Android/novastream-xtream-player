@@ -81,6 +81,8 @@ object TmdbCast {
             if (item.type == ContentType.LIVE) return@withContext emptyList()
             val type = catalogType(item)
             val metaId = imdbId?.takeIf { it.startsWith("tt") }
+                ?: CanonicalId.imdbId(item.canonicalId)
+                ?: CanonicalId.tmdbMetaId(item.canonicalId)
                 ?: searchMetaId(item)
             val tmdb = metaId?.let {
                 getJson("https://tmdb.elfhosted.com/meta/$type/$it.json")
@@ -113,13 +115,18 @@ object TmdbCast {
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
 
-    /** TMDB catalog search by clean title; match title + year ±1. */
+    /** TMDB catalog search by clean title; match title + year ±1.
+     *  Arabic-only titles try the raw Arabic query first. */
     private fun searchMetaId(item: StreamItem): String? {
-        val root = getJson(
-            "https://tmdb.elfhosted.com/catalog/${catalogType(item)}/tmdb.top/search=" +
-                enc(cleanTitle(item)) + ".json"
-        ) ?: return null
-        return matchSearch(root, item.name, CatalogQuery.yearOf(item))
+        for (query in BackdropArt.metadataSearchQueries(item.name)) {
+            val root = getJson(
+                "https://tmdb.elfhosted.com/catalog/${catalogType(item)}/tmdb.top/search=" +
+                    enc(query) + ".json"
+            ) ?: continue
+            matchSearch(root, item.name, CatalogQuery.yearOf(item))
+                ?.let { return it }
+        }
+        return null
     }
 
     /** Resolve the TVmaze show id for a series, or null. */
@@ -292,12 +299,11 @@ object TmdbCast {
      */
     fun matchSearch(root: JsonObject, title: String, year: Int?): String? {
         val metas = root["metas"] as? JsonArray ?: return null
-        val wantedKey = CatalogQuery.titleKey(title)
         var exactAnyYear: String? = null
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
-            if (CatalogQuery.titleKey(name) != wantedKey) continue
+            if (!BackdropArt.metadataTitleMatches(name, title)) continue
             val imdbId = (meta["imdb_id"] as? JsonPrimitive)?.content.orEmpty()
             val tmdbId = (meta["id"] as? JsonPrimitive)?.content.orEmpty()
             val metaId = when {

@@ -1540,6 +1540,10 @@ class MediaDownloadService : Service() {
     ) {
         @Volatile
         private var settings: AppSettings = AppSettings()
+        /** Finished/in-flight bytes of every OTHER download,
+         *  refreshed with settings for the storage-cap check. */
+        @Volatile
+        private var otherDownloadBytes: Long = 0L
         private var settingsReadAtMs = 0L
         private var lastReason: String? = null
 
@@ -1556,6 +1560,50 @@ class MediaDownloadService : Service() {
             settingsReadAtMs = now
             runCatching { store.settings.first() }
                 .getOrNull()?.let { settings = it }
+            if (settings.downloadStorageLimitMb > 0) {
+                runCatching { store.downloads.first() }
+                    .getOrNull()?.let { entries ->
+                        val finished = entries
+                            .filter { it.downloadId != id }
+                            .sumOf { DownloadStorage.entryBytes(it) }
+                        val inFlight = MediaDownloads.progress.value
+                            .filterKeys { it != id }
+                            .values
+                            .filter {
+                                it.state == "running" ||
+                                    it.state == "waiting" ||
+                                    it.state == "paused" ||
+                                    it.state == "queued"
+                            }
+                            .sumOf { it.doneBytes.coerceAtLeast(0L) }
+                        otherDownloadBytes = finished + inFlight
+                    }
+            } else {
+                otherDownloadBytes = 0L
+            }
+        }
+
+        /**
+         * Storage-cap block (audit v1.2.226): checked on every
+         * gate pass with this download's live byte count, so a
+         * single large file can no longer overshoot the user's
+         * cap by its whole size. Waiting (not failing) keeps the
+         * .part resumable once space is freed or the cap raised.
+         */
+        private fun storageCapReason(): String? {
+            val limitMb = settings.downloadStorageLimitMb
+            if (limitMb <= 0) return null
+            val thisBytes =
+                MediaDownloads.progress.value[id]?.doneBytes ?: 0L
+            return if (DownloadStorage.exceedsStorageCap(
+                    limitMb, otherDownloadBytes, thisBytes,
+                )
+            ) {
+                "Download storage limit reached — delete downloads " +
+                    "or raise the limit in Settings to continue."
+            } else {
+                null
+            }
         }
 
         suspend fun awaitAllowed() {
@@ -1567,7 +1615,7 @@ class MediaDownloadService : Service() {
                     GateAction.DOWNLOAD, settings,
                     NetworkMonitor.current(this@MediaDownloadService),
                     pausedByUser = paused,
-                )
+                ) ?: storageCapReason()
                 if (reason == null) {
                     if (lastReason != null) {
                         lastReason = null

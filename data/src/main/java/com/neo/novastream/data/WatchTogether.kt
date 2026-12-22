@@ -1,7 +1,6 @@
 package com.neo.novastream.data
 
 import java.util.Base64
-import com.neo.novastream.data.JsonUtil.long
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -13,25 +12,13 @@ import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
+
+// Room protocol: codes, crypto, signing, matching and sync
+// decisions. Transport/guard/session live in
+// WatchTogetherGuard, WatchTogetherMqtt, WatchTogetherClient
+// and WatchTogetherSession (audit J, verbatim moves).
 
 /**
  * Watch Together (v1.2.63).
@@ -60,14 +47,15 @@ import okio.ByteString.Companion.toByteString
  * host-authoritative messages only from that pinned member, so a
  * guest copying the host's memberId cannot take over the room.
  * MemberIds are likewise pinned to their first-seen key, bounding
- * chat/buffering/leave spoofing. Legacy (pre-signing) clients are
- * still accepted: a legacy host pins by memberId only and can
- * upgrade to a signed pin, but same-ID spoofing stays possible in a
- * legacy room until then. Payload, string, member and rate caps
- * bound what a hostile code-holder can make a client allocate or
- * process. The first-host-claim race (a code-holder claiming host
- * before the real host's first hello/state reaches a guest) is
- * inherent to a shared-code room with no out-of-band host identity.
+ * chat/buffering/leave spoofing. Legacy support is DROPPED
+ * (audit C): pre-signing unsigned clients and 8-char room codes
+ * are rejected outright — every message must be signed and every
+ * code is 12 chars — so no unsigned spoofing surface remains.
+ * Payload, string, member and rate caps bound what a hostile
+ * code-holder can make a client allocate or process. The
+ * first-host-claim race (a code-holder claiming host before the
+ * real host's first hello/state reaches a guest) is inherent to
+ * a shared-code room with no out-of-band host identity.
  */
 object WatchTogether {
 
@@ -86,7 +74,11 @@ object WatchTogether {
 
     @Serializable
     data class Message(
-        val kind: String, // hello|state|buffering|ready|chat|reaction|leave|handover
+        // hello|state|buffering|ready|chat|reaction|leave|
+        // handover|ping|pong (ping/pong: audit C clock sync;
+        // old clients drop the unknown kinds and keep the
+        // legacy single-sample offset)
+        val kind: String,
         val memberId: String,
         val memberName: String = "",
         val isHost: Boolean = false,
@@ -110,6 +102,19 @@ object WatchTogether {
         val signature: String = "",
         // Host migration: signed handover naming the successor.
         val successorMemberId: String = "",
+        // Audit C: sender is buffering. Meaningful on host
+        // "state" (the room pauses) and "buffering"; old
+        // clients ignore the unknown field and follow the
+        // host's paused state as before.
+        val buffering: Boolean = false,
+        // Audit C clock sync (ping/pong only): pingId echoes
+        // the guest's ping, clientSentAtMs is the guest clock
+        // at ping send (t0, echoed by the host),
+        // hostReceivedAtMs is the host clock at ping receipt
+        // (t1); sentAtHostMs on pong is host send time (t2).
+        val pingId: Long = 0L,
+        val clientSentAtMs: Long = 0L,
+        val hostReceivedAtMs: Long = 0L,
     )
 
     data class Candidate(val item: StreamItem, val score: Double)
@@ -146,14 +151,14 @@ object WatchTogether {
     /** Normalized length of codes minted now (12 chars, ~59 bits). */
     const val ROOM_CODE_LENGTH = 12
 
-    /** Normalized length of pre-hardening codes, still joinable. */
+    /** Normalized length of pre-hardening codes. No longer
+     *  joinable (legacy drop); kept only to recognize one and
+     *  tell the user to ask for a new room. */
     const val LEGACY_ROOM_CODE_LENGTH = 8
 
     /**
      * New room code: 12 chars from a 31-symbol unambiguous alphabet
      * (~59 bits, SecureRandom), grouped 4-4-4 for reading aloud.
-     * Topic/key derivation is unchanged, so an old app can join a
-     * new long code and a new app can join an old 8-char code.
      */
     fun newRoomCode(random: SecureRandom = SecureRandom()): String {
         fun part(): String = (1..4).map {
@@ -166,17 +171,119 @@ object WatchTogether {
         code.uppercase().filter { it.isLetterOrDigit() }
 
     /**
-     * True for a code this app will join: a current 12-char code or
-     * a legacy 8-char code, alphabet characters only. Anything else
-     * (truncated paste, wrong length, confusable characters the
-     * alphabet never mints) is rejected instead of silently joining
-     * an empty room.
+     * True for a code this app will join: a current 12-char
+     * code, alphabet characters only. Legacy 8-char codes are
+     * dropped (audit C) and rejected like any other wrong
+     * length, instead of silently joining an empty room.
      */
     fun isJoinableRoomCode(code: String): Boolean {
+        // Bound the paste before normalizing it (a multi-MB
+        // clipboard must not be uppercased/filtered whole).
+        if (code.length > 64) return false
         val normalized = normalizeCode(code)
-        return (normalized.length == ROOM_CODE_LENGTH ||
-            normalized.length == LEGACY_ROOM_CODE_LENGTH) &&
+        return normalized.length == ROOM_CODE_LENGTH &&
             normalized.all { it in codeAlphabet }
+    }
+
+    /**
+     * True for a pre-hardening 8-char code (~40 bits vs ~59),
+     * recognized only so the UI can say the room is from an
+     * old version and a new room is needed.
+     */
+    fun isLegacyRoomCode(code: String): Boolean =
+        code.length <= 64 &&
+            normalizeCode(code).length == LEGACY_ROOM_CODE_LENGTH &&
+            normalizeCode(code).all { it in codeAlphabet }
+
+    /** Grouped 4-4-4 display form of a normalized code. */
+    fun formatCode(code: String): String =
+        normalizeCode(code).chunked(4).joinToString("-")
+
+    /** Deep link a friend can tap/paste to join [code]. */
+    fun inviteLink(code: String): String =
+        "streamora://watch?code=" + formatCode(code)
+
+    /** Shareable invite text; [title] is display-only. */
+    fun inviteText(code: String, title: String = ""): String {
+        val cleanTitle = cleanText(title, MAX_TITLE_CHARS)
+        val what = if (cleanTitle.isBlank()) {
+            "Watch together on Streamora"
+        } else {
+            "Watch \"$cleanTitle\" together on Streamora"
+        }
+        return what + "\nRoom code: " + formatCode(code) +
+            "\n" + inviteLink(code)
+    }
+
+    /**
+     * Extract a joinable room code from pasted invite text, a
+     * deep link, or a bare code. Returns the grouped code or
+     * null; legacy 8-char codes never parse (legacy drop).
+     */
+    fun parseInvite(text: String): String? {
+        if (text.length > 4_096) return null
+        val fromParam = Regex(
+            "[?&]code=([A-Za-z0-9-]+)",
+        ).find(text)?.groupValues?.get(1)
+        val candidates = listOfNotNull(
+            fromParam,
+            Regex(
+                "[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}",
+            ).find(text)?.value,
+            Regex("[A-Za-z0-9]{12}").find(text)?.value,
+        )
+        return candidates.firstOrNull { isJoinableRoomCode(it) }
+            ?.let { formatCode(it) }
+    }
+
+    /**
+     * Persistable room session (audit C): enough to rejoin
+     * the same room after process death. Deliberately no
+     * memberId/signing key — persisting a private key to
+     * reclaim host identity is not worth the exposure, so a
+     * restored host is a new member to guests who pinned the
+     * old one (they rejoin or the room elects a successor);
+     * a restored guest rejoins cleanly.
+     */
+    @Serializable
+    data class PersistedSession(
+        val code: String,
+        val isHost: Boolean,
+        val memberName: String = "",
+        val savedAtMs: Long = 0L,
+    )
+
+    fun encodePersistedSession(session: PersistedSession): String =
+        JsonUtil.json.encodeToString(session)
+
+    /** Decode + validate a persisted session; null when the
+     *  code is not joinable (incl. legacy), the name is
+     *  oversized, or it is older than [maxAgeMs]. */
+    fun decodePersistedSession(
+        text: String,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = 24L * 60 * 60 * 1000,
+    ): PersistedSession? {
+        if (text.length > 1_024) return null
+        val session = runCatching {
+            JsonUtil.json.decodeFromString<PersistedSession>(text)
+        }.getOrNull() ?: return null
+        if (!isJoinableRoomCode(session.code)) return null
+        if (session.memberName.length > MAX_MEMBER_NAME_CHARS) {
+            return null
+        }
+        if (session.savedAtMs <= 0L ||
+            nowMs - session.savedAtMs > maxAgeMs ||
+            session.savedAtMs - nowMs > 5L * 60 * 1000
+        ) {
+            return null
+        }
+        return session.copy(
+            code = formatCode(session.code),
+            memberName = cleanText(
+                session.memberName, MAX_MEMBER_NAME_CHARS,
+            ),
+        )
     }
 
     /** SHA-256 room identifier shared by both transports. The room
@@ -243,7 +350,7 @@ object WatchTogether {
 
     private val messageKinds = setOf(
         "hello", "state", "buffering", "ready", "chat", "reaction",
-        "leave", "handover",
+        "leave", "handover", "ping", "pong",
     )
     private val identityTypes = setOf("VOD", "SERIES", "LIVE")
     private const val MAX_POSITION_MS = 7L * 24 * 60 * 60 * 1000
@@ -295,7 +402,8 @@ object WatchTogether {
         ) {
             return false
         }
-        // Signed (both fields) or legacy (neither); never half-signed.
+        // Signed (both fields) or unsigned (neither, dropped
+        // by the guard); never half-signed.
         if (message.senderKey.isEmpty() != message.signature.isEmpty()) {
             return false
         }
@@ -329,6 +437,38 @@ object WatchTogether {
             val delta =
                 message.scheduledPauseAtHostMs - message.sentAtHostMs
             if (delta !in -5_000L..MAX_SCHEDULED_PAUSE_MS) return false
+        }
+        // Clock-sync fields belong to ping/pong only, bounded
+        // like every other timestamp; a pong's host-side
+        // turnaround (t2 - t1) is milliseconds, never minutes.
+        if (message.pingId !in 0..MAX_TIMESTAMP_MS ||
+            message.clientSentAtMs !in 0..MAX_TIMESTAMP_MS ||
+            message.hostReceivedAtMs !in 0..MAX_TIMESTAMP_MS
+        ) {
+            return false
+        }
+        when (message.kind) {
+            "ping" -> if (message.pingId <= 0L ||
+                message.clientSentAtMs <= 0L ||
+                message.hostReceivedAtMs != 0L || message.isHost
+            ) {
+                return false
+            }
+            "pong" -> if (message.pingId <= 0L ||
+                message.clientSentAtMs <= 0L ||
+                message.hostReceivedAtMs <= 0L || !message.isHost ||
+                message.sentAtHostMs < message.hostReceivedAtMs ||
+                message.sentAtHostMs - message.hostReceivedAtMs >
+                10_000L
+            ) {
+                return false
+            }
+            else -> if (message.pingId != 0L ||
+                message.clientSentAtMs != 0L ||
+                message.hostReceivedAtMs != 0L
+            ) {
+                return false
+            }
         }
         val identity = message.identity
         if (message.kind == "state" &&
@@ -416,6 +556,28 @@ object WatchTogether {
             )
         },
         positionMs = message.positionMs.coerceIn(0L, MAX_POSITION_MS),
+        buffering = message.buffering &&
+            (message.kind == "state" ||
+                message.kind == "buffering"),
+        pingId = if (message.kind == "ping" ||
+            message.kind == "pong"
+        ) {
+            message.pingId.coerceIn(0L, MAX_TIMESTAMP_MS)
+        } else {
+            0L
+        },
+        clientSentAtMs = if (message.kind == "ping" ||
+            message.kind == "pong"
+        ) {
+            message.clientSentAtMs.coerceIn(0L, MAX_TIMESTAMP_MS)
+        } else {
+            0L
+        },
+        hostReceivedAtMs = if (message.kind == "pong") {
+            message.hostReceivedAtMs.coerceIn(0L, MAX_TIMESTAMP_MS)
+        } else {
+            0L
+        },
         scheduledPauseAtHostMs = if (
             message.kind == "state" && message.isHost &&
             message.scheduledPauseAtHostMs > 0
@@ -707,1538 +869,118 @@ object WatchTogether {
     /** Guest seek target for a resume scheduled [delayMs] ahead. */
     fun scheduledSeekTarget(hostPositionMs: Long, delayMs: Long): Long =
         hostPositionMs + delayMs.coerceAtLeast(0L)
-}
-
-
-/**
- * Token-bucket rate limiter (pure + unit-tested). Used globally on
- * inbound MQTT publishes (before decrypt/verify, bounding CPU), per
- * member in the room guard, and on outbound chat/reactions. Legit
- * traffic — host state every 2s, human chat/reactions, buffering
- * transitions — sits far below these rates.
- */
-class WatchTogetherRateLimiter(
-    private val burst: Int,
-    private val refillPerSecond: Double,
-) {
-    private var tokens = burst.toDouble()
-    private var lastMs: Long? = null
-
-    @Synchronized
-    fun tryAcquire(nowMs: Long): Boolean {
-        val last = lastMs
-        if (last == null) {
-            lastMs = nowMs
-        } else if (nowMs > last) {
-            tokens = minOf(
-                burst.toDouble(),
-                tokens + (nowMs - last) / 1000.0 * refillPerSecond,
-            )
-            lastMs = nowMs
-        }
-        if (tokens < 1.0) return false
-        tokens -= 1.0
-        return true
-    }
-}
-
-/**
- * Room authority guard: decides which remote messages a session may
- * act on. This is where host pinning lives.
- *
- * Guest side: the first host claim (hello/state with isHost) pins
- * that memberId — and, for signed clients, its EC key. Afterwards
- * host-authoritative messages (state, host hello, host chat) are
- * accepted only from the pinned member with a valid signature;
- * another member claiming host, the pinned ID with a different key,
- * and unsigned downgrades of a signed pin are all dropped. A member
- * who joined as a guest can never upgrade themselves to host. A
- * legacy unsigned host pins by ID only (same-ID spoofing remains
- * possible until that host sends a signed message and the pin
- * upgrades; after upgrade unsigned is rejected).
- *
- * Host side: remote state / host claims are always dropped — the
- * local host is the only authority in its own room.
- *
- * Every memberId is also pinned to its first-seen key, so
- * buffering/ready/chat/leave cannot be spoofed for a member who has
- * already been seen signed. Per-member sequence numbers reject
- * replays of captured signed messages, a per-member token bucket
- * caps message rate, and the member table is capped. Accepted
- * messages are normalized (isHost/identity/text/position only where
- * they are authoritative, display name pinned to first sight) so
- * downstream UI cannot be fooled by fields on the wrong kind.
- */
-class WatchTogetherRoomGuard(
-    selfIsHost: Boolean,
-    private val selfMemberId: String,
-    private val roomCode: String,
-    private val maxMembers: Int = WatchTogether.MAX_MEMBERS,
-) {
-    data class Accepted(
-        val message: WatchTogether.Message,
-        val isNewMember: Boolean,
-        val establishedHost: Boolean,
-    )
-
-    private enum class Role { UNKNOWN, GUEST, HOST }
-
-    // memberId -> senderKey; "" means a legacy unsigned member.
-    private val pins = HashMap<String, String>()
-    private val roles = HashMap<String, Role>()
-    private val names = HashMap<String, String>()
-    private val lastSeq = HashMap<String, Long>()
-    private val limiters = HashMap<String, WatchTogetherRateLimiter>()
-
-    var pinnedHostMemberId: String? = null
-        private set
-
-    var selfIsHost: Boolean = selfIsHost
-        private set
-
-    /** Promote self after a signed handover / host-leave election. */
-    @Synchronized
-    fun becomeHost() {
-        selfIsHost = true
-        pinnedHostMemberId = selfMemberId
-        roles[selfMemberId] = Role.HOST
-    }
-
-    /** Deterministic successor: smallest known member id. */
-    fun electSuccessor(candidates: Collection<String>): String? =
-        candidates.filter { it.isNotBlank() }.minOrNull()
-
-    /** Re-pin host after handover/election (known signed guest). */
-    @Synchronized
-    fun repinHost(memberId: String): Boolean {
-        if (memberId == selfMemberId) { becomeHost(); return true }
-        if (pins[memberId].isNullOrEmpty()) return false
-        pinnedHostMemberId = memberId
-        roles[memberId] = Role.HOST
-        return true
-    }
-
-    /** Known members including self (host establishment may exceed
-     * the cap by one so a Sybil-filled room cannot lock the host out). */
-    val memberCount: Int
-        @Synchronized get() = pins.size + 1
-
-    /** Free a departed guest's slot; pinned host pin is retained
-     *  so nobody can re-claim host after the host leaves. */
-    @Synchronized
-    fun forget(memberId: String) {
-        if (memberId == pinnedHostMemberId) {
-            limiters.remove(memberId)
-            return
-        }
-        pins.remove(memberId)
-        roles.remove(memberId)
-        names.remove(memberId)
-        lastSeq.remove(memberId)
-        limiters.remove(memberId)
-    }
-
-    @Synchronized
-    fun accept(
-        raw: WatchTogether.Message,
-        nowMs: Long = System.currentTimeMillis(),
-    ): Accepted? {
-        if (!WatchTogether.validateMessage(raw)) return null
-        if (raw.memberId == selfMemberId) return null
-
-        val signed = raw.senderKey.isNotEmpty()
-        val existingPin = pins[raw.memberId]
-        val isNewMember = existingPin == null
-        if (existingPin != null && existingPin.isNotEmpty()) {
-            // Signed pin: only that key, only signed. Checked before
-            // signature verification so spoofs cost no crypto.
-            if (!signed || raw.senderKey != existingPin) return null
-        }
-        if (signed && !WatchTogether.verifyMessage(roomCode, raw)) {
-            return null
-        }
-
-        // Legacy sunset: host authority (hello/state/handover)
-        // must be signed; unsigned legacy hosts are rejected.
-        if (raw.isHost && (raw.kind == "hello" || raw.kind == "state" ||
-                raw.kind == "handover") && !signed
-        ) {
-            return null
-        }
-        if (raw.kind == "handover") {
-            if (selfIsHost || raw.memberId != pinnedHostMemberId) {
-                return null
-            }
-            val successor = raw.successorMemberId
-            if (successor == raw.memberId) return null
-            if (successor != selfMemberId &&
-                pins[successor].isNullOrEmpty()
-            ) {
-                return null
-            }
-        }
-        val hostClaim = raw.isHost &&
-            (raw.kind == "hello" || raw.kind == "state")
-        var establishingHost = false
-        if (selfIsHost) {
-            // Nobody else is host in our room; state is ours alone.
-            if (raw.kind == "state" || hostClaim) return null
-        } else if (raw.kind == "state" || hostClaim) {
-            // State is host-authoritative and must claim host.
-            if (!raw.isHost) return null
-            val pinned = pinnedHostMemberId
-            if (pinned == null) {
-                // A member already seen as a guest cannot promote
-                // themselves; the host's first message claims host.
-                if (roles[raw.memberId] == Role.GUEST) return null
-                establishingHost = true
-            } else if (raw.memberId != pinned) {
-                return null
-            }
-        } else if (raw.isHost && raw.memberId != pinnedHostMemberId) {
-            // Host-flagged chat/reaction/etc. only from the pinned
-            // host (before pinning, host chat is dropped rather
-            // than letting a guest chat as "Host"; the next host
-            // state/hello establishes the pin).
-            return null
-        }
-        if (!selfIsHost && raw.kind == "hello" && !raw.isHost &&
-            raw.memberId == pinnedHostMemberId
-        ) {
-            return null // pinned host re-joining as guest: downgrade
-        }
-
-        if (isNewMember && !establishingHost &&
-            pins.size + 1 >= maxMembers
-        ) {
-            return null
-        }
-
-        // Replay: signed messages must carry a positive monotonic
-        // seq; only legacy unsigned seq=0 is exempt.
-        if (signed && raw.seq <= 0L) return null
-        if (raw.seq > 0 && raw.seq <= (lastSeq[raw.memberId] ?: 0L)) {
-            return null
-        }
-
-        val limiter = limiters.getOrPut(raw.memberId) {
-            WatchTogetherRateLimiter(burst = 24, refillPerSecond = 8.0)
-        }
-        if (!limiter.tryAcquire(nowMs)) return null
-
-        // All checks passed: mutate pins/role/name/seq.
-        if (isNewMember) {
-            pins[raw.memberId] = raw.senderKey
-        } else if (existingPin.isNullOrEmpty() && signed) {
-            pins[raw.memberId] = raw.senderKey // legacy -> signed upgrade
-        }
-        if (establishingHost) {
-            pinnedHostMemberId = raw.memberId
-            roles[raw.memberId] = Role.HOST
-        } else if (!raw.isHost && roles[raw.memberId] != Role.HOST) {
-            // Any accepted non-host message marks a guest, so a
-            // chat-first member cannot later claim host.
-            roles[raw.memberId] = Role.GUEST
-        }
-        if (raw.kind == "handover") {
-            // Old host steps down; successor (maybe self) is host.
-            roles[raw.memberId] = Role.GUEST
-            if (raw.successorMemberId == selfMemberId) {
-                becomeHost()
-            } else {
-                pinnedHostMemberId = raw.successorMemberId
-                roles[raw.successorMemberId] = Role.HOST
-            }
-        }
-        if (raw.seq > 0) lastSeq[raw.memberId] = raw.seq
-        val cleanName = WatchTogether.cleanText(
-            raw.memberName, WatchTogether.MAX_MEMBER_NAME_CHARS,
-        )
-        if (cleanName.isNotBlank() && raw.memberId !in names) {
-            names[raw.memberId] = cleanName
-        }
-        val hostSender = raw.kind == "handover" ||
-            (!selfIsHost && pinnedHostMemberId == raw.memberId)
-        val displayName = names[raw.memberId]
-            ?: if (hostSender) "Host" else "Guest"
-        val normalized = raw.copy(
-            memberName = displayName,
-            isHost = hostSender,
-            identity = if (hostSender &&
-                (raw.kind == "hello" || raw.kind == "state")
-            ) {
-                raw.identity?.let { identity ->
-                    identity.copy(
-                        title = WatchTogether.cleanText(
-                            identity.title,
-                            WatchTogether.MAX_TITLE_CHARS,
-                        ),
-                        canonicalTitle = WatchTogether.cleanText(
-                            identity.canonicalTitle,
-                            WatchTogether.MAX_TITLE_CHARS,
-                        ),
-                        aliases = identity.aliases.map {
-                            WatchTogether.cleanText(
-                                it, WatchTogether.MAX_TITLE_CHARS,
-                            )
-                        },
-                    )
-                }
-            } else {
-                null
-            },
-            positionMs = if (raw.kind == "state") raw.positionMs else 0L,
-            playing = raw.kind == "state" && raw.playing,
-            executeAtHostMs = if (raw.kind == "state") {
-                raw.executeAtHostMs
-            } else {
-                0L
-            },
-            // Scheduled pause is host-authoritative state only;
-            // a guest (or chat/hello) carrying one is zeroed.
-            scheduledPauseAtHostMs = if (
-                hostSender && raw.kind == "state"
-            ) {
-                raw.scheduledPauseAtHostMs
-            } else {
-                0L
-            },
-            successorMemberId = if (raw.kind == "handover") {
-                raw.successorMemberId
-            } else {
-                ""
-            },
-            text = if (raw.kind == "chat" || raw.kind == "reaction") {
-                WatchTogether.cleanText(
-                    raw.text,
-                    if (raw.kind == "reaction") {
-                        WatchTogether.MAX_REACTION_CHARS
-                    } else {
-                        WatchTogether.MAX_CHAT_CHARS
-                    },
-                )
-            } else {
-                ""
-            },
-        )
-        return Accepted(normalized, isNewMember, establishingHost)
-    }
-}
-
-/**
- * Coalesce/fragment-safe MQTT packet framer (v1.2.65): WebSocket
- * frames do NOT align with MQTT packets — one frame may carry several
- * packets or half of one. Feed raw bytes, get complete packets out.
- * Pure + unit-tested.
- */
-class MqttPacketFramer(
-    private val maxPacketBytes: Int =
-        WatchTogether.MAX_MQTT_PACKET_BYTES,
-) {
-    private var buffer = ByteArray(0)
 
     /**
-     * True once the stream declared an oversized/malformed packet.
-     * The byte stream can no longer be trusted to resynchronize, so
-     * the client must reconnect; further feeds are ignored until
-     * [reset]. This bounds memory: a hostile publisher on the topic
-     * cannot make the client buffer an unbounded "packet".
+     * Multi-sample shared-clock estimator (audit C).
+     *
+     * The legacy offset was a single sample —
+     * `sentAtHostMs - receivedAtLocalMs` — which silently
+     * includes the one-way transit time, biasing every
+     * scheduled resume and drift check by however long that
+     * one message happened to take. Guests now ping the host
+     * (NTP-style four timestamps: t0 guest send, t1 host
+     * receive, t2 host send, t3 guest receive) and keep the
+     * best recent samples: offset = ((t1-t0) + (t2-t3)) / 2
+     * (host clock minus guest clock), RTT = (t3-t0) - (t2-t1).
+     * The estimate is the median offset of the lowest-RTT
+     * half of the window, so one congested sample cannot
+     * drag the room clock. No playback-speed correction is
+     * involved anywhere: this only removes transit bias from
+     * the existing scheduled-resume / hard-seek decisions,
+     * keeping the ~0.5s drift target honest.
+     *
+     * Pure + unit-tested; thread-safe.
      */
-    var isBroken: Boolean = false
-        private set
-
-    @Synchronized
-    fun feed(data: ByteArray): List<ByteArray> {
-        if (isBroken) return emptyList()
-        val packets = ArrayList<ByteArray>()
-        var offset = 0
-        // Append in slices and extract as we go, so one huge
-        // WebSocket frame never becomes one huge buffer.
-        while (offset < data.size) {
-            val slice = minOf(4096, data.size - offset)
-            buffer += data.copyOfRange(offset, offset + slice)
-            offset += slice
-            while (true) {
-                val packet = nextPacket() ?: break
-                packets.add(packet)
-                if (packets.size > MAX_PACKETS_PER_FEED) {
-                    breakStream()
-                    return packets
-                }
-            }
-            if (isBroken) return packets
-            if (buffer.size > maxPacketBytes + 4096) {
-                breakStream()
-                return packets
-            }
-        }
-        return packets
-    }
-
-    private fun breakStream() {
-        isBroken = true
-        buffer = ByteArray(0)
-    }
-
-    private fun nextPacket(): ByteArray? {
-        if (buffer.size < 2) return null
-        var index = 1
-        var multiplier = 1L
-        var remaining = 0L
-        var lengthBytes = 0
-        while (true) {
-            if (index >= buffer.size) return null // length incomplete
-            val digit = buffer[index++].toInt() and 0xFF
-            lengthBytes++
-            remaining += (digit and 0x7F) * multiplier
-            multiplier *= 128
-            if (digit and 0x80 == 0) break
-            if (lengthBytes == 4) {
-                // Remaining-length is at most 4 bytes in MQTT.
-                breakStream()
-                return null
-            }
-        }
-        val total = index + remaining
-        if (total > maxPacketBytes) {
-            breakStream()
-            return null
-        }
-        if (buffer.size < total) return null // body incomplete
-        val packet = buffer.copyOfRange(0, total.toInt())
-        buffer = buffer.copyOfRange(total.toInt(), buffer.size)
-        return packet
-    }
-
-    @Synchronized
-    fun reset() {
-        buffer = ByteArray(0)
-        isBroken = false
-    }
-
-    private companion object {
-        const val MAX_PACKETS_PER_FEED = 256
-    }
-}
-
-/**
- * Outbound publish queue gated on CONNACK (v1.2.65): messages created
- * before the broker acknowledges CONNECT (hello/state fired from
- * composition effects) are queued and flushed in order after
- * subscribe, instead of hitting the broker early and getting the
- * connection dropped ("Broken pipe"). A newer queued state replaces
- * an older queued state so reconnects don't replay stale positions.
- * Pure + unit-tested.
- */
-class MqttPublishQueue(
-    private val maxSize: Int = 64,
-    private val maxBytes: Int = 256 * 1024,
-) {
-    // kind, packet, enqueuedAtMs. Ephemeral kinds (chat, reaction,
-    // buffering, ready, leave) expire instead of replaying minutes
-    // later after a long outage; hello/state always survive (state
-    // is replaced by newer state, hello re-pins identity).
-    private val queue = ArrayDeque<Triple<String, ByteArray, Long>>()
-    private var totalBytes = 0
-
-    @Synchronized
-    fun enqueue(
-        kind: String,
-        packet: ByteArray,
-        nowMs: Long = System.currentTimeMillis(),
+    class ClockEstimator(
+        private val maxSamples: Int = 8,
+        private val maxAgeMs: Long = 60_000L,
+        private val maxRttMs: Long = 5_000L,
     ) {
-        if (packet.size > WatchTogether.MAX_MQTT_PACKET_BYTES ||
-            packet.size > maxBytes
-        ) {
-            return
-        }
-        if (kind == "state" || kind == "hello") {
-            val iterator = queue.iterator()
-            while (iterator.hasNext()) {
-                val queued = iterator.next()
-                if (queued.first == kind) {
-                    totalBytes -= queued.second.size
-                    iterator.remove()
-                }
-            }
-        }
-        while (queue.isNotEmpty() &&
-            (queue.size >= maxSize ||
-                totalBytes + packet.size > maxBytes)
-        ) {
-            totalBytes -= queue.removeFirst().second.size
-        }
-        queue.addLast(Triple(kind, packet, nowMs))
-        totalBytes += packet.size
-    }
-
-    @Synchronized
-    fun drain(
-        nowMs: Long = System.currentTimeMillis(),
-    ): List<ByteArray> = drainEntries(nowMs).map { it.second }
-
-    @Synchronized
-    fun drainEntries(
-        nowMs: Long = System.currentTimeMillis(),
-    ): List<Pair<String, ByteArray>> {
-        val out = queue.filter { (kind, _, enqueuedAtMs) ->
-            kind == "hello" || kind == "state" ||
-                nowMs - enqueuedAtMs <= EPHEMERAL_TTL_MS
-        }.map { it.first to it.second }
-        queue.clear()
-        totalBytes = 0
-        return out
-    }
-
-    private companion object {
-        const val EPHEMERAL_TTL_MS = 45_000L
-    }
-
-    @Synchronized fun size(): Int = queue.size
-    @Synchronized fun byteSize(): Int = totalBytes
-
-    @Synchronized
-    fun clear() {
-        queue.clear()
-        totalBytes = 0
-    }
-}
-
-/**
- * Dual-transport Watch Together client.
- *
- * Primary: Mohammed's Cloudflare relay — one secure WebSocket text
- * frame per encrypted payload, room addressed by code hash only.
- * Fallback/bridge: minimal MQTT 3.1.1 QoS0 over secure WebSocket
- * (OkHttp), kept so a Cloudflare outage cannot strand a room and
- * older app versions (MQTT-only) still meet newer ones. Both
- * transports reconnect independently with backoff and queue
- * publishes until their handshake completes; the session re-hellos
- * on every aggregate Connected status. Friendly status text only —
- * never a raw exception like "Broken pipe".
- */
-class WatchTogetherClient(
-    private val code: String,
-    val memberId: String,
-    private val onMessage: (WatchTogether.Message) -> Unit,
-    private val onStatus: (String) -> Unit,
-    private val signingKeyPair: KeyPair =
-        WatchTogether.newSigningKeyPair(),
-) {
-    private val expectedTopic = WatchTogether.topicFor(code)
-    // Bounds decrypt/verify CPU under a publish flood on the topic;
-    // excess packets are dropped (host state re-sends every 2s).
-    private val mqttInboundLimiter =
-        WatchTogetherRateLimiter(burst = 90, refillPerSecond = 40.0)
-    private val cloudflareInboundLimiter =
-        WatchTogetherRateLimiter(burst = 90, refillPerSecond = 40.0)
-    // Outbound chat/reaction spam cap; hello/state/buffering/ready/
-    // leave are never rate-dropped (sync correctness first).
-    private val outboundChatLimiter =
-        WatchTogetherRateLimiter(burst = 10, refillPerSecond = 5.0)
-    private val lock = Any()
-    private var mqttSocket: WebSocket? = null
-    @Volatile private var mqttConnected = false
-    @Volatile private var mqttFlushing = false
-    @Volatile private var stopped = false
-    private var packetId = 1
-    private var mqttGeneration = 0
-    private var mqttReconnectAttempt = 0
-    private val framer = MqttPacketFramer()
-    private val mqttPublishQueue = MqttPublishQueue()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var mqttPingJob: Job? = null
-    private var mqttReconnectJob: Job? = null
-    private var cloudflareSocket: WebSocket? = null
-    @Volatile private var cloudflareConnected = false
-    @Volatile private var cloudflareFlushing = false
-    private var cloudflareGeneration = 0
-    private var cloudflareReconnectAttempt = 0
-    private val cloudflarePublishQueue = MqttPublishQueue()
-    private var cloudflareReconnectJob: Job? = null
-    private var cloudflareHeartbeatJob: Job? = null
-    private var cloudflareStableJob: Job? = null
-    private var mqttStableJob: Job? = null
-    @Volatile private var lastCloudflareRxMs = 0L
-    @Volatile private var lastMqttRxMs = 0L
-    private var lastNetworkSnapshot: NetSnapshot? = null
-    private var lastNetworkForceMs = 0L
-    private var networkListener: ((NetSnapshot) -> Unit)? = null
-    private var everConnected = false
-    private var lastEmittedStatus = ""
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-        .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
-
-    fun connect() {
-        stopped = false
-        synchronized(lock) { lastEmittedStatus = "" }
-        // Network-change fast path: when connectivity returns or
-        // the transport changes (Wi-Fi -> mobile), sockets bound
-        // to the old network can look open for 20-40s until a ping
-        // fails. Reconnect immediately instead. Debounced so a
-        // flapping network cannot churn connections.
-        if (networkListener == null) {
-            lastNetworkSnapshot = NetworkMonitor.snapshot
-            // Ignore the monitor's first real snapshot right after
-            // registration; it describes the network we just
-            // connected on, not a change.
-            lastNetworkForceMs = System.currentTimeMillis()
-            val listener: (NetSnapshot) -> Unit = { snapshot ->
-                val previous = lastNetworkSnapshot
-                lastNetworkSnapshot = snapshot
-                if (!stopped && snapshot.connected &&
-                    previous != null && previous != snapshot
-                ) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastNetworkForceMs >= 5_000L) {
-                        lastNetworkForceMs = now
-                        forceReconnect()
-                    }
-                }
-            }
-            networkListener = listener
-            NetworkMonitor.addListener(listener)
-        }
-        emitStatus()
-        openCloudflareSocket()
-        openMqttSocket()
-    }
-
-    /** Drop both sockets and reconnect now (network changed).
-     *  Queues and backoff state survive; generations invalidate
-     *  callbacks from the dead sockets. */
-    private fun forceReconnect() {
-        if (stopped) return
-        cloudflareReconnectJob?.cancel()
-        mqttReconnectJob?.cancel()
-        val oldCloudflare: WebSocket?
-        val oldMqtt: WebSocket?
-        synchronized(lock) {
-            oldCloudflare = cloudflareSocket
-            oldMqtt = mqttSocket
-            cloudflareSocket = null
-            mqttSocket = null
-            cloudflareConnected = false
-            mqttConnected = false
-            cloudflareFlushing = false
-            mqttFlushing = false
-            cloudflareReconnectAttempt = 0
-            mqttReconnectAttempt = 0
-        }
-        runCatching { oldCloudflare?.cancel() }
-        runCatching { oldMqtt?.cancel() }
-        emitStatus()
-        openCloudflareSocket()
-        openMqttSocket()
-    }
-
-    /** Aggregate status across both transports. Emits only on
-     * change; the session re-hellos on every Connected label, which
-     * also covers fallback -> primary upgrades. */
-    private fun emitStatus() {
-        val status = synchronized(lock) {
-            if (cloudflareConnected || mqttConnected) {
-                everConnected = true
-            }
-            val next = when {
-                cloudflareConnected -> "Connected to room"
-                mqttConnected -> "Connected to room (fallback)"
-                everConnected -> "Reconnecting…"
-                else -> "Connecting…"
-            }
-            if (next == lastEmittedStatus) return
-            lastEmittedStatus = next
-            next
-        }
-        onStatus(status)
-    }
-
-    private fun openCloudflareSocket() {
-        val gen: Int
-        synchronized(lock) {
-            if (stopped) return
-            gen = ++cloudflareGeneration
-            cloudflareConnected = false
-        }
-        val request = Request.Builder()
-            .url(WatchTogether.cloudflareRoomUrl(code))
-            .build()
-        val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                if (!isCurrentCloudflare(gen)) return
-                synchronized(lock) {
-                    cloudflareConnected = true
-                    cloudflareFlushing = true
-                }
-                lastCloudflareRxMs = System.currentTimeMillis()
-                // Only a connection that survives 10s earns a
-                // backoff reset; an accept-then-drop flap must keep
-                // backing off instead of retrying every second.
-                cloudflareStableJob?.cancel()
-                cloudflareStableJob = scope.launch {
-                    delay(10_000L)
-                    if (isCurrentCloudflare(gen)) {
-                        synchronized(lock) {
-                            cloudflareReconnectAttempt = 0
-                        }
-                    }
-                }
-                startCloudflareHeartbeat(gen, ws)
-                // Flush queued payloads in order; publishes arriving
-                // mid-flush keep queueing so sequence order holds.
-                while (true) {
-                    val frames = synchronized(lock) {
-                        val drained = cloudflarePublishQueue.drainEntries()
-                        if (drained.isEmpty()) cloudflareFlushing = false
-                        drained
-                    }
-                    if (frames.isEmpty()) break
-                    for ((index, entry) in frames.withIndex()) {
-                        val (kind, frame) = entry
-                        if (!ws.send(String(frame, Charsets.UTF_8))) {
-                            // Requeue failed + all unsent, kinds intact.
-                            frames.drop(index).forEach { (k, f) ->
-                                cloudflarePublishQueue.enqueue(k, f)
-                            }
-                            runCatching { ws.cancel() }
-                            scheduleCloudflareReconnect(gen)
-                            return
-                        }
-                    }
-                }
-                emitStatus()
-            }
-
-            override fun onMessage(ws: WebSocket, text: String) {
-                if (!isCurrentCloudflare(gen)) return
-                lastCloudflareRxMs = System.currentTimeMillis()
-                if (text == "pong") return // heartbeat reply
-                if (text.length > WatchTogether.MAX_ENCRYPTED_PAYLOAD_CHARS) {
-                    return
-                }
-                if (!cloudflareInboundLimiter.tryAcquire(
-                        System.currentTimeMillis(),
-                    )
-                ) {
-                    return
-                }
-                handleEncryptedPayload(text)
-            }
-
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                scheduleCloudflareReconnect(gen)
-            }
-
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                scheduleCloudflareReconnect(gen)
-            }
-        })
-        synchronized(lock) {
-            if (stopped || gen != cloudflareGeneration) {
-                ws.cancel()
-            } else {
-                cloudflareSocket = ws
-            }
-        }
-    }
-
-    private fun isCurrentCloudflare(gen: Int): Boolean =
-        !stopped && gen == cloudflareGeneration
-
-    private fun scheduleCloudflareReconnect(gen: Int) {
-        synchronized(lock) {
-            if (stopped || gen != cloudflareGeneration) return
-            cloudflareConnected = false
-            cloudflareFlushing = false
-            cloudflareGeneration++
-            cloudflareSocket = null
-        }
-        cloudflareHeartbeatJob?.cancel()
-        cloudflareStableJob?.cancel()
-        emitStatus()
-        val attempt = cloudflareReconnectAttempt++
-        val backoffMs = WatchTogether.reconnectBackoffMs(
-            attempt, kotlin.random.Random.nextDouble(),
+        data class Estimate(
+            /** Host clock minus guest clock. */
+            val offsetMs: Long,
+            /** Best (minimum) round-trip time in the window. */
+            val rttMs: Long,
+            val samples: Int,
         )
-        cloudflareReconnectJob?.cancel()
-        cloudflareReconnectJob = scope.launch {
-            delay(backoffMs)
-            if (isActive && !stopped) openCloudflareSocket()
-        }
-    }
 
-    /**
-     * App-level heartbeat: the relay answers "ping" with "pong" at
-     * the edge without waking the room object, so this costs no
-     * Durable Object duration. It detects half-open sockets (dead
-     * NAT, silent network switch) that TCP would take minutes to
-     * notice: no inbound frame of any kind for 40s while connected
-     * means the socket is dead, so reconnect clean.
-     */
-    private fun startCloudflareHeartbeat(gen: Int, ws: WebSocket) {
-        cloudflareHeartbeatJob?.cancel()
-        cloudflareHeartbeatJob = scope.launch {
-            while (isActive && isCurrentCloudflare(gen) &&
-                cloudflareConnected
+        private data class Sample(
+            val offsetMs: Long,
+            val rttMs: Long,
+            val atLocalMs: Long,
+        )
+
+        private val samples = ArrayDeque<Sample>()
+
+        /**
+         * Add one ping/pong exchange. Returns false for an
+         * impossible or useless sample (clock stepped
+         * mid-exchange, RTT beyond the cap) so a bad sample
+         * never poisons the estimate.
+         */
+        @Synchronized
+        fun addSample(
+            t0GuestSendMs: Long,
+            t1HostReceiveMs: Long,
+            t2HostSendMs: Long,
+            t3GuestReceiveMs: Long,
+        ): Boolean {
+            if (t3GuestReceiveMs < t0GuestSendMs ||
+                t2HostSendMs < t1HostReceiveMs
             ) {
-                delay(15_000L)
-                if (!isCurrentCloudflare(gen) || !cloudflareConnected) {
-                    break
-                }
-                val silentMs = System.currentTimeMillis() -
-                    lastCloudflareRxMs
-                if (silentMs > 40_000L) {
-                    runCatching { ws.cancel() }
-                    scheduleCloudflareReconnect(gen)
-                    break
-                }
-                if (!ws.send("ping")) {
-                    runCatching { ws.cancel() }
-                    scheduleCloudflareReconnect(gen)
-                    break
-                }
+                return false
             }
+            val rttMs = (t3GuestReceiveMs - t0GuestSendMs) -
+                (t2HostSendMs - t1HostReceiveMs)
+            if (rttMs < 0L || rttMs > maxRttMs) return false
+            val offsetMs = ((t1HostReceiveMs - t0GuestSendMs) +
+                (t2HostSendMs - t3GuestReceiveMs)) / 2L
+            // A year of skew is a broken clock, not a room
+            // clock worth syncing to.
+            if (offsetMs > MAX_CLOCK_OFFSET_MS ||
+                offsetMs < -MAX_CLOCK_OFFSET_MS
+            ) {
+                return false
+            }
+            samples.addLast(
+                Sample(offsetMs, rttMs, t3GuestReceiveMs),
+            )
+            while (samples.size > maxSamples) samples.removeFirst()
+            return true
         }
-    }
 
-    private fun handleEncryptedPayload(payload: String) {
-        val plain = WatchTogether.decrypt(code, payload) ?: return
-        val message = WatchTogether.decodeMessage(plain) ?: return
-        if (message.memberId != memberId) onMessage(message)
-    }
-
-    private fun openMqttSocket() {
-        val gen: Int
-        synchronized(lock) {
-            if (stopped) return
-            gen = ++mqttGeneration
-            mqttConnected = false
-            framer.reset()
-        }
-        val clientId = memberId + "-" +
-            java.util.UUID.randomUUID().toString().take(8)
-        val request = Request.Builder()
-            .url("wss://broker.hivemq.com:8884/mqtt")
-            .header("Sec-WebSocket-Protocol", "mqtt")
-            .build()
-        val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                if (!isCurrentMqtt(gen)) return
-                if (!ws.send(mqttConnect(clientId).toByteString())) {
-                    scheduleMqttReconnect(gen)
-                }
+        /** Current estimate, or null before any usable sample
+         *  (callers then keep the legacy single-sample math). */
+        @Synchronized
+        fun estimate(nowLocalMs: Long): Estimate? {
+            samples.removeAll {
+                nowLocalMs - it.atLocalMs > maxAgeMs
             }
-
-            override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                if (!isCurrentMqtt(gen)) return
-                lastMqttRxMs = System.currentTimeMillis()
-                framer.feed(bytes.toByteArray()).forEach { packet ->
-                    handlePacket(gen, ws, packet)
-                }
-                if (framer.isBroken && isCurrentMqtt(gen)) {
-                    // Oversized/malformed packet declared: the stream
-                    // cannot be resynchronized, reconnect clean.
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                }
-            }
-
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                scheduleMqttReconnect(gen)
-            }
-
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                scheduleMqttReconnect(gen)
-            }
-        })
-        synchronized(lock) {
-            if (stopped || gen != mqttGeneration) {
-                ws.cancel()
+            if (samples.isEmpty()) return null
+            val byRtt = samples.sortedBy { it.rttMs }
+            val best = byRtt.take((byRtt.size + 1) / 2)
+            val offsets = best.map { it.offsetMs }.sorted()
+            val median = if (offsets.size % 2 == 1) {
+                offsets[offsets.size / 2]
             } else {
-                mqttSocket = ws
+                (offsets[offsets.size / 2 - 1] +
+                    offsets[offsets.size / 2]) / 2L
             }
-        }
-    }
-
-    private fun isCurrentMqtt(gen: Int): Boolean =
-        !stopped && gen == mqttGeneration
-
-    private fun scheduleMqttReconnect(gen: Int) {
-        synchronized(lock) {
-            if (stopped || gen != mqttGeneration) return
-            mqttConnected = false
-            mqttFlushing = false
-            mqttGeneration++ // invalidate callbacks from the dead socket
-            mqttPingJob?.cancel()
-            mqttPingJob = null
-            mqttSocket = null
-        }
-        mqttStableJob?.cancel()
-        emitStatus()
-        val attempt = mqttReconnectAttempt++
-        val backoffMs = WatchTogether.reconnectBackoffMs(
-            attempt, kotlin.random.Random.nextDouble(),
-        )
-        mqttReconnectJob?.cancel()
-        mqttReconnectJob = scope.launch {
-            delay(backoffMs)
-            if (isActive && !stopped) openMqttSocket()
-        }
-    }
-
-    private fun startMqttPing(gen: Int, ws: WebSocket) {
-        mqttPingJob?.cancel()
-        mqttPingJob = scope.launch {
-            while (isActive && isCurrentMqtt(gen) && mqttConnected) {
-                delay(30_000L)
-                if (!isCurrentMqtt(gen) || !mqttConnected) break
-                // PINGRESP (or any packet) must keep arriving; a
-                // half-open broker socket otherwise looks connected
-                // forever while sync silently stops.
-                if (System.currentTimeMillis() - lastMqttRxMs >
-                    80_000L
-                ) {
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                    break
-                }
-                if (!ws.send(mqttPingReq().toByteString())) {
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                    break
-                }
-            }
-        }
-    }
-
-    private fun handlePacket(gen: Int, ws: WebSocket, data: ByteArray) {
-        if (data.isEmpty() || !isCurrentMqtt(gen)) return
-        when (data[0].toInt() and 0xF0) {
-            0x20 -> { // CONNACK
-                val returnCode = if (data.size == 4) data[3].toInt() else -1
-                if (returnCode != 0) {
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                    return
-                }
-                synchronized(lock) {
-                    mqttConnected = true
-                    mqttFlushing = true
-                    packetId = packetId % 65_535 + 1
-                }
-                lastMqttRxMs = System.currentTimeMillis()
-                mqttStableJob?.cancel()
-                mqttStableJob = scope.launch {
-                    delay(10_000L)
-                    if (isCurrentMqtt(gen)) {
-                        synchronized(lock) {
-                            mqttReconnectAttempt = 0
-                        }
-                    }
-                }
-                val subscribed = ws.send(
-                    mqttSubscribe(packetId, expectedTopic).toByteString()
-                )
-                if (!subscribed) {
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                    return
-                }
-                // Flush anything queued before CONNACK, in order.
-                // Publishes arriving mid-flush keep queueing (the
-                // flushing flag) so sequence order is preserved.
-                while (true) {
-                    val packets = synchronized(lock) {
-                        val drained = mqttPublishQueue.drainEntries()
-                        if (drained.isEmpty()) mqttFlushing = false
-                        drained
-                    }
-                    if (packets.isEmpty()) break
-                    for ((index, entry) in packets.withIndex()) {
-                        val (kind, packet) = entry
-                        if (!ws.send(packet.toByteString())) {
-                            packets.drop(index).forEach { (k, f) ->
-                                mqttPublishQueue.enqueue(k, f)
-                            }
-                            runCatching { ws.cancel() }
-                            scheduleMqttReconnect(gen)
-                            return
-                        }
-                    }
-                }
-                startMqttPing(gen, ws)
-                emitStatus()
-            }
-            0x30 -> { // PUBLISH QoS0
-                if (data[0].toInt() and 0x06 != 0) return // QoS must be 0
-                if (!mqttInboundLimiter.tryAcquire(
-                        System.currentTimeMillis(),
-                    )
-                ) {
-                    return
-                }
-                var index = 1
-                var multiplier = 1
-                var remaining = 0
-                while (index < data.size) {
-                    val digit = data[index++].toInt() and 0xFF
-                    remaining += (digit and 0x7F) * multiplier
-                    multiplier *= 128
-                    if (digit and 0x80 == 0) break
-                }
-                if (index + 2 > data.size) return
-                val topicLength =
-                    ((data[index].toInt() and 0xFF) shl 8) or
-                        (data[index + 1].toInt() and 0xFF)
-                if (index + 2 + topicLength > data.size) return
-                val topic = String(
-                    data.copyOfRange(
-                        index + 2, index + 2 + topicLength,
-                    ),
-                    Charsets.UTF_8,
-                )
-                if (topic != expectedTopic) return
-                index += 2 + topicLength
-                if (data.size - index >
-                    WatchTogether.MAX_ENCRYPTED_PAYLOAD_CHARS
-                ) {
-                    return
-                }
-                val payload = String(
-                    data.copyOfRange(index, data.size), Charsets.UTF_8,
-                )
-                handleEncryptedPayload(payload)
-            }
-            else -> Unit // SUBACK / PINGRESP / anything else: no-op
-        }
-    }
-
-    fun publish(message: WatchTogether.Message) {
-        if (stopped) return
-        // This client only ever speaks as its own member.
-        if (message.memberId != memberId) return
-        val clean = WatchTogether.sanitizeOutbound(message)
-        if (!WatchTogether.validateMessage(clean)) return
-        if ((clean.kind == "chat" || clean.kind == "reaction") &&
-            !outboundChatLimiter.tryAcquire(System.currentTimeMillis())
-        ) {
-            return
-        }
-        // Sign once, encrypt once, send the same ciphertext on both
-        // transports. Fail closed: if signing/encryption fails, drop
-        // the message rather than sending it unsigned.
-        val payload = runCatching {
-            val signed = WatchTogether.signMessage(
-                code, clean, signingKeyPair,
-            )
-            WatchTogether.encrypt(
-                code, WatchTogether.encodeMessage(signed),
-            )
-        }.getOrNull() ?: return
-        sendCloudflare(clean.kind, payload)
-        val packet = runCatching {
-            mqttPublish(expectedTopic, payload)
-        }.getOrNull() ?: return
-        sendMqtt(clean.kind, packet)
-    }
-
-    private fun sendCloudflare(kind: String, payload: String) {
-        val frame = payload.toByteArray(Charsets.UTF_8)
-        val ws: WebSocket?
-        synchronized(lock) {
-            ws = cloudflareSocket
-            if (!cloudflareConnected || cloudflareFlushing || ws == null) {
-                cloudflarePublishQueue.enqueue(kind, frame)
-                return
-            }
-        }
-        val socket = ws ?: return
-        if (!socket.send(payload)) {
-            cloudflarePublishQueue.enqueue(kind, frame)
-            val gen = cloudflareGeneration
-            runCatching { socket.cancel() }
-            scheduleCloudflareReconnect(gen)
-        }
-    }
-
-    private fun sendMqtt(kind: String, packet: ByteArray) {
-        val ws: WebSocket?
-        synchronized(lock) {
-            ws = mqttSocket
-            if (!mqttConnected || mqttFlushing || ws == null) {
-                // Gate on CONNACK (and on the post-CONNACK flush):
-                // queue hello/state/chat until the wire is ordered.
-                mqttPublishQueue.enqueue(kind, packet)
-                return
-            }
-        }
-        val socket = ws ?: return
-        if (!socket.send(packet.toByteString())) {
-            mqttPublishQueue.enqueue(kind, packet)
-            val gen = mqttGeneration
-            runCatching { socket.cancel() }
-            scheduleMqttReconnect(gen)
-        }
-    }
-
-    fun disconnect() {
-        stopped = true
-        val mqttWs: WebSocket?
-        val cloudflareWs: WebSocket?
-        synchronized(lock) {
-            mqttGeneration++
-            cloudflareGeneration++
-            mqttConnected = false
-            mqttFlushing = false
-            cloudflareConnected = false
-            cloudflareFlushing = false
-            mqttWs = mqttSocket
-            mqttSocket = null
-            cloudflareWs = cloudflareSocket
-            cloudflareSocket = null
-        }
-        mqttPingJob?.cancel()
-        mqttReconnectJob?.cancel()
-        cloudflareReconnectJob?.cancel()
-        cloudflareHeartbeatJob?.cancel()
-        cloudflareStableJob?.cancel()
-        mqttStableJob?.cancel()
-        networkListener?.let { NetworkMonitor.removeListener(it) }
-        networkListener = null
-        mqttPublishQueue.clear()
-        cloudflarePublishQueue.clear()
-        framer.reset()
-        if (mqttWs != null) {
-            runCatching { mqttWs.send(mqttDisconnect().toByteString()) }
-            runCatching { mqttWs.close(1000, "bye") }
-        }
-        if (cloudflareWs != null) {
-            runCatching { cloudflareWs.close(1000, "bye") }
-        }
-        scope.cancel()
-    }
-
-    val isConnected: Boolean get() = mqttConnected || cloudflareConnected
-
-    companion object {
-        private fun encodeLength(length: Int): ByteArray {
-            val out = ArrayList<Byte>()
-            var value = length
-            do {
-                var digit = value % 128
-                value /= 128
-                if (value > 0) digit = digit or 0x80
-                out.add(digit.toByte())
-            } while (value > 0)
-            return out.toByteArray()
-        }
-
-        private fun utf8Field(value: String): ByteArray {
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            require(bytes.size <= 65_535) { "MQTT field too large" }
-            return byteArrayOf(
-                (bytes.size shr 8).toByte(), bytes.size.toByte(),
-            ) + bytes
-        }
-
-        fun mqttConnect(clientId: String): ByteArray {
-            val variable = utf8Field("MQTT") +
-                byteArrayOf(4, 0x02, 0, 60) // v3.1.1, clean session, keepalive 60s
-            val payload = utf8Field(clientId)
-            val body = variable + payload
-            return byteArrayOf(0x10) + encodeLength(body.size) + body
-        }
-
-        fun mqttSubscribe(packetId: Int, topic: String): ByteArray {
-            val body = byteArrayOf(
-                (packetId shr 8).toByte(), packetId.toByte(),
-            ) + utf8Field(topic) + byteArrayOf(0)
-            return byteArrayOf(0x82.toByte()) + encodeLength(body.size) + body
-        }
-
-        fun mqttPublish(topic: String, payload: String): ByteArray {
-            require(topic.length <= 256) { "MQTT topic too large" }
-            require(
-                payload.length <=
-                    WatchTogether.MAX_ENCRYPTED_PAYLOAD_CHARS
-            ) { "MQTT payload too large" }
-            val body = utf8Field(topic) + payload.toByteArray(Charsets.UTF_8)
-            return byteArrayOf(0x30) + encodeLength(body.size) + body
-        }
-
-        fun mqttPingReq(): ByteArray = byteArrayOf(0xC0.toByte(), 0)
-        fun mqttDisconnect(): ByteArray = byteArrayOf(0xE0.toByte(), 0)
-    }
-}
-
-/** Session state that survives Home -> player navigation. */
-object WatchTogetherSession {
-    data class State(
-        val code: String = "",
-        val isHost: Boolean = false,
-        val connected: Boolean = false,
-        val status: String = "",
-        val members: Map<String, String> = emptyMap(),
-        val hostIdentity: WatchTogether.Identity? = null,
-        val lastHostState: WatchTogether.Message? = null,
-        val chat: List<String> = emptyList(),
-        val bufferingMembers: Set<String> = emptySet(),
-        val roomPausedForBuffering: Boolean = false,
-        // Scheduled room pause, in THIS device's clock (host:
-        // set locally; guest: host time converted with the
-        // shared-clock offset from the state message).
-        // 0 = none. The player pauses when it passes.
-        val scheduledPauseAtLocalMs: Long = 0L,
-    )
-
-    private val _state = MutableStateFlow(State())
-    val state: StateFlow<State> = _state
-
-    var client: WatchTogetherClient? = null
-        private set
-    val memberId: String =
-        "m" + java.util.UUID.randomUUID().toString().take(12)
-
-    // One signing keypair per process, matching memberId's lifetime:
-    // leaving and rejoining a room keeps the same pinned identity,
-    // while an app restart is a new member (and, for a host, a new
-    // room — guests must rejoin to pin the new host).
-    private val signingKeyPair by lazy {
-        WatchTogether.newSigningKeyPair()
-    }
-
-    private val lock = Any()
-    private var guard: WatchTogetherRoomGuard? = null
-    private var ownIsHost = false
-    private var ownMemberName = ""
-    private var lastOutboundSeq = 0L
-    private val sessionScope =
-        kotlinx.coroutines.CoroutineScope(
-            kotlinx.coroutines.SupervisorJob() +
-                kotlinx.coroutines.Dispatchers.Default,
-        )
-    private var bufferingTimeoutJob: kotlinx.coroutines.Job? = null
-
-    fun start(code: String, isHost: Boolean, memberName: String) {
-        synchronized(lock) {
-            stopLocked()
-            if (!WatchTogether.isJoinableRoomCode(code)) {
-                _state.value = State(
-                    code = code.trim(),
-                    isHost = isHost,
-                    status = "Invalid room code — check it and try again",
-                )
-                return
-            }
-            ownIsHost = isHost
-            ownMemberName = WatchTogether.cleanText(
-                memberName, WatchTogether.MAX_MEMBER_NAME_CHARS,
-            )
-            guard = WatchTogetherRoomGuard(
-                selfIsHost = isHost,
-                selfMemberId = memberId,
-                roomCode = code,
-            )
-            _state.value = State(
-                code = code.trim(), isHost = isHost,
-                status = "Connecting…",
-                members = mapOf(
-                    memberId to ownMemberName.ifBlank {
-                        if (isHost) "Host" else "Guest"
-                    },
-                ),
-            )
-            val created = WatchTogetherClient(
-                code = code.trim(),
-                memberId = memberId,
-                onMessage = { message -> onRemoteMessage(message) },
-                onStatus = { status -> onClientStatus(status) },
-                signingKeyPair = signingKeyPair,
-            )
-            client = created
-            created.connect()
-        }
-    }
-
-    private fun onClientStatus(status: String) {
-        val connected = status.startsWith("Connected")
-        synchronized(lock) {
-            if (client == null) return
-            _state.value = _state.value.copy(
-                status = status,
-                connected = connected,
+            return Estimate(
+                offsetMs = median,
+                rttMs = byRtt.first().rttMs,
+                samples = samples.size,
             )
         }
-        // Hello on every (re)connect: establishes/refreshes our pin
-        // (memberId + signing key + host claim) with the room.
-        if (connected) sendHello()
-    }
 
-    private fun sendHello() {
-        val name: String
-        val host: Boolean
-        synchronized(lock) {
-            if (client == null) return
-            name = ownMemberName
-            host = ownIsHost
+        @Synchronized
+        fun clear() {
+            samples.clear()
         }
-        send(
-            WatchTogether.Message(
-                kind = "hello", memberId = memberId,
-                memberName = name, isHost = host,
-                sentAtHostMs = System.currentTimeMillis(),
-            )
-        )
-    }
 
-    private fun onRemoteMessage(raw: WatchTogether.Message) {
-        var replyHello = false
-        synchronized(lock) {
-            val roomGuard = guard ?: return
-            // Host pinning, member pinning, replay, rate and member
-            // caps all live in the guard; only accepted, normalized
-            // messages may touch session state.
-            val accepted = roomGuard.accept(raw) ?: return
-            val message = accepted.message
-            if (message.kind == "leave") roomGuard.forget(message.memberId)
-            val current = _state.value
-            fun withMember(
-                members: Map<String, String>,
-            ): Map<String, String> =
-                if (message.memberId in members ||
-                    members.size < WatchTogether.MAX_MEMBERS ||
-                    message.isHost
-                ) {
-                    members + (message.memberId to message.memberName)
-                } else {
-                    members
-                }
-            _state.value = when (message.kind) {
-                "hello" -> current.copy(
-                    members = withMember(current.members),
-                    hostIdentity = message.identity
-                        ?: current.hostIdentity,
-                )
-                "state" -> current.copy(
-                    hostIdentity = message.identity
-                        ?: current.hostIdentity,
-                    lastHostState = message,
-                    members = withMember(current.members),
-                    scheduledPauseAtLocalMs =
-                        if (message.scheduledPauseAtHostMs > 0) {
-                            // Convert host clock to ours with
-                            // the offset this message carries.
-                            message.scheduledPauseAtHostMs -
-                                (message.sentAtHostMs -
-                                    System.currentTimeMillis())
-                        } else {
-                            0L
-                        },
-                )
-                "buffering" -> {
-                    val buffering =
-                        if (message.memberId in
-                            current.bufferingMembers ||
-                            current.bufferingMembers.size <
-                            WatchTogether.MAX_MEMBERS
-                        ) {
-                            current.bufferingMembers + message.memberId
-                        } else {
-                            current.bufferingMembers
-                        }
-                    current.copy(
-                        bufferingMembers = buffering,
-                        roomPausedForBuffering = buffering.isNotEmpty(),
-                    )
-                }
-                "ready" -> {
-                    val buffering =
-                        current.bufferingMembers - message.memberId
-                    current.copy(
-                        bufferingMembers = buffering,
-                        roomPausedForBuffering = buffering.isNotEmpty(),
-                    )
-                }
-                "chat", "reaction" -> current.copy(
-                    chat = (current.chat +
-                        "${message.memberName}: ${message.text}")
-                        .takeLast(50),
-                )
-                "handover" -> {
-                    val promoted = message.successorMemberId == memberId
-                    if (promoted) ownIsHost = true
-                    current.copy(
-                        isHost = promoted || current.isHost,
-                        status = if (promoted) {
-                            "You are now the host"
-                        } else {
-                            "Host changed"
-                        },
-                    )
-                }
-                "leave" -> {
-                    val buffering =
-                        current.bufferingMembers - message.memberId
-                    // Host left without handover: deterministic
-                    // election among remaining known members.
-                    val wasHost = message.isHost && !ownIsHost
-                    val remaining = (current.members - message.memberId).keys
-                    val elected = if (wasHost) {
-                        roomGuard.electSuccessor(remaining)
-                    } else {
-                        null
-                    }
-                    val promoted = elected == memberId
-                    if (promoted) {
-                        ownIsHost = true
-                        roomGuard.becomeHost()
-                    } else if (elected != null) {
-                        roomGuard.repinHost(elected)
-                    }
-                    current.copy(
-                        members = current.members - message.memberId,
-                        bufferingMembers = buffering,
-                        roomPausedForBuffering = buffering.isNotEmpty(),
-                        isHost = promoted || current.isHost,
-                        status = if (promoted) {
-                            "You are now the host"
-                        } else {
-                            current.status
-                        },
-                    )
-                }
-                else -> current
-            }
-            // Host answers a new guest's hello with its own hello so
-            // the guest can pin the host immediately (the host's
-            // original hello predates the guest joining). A guest
-            // that just pinned the host re-hellos once so the host
-            // learns/pins the guest even if their first hello was
-            // sent while the host was disconnected. Both terminate:
-            // replies are not from new members / do not re-establish.
-            if (_state.value.bufferingMembers.isNotEmpty()) {
-                bufferingTimeoutJob?.cancel()
-                bufferingTimeoutJob = sessionScope.launch {
-                    delay(30_000L)
-                    synchronized(lock) {
-                        if (_state.value.bufferingMembers.isNotEmpty()) {
-                            _state.value = _state.value.copy(
-                                bufferingMembers = emptySet(),
-                                roomPausedForBuffering = false,
-                            )
-                        }
-                    }
-                }
-            } else {
-                bufferingTimeoutJob?.cancel()
-            }
-            replyHello =
-                (ownIsHost && message.kind == "hello" &&
-                    accepted.isNewMember) ||
-                    (!ownIsHost && accepted.establishedHost) ||
-                    (ownIsHost && (message.kind == "handover" ||
-                        message.kind == "leave"))
-        }
-        if (replyHello) sendHello()
-    }
-
-    fun send(message: WatchTogether.Message) {
-        val stamped = synchronized(lock) {
-            // One monotonic sequence for everything this member
-            // sends (replay protection at receivers), regardless of
-            // which UI surface produced the message.
-            val now = System.currentTimeMillis()
-            val seq = maxOf(now, lastOutboundSeq + 1, message.seq)
-            lastOutboundSeq = seq
-            message.copy(
-                seq = seq,
-                sentAtHostMs = if (message.sentAtHostMs > 0) {
-                    message.sentAtHostMs
-                } else {
-                    now
-                },
-            )
-        }
-        client?.publish(stamped)
-    }
-
-    /**
-     * Host sets/cancels the scheduled room pause (0 = cancel).
-     * The player broadcasts it on the next host state (and
-     * immediately via its scheduled-pause effect), guests
-     * convert it to their clock and pause at the same moment.
-     * Guest calls are ignored: the host owns the schedule.
-     */
-    fun setScheduledPause(atLocalMs: Long) {
-        synchronized(lock) {
-            if (client == null || !ownIsHost) return
-            val now = System.currentTimeMillis()
-            val bounded = if (atLocalMs > now) {
-                minOf(
-                    atLocalMs,
-                    now + WatchTogether.MAX_SCHEDULED_PAUSE_MS,
-                )
-            } else {
-                0L
-            }
-            _state.value = _state.value.copy(
-                scheduledPauseAtLocalMs = bounded,
-            )
+        companion object {
+            const val MAX_CLOCK_OFFSET_MS: Long =
+                366L * 24 * 60 * 60 * 1000
         }
     }
-
-    fun noteLocalChat(text: String) {
-        val clean = WatchTogether.cleanText(
-            text, WatchTogether.MAX_CHAT_CHARS,
-        )
-        if (clean.isBlank()) return
-        synchronized(lock) {
-            _state.value = _state.value.copy(
-                chat = (_state.value.chat + "You: $clean").takeLast(50),
-            )
-        }
-    }
-
-    fun stop() {
-        synchronized(lock) { stopLocked() }
-    }
-
-    private fun stopLocked() {
-        if (client != null) {
-            runCatching {
-                if (ownIsHost) {
-                    val successor = guard?.electSuccessor(
-                        _state.value.members.keys - memberId,
-                    )
-                    if (successor != null) {
-                        send(
-                            WatchTogether.Message(
-                                kind = "handover",
-                                memberId = memberId,
-                                memberName = ownMemberName,
-                                isHost = true,
-                                successorMemberId = successor,
-                            )
-                        )
-                    }
-                }
-                send(
-                    WatchTogether.Message(
-                        kind = "leave", memberId = memberId,
-                        isHost = ownIsHost,
-                    )
-                )
-            }
-        }
-        client?.disconnect()
-        client = null
-        guard = null
-        ownIsHost = false
-        ownMemberName = ""
-        _state.value = State()
-    }
-
-    val active: Boolean get() = client != null && _state.value.code.isNotBlank()
 }

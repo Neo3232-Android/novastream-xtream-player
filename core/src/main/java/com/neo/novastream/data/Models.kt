@@ -2,7 +2,7 @@ package com.neo.novastream.data
 
 import kotlinx.serialization.Serializable
 
-enum class ProfileType { XTREAM, M3U }
+enum class ProfileType { XTREAM, M3U, STALKER }
 enum class ContentType { LIVE, VOD, SERIES }
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 enum class StreamFormat { HLS, TS }
@@ -25,6 +25,14 @@ data class Profile(
     /** Stable Streamora Sync identity (UUID). Survives renames;
      *  "" on legacy profiles until first sync assigns/adopts one. */
     val syncId: String = "",
+    /**
+     * Stalker/MAG portal MAC, AES-GCM encrypted (Base64) exactly
+     * like [passwordEnc]. The portal address rides in [server].
+     * The plain MAC is a credential: never stored, synced, backed
+     * up in plain text, or logged (masked form only in UI hints).
+     * The handshake token is session-only and never persisted.
+     */
+    val stalkerMacEnc: String = "",
 )
 
 @Serializable
@@ -136,6 +144,14 @@ data class StreamItem(
     /** Canonical metadata id ("imdb:tt…" / "tmdb:movie:123"), ""
      *  when the provider gave none. Persisted with catalog cache. */
     val canonicalId: String = "",
+    /**
+     * Stalker/MAG opaque channel command. NOT a playable URL: it
+     * is exchanged via create_link at play/record time and the
+     * returned short-lived link is never persisted. The command
+     * itself can embed a tokenised URL, so Store encrypts it at
+     * rest with the catalog cache and it is never logged/synced.
+     */
+    val stalkerCmd: String = "",
 )
 
 @androidx.compose.runtime.Immutable

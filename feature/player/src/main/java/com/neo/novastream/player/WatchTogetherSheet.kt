@@ -91,6 +91,7 @@ fun WatchTogetherSheet(
     // to the session the moment the host creates the room.
     var pendingPauseAtMs by remember { mutableLongStateOf(0L) }
     val clipboard = LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val active = WatchTogetherSession.active
 
     ModalBottomSheet(
@@ -207,6 +208,13 @@ fun WatchTogetherSheet(
                     )
                 }
                 Spacer(Modifier.height(18.dp))
+                WtDarkButton(L10n.t("Paste code"), enabled = true) {
+                    val pasted = clipboard.getText()?.text.orEmpty()
+                    WatchTogether.parseInvite(pasted)?.let {
+                        joinCode = it
+                    } ?: run { joinCode = pasted.trim().uppercase() }
+                }
+                Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = joinCode,
                     onValueChange = { joinCode = it.uppercase() },
@@ -378,6 +386,30 @@ fun WatchTogetherSheet(
                             fontSize = 13.sp,
                             color = NovaColors.TextSecondary,
                             textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                WtDarkButton(L10n.t("Share room code"), enabled = true) {
+                    val share = android.content.Intent(
+                        android.content.Intent.ACTION_SEND,
+                    ).apply {
+                        type = "text/plain"
+                        putExtra(
+                            android.content.Intent.EXTRA_TEXT,
+                            WatchTogether.inviteText(
+                                session.code,
+                                session.hostIdentity?.title.orEmpty(),
+                            ),
+                        )
+                    }
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent.createChooser(
+                                share,
+                                L10n.t("Share room code"),
+                            ),
                         )
                     }
                 }

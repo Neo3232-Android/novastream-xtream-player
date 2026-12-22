@@ -1,0 +1,1130 @@
+package com.neo.novastream.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredItemsIndexed
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.isActive
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.PagingData
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import com.neo.novastream.ui.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.neo.novastream.data.BrowseSnapshotLogic
+import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.CatalogReconcile
+import com.neo.novastream.data.ComputeOutcome
+import com.neo.novastream.data.Discovery
+import com.neo.novastream.data.HomeDiscoveryCache
+import com.neo.novastream.data.PosterDecodeSize
+import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.BrowseWindow
+import com.neo.novastream.data.SharedCompute
+import com.neo.novastream.data.ExplainedItem
+import com.neo.novastream.data.MediumLater
+import com.neo.novastream.data.Taste
+import com.neo.novastream.data.TasteSeed
+import com.neo.novastream.data.TasteSignal
+import com.neo.novastream.data.Visibility
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.neo.novastream.data.AdultFilter
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.CastMember
+import com.neo.novastream.data.Category
+import com.neo.novastream.data.PlayRequest
+import com.neo.novastream.data.SortMode
+import com.neo.novastream.data.StartSection
+import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.SmartCollections
+import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.WatchTogetherSession
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.FiberManualRecord
+import com.neo.novastream.player.PlayerHost
+import com.neo.novastream.player.PlaybackIntelligence
+import com.neo.novastream.player.PlayerScreen
+import coil3.request.allowHardware
+
+
+
+// Floating nav/rail, hero carousel, Live Now row, update dialog (integration K god split, verbatim from Screens.kt, same package).
+/**
+ * Leaf collectors for the split UpdateState (structural phase 3):
+ * the nav badge and dialog observe update ticks here so percent
+ * changes never recompose NovaApp. Visuals unchanged.
+ */
+@Composable
+fun UpdateAwareFloatingGlassNav(
+    vm: AppViewModel,
+    current: Section,
+    onSelect: (Section) -> Unit,
+) {
+    val update by vm.updateState.collectAsStateWithLifecycle()
+    FloatingGlassNav(
+        current = current,
+        onSelect = onSelect,
+        updateAvailable = update.updateAvailable,
+    )
+}
+
+@Composable
+fun UpdateAwareGlassRail(
+    vm: AppViewModel,
+    current: Section,
+    onSelect: (Section) -> Unit,
+) {
+    val update by vm.updateState.collectAsStateWithLifecycle()
+    GlassRail(
+        current = current,
+        onSelect = onSelect,
+        updateAvailable = update.updateAvailable,
+    )
+}
+
+@Composable
+fun UpdateDialogHost(vm: AppViewModel) {
+    val update by vm.updateState.collectAsStateWithLifecycle()
+    if (update.showUpdateDialog && update.availableUpdates.isNotEmpty()) {
+        UpdateDialog(vm = vm, state = update)
+    }
+}
+
+/** Floating glass bottom navigation with a springy gradient pill. */
+@Composable
+fun FloatingGlassNav(
+    current: Section,
+    onSelect: (Section) -> Unit,
+    updateAvailable: Boolean = false,
+) {
+    val dark = LocalNovaDark.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+            .shadow(10.dp, RoundedCornerShape(30.dp), clip = false)
+            .clip(RoundedCornerShape(30.dp))
+            .background(
+                if (dark) Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                    )
+                ) else Brush.verticalGradient(listOf(NovaColors.lightSurface, NovaColors.lightSurfaceVariant))
+            )
+            .border(
+                1.dp,
+                if (dark) NovaColors.glassBorder else NovaColors.lightOutlineVariant,
+                RoundedCornerShape(30.dp),
+            )
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
+                key(s) {
+                val selected = current == s
+                val interaction = remember { MutableInteractionSource() }
+                // Layout/draw-phase pill morph (v1.2.180): label is
+                // always composed; progress is read only in layout
+                // + draw, so switching never recomposes the row or
+                // remeasures siblings.
+                val progress = animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = AnimationPrefs.springSpec(),
+                    label = "navPill",
+                )
+                Row(
+                    modifier = Modifier
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = 0,
+                                    maxWidth = Int.MAX_VALUE,
+                                )
+                            )
+                            val iconOnly = 38.dp.roundToPx()
+                            val extra = (placeable.width - iconOnly)
+                                .coerceAtLeast(0)
+                            val w = iconOnly + (extra *
+                                progress.value.coerceIn(0f, 1.08f))
+                                .toInt()
+                            layout(w, placeable.height) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
+                        .pressBounce(interaction, 0.88f)
+                        .clip(RoundedCornerShape(50))
+                        .drawBehind {
+                            val a = progress.value.coerceIn(0f, 1f)
+                            if (a > 0.01f) {
+                                drawRoundRect(
+                                    brush = NovaColors.accentGradient,
+                                    cornerRadius = androidx.compose.ui.geometry
+                                        .CornerRadius(size.height / 2f),
+                                    alpha = a,
+                                )
+                            }
+                        }
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = selected
+                        }
+                        .clickable(interactionSource = interaction, indication = null) {
+                            onSelect(s)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        val iconPop = animateFloatAsState(
+                            targetValue = if (selected) 1.24f else 1f,
+                            animationSpec = AnimationPrefs.popSpec(),
+                            label = "navIconPop",
+                        )
+                        Icon(
+                            s.icon,
+                            contentDescription = stringResource(s.labelRes),
+                            tint = if (selected) Color.White
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    scaleX = iconPop.value
+                                    scaleY = iconPop.value
+                                    translationY = (1f - iconPop.value) * 34f
+                                    rotationZ = (iconPop.value - 1f) *
+                                        (1.24f - iconPop.value) * 260f
+                                },
+                        )
+                        if (s == Section.SETTINGS && updateAvailable) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(NovaColors.Magenta)
+                                    .border(1.5.dp, Color.White, CircleShape)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(s.labelRes),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = progress.value.coerceIn(0f, 1f)
+                            translationX = (1f - progress.value) * -10f
+                        },
+                    )
+                }
+                }
+            }
+        }
+    }
+}
+
+/** Glass navigation rail for wide / TV layouts. */
+@Composable
+fun GlassRail(
+    current: Section,
+    onSelect: (Section) -> Unit,
+    updateAvailable: Boolean = false,
+) {
+    val dark = LocalNovaDark.current
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .padding(12.dp)
+            .width(92.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(
+                if (dark) NovaColors.glassFill
+                else Brush.verticalGradient(listOf(NovaColors.lightSurface, NovaColors.lightSurfaceVariant))
+            )
+            .border(
+                1.dp,
+                if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
+                RoundedCornerShape(28.dp),
+            )
+            .padding(vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        NovaLogo(size = 46.dp)
+        Spacer(Modifier.height(14.dp))
+        Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
+            val selected = current == s
+            val interaction = remember { MutableInteractionSource() }
+            Column(
+                modifier = Modifier
+                    .pressBounce(interaction, 0.9f)
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = selected
+                    }
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (selected) NovaColors.accentGradient
+                        else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                    )
+                    .clickable(interactionSource = interaction, indication = null) {
+                        onSelect(s)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box {
+                    val railPop = animateFloatAsState(
+                        targetValue = if (selected) 1.24f else 1f,
+                        animationSpec = AnimationPrefs.popSpec(),
+                        label = "railIconPop",
+                    )
+                    Icon(
+                        s.icon,
+                        contentDescription = stringResource(s.labelRes),
+                        tint = if (selected) Color.White
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                scaleX = railPop.value
+                                scaleY = railPop.value
+                                translationY = (1f - railPop.value) * 34f
+                                rotationZ = (railPop.value - 1f) *
+                                    (1.24f - railPop.value) * 260f
+                            },
+                    )
+                    if (s == Section.SETTINGS && updateAvailable) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(NovaColors.Magenta)
+                                .border(1.5.dp, Color.White, CircleShape)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    stringResource(s.labelRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (selected) Color.White
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Home hero carousel with auto-advance, gradient scrim and dots. */
+@Composable
+fun HeroCarousel(
+    items: List<StreamItem>,
+    onOpen: (StreamItem) -> Unit,
+    onPlay: (StreamItem) -> Unit,
+    isInMyList: (StreamItem) -> Boolean = { false },
+    onToggleMyList: (StreamItem) -> Unit = {},
+) {
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    // Featured series episodes warm on dwell too (v1.2.134): the
+    // hero does not use cardMotion, so it needs its own hook.
+    LaunchedEffect(pagerState.currentPage, items) {
+        val item = items.getOrNull(pagerState.currentPage)
+        if (item?.type == ContentType.SERIES) {
+            kotlinx.coroutines.delay(500)
+            DetailPrefetcher.handler?.invoke(item, false)
+        }
+    }
+    // Auto-switch every 8s; manual swipe changes currentPage and
+    // restarts this effect, resetting the timer. Leaving Home (detail
+    // open / section switch) cancels it, so it pauses when not visible.
+    LaunchedEffect(items.size, pagerState.currentPage, pagerState.isScrollInProgress) {
+        if (items.size > 1 && !pagerState.isScrollInProgress &&
+            !DataSaverPrefs.enabled && AnimationPrefs.bouncy
+        ) {
+            kotlinx.coroutines.delay(8_000)
+            // Never auto-advance into a Home fling (v1.2.217).
+            while (ScrollGate.scrolling) {
+                kotlinx.coroutines.delay(400)
+            }
+            val next = (pagerState.currentPage + 1) % items.size
+            runCatching {
+                pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())
+            }
+        }
+    }
+    // Every Featured page must measure EXACTLY the same height, or
+    // the Account card below jumps up/down as pages change
+    // (Mohammed, v1.2.108: one title pushed Account down). Art is
+    // locked 16:9 and buttons are fixed-height, so the text block
+    // below is the only variable part — title lines, meta/rating
+    // row presence, and the Live badge are all pinned below.
+    val anyLive = items.any { it.type == ContentType.LIVE }
+    Column(modifier = Modifier.padding(top = 10.dp)) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            pageSpacing = 14.dp,
+            // Precompose the next page so its art decodes before the
+            // swipe/auto-advance animation, not during it (v1.2.28).
+            beyondViewportPageCount = 1,
+        ) { page ->
+            val item = items[page]
+            val interaction = remember { MutableInteractionSource() }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        // Cover-flow feel, draw-phase only, no alpha
+                        // (alpha forces an offscreen layer per page).
+                        val pageOffset = runCatching {
+                            pagerState.getOffsetDistanceInPages(page)
+                        }.getOrDefault(0f)
+                        val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                        scaleX = 1f - distance * 0.16f
+                        scaleY = 1f - distance * 0.16f
+                        rotationY = pageOffset.coerceIn(-1f, 1f) * -22f
+                        translationY = distance * 34f
+                        cameraDistance = 18f * density
+                    }
+                    .pressBounce(interaction, 0.98f)
+                    .shadow(3.dp, RoundedCornerShape(28.dp), clip = false)
+                    .clip(RoundedCornerShape(28.dp))
+                    .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))
+                    .background(NovaColors.InkCard)
+                    .clickable(interactionSource = interaction, indication = null) {
+                        onOpen(item)
+                    }
+            ) {
+                // Art container sized to the art aspect: full
+                // backdrop/poster, no cropping, no bars.
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        // Art drifts slower than the card: parallax depth.
+                        val pageOffset = runCatching {
+                            pagerState.getOffsetDistanceInPages(page)
+                        }.getOrDefault(0f)
+                        translationX = pageOffset.coerceIn(-1f, 1f) * -86f
+                    },
+                ) {
+                if (item.type == ContentType.LIVE) {
+                    PosterImage(
+                        url = item.icon,
+                        type = item.type,
+                        title = item.name,
+                        fitLogo = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f),
+                    )
+                } else {
+                    // Stable 16:9 from the first frame: a portrait
+                    // poster must not open huge then shrink when
+                    // the fetched backdrop arrives (v1.2.93).
+                    WideArtImage(
+                        item = item,
+                        modifier = Modifier.fillMaxWidth(),
+                        stableWideAspect = true,
+                    )
+                }
+                }
+                Column(
+                    modifier = Modifier.padding(20.dp)
+                ) {
+                    if (anyLive) {
+                        // Reserve the badge slot on every page when
+                        // any Featured item is live, so a live page
+                        // is not taller than the movie/series pages.
+                        Box(modifier = Modifier.height(28.dp)) {
+                            if (item.type == ContentType.LIVE) LiveBadge()
+                        }
+                    }
+                    Text(
+                        item.name,
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        // ONE line always: a long title wrapping to
+                        // a second line made that page ~33dp taller
+                        // and pushed the Account card down, even
+                        // though the card looked the same size.
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = listOf(
+                        item.releaseDate.take(4),
+                        com.neo.novastream.data.ImdbRatings.mergedGenre(item),
+                        formatDuration(item.durationSecs),
+                    ).filter { it.isNotBlank() }.joinToString("  ·  ")
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ImdbRatingBadge(item)
+                        // Always composed (blank = invisible space)
+                        // so the meta row keeps its one-line height
+                        // even with no meta and no rating yet — a
+                        // rating landing late, or a page with no
+                        // meta, must not change the card height.
+                        // One row only, font shrinks to fit the
+                        // full genre list; card height unchanged.
+                        OneRowShrinkText(
+                            meta.ifBlank { " " },
+                            color = Color.White.copy(alpha = 0.82f),
+                            style = MaterialTheme.typography.bodyMedium
+                                .copy(lineHeight = MaterialTheme
+                                    .typography.bodyMedium.fontSize),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GradientButton(
+                            text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
+                            onClick = { onPlay(item) },
+                            icon = Icons.Filled.PlayArrow,
+                            modifier = Modifier.weight(1.05f),
+                            compact = true,
+                            glowingIcon = true,
+                            glowingIconScale = 0.70f,
+                        )
+                        GlassButton(
+                            text = L10n.t("Details"),
+                            onClick = { onOpen(item) },
+                            modifier = Modifier.weight(1f),
+                            compact = true,
+                        )
+                        GlassButton(
+                            text = if (isInMyList(item)) "♥ My List" else "♡ My List",
+                            onClick = { onToggleMyList(item) },
+                            modifier = Modifier.weight(1.2f),
+                            compact = true,
+                        )
+                    }
+                }
+            }
+        }
+        if (items.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                items.indices.forEach { i ->
+                    val selected = pagerState.currentPage == i
+                    val dotPop = animateFloatAsState(
+                        targetValue = if (selected) 1.3f else 1f,
+                        animationSpec = AnimationPrefs.popSpec(),
+                        label = "heroDotPop",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .graphicsLayer {
+                                scaleX = dotPop.value
+                                scaleY = dotPop.value
+                            }
+                            .animateContentSize(animationSpec = AnimationPrefs.springSpec())
+                            .width(if (selected) 22.dp else 7.dp)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) NovaColors.accentGradient
+                                else Brush.horizontalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.25f),
+                                        Color.White.copy(alpha = 0.25f),
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+/** Shimmer placeholder rows while derived home data is computed off-main. */
+@Composable
+internal fun HomeShimmerRows(dataSaver: Boolean) {
+    val alpha = if (dataSaver || !AnimationPrefs.bouncy) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "homeShimmer")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse,
+            ),
+            label = "shimmerAlpha",
+        ).value
+    }
+    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        repeat(2) {
+            Box(
+                modifier = Modifier
+                    .width(160.dp)
+                    .height(22.dp)
+                    .graphicsLayer { this.alpha = alpha }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.16f))
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .width(130.dp)
+                            .height(190.dp)
+                            .graphicsLayer { this.alpha = alpha }
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/**
+ * Live Now: favorite + recently watched channels (windowed to 20) with
+ * EPG now-playing for the first few. EPG fetches are small, parallel,
+ * and only run when this row is composed.
+ */
+@Composable
+internal fun LiveNowRow(
+    vm: AppViewModel,
+    state: HomeSlice,
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onPlay: (PlayRequest) -> Unit,
+    undoSnackbar: (String, () -> Unit) -> Unit,
+) {
+    val progress by vm.progressState.collectAsStateWithLifecycle()
+    val channels = remember(
+        state.favorites, progress.history, state.itemIndex, state.activeProfileId,
+        state.settings.parentalEnabled, state.adultUnlocked,
+        state.hiddenCategories, state.settings.liveNowDismissedKeys,
+    ) {
+        // Channels dismissed with the card X (per viewer +
+        // server profile) never enter the row, so the next
+        // channels fill their slots instead of leaving gaps.
+        val dismissed = state.settings.liveNowDismissedKeys.toSet()
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<StreamItem>()
+        fun add(item: StreamItem?) {
+            if (item != null && item.type == ContentType.LIVE &&
+                Visibility.isVisible(item, adultHidden(state), hiddenKeys(state)) &&
+                com.neo.novastream.data.LiveNowDismissals.key(
+                    state.activeProfileId, item.id,
+                ) !in dismissed &&
+                seen.add(item.id)
+            ) {
+                out.add(item)
+            }
+        }
+        state.favorites
+            .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
+            .forEach { add(state.itemIndex["${it.type}_${it.itemId}"]) }
+        progress.history
+            .filter { it.profileId == state.activeProfileId && it.type == ContentType.LIVE }
+            .forEach { add(state.itemIndex["${it.type}_${it.itemId}"]) }
+        out.take(20)
+    }
+    if (channels.isEmpty()) return
+
+    val epgByChannel by produceState<Map<String, com.neo.novastream.data.EpgProgram>>(
+        initialValue = emptyMap(), channels,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            coroutineScope {
+                channels.take(8).map { channel ->
+                    async {
+                        val nowSec = System.currentTimeMillis() / 1000
+                        val program = vm.fetchShortEpg(channel.id)
+                            .firstOrNull { nowSec in it.start until it.end }
+                        if (program != null) channel.id to program else null
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+        }
+    }
+
+    SectionHeader(L10n.t("Live Now"))
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.bouncyEntrance(2),
+    ) {
+        items(channels, key = { "ln_${it.id}" }, contentType = { "channel" }) { channel ->
+            val program = epgByChannel[channel.id]
+            GlassCard(
+                onClick = { vm.playItem(channel, channels, onPlay = onPlay) },
+                // Same width as the rest of the Home cards
+                // (130dp ItemGridCard rows); the exact Live Now
+                // design is unchanged, just no longer oversized.
+                // The 96dp logo area is the live grid card's
+                // 4:3 poster height at this width.
+                modifier = Modifier.width(130.dp),
+                cornerRadius = 20.dp,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Column {
+                    Box {
+                        PosterImage(
+                            url = channel.icon,
+                            type = ContentType.LIVE,
+                            title = channel.name,
+                            fitLogo = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(96.dp),
+                        )
+                        Box(modifier = Modifier.padding(8.dp)) { LiveBadge() }
+                        // Exact Continue Watching dismiss X
+                        // (shared DismissXButton, same corner
+                        // inset), opposite the LIVE badge so
+                        // nothing overlaps or is cut off at
+                        // 130dp: badge ends ~53dp in, the X
+                        // visual starts ~82dp in.
+                        DismissXButton(
+                            contentDescription =
+                                "Remove from Live Now",
+                            onClick = {
+                                vm.dismissLiveNow(channel)
+                                undoSnackbar(
+                                    "Removed from Live Now",
+                                ) { vm.restoreLiveNow(channel) }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .height(72.dp),
+                    ) {
+                        Text(
+                            // Same readable-name cleaning as the
+                            // live grid cards: provider decoration
+                            // must not eat the narrower card.
+                            cleanLiveChannelName(channel.name),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            program?.title ?: "Tap to watch",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (program != null && program.end > program.start) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = {
+                                    CatalogQuery.liveProgramFraction(
+                                        System.currentTimeMillis() / 1000,
+                                        program.start, program.end,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = NovaColors.Magenta,
+                                trackColor = Color.White.copy(alpha = 0.15f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Premium in-app update dialog with smart patch notes: every version
+ * newer than installed (skipped ones included), grouped newest-first.
+ * One tap downloads in-app with progress, verifies, then installs.
+ *
+ * v1.2.45: stylish glass/gradient design and DYNAMIC height — the
+ * dialog wraps short notes with no huge empty space, grows with the
+ * notes, stops at a max height, and long notes scroll inside.
+ */
+@Composable
+fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
+    val latest = state.availableUpdates.firstOrNull() ?: return
+    val downloading = state.updateProgress >= 0
+    val shape = RoundedCornerShape(28.dp)
+    Dialog(
+        onDismissRequest = { vm.dismissUpdate() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .popEntrance()
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .shadow(18.dp, shape, clip = false)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF15132B),
+                            NovaColors.InkRaised,
+                            Color(0xFF070A18),
+                        )
+                    )
+                )
+                .border(1.2.dp, NovaColors.auroraRim, shape)
+                .padding(20.dp),
+        ) {
+            Column {
+                // Header: orb + title + version pill.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NovaLogo(size = 46.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            L10n.t("Update available"),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                        )
+                        Text(
+                            L10n.t("A new Streamora is ready"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NovaColors.TextSecondary,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient)
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            "v" + latest.versionName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+                if (state.availableUpdates.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Includes " + state.availableUpdates.size +
+                            " updates you missed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.Magenta,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                // Gradient hairline.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.accentGradient)
+                )
+                Spacer(Modifier.height(12.dp))
+                // Notes: wrap-content height (dynamic), capped, then
+                // scrolls inside — never a fixed tall empty box.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.045f))
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(18.dp),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    state.availableUpdates.forEachIndexed { index, release ->
+                        if (index > 0) Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(NovaColors.accentGradient)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "v" + release.versionName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        val lines = com.neo.novastream.data.Updater
+                            .cleanNotes(release.notes)
+                        if (lines.isEmpty()) {
+                            Text(
+                                L10n.t("Bug fixes and improvements."),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NovaColors.TextSecondary,
+                            )
+                        } else {
+                            lines.forEach { line ->
+                                Text(
+                                    line,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = NovaColors.TextSecondary,
+                                    modifier = Modifier.padding(
+                                        start = 15.dp, bottom = 3.dp
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (downloading) {
+                    Spacer(Modifier.height(14.dp))
+                    // Stylish gradient progress bar.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.12f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(
+                                    (state.updateProgress.coerceIn(0, 100)) / 100f
+                                )
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(50))
+                                .background(NovaColors.accentGradient)
+                        )
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        "Downloading update… " + state.updateProgress + "%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else if (state.updateStatus.isNotBlank() &&
+                    !state.updateStatus.startsWith("Update available")
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        state.updateStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaColors.Gold,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassButton(
+                        text = L10n.t("Later"),
+                        onClick = { vm.dismissUpdate() },
+                        modifier = Modifier.weight(1f),
+                        compact = true,
+                    )
+                    GradientButton(
+                        text = if (downloading) "Downloading…" else "Update now",
+                        onClick = { vm.downloadAndInstallUpdate() },
+                        modifier = Modifier.weight(1.35f),
+                        compact = true,
+                        enabled = !downloading,
+                    )
+                }
+            }
+        }
+    }
+}

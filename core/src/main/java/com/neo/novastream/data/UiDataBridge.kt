@@ -1,0 +1,138 @@
+package com.neo.novastream.data
+
+/**
+ * :ui -> :data inversion (integration K).
+ *
+ * The design system (:ui) used to read data-layer singletons
+ * directly (ImdbRatings/TmdbRatings, ChannelLogos,
+ * BackdropArt, BackgroundWorkGate), which forced a :ui ->
+ * :data module edge. Those reads now go through this :core
+ * interface; :data provides the implementation
+ * (DataUiBridge) and :app installs it once at startup
+ * (MainActivity). Until installed, every call is a safe
+ * no-op/empty, so previews and tests render without data.
+ *
+ * Snapshot reactivity is preserved: implementations read
+ * their Compose snapshot maps inside these calls, and the
+ * calls happen during composition exactly where the direct
+ * map reads used to.
+ */
+data class UiBackdropArt(
+    val backdrop: String = "",
+    val poster: String = "",
+)
+
+interface UiDataBridge {
+    // Ratings badge
+    fun ratingCacheKey(item: StreamItem): String
+    fun imdbRaw(key: String): String?
+    fun tmdbRaw(key: String): String?
+    fun plausibleRating(rating: Double): Boolean
+    fun imdbRatingFor(item: StreamItem): Double?
+    fun resolveImdb(item: StreamItem)
+    fun resolveTmdb(item: StreamItem)
+
+    // Channel logos
+    fun channelLogoFor(title: String): String
+    fun resolveChannelLogo(title: String)
+
+    // Fetched backdrop/poster art
+    fun backdropCacheSize(): Int
+    fun backdropArtFor(item: StreamItem): UiBackdropArt
+    fun backdropNeedsResolve(
+        item: StreamItem,
+        art: UiBackdropArt,
+    ): Boolean
+    fun backdropFallbackUrl(
+        art: UiBackdropArt,
+        serverBackdrop: String,
+        failedUrls: Set<String>,
+    ): String
+    fun resolveBackdropArt(item: StreamItem)
+
+    // Background-work gate (scroll/poster idle)
+    suspend fun awaitBackgroundIdle()
+    suspend fun awaitNotScrolling()
+    fun onScrollingChanged(scrolling: Boolean)
+
+    companion object {
+        /** No-data bridge for previews/tests/pre-install. */
+        val NONE: UiDataBridge = object : UiDataBridge {
+            override fun ratingCacheKey(item: StreamItem) =
+                "${item.type}|${item.name.trim().lowercase()}"
+            override fun imdbRaw(key: String): String? = null
+            override fun tmdbRaw(key: String): String? = null
+            override fun plausibleRating(rating: Double) =
+                rating > 0 && rating <= 9.5
+            override fun imdbRatingFor(item: StreamItem) = null
+            override fun resolveImdb(item: StreamItem) = Unit
+            override fun resolveTmdb(item: StreamItem) = Unit
+            override fun channelLogoFor(title: String) = ""
+            override fun resolveChannelLogo(title: String) = Unit
+            override fun backdropCacheSize() = 0
+            override fun backdropArtFor(item: StreamItem) =
+                UiBackdropArt()
+            override fun backdropNeedsResolve(
+                item: StreamItem,
+                art: UiBackdropArt,
+            ) = false
+            override fun backdropFallbackUrl(
+                art: UiBackdropArt,
+                serverBackdrop: String,
+                failedUrls: Set<String>,
+            ): String = listOf(
+                art.poster, serverBackdrop, art.backdrop,
+            ).map { it.trim() }
+                .firstOrNull {
+                    it.isNotBlank() && it !in failedUrls
+                }.orEmpty()
+            override fun resolveBackdropArt(item: StreamItem) =
+                Unit
+            override suspend fun awaitBackgroundIdle() = Unit
+            override suspend fun awaitNotScrolling() = Unit
+            override fun onScrollingChanged(scrolling: Boolean) = Unit
+        }
+    }
+}
+
+/** Installed bridge; :app sets this once at startup. */
+object UiData {
+    @Volatile
+    var bridge: UiDataBridge = UiDataBridge.NONE
+}
+
+/** Pure poster math shared by :ui/:app (was CatalogQuery). */
+object PosterMath {
+    fun posterAspect(width: Int, height: Int): Float =
+        if (width <= 0 || height <= 0) 2f / 3f
+        else (width.toFloat() / height.toFloat())
+            .coerceIn(0.5f, 1.8f)
+
+    /** Best display refresh for [fps] (was MediumLater). */
+    fun bestRefreshForFps(
+        fps: Float,
+        supported: List<Float>,
+    ): Float {
+        if (fps <= 0f || supported.isEmpty()) return 0f
+        val rates = supported.filter { it > 0f }
+            .distinct().sorted()
+        if (rates.isEmpty()) return 0f
+        fun isMultiple(rate: Float): Boolean {
+            val ratio = rate / fps
+            return kotlin.math.abs(
+                ratio - kotlin.math.round(ratio),
+            ) < 0.03f && kotlin.math.round(ratio) >= 1
+        }
+        val multiples = rates.filter { isMultiple(it) }
+        if (multiples.isNotEmpty()) return multiples.max()
+        return rates.minWithOrNull(
+            compareBy<Float> { rate ->
+                val ratio = rate / fps
+                kotlin.math.abs(
+                    ratio - kotlin.math.round(ratio)
+                        .coerceAtLeast(1f),
+                )
+            }.thenByDescending { it },
+        ) ?: 0f
+    }
+}

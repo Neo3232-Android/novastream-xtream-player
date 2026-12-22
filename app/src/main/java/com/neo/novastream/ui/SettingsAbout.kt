@@ -1,7 +1,10 @@
 package com.neo.novastream.ui
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,8 +80,10 @@ internal fun SettingsAboutGroup(vm: AppViewModel, refs: SettingsRefs) {
             }
         }
         Text(
-            "IPTV player for your own Xtream / M3U " +
-                "subscription. No content included.",
+            L10n.t(
+                "IPTV player for your own Xtream / M3U " +
+                    "subscription. No content included.",
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -90,6 +95,8 @@ internal fun SettingsAboutGroup(vm: AppViewModel, refs: SettingsRefs) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .pressBounce(licensesInteraction, 0.985f)
+                .novaFocusRing(RoundedCornerShape(14.dp))
+                .semantics(mergeDescendants = true) { role = Role.Button }
                 .clickable(
                     interactionSource = licensesInteraction,
                     indication = null,
@@ -104,14 +111,14 @@ internal fun SettingsAboutGroup(vm: AppViewModel, refs: SettingsRefs) {
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "FFmpeg audio decoder (LGPL)",
+                    L10n.t("FFmpeg audio decoder (LGPL)"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
                 )
             }
             Icon(
-                Icons.Filled.KeyboardArrowRight,
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )

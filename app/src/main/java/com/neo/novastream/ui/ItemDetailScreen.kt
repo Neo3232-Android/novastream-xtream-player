@@ -632,7 +632,7 @@ fun ItemDetailScreen(
                                 else -> "Play"
                             },
                             onClick = {
-                                onPlay(vm.playRequestFor(detail, siblings))
+                                vm.playItem(detail, siblings, onPlay = onPlay)
                             },
                             icon = Icons.Filled.PlayArrow,
                             fitText = true,
@@ -729,10 +729,13 @@ fun ItemDetailScreen(
                             if (detail.type == ContentType.SERIES) {
                                 playSeries(true)
                             } else {
-                                onPlay(
-                                    vm.playRequestFor(detail, siblings)
-                                        .copy(openWatchTogether = true)
-                                )
+                                vm.playItem(detail, siblings) {
+                                    onPlay(
+                                        it.copy(
+                                            openWatchTogether = true,
+                                        ),
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),

@@ -41,15 +41,6 @@ object CatalogQuery {
     }
 
     /**
-     * Collapse copies of one title to a single entry, keeping the
-     * best [qualityRank] copy (FHD, never 4K when a lighter copy
-     * exists); ties keep the higher known rating, then the newer
-     * copy. Copies match on type + normalized title with compatible
-     * years (equal, or either unknown) so remakes stay separate but
-     * a year-less FHD copy still collapses with its dated 4K twin.
-     * First-seen position is preserved.
-     */
-    /**
      * Identity of a title for Home repeat counting: type + normalized
      * title (quality/year tags stripped by [titleKey]), so
      * "Breaking Bad" and "Breaking Bad 4K" count as the same show.
@@ -57,9 +48,115 @@ object CatalogQuery {
     fun homeTitleKey(item: StreamItem): String =
         CanonicalId.identityKey(item)
 
+
+    // Language/dub variant tokens (audit F): titleKey strips these
+    // for MATCHING, but dedupe must not collapse a dubbed copy into
+    // a subtitled/plain one — the user loses that version choice.
+    private val variantTokenSplit = Regex("[^\\p{L}\\p{N}]+")
+    private val variantLanguages = mapOf(
+        "arabic" to "ar", "ar" to "ar", "ara" to "ar",
+        "عربي" to "ar", "العربي" to "ar", "العربيه" to "ar",
+        "english" to "en", "en" to "en", "eng" to "en",
+        "انجليزي" to "en", "الانجليزيه" to "en",
+        "hindi" to "hi", "hi" to "hi", "هندي" to "hi",
+        "urdu" to "ur", "ur" to "ur", "اردو" to "ur",
+        "turkish" to "tr", "tr" to "tr", "تركي" to "tr",
+        "french" to "fr", "fr" to "fr", "فرنسي" to "fr",
+        "german" to "de", "de" to "de", "الماني" to "de",
+        "spanish" to "es", "es" to "es", "اسباني" to "es",
+        "italian" to "it", "it" to "it", "ايطالي" to "it",
+        "korean" to "ko", "ko" to "ko", "كوري" to "ko",
+        "japanese" to "ja", "ja" to "ja", "ياباني" to "ja",
+        "tamil" to "ta", "telugu" to "te", "persian" to "fa",
+        "farsi" to "fa", "فارسي" to "fa",
+    )
+    private val dubTokens = setOf("dubbed", "dub", "مدبلج", "دبلجه")
+    private val subTokens = setOf(
+        "subbed", "subtitled", "subtitle", "subtitles", "sub",
+        "مترجم", "ترجمه",
+    )
+
+    /**
+     * Language/dub variant signature of a catalog name:
+     * "dub:ar", "sub:en", "dub+sub:ar", "multi", "lang:ar" for a
+     * bare language tag at either end ("AR - Movie", "Movie
+     * Arabic FHD"), or "" when untagged. A language word inside
+     * the title itself ("The English Patient" copies both tag
+     * lang:en) never splits copies that share it.
+     */
+    fun languageVariantKey(name: String): String {
+        val tokens = foldArabicChars(name.lowercase())
+            .split(variantTokenSplit).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return ""
+        val hasDub = tokens.any { it in dubTokens }
+        val hasSub = tokens.any { it in subTokens }
+        if (hasDub || hasSub) {
+            // An Arabic-script marker alone (مدبلج/مترجم) is an
+            // Arabic dub/sub tag even without a language word.
+            val lang = tokens.firstNotNullOfOrNull { variantLanguages[it] }
+                ?: if (tokens.any {
+                        it in dubTokens || it in subTokens
+                    } && tokens.any { token ->
+                        token.any { ch -> ch.code in 0x600..0x6FF }
+                    }
+                ) {
+                    "ar"
+                } else {
+                    ""
+                }
+            val kind = when {
+                hasDub && hasSub -> "dub+sub"
+                hasDub -> "dub"
+                else -> "sub"
+            }
+            return "$kind:$lang"
+        }
+        if ("multi" in tokens) return "multi"
+        // Bare language tag: only at an end, skipping quality/year
+        // tags ("Movie Arabic 2023 FHD", "EN | Movie").
+        val edge = tokens.filterNot {
+            it in qualityTokens && it !in variantLanguages.keys ||
+                isYearToken(it) || it in articleTokens
+        }
+        val tagged = listOfNotNull(edge.firstOrNull(), edge.lastOrNull())
+            .firstNotNullOfOrNull { variantLanguages[it] }
+        return tagged?.let { "lang:$it" } ?: ""
+    }
+
+    /**
+     * Two variants may collapse into one dedupe entry: identical
+     * signatures; an untagged copy with a bare language tag; or
+     * the same dub/sub kind where one copy omits the language
+     * ("Movie Dubbed" ~ "Movie Arabic Dubbed"). Dub vs sub vs
+     * plain vs multi, and different languages, never collapse.
+     */
+    fun languageVariantsCompatible(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (a.isEmpty() || b.isEmpty()) {
+            return (a + b).startsWith("lang:")
+        }
+        val (kindA, langA) = a.split(":", limit = 2)
+            .let { it[0] to it.getOrElse(1) { "" } }
+        val (kindB, langB) = b.split(":", limit = 2)
+            .let { it[0] to it.getOrElse(1) { "" } }
+        return kindA == kindB && kindA != "lang" &&
+            (langA.isEmpty() || langB.isEmpty())
+    }
+
+    /**
+     * Collapse copies of one title to a single entry, keeping the
+     * best [qualityRank] copy (FHD, never 4K when a lighter copy
+     * exists); ties keep the higher known rating, then the newer
+     * copy. Copies match on type + normalized title with compatible
+     * years (equal, or either unknown) so remakes stay separate but
+     * a year-less FHD copy still collapses with its dated 4K twin.
+     * Language/dub variants stay separate (see
+     * [languageVariantKey]). First-seen position is preserved.
+     */
     fun dedupeByTitle(items: List<StreamItem>): List<StreamItem> {
         val kept = ArrayList<StreamItem>(items.size)
         val keptYears = ArrayList<Int?>(items.size)
+        val keptVariants = ArrayList<String>(items.size)
         // Key -> kept indices (remakes share a key, differ by year),
         // so large pools stay linear instead of scanning kept.
         val indicesByKey = HashMap<String, MutableList<Int>>()
@@ -70,6 +167,7 @@ object CatalogQuery {
             val titleProbe =
                 "${item.type}|${titleKey(item.name).ifBlank { item.id }}"
             val year = yearOf(item)
+            val variant = languageVariantKey(item.name)
             var dup = -1
             val candidates = (
                 indicesByKey[key].orEmpty() +
@@ -79,6 +177,9 @@ object CatalogQuery {
                 // Provably different canonical ids = remakes: never
                 // collapse even when title+year match.
                 if (CanonicalId.sameTitle(kept[i], item) == false) continue
+                if (!languageVariantsCompatible(keptVariants[i], variant)) {
+                    continue
+                }
                 if (keptYears[i] == null || year == null ||
                     keptYears[i] == year ||
                     CanonicalId.sameTitle(kept[i], item) == true
@@ -90,7 +191,7 @@ object CatalogQuery {
                     indicesByKey.getOrPut(titleProbe) { ArrayList() }
                         .add(kept.size)
                 }
-                kept.add(item); keptYears.add(year)
+                kept.add(item); keptYears.add(year); keptVariants.add(variant)
             } else {
                 val existing = kept[dup]
                 // Rank/rating once each (qualityRank normalizes the
@@ -109,6 +210,7 @@ object CatalogQuery {
                 }
                 if (better) {
                     kept[dup] = item
+                    keptVariants[dup] = variant
                     if (keptYears[dup] == null) keptYears[dup] = year
                 }
             }
@@ -1435,198 +1537,28 @@ object CatalogQuery {
         return chosen.name to dedupeByTitle(spot.items).take(limit)
     }
 
-    /** Split a cast/director string into person names. */
-    fun parseCastNames(raw: String): List<String> = raw
-        .split(',', ';', '|')
-        .map { it.trim().trim('"', '\'') }
-        .filter { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-        .distinctBy { personKey(it) }
+    // Person-name logic lives in CatalogQueryPeople (audit J);
+    // these delegators keep every existing call site unchanged.
+    fun parseCastNames(raw: String): List<String> =
+        CatalogQueryPeople.parseCastNames(raw)
 
-    /**
-     * Normalized person key: lowercase, diacritics stripped, punctuation
-     * (hyphens included) collapsed to single spaces. Manual loop — the old
-     * version compiled two Regexes per call, which made actor lookup over
-     * ~48k titles take forever.
-     */
-    // Common Arabic given names -> usual Latin spelling, so the same
-    // person written كريم / Karim (etc.) keys identically.
-    private val arabicNameLatin = mapOf(
-        "كريم" to "karim", "محمد" to "mohamed", "أحمد" to "ahmed",
-        "احمد" to "ahmed", "محمود" to "mahmoud", "علي" to "ali",
-        "عمر" to "omar", "حسن" to "hassan", "حسين" to "hussein",
-        "يوسف" to "youssef", "خالد" to "khaled", "سامي" to "samy",
-        "هاني" to "hany", "طارق" to "tarek", "وليد" to "walid",
-        "عمرو" to "amr", "شريف" to "sherif", "مصطفى" to "mostafa",
-        "إبراهيم" to "ibrahim", "ابراهيم" to "ibrahim",
-        "عبد" to "abd", "الله" to "allah", "نور" to "nour",
-        "سارة" to "sara", "مريم" to "mariam", "فاطمة" to "fatma",
-        "هبة" to "heba", "دينا" to "dina", "رنا" to "rana",
-        "منى" to "mona", "هدى" to "hoda", "العزيز" to "aziz",
-        "السيد" to "elsayed", "حمدي" to "hamdy", "رضا" to "reda",
-        "سعيد" to "said", "نبيل" to "nabil", "جمال" to "gamal",
-        "كمال" to "kamal", "عادل" to "adel", "ماجد" to "maged",
-        "رامي" to "ramy", "تامر" to "tamer", "وائل" to "wael",
-        "أشرف" to "ashraf", "اشرف" to "ashraf", "هشام" to "hesham",
-        "أيمن" to "ayman", "ايمن" to "ayman", "باسم" to "basem",
-        "حاتم" to "hatem", "عماد" to "emad", "صلاح" to "salah",
-        "فريد" to "farid", "نادية" to "nadia", "ليلى" to "laila",
-        "سلمى" to "salma", "ريم" to "reem", "ياسمين" to "yasmin",
-        "منال" to "manal", "إيمان" to "iman", "ايمان" to "iman",
-        "أمل" to "amal", "امل" to "amal", "حنان" to "hanan",
-        "شيرين" to "sherine", "غادة" to "ghada", "رانيا" to "rania",
-        "داليا" to "dalia", "نسرين" to "nesrine", "هالة" to "hala",
-    )
-    private fun arabicToLatin(ch: Char): String? = when (ch) {
-        'ا', 'أ', 'إ', 'آ', 'ى' -> "a"; 'ب' -> "b"; 'ت', 'ط' -> "t"
-        'ث' -> "th"; 'ج' -> "j"; 'ح', 'ه' -> "h"; 'خ' -> "kh"
-        'د', 'ض' -> "d"; 'ذ', 'ز', 'ظ' -> "z"; 'ر' -> "r"
-        'س', 'ص' -> "s"; 'ش' -> "sh"; 'ع' -> "a"; 'غ' -> "gh"
-        'ف' -> "f"; 'ق' -> "q"; 'ك' -> "k"; 'ل' -> "l"; 'م' -> "m"
-        'ن' -> "n"; 'ة' -> "a"; 'و' -> "w"; 'ي', 'ئ' -> "i"
-        'ؤ' -> "o"; 'ء' -> ""
-        'ٱ' -> "a"; 'ی', 'ے' -> "i"; 'ک', 'گ' -> "k"
-        'ھ', 'ہ', 'ۀ' -> "h"; 'ڤ' -> "f"; 'پ' -> "b"
-        'چ' -> "j"; 'ٹ' -> "t"; 'ڈ', 'ڑ' -> "d"
-        else -> null
-    }
+    fun personKey(name: String): String =
+        CatalogQueryPeople.personKey(name)
 
-    // Precompiled once: personKey is called per cast name over the
-    // whole catalog; compiling this split Regex per call was a
-    // measurable part of that cost.
-    private val personTokenSplitRegex = Regex("[^\\p{L}\\p{N}]+")
-    private val repeatedCharRegex = Regex("(.)\\1+")
+    fun canonicalPersonName(name: String): String =
+        CatalogQueryPeople.canonicalPersonName(name)
 
-    fun personKey(name: String): String {
-        // NFKC first: Arabic presentation forms / ligatures and
-        // fullwidth digits fold to their standard letters; NFD
-        // then splits أ/إ/آ/ؤ/ئ so the hamza/madda marks drop out.
-        val decomposed = java.text.Normalizer.normalize(
-            java.text.Normalizer.normalize(
-                name.trim().lowercase(), java.text.Normalizer.Form.NFKC,
-            ),
-            java.text.Normalizer.Form.NFD,
-        ).filterNot { ch -> isArabicMark(ch) }.map { ch ->
-            when (ch) {
-                in '٠'..'٩' -> ('0' + (ch - '٠'))
-                in '۰'..'۹' -> ('0' + (ch - '۰'))
-                else -> ch
-            }
-        }.joinToString("")
-        // Whole-token Arabic name dictionary first (كريم -> karim).
-        // Every dictionary key is Arabic-script, so when the
-        // decomposed name has no Arabic-range character at all, no
-        // token can be a key and the split is skipped entirely
-        // (the common Latin-name path). Same result either way.
-        if (decomposed.any { it.code in 0x600..0x6FF }) {
-            val tokens = decomposed.split(personTokenSplitRegex)
-                .filter { it.isNotBlank() }
-            if (tokens.any { it in arabicNameLatin }) {
-                return normalizePersonTokens(
-                    tokens.joinToString(" ") {
-                        arabicNameLatin[it] ?: personKey(it)
-                    }
-                )
-            }
-        }
-        val sb = StringBuilder(decomposed.length)
-        var lastWasSpace = true
-        for (ch in decomposed) {
-            val latin = arabicToLatin(ch)
-            when {
-                ch.code in 0x300..0x36F -> Unit // combining diacritic: drop
-                latin != null -> { sb.append(latin); lastWasSpace = false }
-                ch.isLetterOrDigit() -> { sb.append(ch); lastWasSpace = false }
-                !lastWasSpace -> { sb.append(' '); lastWasSpace = true }
-            }
-        }
-        return normalizePersonTokens(sb.toString().trim())
-    }
+    fun personSkeleton(name: String): String =
+        CatalogQueryPeople.personSkeleton(name)
 
-    /** Fold Arabic/Latin name-particle variants to one canonical key. */
-    private fun normalizePersonTokens(key: String): String =
-        key.replace(" abd aziz", " abdel aziz")
-            .replace(" abd allah", " abdullah")
-            .replace(" abdelaziz", " abdel aziz")
-
-    /**
-     * Canonical English display name: Arabic names render in their
-     * usual Latin spelling (كريم عبد العزيز -> Karim Abdel Aziz);
-     * Latin names keep their original casing/spelling.
-     */
-    fun canonicalPersonName(name: String): String {
-        val trimmed = name.trim()
-        if (trimmed.none { it.code in 0x600..0x6FF }) return trimmed
-        return personKey(trimmed).split(' ')
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { trimmed }
-    }
-
-    /** Consonant skeleton: karim/krim both -> krm. */
-    fun personSkeleton(name: String): String = nameSkeleton(personKey(name))
-
-    private fun nameSkeleton(key: String): String =
-        key.split(' ').joinToString(" ") { token ->
-            // Arabic has no p/v: ب/ف spell Pitt/Victor, so fold
-            // p->b and v->f for every actor, not one special case.
-            token.map { ch ->
-                when (ch) {
-                    'p' -> 'b'
-                    'v' -> 'f'
-                    else -> ch
-                }
-            }.filter { it !in "aeiouy" }
-                .joinToString("")
-                .replace(repeatedCharRegex, "$1")
-        }
-
-    /** Token-sorted key so "Shin-hye Park" and "Park Shin Hye" collide. */
     fun personTokenKey(name: String): String =
-        personKey(name).split(' ').filter { it.isNotBlank() }.sorted().joinToString(" ")
+        CatalogQueryPeople.personTokenKey(name)
 
-    /** Classic Levenshtein edit distance with early length pruning. */
-    fun editDistance(a: String, b: String, maxDistance: Int = Int.MAX_VALUE): Int {
-        if (a == b) return 0
-        if (kotlin.math.abs(a.length - b.length) > maxDistance) return maxDistance + 1
-        var prev = IntArray(b.length + 1) { it }
-        var curr = IntArray(b.length + 1)
-        for (i in 1..a.length) {
-            curr[0] = i
-            var rowMin = curr[0]
-            for (j in 1..b.length) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                curr[j] = minOf(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
-                if (curr[j] < rowMin) rowMin = curr[j]
-            }
-            if (rowMin > maxDistance) return maxDistance + 1
-            val tmp = prev; prev = curr; curr = tmp
-        }
-        return prev[b.length]
-    }
+    fun editDistance(a: String, b: String, maxDistance: Int = Int.MAX_VALUE): Int =
+        CatalogQueryPeople.editDistance(a, b, maxDistance)
 
-    /**
-     * Smart person match tolerant of misspellings: exact key, token-order
-     * swap, token subset ("Park Shin" in "Park Shin Hye"), or small edit
-     * distance (<=1 short names, <=2 longer). Both inputs are raw names.
-     */
-    fun personMatches(query: String, candidate: String): Boolean {
-        val q = personKey(query); val c = personKey(candidate)
-        if (q.isBlank() || c.isBlank()) return false
-        if (q == c) return true
-        if (personTokenKey(query) == personTokenKey(candidate)) return true
-        val qTokens = q.split(' ').toSet(); val cTokens = c.split(' ').toSet()
-        if (qTokens.size >= 2 && cTokens.containsAll(qTokens)) return true
-        if (cTokens.size >= 2 && qTokens.containsAll(cTokens)) return true
-        // Arabic/Latin variants: كريم keys as karim via dictionary;
-        // other transliterations (krim) match by consonant skeleton.
-        val qs = nameSkeleton(q); val cs = nameSkeleton(c)
-        if (qs.length >= 3 && qs == cs && q.firstOrNull() == c.firstOrNull()) {
-            return true
-        }
-        val maxDist = if (minOf(q.length, c.length) < 8) 1 else 2
-        return editDistance(q, c, maxDist) <= maxDist
-    }
-
+    fun personMatches(query: String, candidate: String): Boolean =
+        CatalogQueryPeople.personMatches(query, candidate)
     /**
      * Inverted people index: normalized actor/director key -> titles.
      * Built once per catalog load off-main; actor tap is a map lookup
@@ -2440,7 +2372,7 @@ object CatalogQuery {
                     candidates += hamza + folded.drop(1)
                 }
             }
-            candidates.firstNotNullOfOrNull { arabicNameLatin[it] }
+            candidates.firstNotNullOfOrNull { CatalogQueryPeople.arabicNameLatin[it] }
                 ?: folded
         }
     }

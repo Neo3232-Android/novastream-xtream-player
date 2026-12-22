@@ -176,7 +176,9 @@ import com.neo.novastream.data.Taste
 import com.neo.novastream.data.LoginHtmlException
 import com.neo.novastream.data.TmdbCast
 import com.neo.novastream.data.TmdbRatings
+import com.neo.novastream.data.CleartextLoginRisk
 import com.neo.novastream.data.ThemeMode
+import com.neo.novastream.data.XtreamApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -936,10 +938,14 @@ fun ProfilesScreen(
                                 }
                             }
                             Text(
-                                if (profile.type == ProfileType.XTREAM) {
-                                    "${profile.server} · ${profile.username}"
-                                } else {
-                                    "M3U playlist"
+                                when (profile.type) {
+                                    ProfileType.XTREAM ->
+                                        "${profile.server} · ${profile.username}"
+                                    ProfileType.M3U -> "M3U playlist"
+                                    ProfileType.STALKER ->
+                                        "MAG Portal · " +
+                                            StalkerIntegration
+                                                .maskedMacFor(profile)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1031,6 +1037,32 @@ fun ProfilesScreen(
     }
 }
 
+/**
+ * Cleartext-login warning (audit F): XtreamApi classifies the
+ * entered server — scheme-less "host:8080" normalizes to http
+ * and must warn too (the old check only matched an explicit
+ * "http://" prefix). Local-network servers get softer
+ * wording; https/blank warn about nothing. Same error-text
+ * design as the previous warning.
+ */
+@Composable
+private fun CleartextLoginWarning(rawServer: String) {
+    val text = when (XtreamApi.cleartextLoginRisk(rawServer)) {
+        CleartextLoginRisk.PUBLIC ->
+            "HTTP server: login details travel unencrypted. " +
+                "Use HTTPS if your provider offers it."
+        CleartextLoginRisk.LOCAL_NETWORK ->
+            "HTTP server on your local network: login details " +
+                "travel unencrypted on this network."
+        CleartextLoginRisk.NONE -> null
+    } ?: return
+    Text(
+        text,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
 @Composable
 internal fun ProfileEditorDialog(
     vm: AppViewModel,
@@ -1047,6 +1079,12 @@ internal fun ProfileEditorDialog(
         mutableStateOf(existing?.let { vm.passwordFor(it) } ?: "")
     }
     var m3uUrl by remember { mutableStateOf(existing?.m3uUrl ?: "") }
+    var mac by remember {
+        mutableStateOf(
+            existing?.takeIf { it.type == ProfileType.STALKER }
+                ?.let { StalkerIntegration.macFor(it) } ?: "",
+        )
+    }
     var backupServer by remember { mutableStateOf(existing?.backupServer ?: "") }
     var showPassword by remember(existing?.id) { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
@@ -1147,12 +1185,21 @@ internal fun ProfileEditorDialog(
         passwordEnc = existing?.passwordEnc ?: "",
         m3uUrl = m3uUrl.trim(),
         backupServer = backupServer.trim(),
+        // Never drop identity/secret fields on edit
+        // (integration K): sync UUID and the encrypted MAC
+        // survive; saveProfile re-encrypts a changed MAC.
+        stalkerMacEnc = existing?.stalkerMacEnc ?: "",
+        syncId = existing?.syncId ?: "",
     )
 
     val valid = when (type) {
         ProfileType.XTREAM -> server.isNotBlank() && username.isNotBlank() && password.isNotBlank()
         ProfileType.M3U -> m3uUrl.isNotBlank()
+        ProfileType.STALKER -> server.isNotBlank() &&
+            com.neo.novastream.data.StalkerPortal.isValidMac(mac)
     }
+    // The secret handed to test/save: password, or MAC for MAG.
+    val secret = if (type == ProfileType.STALKER) mac else password
 
     NovaDialog(
         onDismissRequest = onDismiss,
@@ -1169,7 +1216,7 @@ internal fun ProfileEditorDialog(
                 modifier = Modifier.weight(1.15f),
                 enabled = valid,
                 onClick = {
-                    vm.saveProfile(buildProfile(), password, makeActive = true)
+                    vm.saveProfile(buildProfile(), secret, makeActive = true)
                     onSaved()
                 },
             )
@@ -1190,6 +1237,7 @@ internal fun ProfileEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NovaChip(label = L10n.t("Xtream Codes"), selected = type == ProfileType.XTREAM, onClick = { type = ProfileType.XTREAM })
                     NovaChip(label = L10n.t("M3U playlist"), selected = type == ProfileType.M3U, onClick = { type = ProfileType.M3U })
+                    NovaChip(label = L10n.t("MAG Portal"), selected = type == ProfileType.STALKER, onClick = { type = ProfileType.STALKER })
                 }
                 // Paste an account link / QR payload, scan a QR with
                 // an installed scanner, or import an M3U file.
@@ -1262,13 +1310,7 @@ internal fun ProfileEditorDialog(
                         shape = RoundedCornerShape(18.dp),
                         colors = novaFieldColors(),
                     )
-                    if (server.trim().startsWith("http://", ignoreCase = true)) {
-                        Text(
-                            "HTTP server: login details travel unencrypted. Use HTTPS if your provider offers it.",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    CleartextLoginWarning(server)
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
@@ -1319,6 +1361,28 @@ internal fun ProfileEditorDialog(
                         shape = RoundedCornerShape(18.dp),
                         colors = novaFieldColors(),
                     )
+                    CleartextLoginWarning(backupServer)
+                } else if (type == ProfileType.STALKER) {
+                    OutlinedTextField(
+                        value = server,
+                        onValueChange = { server = it },
+                        label = { Text(L10n.t("Portal address")) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
+                    )
+                    CleartextLoginWarning(server)
+                    OutlinedTextField(
+                        value = mac,
+                        onValueChange = { mac = it },
+                        label = { Text(L10n.t("MAC address")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = novaFieldColors(),
+                    )
                 } else {
                     OutlinedTextField(
                         value = if (m3uUrl.startsWith("file://")) {
@@ -1332,6 +1396,10 @@ internal fun ProfileEditorDialog(
                         shape = RoundedCornerShape(18.dp),
                         colors = novaFieldColors(),
                     )
+                    // Playlist URLs often embed the login too.
+                    if (!m3uUrl.startsWith("file://")) {
+                        CleartextLoginWarning(m3uUrl)
+                    }
                 }
                 fun runTest(alternate: String? = null) {
                     testing = true
@@ -1339,7 +1407,7 @@ internal fun ProfileEditorDialog(
                     testDiagnostic = null
                     workedPreset = null
                     scope.launch {
-                        vm.testProfile(buildProfile(), password, alternate)
+                        vm.testProfile(buildProfile(), secret, alternate)
                             .onSuccess { result ->
                                 testOk = true
                                 alternatePreset = null
@@ -1355,6 +1423,8 @@ internal fun ProfileEditorDialog(
                                             append(formatEpochDate(account.expDate))
                                         }
                                         append('.')
+                                    } else if (type == ProfileType.STALKER) {
+                                        append("Portal accepted the MAC address.")
                                     } else {
                                         append("Playlist loaded successfully.")
                                     }
@@ -1459,7 +1529,7 @@ internal fun ProfileEditorDialog(
                     icon = Icons.Filled.Check,
                     onClick = {
                         vm.saveProfile(
-                            buildProfile(), password,
+                            buildProfile(), secret,
                             makeActive = true,
                         )
                         onSaved()
@@ -1469,10 +1539,13 @@ internal fun ProfileEditorDialog(
                 )
                 if (!valid) {
                     Text(
-                        if (type == ProfileType.XTREAM) {
-                            "Fill server, username and password to add it."
-                        } else {
-                            "Add a playlist URL or file to add it."
+                        when (type) {
+                            ProfileType.XTREAM ->
+                                "Fill server, username and password to add it."
+                            ProfileType.M3U ->
+                                "Add a playlist URL or file to add it."
+                            ProfileType.STALKER ->
+                                "Add the portal address and a valid MAC address."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

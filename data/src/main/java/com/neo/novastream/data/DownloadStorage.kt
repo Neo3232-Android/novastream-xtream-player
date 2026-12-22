@@ -53,6 +53,31 @@ object DownloadStorage {
         return usableBytes >= neededBytes + SPACE_MARGIN_BYTES
     }
 
+    /**
+     * User storage cap (audit v1.2.226 overshoot): the start-time
+     * check only compared finished bytes, so one large download
+     * could blow far past the cap. The download gate re-checks
+     * this while writing: [otherBytes] is every other entry's
+     * finished/subtitle bytes plus other in-flight progress, and
+     * [thisBytes] is this download's bytes so far. A cap of 0 (or
+     * less) means unlimited. Pure + unit-tested.
+     */
+    fun exceedsStorageCap(
+        limitMb: Int,
+        otherBytes: Long,
+        thisBytes: Long,
+    ): Boolean {
+        if (limitMb <= 0) return false
+        val limitBytes = limitMb.toLong() * 1024L * 1024L
+        return otherBytes.coerceAtLeast(0L) +
+            thisBytes.coerceAtLeast(0L) > limitBytes
+    }
+
+    /** Finished + subtitle bytes an entry accounts for. */
+    fun entryBytes(entry: DownloadEntry): Long =
+        entry.sizeBytes.coerceAtLeast(0L) +
+            entry.subtitles.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
     /** Human size for totals/free-space UI. Pure + unit-tested. */
     fun formatBytes(bytes: Long): String {
         if (bytes < 0) return "Unknown"

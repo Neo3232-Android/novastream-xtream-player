@@ -212,6 +212,190 @@ import com.neo.novastream.ui.pressBounce
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.delay
 
+/**
+ * Audit C player policies (pure + unit-tested): adaptive Auto
+ * cap under Data saver, live-drawer preconnect targets,
+ * subtitle provider fallback/ranking, scrub-thumbnail policy.
+ * No automatic quality/version picking anywhere here: the cap
+ * only bounds the adaptive (Auto) ladder on metered data, a
+ * manual quality override remains the user's choice.
+ */
+object PlayerAuditC {
+
+    /** Data-saver adaptive ceiling: ~480p-class bitrate. */
+    const val DATA_SAVER_MAX_BITRATE: Int = 1_500_000
+
+    /**
+     * Max adaptive video bitrate, or [Int.MAX_VALUE] for no
+     * cap. Mirrors NetworkGate semantics: Data saver only
+     * bites on a connected metered network, so Wi-Fi playback
+     * is never silently degraded.
+     */
+    fun adaptiveCapBitrate(
+        dataSaver: Boolean,
+        connected: Boolean,
+        metered: Boolean,
+    ): Int = if (dataSaver && connected && metered) {
+        DATA_SAVER_MAX_BITRATE
+    } else {
+        Int.MAX_VALUE
+    }
+
+    /**
+     * Origins worth preconnecting when the live drawer opens:
+     * the backup server first (zap/failover target), then
+     * distinct M3U channel origins, capped. Preconnect is
+     * DNS/TCP/TLS only (PlaybackNet HEAD "/") — never a stream
+     * fetch, so the max-1 slot and the current channel are
+     * untouched. The current origin is already connected and
+     * excluded. Credential paths never leave the device:
+     * origins carry no path/query.
+     */
+    fun drawerPreconnectOrigins(
+        currentUrl: String,
+        fallbackUrl: String,
+        channelUrls: List<String>,
+        cap: Int = 4,
+    ): List<String> {
+        val current = PlaybackTuning.originOf(currentUrl)
+        val origins = LinkedHashSet<String>()
+        PlaybackTuning.originOf(fallbackUrl)?.let { origins += it }
+        for (url in channelUrls) {
+            if (origins.size >= cap) break
+            PlaybackTuning.originOf(url)?.let { origins += it }
+        }
+        origins.remove(current)
+        return origins.take(cap)
+    }
+
+    private val qualityTokens = listOf(
+        "2160p", "1080p", "720p", "480p", "4k",
+    )
+    private val sourceTokens = listOf(
+        "web-dl", "webrip", "bluray", "blu-ray", "hdtv", "hdrip",
+    )
+
+    /**
+     * Rank subtitle results for THIS stream: exact episode
+     * token wins, a wrong-episode release is buried, quality/
+     * source tokens matching the stream hint help, hearing-
+     * impaired/AI and ASS (styling stripped in overlay) rank
+     * below plain SRT/VTT. Duplicates (same download URL, or
+     * same release+language+format — the provider's hash-less
+     * duplicates) collapse to the first occurrence. A true
+     * file-hash match is impossible here: hashing needs the
+     * video bytes, and fetching them would spend the max-1
+     * connection.
+     */
+    fun rankSubtitles(
+        results: List<SubtitleSearch.Result>,
+        season: Int?,
+        episode: Int?,
+        streamHint: String,
+    ): List<SubtitleSearch.Result> {
+        val hint = streamHint.lowercase()
+        val seen = HashSet<String>()
+        val deduped = results.filter { result ->
+            val key = result.downloadUrl.ifBlank {
+                result.releaseName.lowercase() + "|" +
+                    result.language + "|" + result.format
+            }
+            seen.add(key)
+        }
+        fun score(result: SubtitleSearch.Result): Int {
+            val release = result.releaseName.lowercase()
+            var value = 0
+            // Provider-verified exact file-hash match beats
+            // every heuristic below.
+            if (result.hashMatch) value += 100
+            if (season != null && episode != null) {
+                val exact = "s" +
+                    season.toString().padStart(2, '0') + "e" +
+                    episode.toString().padStart(2, '0')
+                val anyEpisode = Regex("s\\d{1,2}e\\d{1,3}")
+                value += when {
+                    exact in release -> 40
+                    anyEpisode.containsMatchIn(release) -> -40
+                    else -> 0
+                }
+            }
+            for (token in qualityTokens) {
+                if (token in release && token in hint) value += 15
+            }
+            for (token in sourceTokens) {
+                if (token in release && token in hint) value += 10
+            }
+            value += when (result.format.lowercase()) {
+                "srt" -> 10
+                "vtt" -> 8
+                "ass", "ssa" -> 4
+                else -> 0
+            }
+            if (result.hearingImpaired) value -= 30
+            if (result.aiGenerated) value -= 20
+            if (result.bytes in 10_000L..2_000_000L) value += 5
+            return value
+        }
+        return deduped.sortedByDescending { score(it) }
+    }
+
+    enum class SubtitleDelayRoute {
+        /** Embedded track (incl. ASS/PGS bitmap cues) shifted
+         *  by DelayedTextRenderer. */
+        EMBEDDED_RENDERER,
+
+        /** External file cues shifted at overlay lookup. */
+        OVERLAY,
+
+        /** No delay path (external PGS bitmap file). */
+        NONE,
+    }
+
+    /**
+     * Where subtitle delay applies. Embedded ASS and PGS both
+     * reach the text renderer as timed cues, so the delay
+     * renderer shifts them; external ASS/SRT/VTT shift at
+     * overlay cue lookup; an external PGS file has no cue
+     * text to shift and is not a supported external format.
+     */
+    fun subtitleDelayRoute(
+        external: Boolean,
+        format: String,
+    ): SubtitleDelayRoute {
+        val clean = format.lowercase().trim()
+            .removePrefix(".")
+        return when {
+            !external -> SubtitleDelayRoute.EMBEDDED_RENDERER
+            clean in setOf("srt", "vtt", "ass", "ssa") ->
+                SubtitleDelayRoute.OVERLAY
+            else -> SubtitleDelayRoute.NONE
+        }
+    }
+
+    /**
+     * Scrub-thumbnail policy. Remote streams are NEVER
+     * thumbnailed by extraction: a second connection for
+     * frames would spend the max-1 slot (and hand the
+     * credential URL to a retriever). Only local downloads
+     * may be extracted, in bounded time buckets so a long
+     * movie cannot cache unbounded bitmaps.
+     */
+    fun scrubThumbnailsAllowed(url: String): Boolean =
+        url.startsWith("file:") || url.startsWith("content:")
+
+    /** Bucket start for [positionMs]; bucket size grows so
+     *  at most ~240 thumbnails span the title. */
+    fun scrubThumbnailBucketMs(
+        positionMs: Long,
+        durationMs: Long,
+    ): Long {
+        if (durationMs <= 0L) return 0L
+        val bucketSize = maxOf(5_000L, durationMs / 240L)
+        return (positionMs.coerceIn(0L, durationMs) /
+            bucketSize) * bucketSize
+    }
+}
+
 @androidx.media3.common.util.UnstableApi
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -1027,6 +1211,35 @@ fun PlayerScreen(
         } == true
 
     val wtSession by WatchTogetherSession.state.collectAsStateWithLifecycle()
+
+    // Audit C adaptive Auto cap: Data saver bounds the
+    // adaptive ladder on metered data only. Bitrate cap (not
+    // size) so the quality sheet's Auto tap, which clears max
+    // size, cannot silently drop the data-saver ceiling; a
+    // manual quality override stays the user's explicit pick.
+    val dataSaverState = rememberUpdatedState(settings.dataSaver)
+    fun applyAdaptiveCap() {
+        val net = NetworkMonitor.current(context)
+        val cap = PlayerAuditC.adaptiveCapBitrate(
+            dataSaver = dataSaverState.value,
+            connected = net.connected,
+            metered = net.metered,
+        )
+        runCatching {
+            if (player.trackSelectionParameters
+                    .maxVideoBitrate != cap
+            ) {
+                player.trackSelectionParameters =
+                    player.trackSelectionParameters.buildUpon()
+                        .setMaxVideoBitrate(cap)
+                        .build()
+            }
+        }
+    }
+    LaunchedEffect(settings.dataSaver, player) {
+        applyAdaptiveCap()
+    }
+
     val epgProgramsState = remember(request.itemId) {
         mutableStateOf<List<EpgProgram>>(emptyList())
     }
@@ -1040,6 +1253,20 @@ fun PlayerScreen(
         mutableStateOf<List<EpgProgram>?>(null)
     }
     var catchupPrograms by catchupProgramsState
+    // Audit C live-drawer preconnect (never prebuffer): warm
+    // DNS/TCP/TLS to the backup/M3U origins while the drawer
+    // is open so a zap skips the handshake. No stream fetch,
+    // no credential path, max-1 slot untouched.
+    LaunchedEffect(showChannelDrawer) {
+        if (showChannelDrawer) {
+            PlayerAuditC.drawerPreconnectOrigins(
+                currentUrl = activePlaybackUrl,
+                fallbackUrl = request.fallbackUrl,
+                channelUrls = liveChannels.map { it.directUrl } +
+                    request.liveSiblings.map { it.directUrl },
+            ).forEach { origin -> PlaybackNet.preconnect(origin) }
+        }
+    }
     // Current channel as a catalog item (drawer highlight,
     // Start Over / catch-up for the channel being watched).
     val currentLiveItem = remember(
@@ -1057,6 +1284,39 @@ fun PlayerScreen(
             onFetchFullEpg(channel.id)
         }.getOrDefault(emptyList())
     }
+    /**
+     * Subtitle search with stream-aware ranking (audit C).
+     * The stream hint is title/ext only — never the
+     * credential URL.
+     */
+    suspend fun searchSubtitlesRanked(
+        title: String,
+        language: String,
+        imdbId: String?,
+        season: Int?,
+        episode: Int?,
+    ): List<SubtitleSearch.Result> {
+        // Provider fallback (IMDb/episode -> IMDb -> title)
+        // lives inside SubtitleSearch.search; here results are
+        // re-ranked for this episode/quality/hash instead of
+        // provider order.
+        val results = runCatching {
+            SubtitleSearch.search(
+                title = title,
+                language = language,
+                imdbId = imdbId,
+                season = season,
+                episode = episode,
+            )
+        }.getOrDefault(emptyList())
+        return PlayerAuditC.rankSubtitles(
+            results = results,
+            season = season,
+            episode = episode,
+            streamHint = request.title + " " + request.ext,
+        )
+    }
+
     /**
      * Arabic SRT bytes for the DLNA sidecar (Batch B, opt-in).
      * Prefers the subtitle already applied on the phone; else
@@ -1112,28 +1372,37 @@ fun PlayerScreen(
             val imdbId = runCatching {
                 ImdbRatings.ensureImdbId(item)
             }.getOrNull()
-            val results = SubtitleSearch.search(
+            val results = searchSubtitlesRanked(
                 title = item.name,
                 language = "ar",
                 imdbId = imdbId,
                 season = episode?.season,
                 episode = episode?.episodeNum,
             )
-            val best = results.firstOrNull()
-                ?: return@runCatching null
-            val file = SubtitleSearch.download(
-                best, context.cacheDir, 0L,
-            ) ?: return@runCatching null
-            val srt = SubtitleSearch.toSrt(
-                file.readBytes(), best.format, subtitleDelayMs,
-            )
-            if (srt.isNotBlank() &&
-                SubtitleSearch.isArabic(best.language, srt)
-            ) {
-                srt.toByteArray(Charsets.UTF_8)
-            } else {
-                null
+            // Ranked fallback: a dead download or a
+            // non-Arabic payload tries the next result
+            // instead of casting without captions.
+            for (candidate in results.take(3)) {
+                val file = runCatching {
+                    SubtitleSearch.download(
+                        candidate, context.cacheDir, 0L,
+                    )
+                }.getOrNull() ?: continue
+                val srt = runCatching {
+                    SubtitleSearch.toSrt(
+                        file.readBytes(), candidate.format,
+                        subtitleDelayMs,
+                    )
+                }.getOrDefault("")
+                if (srt.isNotBlank() &&
+                    SubtitleSearch.isArabic(candidate.language, srt)
+                ) {
+                    return@runCatching srt.toByteArray(
+                        Charsets.UTF_8,
+                    )
+                }
             }
+            null
         }.getOrNull()
     }
 
@@ -1244,37 +1513,74 @@ fun PlayerScreen(
                 val token = claimCast(
                     CastOwnership.Owner.CHROMECAST,
                 )
-                player.pause(); player.stop()
-                CastSupport.load(
-                    session = session,
-                    url = activePlaybackUrl,
-                    title = request.title,
-                    posterUrl = request.icon,
+                val liveNow = request.type == ContentType.LIVE &&
+                    !request.isCatchup
+                // Audit C: the next episode also goes through
+                // the phone relay token URL. This is an
+                // automatic transition with nobody present to
+                // consent to a direct credential send, so when
+                // no relay is available the episode resumes on
+                // the phone at its exact spot instead of
+                // leaking the login to the TV.
+                val relay = DlnaRelay.start(
+                    context = context,
+                    upstreamUrl = activePlaybackUrl,
                     ext = request.ext,
-                    isLive = request.type == ContentType.LIVE &&
-                        !request.isCatchup,
-                    startMs = if (request.type ==
-                        ContentType.LIVE && !request.isCatchup
-                    ) 0L
-                    else request.resumePositionMs,
-                    subtitleUrl = lastSubtitleUrl,
-                    subtitleLanguage = lastSubtitleLanguage,
-                ) { ok, message ->
-                    if (!CastGate.isCurrent(token)) {
-                        return@load
+                    userAgent = settings.effectiveUserAgent(),
+                    headers = request.httpHeaders,
+                    isLive = liveNow,
+                )
+                val route = CastCredentialGuard.route(
+                    activePlaybackUrl,
+                    relay?.url.orEmpty(),
+                    directConsent = false,
+                )
+                if (route == CastCredentialGuard.Route
+                        .NEEDS_CONSENT ||
+                    route == CastCredentialGuard.Route.UNSUPPORTED
+                ) {
+                    releaseCast(token)
+                    castActive = false
+                    castStatus = CastCredentialGuard.DIRECT_WARNING
+                    player.prepare()
+                    if (!liveNow &&
+                        request.resumePositionMs > 0L
+                    ) {
+                        exactPhoneSeekTo(request.resumePositionMs)
                     }
-                    castActive = ok
-                    castStatus = message
-                    if (!ok) {
-                        releaseCast(token)
-                        player.prepare()
-                        if (!(request.type == ContentType.LIVE &&
-                                !request.isCatchup) &&
-                            request.resumePositionMs > 0L
-                        ) {
-                            player.seekTo(request.resumePositionMs)
+                    player.play()
+                } else {
+                    player.pause(); player.stop()
+                    CastSupport.load(
+                        session = session,
+                        url = relay?.url ?: activePlaybackUrl,
+                        title = request.title,
+                        posterUrl = request.icon,
+                        ext = request.ext,
+                        isLive = liveNow,
+                        startMs = if (liveNow) 0L
+                        else request.resumePositionMs,
+                        subtitleUrl = lastSubtitleUrl,
+                        subtitleLanguage = lastSubtitleLanguage,
+                    ) { ok, message ->
+                        if (!CastGate.isCurrent(token)) {
+                            return@load
                         }
-                        player.play()
+                        castActive = ok
+                        castStatus = message
+                        if (!ok) {
+                            releaseCast(token)
+                            DlnaRelay.stop()
+                            player.prepare()
+                            if (!liveNow &&
+                                request.resumePositionMs > 0L
+                            ) {
+                                exactPhoneSeekTo(
+                                    request.resumePositionMs,
+                                )
+                            }
+                            player.play()
+                        }
                     }
                 }
             }
@@ -1907,6 +2213,13 @@ fun PlayerScreen(
                     castMediaTitle.isBlank()))
         ) {
             if (CastGate.release(held)) {
+                // Audit C: a dead Chromecast's relay token
+                // must not keep serving the stream on the LAN.
+                if (held.owner ==
+                    CastOwnership.Owner.CHROMECAST
+                ) {
+                    DlnaRelay.stop()
+                }
                 player.prepare()
                 if (!isLive && request.resumePositionMs > 0L) {
                     player.seekTo(request.resumePositionMs)
@@ -2077,8 +2390,15 @@ fun PlayerScreen(
             // the TV playing; only tear the relay down when no
             // cast owns playback. Checking dlnaDevice alone
             // killed a cast whose adoption was still verifying.
+            // Audit C: a Chromecast cast also owns the relay
+            // now (the TV fetches through the phone), so
+            // leaving this screen keeps it serving; the
+            // stale-gate cleanup above tears it down when the
+            // cast is found dead on re-entry.
             val castOwns = CastGate.currentToken()?.owner ==
                 CastOwnership.Owner.DLNA ||
+                CastGate.currentToken()?.owner ==
+                CastOwnership.Owner.CHROMECAST ||
                 (DlnaRelay.castDevice != null &&
                     (DlnaRelay.castState ==
                         DlnaRelay.CastState.LIVE ||
@@ -2465,6 +2785,16 @@ fun PlayerScreen(
             if (session.subtitlesOff || externalShowing) {
                 builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             }
+            // Audit C: adaptive Auto cap from the first frame
+            // (Data saver + metered only; see applyAdaptiveCap).
+            val netSnapshot = NetworkMonitor.current(context)
+            builder.setMaxVideoBitrate(
+                PlayerAuditC.adaptiveCapBitrate(
+                    dataSaver = settings.dataSaver,
+                    connected = netSnapshot.connected,
+                    metered = netSnapshot.metered,
+                )
+            )
             player.trackSelectionParameters = builder.build()
         }
         player.setMediaItem(mediaItem)
@@ -2616,6 +2946,7 @@ fun PlayerScreen(
         NetworkMonitor.ensureStarted(context)
         var wasConnected = NetworkMonitor.snapshot.connected
         val listener: (com.neo.novastream.data.NetSnapshot) -> Unit = { snap ->
+            applyAdaptiveCap()
             if (!wasConnected && snap.connected && errorText != null && player.playWhenReady && !localStoppedForHandoff) {
                 Diagnostics.event("network_regain_retry")
                 loadPlaybackUrl(activePlaybackUrl, recoveryResumeMs())
@@ -3005,14 +3336,14 @@ fun PlayerScreen(
             val imdbId = runCatching {
                 ImdbRatings.ensureImdbId(item)
             }.getOrNull()
-            val results = SubtitleSearch.search(
+            val results = searchSubtitlesRanked(
                 title = item.name,
                 language = language,
                 imdbId = imdbId,
                 season = episode?.season,
                 episode = episode?.episodeNum,
             )
-            val best = results.firstOrNull() ?: return@runCatching false
+            if (results.isEmpty()) return@runCatching false
             // Applying is overlay-only now (no media-item
             // reload, no rebuffer), so it can land as soon as
             // the search returns — no stable-buffer wait.
@@ -3021,7 +3352,16 @@ fun PlayerScreen(
             ) {
                 return@runCatching false
             }
-            applyOnlineSubtitle(best)
+            // Ranked fallback: dead/non-parsing downloads
+            // try the next result (bounded, overlay-only).
+            var appliedOk = false
+            for (candidate in results.take(3)) {
+                if (applyOnlineSubtitle(candidate)) {
+                    appliedOk = true
+                    break
+                }
+            }
+            appliedOk
         }.getOrDefault(false)
         gestureHint = if (applied) {
             "Subtitles applied for this episode"

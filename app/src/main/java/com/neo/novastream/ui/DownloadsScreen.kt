@@ -233,6 +233,11 @@ internal fun DownloadedEpisodeCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRetry: () -> Unit,
+    // Bundled-subtitle retry (integration K): shown only
+    // when the configured subtitle language is missing.
+    subtitleMissing: Boolean = false,
+    subtitleRetrying: Boolean = false,
+    onRetrySubtitle: () -> Unit = {},
 ) {
     val (season, episodeNum) = DownloadGroups.seasonEpisode(entry)
     val downloading = status == DownloadManager.STATUS_RUNNING ||
@@ -614,6 +619,22 @@ internal fun DownloadedEpisodeCard(
                     )
                 }
             }
+            if (subtitleMissing && playable) {
+                Spacer(Modifier.height(8.dp))
+                GlassButton(
+                    text = if (subtitleRetrying) {
+                        L10n.t("Searching subtitles…")
+                    } else {
+                        L10n.t("Retry subtitles")
+                    },
+                    icon = Icons.Filled.Refresh,
+                    small = true,
+                    compact = true,
+                    enabled = !subtitleRetrying,
+                    onClick = onRetrySubtitle,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -656,6 +677,26 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
     // retry first re-fetches the title/episode async).
     var retryPollUntil by remember { mutableStateOf(0L) }
     var pendingDelete by remember { mutableStateOf<DownloadEntry?>(null) }
+    var subtitleRetryingIds by remember {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    fun retrySubtitle(entry: DownloadEntry) {
+        if (entry.downloadId in subtitleRetryingIds) return
+        subtitleRetryingIds = subtitleRetryingIds + entry.downloadId
+        vm.retryDownloadSubtitle(entry) { ok ->
+            subtitleRetryingIds =
+                subtitleRetryingIds - entry.downloadId
+            NovaToast.makeText(
+                context,
+                if (ok) {
+                    L10n.t("Subtitles added")
+                } else {
+                    L10n.t("No subtitles found")
+                },
+                NovaToast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     // Bulk actions awaiting confirmation: entries + scope label.
     var pendingStopAll by remember {
         mutableStateOf<Pair<List<DownloadEntry>, String>?>(null)
@@ -1143,6 +1184,15 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                                 ).show()
                             }
                         },
+                        subtitleMissing = DownloadsViewModel
+                            .needsSubtitle(
+                                entry,
+                                state.settings
+                                    .downloadSubtitleLanguage,
+                            ),
+                        subtitleRetrying = entry.downloadId in
+                            subtitleRetryingIds,
+                        onRetrySubtitle = { retrySubtitle(entry) },
                     )
                 } else GlassCard(
                     onClick = {
@@ -1243,6 +1293,25 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                                     } else {
                                         "Pause download"
                                     },
+                                )
+                            }
+                        }
+                        if (playable &&
+                            DownloadsViewModel.needsSubtitle(
+                                entry,
+                                state.settings
+                                    .downloadSubtitleLanguage,
+                            )
+                        ) {
+                            IconButton(
+                                onClick = { retrySubtitle(entry) },
+                                enabled = entry.downloadId !in
+                                    subtitleRetryingIds,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription =
+                                        L10n.t("Retry subtitles"),
                                 )
                             }
                         }

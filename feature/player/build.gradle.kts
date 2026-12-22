@@ -17,6 +17,15 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    // Audit E: lint is a gate in every module (CI runs
+    // lintDebug+lintRelease per module), not just :app. Errors
+    // fail; warnings stay warnings until the existing backlog is
+    // triaged -- flipping warningsAsErrors blind would turn CI
+    // red on pre-existing findings nobody has reviewed.
+    lint {
+        abortOnError = true
+        checkDependencies = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -33,26 +42,30 @@ kotlin {
 }
 
 dependencies {
-    api(project(":ui"))
-    api(project(":data"))
-    api(libs.kotlinx.coroutines.android)
-    api(libs.androidx.core.ktx)
-    api(libs.androidx.activity.compose)
-    api(libs.androidx.lifecycle.runtime.compose)
-    api(platform(libs.compose.bom))
-    api(libs.compose.ui)
-    api(libs.compose.ui.graphics)
-    api(libs.compose.material3)
-    api(libs.compose.material.icons.extended)
-    api(libs.media3.exoplayer)
-    api(libs.media3.exoplayer.hls)
-    api(libs.media3.exoplayer.dash)
-    api(libs.media3.ui)
-    api(libs.media3.session)
-    api(libs.media3.datasource.okhttp)
-    api(libs.media3.ffmpeg.decoder)
-    api(libs.okhttp)
-    api(libs.play.services.cast.framework)
-    api(libs.androidx.mediarouter)
-    api(libs.androidx.appcompat)
+    // implementation throughout (audit E): the only consumer is
+    // :app, which declares :ui/:data/Compose/coroutines/Media3/
+    // OkHttp/Cast/mediarouter/appcompat itself. The player must
+    // not leak its whole playback stack into every consumer.
+    implementation(project(":ui"))
+    implementation(project(":data"))
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.graphics)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.extended)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.exoplayer.dash)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.session)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.ffmpeg.decoder)
+    implementation(libs.okhttp)
+    implementation(libs.play.services.cast.framework)
+    implementation(libs.androidx.mediarouter)
+    implementation(libs.androidx.appcompat)
 }

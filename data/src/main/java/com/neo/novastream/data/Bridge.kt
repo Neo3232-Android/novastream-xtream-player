@@ -391,7 +391,11 @@ class BridgeClient(
                     val remoteState = BridgeCrypto.decryptState(
                         identity, iv, ciphertext,
                     )
-                    merged = BridgeCrypto.mergeStates(merged, remoteState)
+                    // Cross-platform winner rule (integration K),
+                    // same merge the SyncViewModel applies.
+                    merged = BridgeSync.mergeCrossPlatform(
+                        merged, remoteState,
+                    )
                 }
                 404 -> Unit
                 else -> throw BridgeHttpException(

@@ -79,10 +79,15 @@ class WatchTogetherSecurityTest {
     }
 
     @Test
-    fun legacyAndNewCodesBothJoinableOthersRejected() {
-        // Old 8-char codes still join (same topic/key derivation).
-        assertTrue(WatchTogether.isJoinableRoomCode("ABCD-2345"))
-        assertTrue(WatchTogether.isJoinableRoomCode("abcd2345"))
+    fun legacyCodesDroppedNewCodesJoinableOthersRejected() {
+        // Legacy drop (audit C): pre-hardening 8-char codes no
+        // longer join; they are only recognized so the UI can
+        // say the room is from an old version.
+        assertFalse(WatchTogether.isJoinableRoomCode("ABCD-2345"))
+        assertFalse(WatchTogether.isJoinableRoomCode("abcd2345"))
+        assertTrue(WatchTogether.isLegacyRoomCode("ABCD-2345"))
+        assertTrue(WatchTogether.isLegacyRoomCode("abcd2345"))
+        assertFalse(WatchTogether.isLegacyRoomCode(code))
         // New 12-char codes, with or without grouping/lowercase.
         assertTrue(WatchTogether.isJoinableRoomCode(code))
         assertTrue(WatchTogether.isJoinableRoomCode("abcdefghjkmn"))
@@ -97,7 +102,8 @@ class WatchTogetherSecurityTest {
     @Test
     fun codeDerivationUnchangedForCrossVersionRooms() {
         // Same normalized code -> same topic/key regardless of
-        // grouping or case, so old and new apps meet in one room.
+        // grouping or case (derivation is unchanged; legacy
+        // 8-char codes are rejected at join, not here).
         assertEquals(
             WatchTogether.topicFor("ABCD-2345"),
             WatchTogether.topicFor("abcd2345"),

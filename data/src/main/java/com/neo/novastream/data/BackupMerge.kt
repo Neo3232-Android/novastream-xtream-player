@@ -62,6 +62,15 @@ object BackupMerge {
                         } else {
                             ""
                         },
+                        // Same rule for the MAG MAC: only an
+                        // encrypted backup (re-encrypted for
+                        // this device by the caller) may plant
+                        // one; a plain backup never does.
+                        stalkerMacEnc = if (keepPasswords) {
+                            profile.stalkerMacEnc
+                        } else {
+                            ""
+                        },
                     ),
                 )
                 knownIds.add(safeId)
@@ -295,5 +304,32 @@ object BackupMerge {
             profileId = profileId,
             storageUri = "",
         )
+    }
+
+    /**
+     * Merge existing + imported download metadata (audit
+     * v1.2.226: the import path truncated the merged list to
+     * 100, silently dropping entries past that). Existing rows
+     * win on identity, imported rows append, and the result is
+     * capped at the same [BackupLimits.MAX_DOWNLOADS] the rest
+     * of the app enforces (entry creation also caps at 1000) —
+     * never at 100.
+     */
+    fun mergeDownloads(
+        existing: List<DownloadEntry>,
+        imported: List<DownloadEntry>,
+        cap: Int = BackupLimits.MAX_DOWNLOADS,
+    ): List<DownloadEntry> {
+        fun identity(entry: DownloadEntry): List<Any> = listOf(
+            entry.profileId, entry.type, entry.itemId,
+            entry.episodeId, entry.fileName,
+        )
+        val seen = HashSet<List<Any>>()
+        val merged = ArrayList<DownloadEntry>()
+        for (entry in existing + imported) {
+            if (seen.add(identity(entry))) merged.add(entry)
+            if (merged.size >= cap) break
+        }
+        return merged
     }
 }

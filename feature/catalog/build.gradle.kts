@@ -15,6 +15,15 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    // Audit E: lint is a gate in every module (CI runs
+    // lintDebug+lintRelease per module), not just :app. Errors
+    // fail; warnings stay warnings until the existing backlog is
+    // triaged -- flipping warningsAsErrors blind would turn CI
+    // red on pre-existing findings nobody has reviewed.
+    lint {
+        abortOnError = true
+        checkDependencies = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -31,12 +40,16 @@ kotlin {
 }
 
 dependencies {
-    api(project(":ui"))
-    api(project(":data"))
-    api(libs.kotlinx.coroutines.android)
-    api(platform(libs.compose.bom))
-    api(libs.compose.ui)
-    api(libs.compose.ui.graphics)
-    api(libs.compose.material3)
-    api(libs.compose.material.icons.extended)
+    // implementation throughout (audit E): the only consumer is
+    // :app, which declares :ui/:data/Compose/coroutines itself.
+    // A feature module must not become a transitive-dependency
+    // shortcut for the app.
+    implementation(project(":ui"))
+    implementation(project(":data"))
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.graphics)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.extended)
 }

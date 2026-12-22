@@ -49,7 +49,7 @@ internal fun SettingsDataGroup(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "Cache",
+                L10n.t("Cache"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -66,11 +66,13 @@ internal fun SettingsDataGroup(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    if (breakdown == null) {
-                        "Measuring…"
-                    } else {
-                        fmt(breakdown.totalBytes) + " total"
-                    },
+                    L10n.t(
+                        if (breakdown == null) {
+                            "Measuring…"
+                        } else {
+                            fmt(breakdown.totalBytes) + " total"
+                        },
+                    ),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = NovaColors.Cyan,
@@ -78,7 +80,7 @@ internal fun SettingsDataGroup(
             }
         }
         Text(
-            if (breakdown == null) {
+            L10n.t(if (breakdown == null) {
                 "Measuring cache…"
             } else {
                 "Catalog ${fmt(breakdown.catalogBytes)} · " +
@@ -91,7 +93,7 @@ internal fun SettingsDataGroup(
                     } else {
                         ""
                     }
-            },
+            }),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
         )
@@ -141,8 +143,10 @@ internal fun SettingsDataGroup(
             )
         }
         Text(
-            "Downloads, settings and profiles are never " +
-                "touched by cache clears.",
+            L10n.t(
+                "Downloads, settings and profiles are never " +
+                    "touched by cache clears.",
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextTertiary,
         )
@@ -198,7 +202,7 @@ internal fun SettingsDataGroup(
             )
         }
         Text(
-            "Tap to clear that list.",
+            L10n.t("Tap to clear that list."),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextTertiary,
         )
@@ -206,7 +210,7 @@ internal fun SettingsDataGroup(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
         Text(
-            "Backup",
+            L10n.t("Backup"),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
         )
@@ -242,9 +246,11 @@ internal fun SettingsDataGroup(
             )
         }
         Text(
-            "Export excludes passwords • Encrypted includes " +
-                "them, locked with a passphrase • Import " +
-                "previews first.",
+            L10n.t(
+                "Export excludes passwords • Encrypted includes " +
+                    "them, locked with a passphrase • Import " +
+                    "previews first.",
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextTertiary,
         )

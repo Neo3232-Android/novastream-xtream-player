@@ -18,6 +18,15 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    // Audit E: lint is a gate in every module (CI runs
+    // lintDebug+lintRelease per module), not just :app. Errors
+    // fail; warnings stay warnings until the existing backlog is
+    // triaged -- flipping warningsAsErrors blind would turn CI
+    // red on pre-existing findings nobody has reviewed.
+    lint {
+        abortOnError = true
+        checkDependencies = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -34,15 +43,25 @@ kotlin {
 }
 
 dependencies {
-    api(project(":data"))
-    api(libs.kotlinx.coroutines.android)
+    // api only for the Compose types in public composable
+    // signatures (Modifier/Color/Material3). The ui -> data
+    // edge is GONE (integration K): components read ratings/
+    // logos/backdrop/gate through the :core UiDataBridge
+    // (installed by :app from :data's DataUiBridge), and the
+    // pure helpers they need (BoundedLruCache, PosterDecodeSize,
+    // PosterMath) live in :core. :ui depends on :core only.
+    // Coil, icons, preview and coroutines are likewise
+    // internal (:app declares Coil/icons/preview/coroutines
+    // itself; features declare icons/coroutines).
+    implementation(project(":core"))
+    implementation(libs.kotlinx.coroutines.android)
     api(platform(libs.compose.bom))
     api(libs.compose.ui)
     api(libs.compose.ui.graphics)
-    api(libs.compose.ui.tooling.preview)
+    implementation(libs.compose.ui.tooling.preview)
     api(libs.compose.material3)
-    api(libs.compose.material.icons.extended)
-    api(libs.coil.compose)
-    api(libs.coil.network.okhttp)
+    implementation(libs.compose.material.icons.extended)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     testImplementation(libs.junit)
 }

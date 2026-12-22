@@ -11,6 +11,26 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.neo.novastream.data.DeepLink.Companion.withDeepLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** Pure reminder-language decision (audit D), unit-tested. */
+object ReminderText {
+    fun isArabic(appLanguage: String, systemLanguage: String): Boolean =
+        appLanguage.ifBlank { systemLanguage }
+            .startsWith("ar", ignoreCase = true)
+
+    /** Locale the notification resources resolve in. */
+    fun locale(arabic: Boolean): java.util.Locale =
+        if (arabic) {
+            java.util.Locale.forLanguageTag("ar-EG")
+        } else {
+            java.util.Locale.ENGLISH
+        }
+}
 
 /**
  * Fires EPG programme reminders scheduled with AlarmManager.
@@ -27,14 +47,47 @@ class ReminderReceiver : BroadcastReceiver() {
             if (id != 0) runCatching { manager.cancel(id) }
             return
         }
+        // Notification text follows the IN-APP language
+        // (audit D), read off-main like BootReceiver; the
+        // receiver context alone only knows the system locale
+        // before Android 13 per-app locales.
+        val pending = goAsync()
+        val app = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val appLanguage = runCatching {
+                    Store(app).settings.first().appLanguage
+                }.getOrDefault("")
+                val arabic = ReminderText.isArabic(
+                    appLanguage,
+                    java.util.Locale.getDefault().language,
+                )
+                post(context, intent, arabic)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private fun post(context: Context, intent: Intent, arabic: Boolean) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        // Locale-overridden context so string/plural resources
+        // resolve in the app language, not the system one.
+        val localized = context.createConfigurationContext(
+            android.content.res.Configuration(
+                context.resources.configuration,
+            ).apply { setLocale(ReminderText.locale(arabic)) },
+        )
         val channelName = intent.getStringExtra(EXTRA_CHANNEL) ?: "Streamora"
         val title = intent.getStringExtra(EXTRA_TITLE)
-            ?: "Programme starting soon"
+            ?: localized.getString(R.string.reminder_default_title)
         val channelId = intent.getStringExtra(EXTRA_CHANNEL_ID).orEmpty()
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID).orEmpty()
         val notificationId = notificationId(reminderId, channelName, title)
         val channel = NotificationChannel(
-            CHANNEL_ID, "Programme reminders",
+            CHANNEL_ID,
+            localized.getString(R.string.reminder_channel_name),
             NotificationManager.IMPORTANCE_HIGH,
         )
         manager.createNotificationChannel(channel)
@@ -63,16 +116,24 @@ class ReminderReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
-            .setContentText("$channelName starts in 5 minutes")
+            .setContentText(
+                localized.resources.getQuantityString(
+                    R.plurals.reminder_starts_in_minutes,
+                    5, channelName, 5,
+                ),
+            )
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openPending)
             .addAction(
-                android.R.drawable.ic_media_play, "Watch", openPending,
+                android.R.drawable.ic_media_play,
+                localized.getString(R.string.reminder_watch),
+                openPending,
             )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "Dismiss", dismissPending,
+                localized.getString(R.string.reminder_dismiss),
+                dismissPending,
             )
             .build()
         runCatching { manager.notify(notificationId, notification) }

@@ -7,6 +7,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
@@ -725,14 +727,46 @@ private fun TrailerWebView(videoId: String, modifier: Modifier = Modifier) {
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.loadWithOverviewMode = false
                 settings.useWideViewPort = false
+                // Audit F: the JS-enabled trailer WebView is
+                // pinned to YouTube embed hosts. No file/content
+                // access, no mixed content, and every navigation
+                // (main frame and subframes) must pass the
+                // TrailerSearch allowlist — a redirecting embed
+                // can never wander to an arbitrary site in-app.
+                // Subresource loads (googlevideo media etc.) are
+                // not navigations and stay untouched.
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.mixedContentMode =
+                    WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 webChromeClient = WebChromeClient()
-                webViewClient = WebViewClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean = !TrailerSearch.isAllowedWebViewUrl(
+                        request?.url?.toString(),
+                    )
+
+                    @Deprecated("Legacy WebView callback")
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        url: String?,
+                    ): Boolean =
+                        !TrailerSearch.isAllowedWebViewUrl(url)
+                }
                 tag = ""
             }
         },
         update = { webView ->
             if (webView.tag != videoId) {
                 webView.tag = videoId
+                // Embed URL minted by TrailerSearch (invalid id
+                // -> blank, never a hand-built URL).
+                val embedUrl = TrailerSearch.webViewEmbedUrl(videoId)
+                if (embedUrl.isBlank()) {
+                    webView.loadUrl("about:blank")
+                } else {
                 val html = """
                     <!DOCTYPE html><html><head>
                     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -741,7 +775,7 @@ private fun TrailerWebView(videoId: String, modifier: Modifier = Modifier) {
                     width:100vw;height:56.25vw;min-width:177.78vh;min-height:100vh;
                     transform:translate(-50%,-50%)}</style>
                     </head><body>
-                    <iframe src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+                    <iframe src="$embedUrl"
                       allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                       allowfullscreen></iframe>
                     </body></html>
@@ -753,6 +787,7 @@ private fun TrailerWebView(videoId: String, modifier: Modifier = Modifier) {
                     "UTF-8",
                     null,
                 )
+                }
             }
         },
         onRelease = { webView ->

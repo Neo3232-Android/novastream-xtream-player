@@ -189,6 +189,7 @@ object CatalogStreamParser {
         "genre", "releaseDate", "release_date", "youtube_trailer",
         "tv_archive", "tv_archive_duration", "epg_channel_id", "is_adult",
         "backdrop_path", "tmdb_id", "imdb_id", "imdb", "tmdb",
+        "tmdbid", "imdbid", "themoviedb_id", "imdb_code", "tmdb_code",
     )
 
     private val WRAPPER_KEYS = setOf(

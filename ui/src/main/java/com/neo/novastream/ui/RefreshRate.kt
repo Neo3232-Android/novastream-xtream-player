@@ -59,7 +59,7 @@ object RefreshRate {
                         it.physicalHeight == current.physicalHeight)
             }
             if (modes.isEmpty()) return
-            val target = com.neo.novastream.data.MediumLater
+            val target = com.neo.novastream.data.PosterMath
                 .bestRefreshForFps(fps, modes.map { it.refreshRate })
             if (target <= 0f) return
             val best = modes.minByOrNull {

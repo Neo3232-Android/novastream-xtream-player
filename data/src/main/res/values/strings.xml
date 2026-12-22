@@ -1,0 +1,14 @@
+<resources>
+    <!-- Programme reminder notification (audit D). The receiver
+         resolves these with a locale-overridden context so the
+         in-app language wins even before Android 13 per-app
+         locales. -->
+    <string name="reminder_channel_name">Programme reminders</string>
+    <string name="reminder_default_title">Programme starting soon</string>
+    <string name="reminder_watch">Watch</string>
+    <string name="reminder_dismiss">Dismiss</string>
+    <plurals name="reminder_starts_in_minutes">
+        <item quantity="one">%1$s starts in %2$d minute</item>
+        <item quantity="other">%1$s starts in %2$d minutes</item>
+    </plurals>
+</resources>

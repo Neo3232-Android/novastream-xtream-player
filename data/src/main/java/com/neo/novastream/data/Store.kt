@@ -158,6 +158,22 @@ class Store(rawContext: Context) {
         // The pairing code inside is Keystore-encrypted; the shadow
         // is the last merged vault state for tombstone detection.
         val BRIDGE_STATE = stringPreferencesKey("bridge_state_v1")
+        // Audit P2 (v1.2.227 integration): live recording rules +
+        // jobs and multi-view layout. Device-local only — never
+        // Bridge-synced (recordings/multi-view are in
+        // CrossPlatformSync.LOCAL_ONLY / not a sync collection).
+        val RECORDING_RULES = stringPreferencesKey("recording_rules_v1")
+        val RECORDING_JOBS = stringPreferencesKey("recording_jobs_v1")
+        // profileId -> MultiViewState JSON; profileId -> "1"/"0"
+        // audio-follows-focus preference.
+        val MULTIVIEW_STATES = stringPreferencesKey("multiview_states_v1")
+        val MULTIVIEW_AUDIO_FOLLOW =
+            stringPreferencesKey("multiview_audio_follow_v1")
+        // Watch Together room to rejoin after process death
+        // (integration K). Room code is Keystore-encrypted
+        // before it lands here; cleared on Leave.
+        val WATCH_TOGETHER_SESSION =
+            stringPreferencesKey("watch_together_session_v1")
     }
 
     private val json = JsonUtil.json
@@ -431,11 +447,14 @@ class Store(rawContext: Context) {
 
     private fun StreamItem.storedForm(): StreamItem {
         if (directUrl.isBlank() && catchupSource.isBlank() &&
-            httpHeaders.isEmpty()
+            httpHeaders.isEmpty() && stalkerCmd.isBlank()
         ) return this
         return copy(
             directUrl = encUrl(directUrl),
             catchupSource = encUrl(catchupSource),
+            // A Stalker cmd can embed a tokenised URL: encrypt it
+            // at rest like directUrl, never persist it plain.
+            stalkerCmd = encUrl(stalkerCmd),
             httpHeaders = CredentialUrls.encryptHeaders(
                 httpHeaders, Crypto::encryptValue,
             ),
@@ -444,11 +463,12 @@ class Store(rawContext: Context) {
 
     private fun StreamItem.plainForm(): StreamItem {
         if (directUrl.isBlank() && catchupSource.isBlank() &&
-            httpHeaders.isEmpty()
+            httpHeaders.isEmpty() && stalkerCmd.isBlank()
         ) return this
         return copy(
             directUrl = decUrl(directUrl),
             catchupSource = decUrl(catchupSource),
+            stalkerCmd = decUrl(stalkerCmd),
             httpHeaders = CredentialUrls.decryptHeaders(
                 httpHeaders, Crypto::decryptValue,
             ),
@@ -515,6 +535,9 @@ class Store(rawContext: Context) {
     val watched: Flow<List<FavItem>> = keyFlow(Keys.WATCHED) { raw -> decodeList(raw, FavItem.serializer()).map { it.plainForm() } }
     val reminders: Flow<List<EpgReminder>> = keyFlow(Keys.REMINDERS) { decodeList(it, EpgReminder.serializer()) }
     val lastLiveKey: Flow<String> = keyFlow(Keys.LAST_LIVE) { it ?: "" }
+    /** Encrypted persisted Watch Together session ("" = none). */
+    val watchTogetherSession: Flow<String> =
+        keyFlow(Keys.WATCH_TOGETHER_SESSION) { it ?: "" }
     /** Epoch ms of the last in-app update check (throttled to 6h). */
     val updateLastCheck: Flow<Long> =
         keyFlow(Keys.UPDATE_LAST_CHECK) { it?.toLongOrNull() ?: 0L }
@@ -910,6 +933,89 @@ class Store(rawContext: Context) {
         saveList(Keys.SEARCH_HISTORY, list, kotlinx.serialization.serializer<String>())
     suspend fun saveWatched(list: List<FavItem>) = saveList(Keys.WATCHED, list.map { it.storedForm() }, FavItem.serializer())
     suspend fun saveReminders(list: List<EpgReminder>) = saveList(Keys.REMINDERS, list, EpgReminder.serializer())
+
+    // ---- Audit P2: recording + multi-view (device-local) ----
+
+    val recordingRules: Flow<List<RecordingRule>> =
+        keyFlow(Keys.RECORDING_RULES) {
+            decodeList(it, RecordingRule.serializer())
+        }
+
+    suspend fun saveRecordingRules(list: List<RecordingRule>) =
+        saveList(
+            Keys.RECORDING_RULES, list.takeLast(200),
+            RecordingRule.serializer(),
+        )
+
+    val recordingJobs: Flow<List<RecordingJob>> =
+        keyFlow(Keys.RECORDING_JOBS) {
+            decodeList(it, RecordingJob.serializer())
+        }
+
+    suspend fun saveRecordingJobs(list: List<RecordingJob>) =
+        saveList(
+            Keys.RECORDING_JOBS,
+            // Scheduled/recording jobs are never evicted by the
+            // cap; finished history keeps the newest 500.
+            list.filter { !it.state.isTerminal } +
+                list.filter { it.state.isTerminal }
+                    .sortedByDescending { it.updatedAtMs }
+                    .take(500),
+            RecordingJob.serializer(),
+        )
+
+    /** profileId -> persisted multi-view layout/slots. A corrupt
+     *  entry degrades to no saved layout for that profile only. */
+    val multiViewStates: Flow<Map<String, MultiViewState>> =
+        keyFlow(Keys.MULTIVIEW_STATES) { raw ->
+            StoreRecovery.salvageStringMap(json, raw)
+                .mapNotNull { (profileId, encoded) ->
+                    runCatching {
+                        json.decodeFromString(
+                            MultiViewState.serializer(), encoded,
+                        ).normalized()
+                    }.getOrNull()?.let { profileId to it }
+                }.toMap()
+        }
+
+    suspend fun saveMultiViewState(
+        profileId: String,
+        state: MultiViewState,
+    ) {
+        val current = multiViewStates.first().toMutableMap()
+        current[profileId] = state.normalized()
+        saveStringMap(
+            Keys.MULTIVIEW_STATES,
+            current.entries.takeLast(50).associate { (id, value) ->
+                id to json.encodeToString(
+                    MultiViewState.serializer(), value,
+                )
+            },
+            cap = 50,
+        )
+    }
+
+    /** profileId -> audio follows focus (default true). */
+    val multiViewAudioFollow: Flow<Map<String, Boolean>> =
+        keyFlow(Keys.MULTIVIEW_AUDIO_FOLLOW) { raw ->
+            StoreRecovery.salvageStringMap(json, raw)
+                .mapValues { it.value != "0" }
+        }
+
+    suspend fun saveMultiViewAudioFollow(
+        profileId: String,
+        follow: Boolean,
+    ) {
+        val current = multiViewAudioFollow.first().toMutableMap()
+        current[profileId] = follow
+        saveStringMap(
+            Keys.MULTIVIEW_AUDIO_FOLLOW,
+            current.entries.takeLast(50).associate { (id, value) ->
+                id to if (value) "1" else "0"
+            },
+            cap = 50,
+        )
+    }
     suspend fun saveCastIndex(list: List<CastIndexEntry>) =
         saveCacheList(
             Keys.CAST_INDEX, list.takeLast(100_000),
@@ -949,6 +1055,16 @@ class Store(rawContext: Context) {
 
     suspend fun setLastLiveKey(key: String) {
         context.dataStore.edit { it[Keys.LAST_LIVE] = key }
+    }
+
+    suspend fun saveWatchTogetherSession(encrypted: String) {
+        context.dataStore.edit {
+            if (encrypted.isBlank()) {
+                it.remove(Keys.WATCH_TOGETHER_SESSION)
+            } else {
+                it[Keys.WATCH_TOGETHER_SESSION] = encrypted
+            }
+        }
     }
 
     suspend fun setActiveProfile(id: String) {
