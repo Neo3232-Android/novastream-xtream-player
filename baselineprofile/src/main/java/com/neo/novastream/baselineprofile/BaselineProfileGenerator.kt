@@ -46,9 +46,12 @@ class BaselineProfileGenerator {
             includeInStartupProfile = true,
             filterPredicate = { !it.contains("baseline/BaselineSeed") },
         ) {
-            // collect() iterates: reset navigation each pass so a
-            // later pass does not resume inside detail/player.
-            device.executeShellCommand("am force-stop $PACKAGE")
+            // collect() iterates and saved navigation restores
+            // detail/player on later passes (2026-12-22 failures):
+            // clear data and reseed for a clean Home every pass.
+            // Workflow stays disabled until re-enabled deliberately.
+            device.executeShellCommand("pm clear $PACKAGE")
+            seed()
             pressHome()
             startActivityAndWait()
             waitForHome()
@@ -65,21 +68,14 @@ class BaselineProfileGenerator {
             includeInStartupProfile = false,
             filterPredicate = { !it.contains("baseline/BaselineSeed") },
         ) {
-            // collect() iterates: reset navigation each pass so a
-            // later pass does not resume inside detail/player.
-            device.executeShellCommand("am force-stop $PACKAGE")
+            // collect() iterates and saved navigation restores
+            // detail/player on later passes (2026-12-22 failures):
+            // clear data and reseed for a clean Home every pass.
+            // Workflow stays disabled until re-enabled deliberately.
+            device.executeShellCommand("pm clear $PACKAGE")
+            seed()
             pressHome()
             startActivityAndWait()
-            // Saved navigation can restore detail/player on a
-            // later collect() pass; back out to the bottom panel.
-            repeat(6) {
-                if (device.findObject(By.desc("Live")) != null) {
-                    return@repeat
-                }
-                device.pressBack()
-                Thread.sleep(800L)
-            }
-            tapDesc("Home")
             waitForHome()
             flingDown()
             flingDown()
