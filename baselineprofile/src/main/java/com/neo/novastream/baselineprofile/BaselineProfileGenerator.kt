@@ -74,31 +74,6 @@ class BaselineProfileGenerator {
             flingDown()
             flingDown()
             scrollDown()
-            tapDesc("Movies")
-            waitForText("Baseline Movie")
-            flingDown()
-            flingDown()
-            flingDown()
-            waitForText("Baseline Movie")
-            tapText("Baseline Movie")
-            waitForText("Baseline Movie")
-            // Player entry: seeded local direct URL, entry and
-            // error/recovery composition only, then straight back.
-            tapExactText("Play")
-            Thread.sleep(3_000L)
-            // Immersive cling first, then back exits the player;
-            // a second back covers controls-visible state.
-            device.findObject(By.text("Got it"))?.click()
-            device.pressBack()
-            Thread.sleep(1_000L)
-            if (device.findObject(By.textContains("Baseline Movie")) == null) {
-                device.pressBack()
-            }
-            waitForText("Baseline Movie")
-            scrollDown()
-            scrollDown()
-            device.pressBack()
-            waitForText("Baseline Movie")
             tapDesc("Series")
             waitForText("Baseline Series")
             flingDown()
@@ -110,6 +85,33 @@ class BaselineProfileGenerator {
             flingDown()
             device.pressBack()
             waitForText("Baseline Series")
+            tapDesc("Movies")
+            waitForText("Baseline Movie")
+            flingDown()
+            flingDown()
+            flingDown()
+            waitForText("Baseline Movie")
+            tapText("Baseline Movie")
+            waitForText("Baseline Movie")
+            scrollDown()
+            scrollDown()
+            // Player entry last among detail paths: seeded local
+            // direct URL, entry/error composition only.
+            device.pressBack()
+            waitForText("Baseline Movie")
+            tapText("Baseline Movie")
+            waitForText("Baseline Movie")
+            tapExactText("Play")
+            Thread.sleep(3_000L)
+            device.findObject(By.text("Got it"))?.click()
+            device.pressBack()
+            Thread.sleep(1_000L)
+            if (device.findObject(By.textContains("Baseline Movie")) == null) {
+                device.pressBack()
+            }
+            waitForText("Baseline Movie")
+            device.pressBack()
+            waitForText("Baseline Movie")
             tapDesc("Search")
             waitForText("Titles, channels, actors")
             val field = device.wait(
