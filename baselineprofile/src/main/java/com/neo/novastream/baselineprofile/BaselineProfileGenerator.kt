@@ -46,6 +46,9 @@ class BaselineProfileGenerator {
             includeInStartupProfile = true,
             filterPredicate = { !it.contains("baseline/BaselineSeed") },
         ) {
+            // collect() iterates: reset navigation each pass so a
+            // later pass does not resume inside detail/player.
+            device.executeShellCommand("am force-stop $PACKAGE")
             pressHome()
             startActivityAndWait()
             waitForHome()
@@ -62,6 +65,9 @@ class BaselineProfileGenerator {
             includeInStartupProfile = false,
             filterPredicate = { !it.contains("baseline/BaselineSeed") },
         ) {
+            // collect() iterates: reset navigation each pass so a
+            // later pass does not resume inside detail/player.
+            device.executeShellCommand("am force-stop $PACKAGE")
             pressHome()
             startActivityAndWait()
             waitForHome()
