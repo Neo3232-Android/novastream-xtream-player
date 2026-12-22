@@ -61,7 +61,9 @@ object ImdbRatings {
             (CatalogQuery.yearOf(item)?.toString() ?: "")
 
     fun loadCached(cached: Map<String, String>) {
-        for ((k, v) in cached) if (k !in resolved) resolved[k] = v
+        val incoming = cached.filterKeys { it !in resolved }
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot { resolved.putAll(incoming) }
     }
 
     /** Cached IMDb rating for an item, null when unknown/miss. */

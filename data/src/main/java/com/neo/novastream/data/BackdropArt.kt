@@ -81,9 +81,10 @@ object BackdropArt {
     fun loadCached(cached: Map<String, String>) {
         // Trim BEFORE merging so an oversized legacy persisted map
         // never lands in memory whole.
-        for ((k, v) in trimStringCache(cached, MAX_ENTRIES)) {
-            if (k !in resolved) resolved[k] = v
-        }
+        val incoming = trimStringCache(cached, MAX_ENTRIES)
+            .filterKeys { it !in resolved }
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot { resolved.putAll(incoming) }
         trimToCap()
     }
 

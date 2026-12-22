@@ -4,6 +4,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Poster-load activity tracker (v1.2.123).
@@ -31,14 +34,20 @@ object PosterLoads {
 
     fun onStart() {
         pending.incrementAndGet()
-        lastActivityMs.set(System.currentTimeMillis())
+        BackgroundWorkGate.onPosterActivity()
     }
 
-    fun onFinish() {
+    /** [memoryCacheHit] finishes do not reset the settle
+     *  window: scrolling cached posters is not network/decode
+     *  work background tasks must yield to (v1.2.217). */
+    fun onFinish(memoryCacheHit: Boolean = false) {
         // Floor at 0: a stray finish (cancel racing success) must
         // never drive the count negative and disable the yield.
         pending.updateAndGet { if (it > 0) it - 1 else 0 }
-        lastActivityMs.set(System.currentTimeMillis())
+        if (!memoryCacheHit) {
+            lastActivityMs.set(System.currentTimeMillis())
+        }
+        BackgroundWorkGate.onPosterActivity()
     }
 
     /** True while posters are loading or just finished: background
@@ -75,12 +84,21 @@ object BackgroundWorkGate {
 
     private val scrolling = AtomicBoolean(false)
     private val lastScrollActivityMs = AtomicLong(0L)
+    // Signal instead of 120ms polling per waiter (v1.2.217):
+    // dozens of badge/fallback coroutines each polled during
+    // a fling. Waiters suspend on this version and wake once.
+    private val activityVersion = MutableStateFlow(0L)
+
+    fun onPosterActivity() {
+        activityVersion.value += 1
+    }
 
     fun onScrollingChanged(value: Boolean) {
         scrolling.set(value)
         // Both edges count as activity: the settle window runs
         // from the moment the fling actually ends.
         lastScrollActivityMs.set(System.currentTimeMillis())
+        activityVersion.value += 1
     }
 
     fun isScrolling(): Boolean = scrolling.get()
@@ -89,6 +107,7 @@ object BackgroundWorkGate {
      *  for the pill morph + first posters to settle. */
     fun onTransition() {
         lastScrollActivityMs.set(System.currentTimeMillis())
+        activityVersion.value += 1
     }
 
     /** Pure policy for unit tests. */
@@ -116,9 +135,32 @@ object BackgroundWorkGate {
         urgent = urgent,
     )
 
-    /** Poll until idle+settled; cancellable, no busy spin. */
+    /** Suspend until idle+settled; signal-driven, no polling. */
     suspend fun awaitIdle(urgent: Boolean = false) {
-        while (!canRunNow(urgent)) delay(120)
+        while (!canRunNow(urgent)) {
+            val seen = activityVersion.value
+            val now = System.currentTimeMillis()
+            val remaining = maxOf(
+                SETTLE_MS - (now - lastScrollActivityMs.get()),
+                SETTLE_MS - (now - PosterLoads.lastActivityMs()),
+            )
+            if (scrolling.get() || PosterLoads.pending.get() > 0) {
+                activityVersion.first { it != seen }
+            } else {
+                withTimeoutOrNull(remaining.coerceAtLeast(1L)) {
+                    activityVersion.first { it != seen }
+                }
+            }
+        }
+    }
+
+    /** Wait only for scrolling to stop (visible-art fetches
+     *  that must not wait out the full poster settle). */
+    suspend fun awaitNotScrolling() {
+        while (scrolling.get()) {
+            val seen = activityVersion.value
+            activityVersion.first { it != seen }
+        }
     }
 }
 

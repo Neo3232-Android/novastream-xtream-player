@@ -79,13 +79,27 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                     PosterLoads.onStart()
                 override fun onSuccess(
                     request: ImageRequest, result: SuccessResult,
-                ) = PosterLoads.onFinish()
+                ) = PosterLoads.onFinish(
+                    memoryCacheHit = result.dataSource ==
+                        coil3.decode.DataSource.MEMORY_CACHE,
+                )
                 override fun onError(
                     request: ImageRequest, result: ErrorResult,
                 ) = PosterLoads.onFinish()
                 override fun onCancel(request: ImageRequest) =
                     PosterLoads.onFinish()
             })
+            // Bounded decode/fetch parallelism (v1.2.217):
+            // Coil defaults ride Dispatchers.IO (64 threads)
+            // shared with catalog/sync/rating IO during flings.
+            .decoderDispatcher(
+                kotlinx.coroutines.Dispatchers.IO
+                    .limitedParallelism(4)
+            )
+            .fetcherDispatcher(
+                kotlinx.coroutines.Dispatchers.IO
+                    .limitedParallelism(8)
+            )
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(

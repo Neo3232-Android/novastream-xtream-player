@@ -191,8 +191,10 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
     // Hot downloads/progress slices: only Settings (summary
     // refresh, clear-row counts) and the Downloads screen
     // collect them, never the root.
-    val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
-    val progress by vm.progressState.collectAsStateWithLifecycle()
+    // Identity keys only: download progress ticks must not
+    // recompose Settings (v1.2.217).
+    val downloadedKeys by vm.downloadedKeys
+        .collectAsStateWithLifecycle()
     val showPinSetupState = remember { mutableStateOf(false) }
     var showPinSetup by showPinSetupState
     val showViewersState = remember { mutableStateOf(false) }
@@ -274,7 +276,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
             settingsQuery, SETTINGS_KEYWORDS.getValue("downloads"),
         ) && "downloads" !in searchCollapsed
     }
-    LaunchedEffect(downloadsGroupOpen, downloadsState.downloads) {
+    LaunchedEffect(downloadsGroupOpen, downloadedKeys) {
         if (downloadsGroupOpen) {
             downloadSummary = runCatching {
                 vm.downloadStorageSummary()
@@ -470,7 +472,13 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
     }
 
-    val refs = SettingsRefs(
+    val refs = remember(
+        context, settingsScope, customUaState,
+        backgroundAudioPermission, exportLauncher,
+        exportEncryptedLauncher, downloadFolderLauncher,
+        diagnosticsLauncher, importLauncher,
+    ) {
+        SettingsRefs(
         showPinSetupState = showPinSetupState,
         showViewersState = showViewersState,
         showPinDisableState = showPinDisableState,
@@ -495,9 +503,21 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         exportEncryptedLauncher = exportEncryptedLauncher,
         downloadFolderLauncher = downloadFolderLauncher,
         diagnosticsLauncher = diagnosticsLauncher,
-        importLauncher = importLauncher,
-    )
+            importLauncher = importLauncher,
+        )
+    }
+    val settingsListState =
+        androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(settingsListState) {
+        androidx.compose.runtime.snapshotFlow {
+            settingsListState.isScrollInProgress
+        }.collect { ScrollGate.setSource("settings", it) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ScrollGate.setSource("settings", false) }
+    }
     LazyColumn(
+        state = settingsListState,
         modifier = Modifier.fillMaxSize(),
         // Scaffold padding already ends this list above the floating
         // bottom nav, so bottom only needs the same 18.dp breathing
@@ -537,7 +557,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
             // One smart Profiles entry (v1.2.139): viewers and
             // server accounts were two confusing cards. This one
             // opens Who's watching, with Server profiles inside.
-            item(key = "profiles") {
+            item(key = "profiles", contentType = "group") {
                 SettingsGroupCard(
                     title = "Profiles",
                     subtitle = listOfNotNull(
@@ -554,7 +574,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("appearance"))) {
-            item(key = "appearance") {
+            item(key = "appearance", contentType = "group") {
                 SettingsGroupCard(
                     title = stringResource(R.string.settings_appearance),
                     subtitle = stringResource(R.string.settings_appearance_subtitle),
@@ -576,7 +596,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("playback"))) {
-            item(key = "playback") {
+            item(key = "playback", contentType = "group") {
                 SettingsGroupCard(
                     title = "Playback",
                     subtitle = "Buffer • format • user agent",
@@ -598,7 +618,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("sync"))) {
-            item(key = "sync") {
+            item(key = "sync", contentType = "group") {
                 SyncBridgeCard(
                     vm = vm,
                     expanded = if (settingsQuery.isBlank()) expandedSettingsGroup == "sync" else "sync" !in searchCollapsed,
@@ -621,7 +641,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("catalog"))) {
-            item(key = "catalog") {
+            item(key = "catalog", contentType = "group") {
                 SettingsGroupCard(
                     title = "Catalog refresh",
                     subtitle = "Auto-refresh • server health",
@@ -643,7 +663,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("downloads"))) {
-            item(key = "downloads") {
+            item(key = "downloads", contentType = "group") {
                 SettingsGroupCard(
                     title = "Downloads & storage",
                     subtitle = "Folder • Wi-Fi only • schedule • speed",
@@ -665,7 +685,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("extras"))) {
-            item(key = "extras") {
+            item(key = "extras", contentType = "group") {
                 SettingsGroupCard(
                     title = "Player extras",
                     subtitle = "Subtitles • audio • Skip Intro",
@@ -687,7 +707,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("security"))) {
-            item(key = "security") {
+            item(key = "security", contentType = "group") {
                 SettingsGroupCard(
                     title = "Security & kids",
                     subtitle = "PIN • parental • kids mode",
@@ -709,7 +729,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("data"))) {
-            item(key = "data") {
+            item(key = "data", contentType = "group") {
                 SettingsGroupCard(
                     title = "Data & backup",
                     subtitle = "Cache • history • export / import",
@@ -725,13 +745,13 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
                         }
                     },
                 ) {
-                SettingsDataGroup(vm, slice, progress, refs)
+                SettingsDataGroup(vm, slice, refs)
                 }
             }
         }
 
         if (settingsGroupVisible(settingsQuery, SETTINGS_KEYWORDS.getValue("about"))) {
-            item(key = "about") {
+            item(key = "about", contentType = "group") {
                 SettingsGroupCard(
                     title = "About",
                     subtitle = "Version • check for updates",
@@ -753,7 +773,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
 
         if (settingsQuery.isNotBlank() && !settingsAnyVisible(settingsQuery, slice.activeProfile?.name ?: "")) {
-            item(key = "none") {
+            item(key = "none", contentType = "group") {
                 SettingsGroupCard(
                     title = "No settings found",
                     subtitle = "Try “buffer”, “theme” or “PIN”",

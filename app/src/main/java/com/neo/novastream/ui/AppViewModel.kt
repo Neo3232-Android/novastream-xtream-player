@@ -347,6 +347,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope, SharingStarted.Eagerly,
             UiState().toSettingsSlice(),
         )
+    val downloadsSlice: StateFlow<DownloadsSlice> = state
+        .map { it.toDownloadsSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toDownloadsSlice(),
+        )
     val playerSlice: StateFlow<PlayerSlice> = state
         .map { it.toPlayerSlice() }
         .distinctUntilChanged()
@@ -436,6 +443,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _downloadsState = MutableStateFlow(DownloadsState())
     val downloadsState: StateFlow<DownloadsState> =
         _downloadsState.asStateFlow()
+    /** Downloaded identity keys only (v1.2.217): Browse
+     *  collects this instead of hot downloadsState, so
+     *  progress ticks never recompose the browse grid. */
+    val downloadedKeys: StateFlow<Set<String>> = downloadsState
+        .map { state ->
+            state.downloads.map {
+                "${it.profileId}|${it.type}_${it.itemId}"
+            }.toSet()
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly, emptySet(),
+        )
     private val _progressState = MutableStateFlow(ProgressState())
     val progressState: StateFlow<ProgressState> =
         _progressState.asStateFlow()

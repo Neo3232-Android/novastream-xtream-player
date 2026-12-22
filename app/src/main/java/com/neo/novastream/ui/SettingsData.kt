@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,8 +30,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsDataGroup(
-    vm: AppViewModel, slice: SettingsSlice, progress: ProgressState, refs: SettingsRefs,
+    vm: AppViewModel, slice: SettingsSlice, refs: SettingsRefs,
 ) {
+    // Leaf collect (v1.2.217): progress ticks recompose only
+    // this group, never whole Settings while scrolling.
+    val progress by vm.progressState.collectAsStateWithLifecycle()
     // Data & backup, cleaned up (v1.2.161): cache total +
     // compact breakdown with two clear chips, library
     // clears as one compact row, backup as ONE row of

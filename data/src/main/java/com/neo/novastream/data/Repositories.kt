@@ -142,14 +142,14 @@ class DefaultCatalogRepository(
     ): Flow<PagingData<StreamItem>> = Pager(
         config = PagingConfig(
             pageSize = pageSize,
-            initialLoadSize = pageSize,
+            initialLoadSize = minOf(pageSize, 90),
             // Load well ahead of the viewport so an append never
             // lands mid-fling; placeholders stay off so the grid
             // never shows a placeholder card of the wrong height
             // (masonry natural-aspect posters). The UI keeps the
             // in-memory grid painted until the first Room page
             // is ready, then swaps by identical item keys.
-            prefetchDistance = pageSize,
+            prefetchDistance = 60,
             enablePlaceholders = false,
         ),
         pagingSourceFactory = {

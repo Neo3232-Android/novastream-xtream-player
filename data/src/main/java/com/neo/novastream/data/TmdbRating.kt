@@ -73,7 +73,9 @@ object TmdbRatings {
     fun cacheKey(item: StreamItem): String = ImdbRatings.cacheKey(item)
 
     fun loadCached(cached: Map<String, String>) {
-        for ((k, v) in cached) if (k !in resolved) resolved[k] = v
+        val incoming = cached.filterKeys { it !in resolved }
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot { resolved.putAll(incoming) }
     }
 
     /** Cached TMDB rating for an item, null when unknown/miss. */

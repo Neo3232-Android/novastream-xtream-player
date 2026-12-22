@@ -147,6 +147,29 @@ data class PlayerSlice(
     val activeProfileId: String = "",
 )
 
+data class DownloadsSlice(
+    val activeProfileId: String = "",
+    val activeViewerId: String = "",
+    val viewerProfiles: List<ViewerProfile> = emptyList(),
+    val settings: AppSettings = AppSettings(),
+    val adultUnlocked: Boolean = false,
+    val hiddenCategories: List<HiddenCategory> = emptyList(),
+    val itemIndex: Map<String, StreamItem> = emptyMap(),
+) {
+    val activeViewer: ViewerProfile?
+        get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
+}
+
+fun UiState.toDownloadsSlice(): DownloadsSlice = DownloadsSlice(
+    activeProfileId = activeProfileId,
+    activeViewerId = activeViewerId,
+    viewerProfiles = viewerProfiles,
+    settings = settings,
+    adultUnlocked = adultUnlocked,
+    hiddenCategories = hiddenCategories,
+    itemIndex = itemIndex,
+)
+
 fun UiState.toHomeSlice(): HomeSlice = HomeSlice(
     activeProfileId = activeProfileId,
     activeViewerId = activeViewerId,

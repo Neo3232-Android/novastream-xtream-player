@@ -122,16 +122,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                         },
                 )
             }
-            AnimatedVisibility(
-                visible = frequencyExpanded,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        dampingRatio = 0.86f, stiffness = 320f,
-                    ),
-                ) + fadeIn(tween(200)),
-                exit = shrinkVertically(tween(180)) +
-                    fadeOut(tween(120)),
-            ) {
+            ClippedExpand(visible = frequencyExpanded) {
                 Column(
                     modifier = Modifier.padding(
                         start = 10.dp, end = 10.dp, bottom = 10.dp,

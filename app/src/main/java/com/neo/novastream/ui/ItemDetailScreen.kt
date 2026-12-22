@@ -495,10 +495,10 @@ fun ItemDetailScreen(
     LaunchedEffect(detailListState) {
         androidx.compose.runtime.snapshotFlow {
             detailListState.isScrollInProgress
-        }.collect { ScrollGate.scrolling = it }
+        }.collect { ScrollGate.setSource("detail", it) }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { ScrollGate.scrolling = false }
+        onDispose { ScrollGate.setSource("detail", false) }
     }
     LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero", contentType = "hero") {
@@ -1084,21 +1084,7 @@ fun ItemDetailScreen(
                                     )
                                 }
                             }
-                            AnimatedVisibility(
-                                visible = factsExpanded,
-                                enter = expandVertically(
-                                    spring(
-                                        dampingRatio = 0.85f,
-                                        stiffness = 380f,
-                                    ),
-                                ) + fadeIn(tween(160)),
-                                exit = shrinkVertically(
-                                    spring(
-                                        dampingRatio = 0.9f,
-                                        stiffness = 420f,
-                                    ),
-                                ) + fadeOut(tween(120)),
-                            ) {
+                            ClippedExpand(visible = factsExpanded) {
                                 Column(
                                     modifier = Modifier.padding(
                                         start = 14.dp, end = 14.dp,

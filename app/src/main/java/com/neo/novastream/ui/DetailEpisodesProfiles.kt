@@ -323,11 +323,7 @@ internal fun SeasonPicker(
                     modifier = Modifier.graphicsLayer { rotationZ = chevron },
                 )
             }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) + fadeOut(tween(120)),
-            ) {
+            ClippedExpand(visible = expanded) {
                 Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
                     Box(
                         Modifier.fillMaxWidth().height(1.dp)
@@ -596,7 +592,7 @@ internal fun EpisodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .bouncyEntrance(index),
+            .bouncyEntrance(index, key = episode.id),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {

@@ -710,13 +710,17 @@ internal val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
     "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock",
     "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics support log",
     "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u licenses ffmpeg open source lgpl"
-)
+).mapValues { it.value.lowercase() }
+
+private val settingsWhitespace = Regex("\\s+")
 
 internal fun settingsGroupVisible(query: String, keywords: String): Boolean {
     val q = query.trim().lowercase()
     if (q.isBlank()) return true
-    val haystack = keywords.lowercase()
-    return q.split(Regex("\\s+")).all { it in haystack }
+    // Keywords are pre-lowercased in SETTINGS_KEYWORDS;
+    // lowercasing ~11 long strings per recomposition was
+    // pure scroll/search churn (v1.2.217).
+    return q.split(settingsWhitespace).all { it in keywords }
 }
 
 internal fun settingsAnyVisible(query: String, profileName: String): Boolean =

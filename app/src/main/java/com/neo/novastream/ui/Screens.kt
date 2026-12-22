@@ -832,7 +832,7 @@ fun NovaApp(vm: AppViewModel) {
                             sc.staggeredState.isScrollInProgress
                     }
                 }
-        }.collect { ScrollGate.scrolling = it }
+        }.collect { ScrollGate.setSource("root", it) }
     }
 
     // v1.2.188: periodic due-check while open only prompts
@@ -1521,7 +1521,7 @@ fun NovaApp(vm: AppViewModel) {
                                 },
                                 onOpenActor = { actorPerson = it },
                             )
-                            Section.DOWNLOADS -> DownloadsScreen(vm, state, filterType = downloadsType, onPlay = { playRequest = it })
+                            Section.DOWNLOADS -> DownloadsHost(vm, downloadsType) { playRequest = it }
                             Section.SETTINGS -> SettingsHost(
                                 vm,
                                 onProfiles = { showProfiles = true },
@@ -1559,6 +1559,18 @@ fun adultHidden(state: UiState): Boolean =
 fun hiddenKeys(state: UiState): Set<String> = Visibility.hiddenKeys(
     state.hiddenCategories, state.activeProfileId,
 )
+
+fun adultHidden(slice: DownloadsSlice): Boolean =
+    (slice.settings.parentalEnabled && !slice.adultUnlocked) ||
+        com.neo.novastream.data.MaturityFilter.hidesAdult(
+            slice.activeViewer?.maturity
+                ?: com.neo.novastream.data.ViewerMaturity.ADULT,
+        )
+
+fun hiddenKeys(slice: DownloadsSlice): Set<String> =
+    Visibility.hiddenKeys(
+        slice.hiddenCategories, slice.activeProfileId,
+    )
 
 /**
  * Poster badge: NEW EP beats NEW, else none. Diff/exact
@@ -1735,6 +1747,16 @@ private fun SearchHost(
 ) {
     val slice by vm.searchSlice.collectAsStateWithLifecycle()
     SearchScreen(vm, slice, seedGenre, uiState, onOpenItem, onOpenActor)
+}
+
+@Composable
+private fun DownloadsHost(
+    vm: AppViewModel,
+    filterType: ContentType?,
+    onPlay: (PlayRequest) -> Unit,
+) {
+    val slice by vm.downloadsSlice.collectAsStateWithLifecycle()
+    DownloadsScreen(vm, slice, filterType, onPlay)
 }
 
 @Composable
@@ -2000,9 +2022,16 @@ fun HomeScreen(
             }
         }
     }
+    // Hoisted Home row states (v1.2.217): inner LazyRows keep
+    // horizontal position when the outer list disposes them.
+    val homeRowStates = remember {
+        mutableMapOf<String, LazyListState>()
+    }
+    fun homeRowState(id: String): LazyListState =
+        homeRowStates.getOrPut(id) { LazyListState() }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-        item {
+        item(key = "home_header", contentType = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2123,6 +2152,7 @@ fun HomeScreen(
 
         item {
             LazyRow(
+                state = homeRowState("quick"),
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -2244,13 +2274,17 @@ fun HomeScreen(
         }
 
         if (state.catalogLoading && catalog == null) {
-            item { LoadingState("Loading your catalog…") }
+            item(key = "home_loading", contentType = "loading") {
+            LoadingState("Loading your catalog…")
+        }
         }
         if (catalog != null && !state.derivedReady &&
             state.heroItems.isEmpty() && state.recentlyAdded.isEmpty() &&
             state.topRated.isEmpty()
         ) {
-            item { HomeShimmerRows(dataSaver = state.settings.dataSaver) }
+            item(key = "home_shimmer", contentType = "loading") {
+                HomeShimmerRows(dataSaver = state.settings.dataSaver)
+            }
         }
         state.catalogError?.let { error ->
             item {
@@ -2396,6 +2430,7 @@ fun HomeScreen(
             }
             item {
                 LazyRow(
+                    state = homeRowState("continue"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2622,6 +2657,7 @@ fun HomeScreen(
                 }
                 if (groups.isNotEmpty()) {
                     LazyRow(
+                        state = homeRowState("fav_groups"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -2640,6 +2676,7 @@ fun HomeScreen(
             }
             item {
                 LazyRow(
+                    state = homeRowState("favorites"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2666,7 +2703,7 @@ fun HomeScreen(
         // off-main in publishCatalog. NEW = brand-new title,
         // NEW EP = series whose server stamp moved.
         if (diffItems.isNotEmpty()) {
-            item(key = "diff_header") {
+            item(key = "diff_header", contentType = "home") {
                 Column {
                     SectionHeader("New since your last visit")
                     val parts = listOfNotNull(
@@ -2690,8 +2727,9 @@ fun HomeScreen(
                     }
                 }
             }
-            item(key = "diff_row") {
+            item(key = "diff_row", contentType = "home") {
                 LazyRow(
+                    state = homeRowState("diff"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2746,6 +2784,7 @@ fun HomeScreen(
                 }
                 item {
                     LazyRow(
+                        state = homeRowState("recommended"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -2807,6 +2846,7 @@ fun HomeScreen(
                 }
             item {
                 LazyRow(
+                    state = homeRowState("recently_added"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2841,6 +2881,7 @@ fun HomeScreen(
                 }
             item {
                 LazyRow(
+                    state = homeRowState("top_rated"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2868,7 +2909,7 @@ fun HomeScreen(
         // Top 10 today: Featured/trending first, then top rated,
         // ranked 1-10 (hideable/reorderable like other rows).
         if (top10Items.isNotEmpty() && "top10" !in hiddenRows) {
-            item(key = "top10_header") {
+            item(key = "top10_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Top 10 today")
@@ -2876,8 +2917,9 @@ fun HomeScreen(
                     SeeAllButton(onClick = { seeAll = "Top 10 today" to top10Items })
                 }
             }
-            item(key = "top10_row") {
+            item(key = "top10_row", contentType = "home") {
                 LazyRow(
+                    state = homeRowState("top10"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2928,6 +2970,7 @@ fun HomeScreen(
             }
             item {
                 LazyRow(
+                    state = homeRowState("recently_watched"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -2965,7 +3008,7 @@ fun HomeScreen(
                 "smart" -> {
         // Smart collections (v1.2.63): auto rows from catalog metadata
         if ("smart" !in hiddenRows) smartCollections.forEach { collection ->
-            item(key = "smart_header_${collection.title}") {
+            item(key = "smart_header_${collection.title}", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(collection.title)
@@ -2973,8 +3016,9 @@ fun HomeScreen(
                     SeeAllButton(onClick = { seeAll = collection.title to collection.items })
                 }
             }
-            item(key = "smart_row_${collection.title}") {
+            item(key = "smart_row_${collection.title}", contentType = "home") {
                 LazyRow(
+                    state = homeRowState("smart_${collection.title}"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -3005,7 +3049,7 @@ fun HomeScreen(
                 "spotlight" -> {
         // Category spotlight (rotates daily, precomputed off-main)
         if (state.spotlightItems.isNotEmpty() && "spotlight" !in hiddenRows) {
-            item(key = "spotlight_header") {
+            item(key = "spotlight_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Spotlight: ${state.spotlightTitle}")
@@ -3016,8 +3060,9 @@ fun HomeScreen(
                         })
                 }
             }
-            item(key = "spotlight_row") {
+            item(key = "spotlight_row", contentType = "home") {
                 LazyRow(
+                    state = homeRowState("spotlight"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.bouncyEntrance(6, stagger = false),
@@ -3047,7 +3092,7 @@ fun HomeScreen(
 
         // Surprise Me + downloads/storage mini-cards
         if (catalog != null) {
-            item(key = "surprise_downloads") {
+            item(key = "surprise_downloads", contentType = "home") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3105,7 +3150,9 @@ fun HomeScreen(
             }
         }
 
-        item { Spacer(Modifier.height(24.dp)) }
+        item(key = "home_bottom_spacer", contentType = "spacer") {
+            Spacer(Modifier.height(24.dp))
+        }
     }
     // Scaffold padding already ends this area above the bottom
     // navigation, so only a small gap is needed here. The old
@@ -4083,9 +4130,10 @@ fun BrowseScreen(
         val categoryNames = remember(allCategories) {
             allCategories.associate { it.id to it.name }
         }
-        val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
+        val allDownloadedKeys by vm.downloadedKeys
+            .collectAsStateWithLifecycle()
         val downloadedKeys = remember(
-            downloadsState.downloads, slice.activeProfileId,
+            allDownloadedKeys, slice.activeProfileId,
             filters.downloadedOnly, type,
         ) {
             // Only built while the Downloaded filter is on:
@@ -4096,12 +4144,12 @@ fun BrowseScreen(
             if (type == ContentType.LIVE || !filters.downloadedOnly) {
                 emptySet()
             } else {
-                downloadsState.downloads
-                    .filter {
-                        it.profileId.isBlank() ||
-                            it.profileId == slice.activeProfileId
-                    }
-                    .map { "${it.type}_${it.itemId}" }.toSet()
+                allDownloadedKeys.mapNotNull { key ->
+                    val profile = key.substringBefore('|')
+                    if (profile.isBlank() ||
+                        profile == slice.activeProfileId
+                    ) key.substringAfter('|') else null
+                }.toSet()
             }
         }
         // Watched/downloaded sets only feed the browse filter
@@ -4376,9 +4424,6 @@ fun BrowseScreen(
         // even though filterAndSort already visibility-filtered
         // `sorted` off-main (and now re-runs when hidden
         // categories change, via browseHiddenKeys above).
-        val windowed = remember(sorted, visibleCount) {
-            sorted.take(visibleCount)
-        }
 
         // Room Paging UI (v1.2.212): when the Room mirror is this
         // exact catalog generation, the grid reads pages from
@@ -4400,12 +4445,27 @@ fun BrowseScreen(
             minReadyCount = visibleCount,
         )
         val pagingReadyState = rememberUpdatedState(pagingReady)
+        // Fallback window only (v1.2.217): while Room paging
+        // renders, take(visibleCount) was an O(N) copy on
+        // every append for a list nobody painted.
+        val windowed = remember(sorted, visibleCount, pagingReady) {
+            if (pagingReady) emptyList()
+            else sorted.take(visibleCount)
+        }
         // Keep the fallback window covering wherever paging has
         // scrolled to, so a mid-scroll Room error swapping back
         // to the in-memory grid cannot truncate/jump.
+        // Sync fallback coverage only once scrolling settles
+        // (v1.2.217): syncing on every +150 append recomposed
+        // Browse and restarted rating-ahead mid-fling.
         LaunchedEffect(pagingReady, pagingItems.itemCount) {
-            if (pagingReady && visibleCount < pagingItems.itemCount) {
-                visibleCount = pagingItems.itemCount
+            if (pagingReady &&
+                visibleCount < pagingItems.itemCount
+            ) {
+                ScrollGate.settledFlow.first { it }
+                if (visibleCount < pagingItems.itemCount) {
+                    visibleCount = pagingItems.itemCount
+                }
             }
         }
         // Every newly entering card bounces once (v1.2.216):
@@ -4566,10 +4626,11 @@ fun BrowseScreen(
             ) {
                 if (pagingReady && pagingItems.itemCount > 0) {
                     snapshotFlow {
-                        staggeredState.layoutInfo
-                            .visibleItemsInfo.lastOrNull()?.index ?: 0
-                    }.collect { last ->
-                        if (last >= pagingItems.itemCount - 60) {
+                        (staggeredState.layoutInfo
+                            .visibleItemsInfo.lastOrNull()?.index ?: 0) >=
+                            pagingItems.itemCount - 60
+                    }.collect { nearEnd ->
+                        if (nearEnd) {
                             pagingItems[pagingItems.itemCount - 1]
                         }
                     }
@@ -5579,16 +5640,10 @@ fun SearchScreen(
                 ?.let { CatalogQuery.didYouMean(query, it) }
         }
 
-        // Room Paging UI (v1.2.212): each section reads its
-        // ranked results from Room via LazyPagingItems, capped
-        // at the same Show-more window as before (30 at a time);
-        // people/closest/suggestion logic is unchanged. Until a
-        // section's first Room page lands — or if Room is
-        // empty/stale/unavailable — the identical in-memory
-        // window renders, so search stays instant.
-        val roomAvailable = rememberRoomCatalogAvailable(
-            vm, slice.activeProfileId, catalog,
-        )
+        // Search windows are already fully in memory (30 at a
+        // time, v1.2.217): Room paging over them was pure
+        // overhead — three flows recreated on every Show-more,
+        // Room queries + item-instance swaps for no benefit.
         val liveWindow = remember(live, visibleLive) {
             live.take(visibleLive)
         }
@@ -5598,20 +5653,6 @@ fun SearchScreen(
         val seriesWindow = remember(series, visibleSeries) {
             series.take(visibleSeries)
         }
-        val (livePaging, livePagingReady) = rememberRoomPagingItems(
-            vm, ContentType.LIVE, liveWindow, roomAvailable, 30,
-            minReadyCount = liveWindow.size,
-        )
-        val (vodPaging, vodPagingReady) = rememberRoomPagingItems(
-            vm, ContentType.VOD, vodWindow, roomAvailable, 30,
-            minReadyCount = vodWindow.size,
-        )
-        val (seriesPaging, seriesPagingReady) =
-            rememberRoomPagingItems(
-                vm, ContentType.SERIES, seriesWindow,
-                roomAvailable, 30,
-                minReadyCount = seriesWindow.size,
-            )
         val searchCard: @Composable (
             StreamItem, Int, List<StreamItem>,
         ) -> Unit = { item, index, siblings ->
@@ -5622,11 +5663,15 @@ fun SearchScreen(
                     slice.favoriteKeys,
                 watched = "${item.type}_${item.id}" in
                     slice.watchedKeys,
-                onClick = {
-                    vm.recordSearch(query)
-                    onOpenItem(item, siblings)
+                onClick = remember(item.type, item.id, query) {
+                    {
+                        vm.recordSearch(query)
+                        onOpenItem(item, siblings)
+                    }
                 },
-                onToggleFavorite = { vm.toggleFavorite(item) },
+                onToggleFavorite = remember(item.type, item.id) {
+                    { vm.toggleFavorite(item) }
+                },
             )
         }
 
@@ -5758,29 +5803,12 @@ fun SearchScreen(
                         SearchSectionHeader("Live (${live.size})")
                     }
                 }
-                items(
-                    count = if (livePagingReady) {
-                        livePaging.itemCount
-                    } else {
-                        liveWindow.size
-                    },
-                    key = { index ->
-                        val item = if (livePagingReady) {
-                            livePaging.peek(index)
-                        } else {
-                            liveWindow.getOrNull(index)
-                        }
-                        item?.let { "live_${it.id}" }
-                            ?: "live_placeholder_$index"
-                    },
-                    contentType = { "card" },
-                ) { index ->
-                    val item = if (livePagingReady) {
-                        livePaging[index]
-                    } else {
-                        liveWindow.getOrNull(index)
-                    }
-                    item?.let { searchCard(it, index, live) }
+                itemsIndexed(
+                    liveWindow,
+                    key = { _, item -> "live_${item.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
+                    searchCard(item, index, live)
                 }
                 if (live.size > visibleLive) {
                     item(
@@ -5803,29 +5831,12 @@ fun SearchScreen(
                         SearchSectionHeader("Movies (${vod.size})")
                     }
                 }
-                items(
-                    count = if (vodPagingReady) {
-                        vodPaging.itemCount
-                    } else {
-                        vodWindow.size
-                    },
-                    key = { index ->
-                        val item = if (vodPagingReady) {
-                            vodPaging.peek(index)
-                        } else {
-                            vodWindow.getOrNull(index)
-                        }
-                        item?.let { "vod_${it.id}" }
-                            ?: "vod_placeholder_$index"
-                    },
-                    contentType = { "card" },
-                ) { index ->
-                    val item = if (vodPagingReady) {
-                        vodPaging[index]
-                    } else {
-                        vodWindow.getOrNull(index)
-                    }
-                    item?.let { searchCard(it, index, vod) }
+                itemsIndexed(
+                    vodWindow,
+                    key = { _, item -> "vod_${item.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
+                    searchCard(item, index, vod)
                 }
                 if (vod.size > visibleVod) {
                     item(
@@ -5848,29 +5859,12 @@ fun SearchScreen(
                         SearchSectionHeader("Series (${series.size})")
                     }
                 }
-                items(
-                    count = if (seriesPagingReady) {
-                        seriesPaging.itemCount
-                    } else {
-                        seriesWindow.size
-                    },
-                    key = { index ->
-                        val item = if (seriesPagingReady) {
-                            seriesPaging.peek(index)
-                        } else {
-                            seriesWindow.getOrNull(index)
-                        }
-                        item?.let { "series_${it.id}" }
-                            ?: "series_placeholder_$index"
-                    },
-                    contentType = { "card" },
-                ) { index ->
-                    val item = if (seriesPagingReady) {
-                        seriesPaging[index]
-                    } else {
-                        seriesWindow.getOrNull(index)
-                    }
-                    item?.let { searchCard(it, index, series) }
+                itemsIndexed(
+                    seriesWindow,
+                    key = { _, item -> "series_${item.id}" },
+                    contentType = { _, _ -> "card" },
+                ) { index, item ->
+                    searchCard(item, index, series)
                 }
                 if (series.size > visibleSeries) {
                     item(
@@ -6795,6 +6789,10 @@ fun HeroCarousel(
             !DataSaverPrefs.enabled && AnimationPrefs.bouncy
         ) {
             kotlinx.coroutines.delay(8_000)
+            // Never auto-advance into a Home fling (v1.2.217).
+            while (ScrollGate.scrolling) {
+                kotlinx.coroutines.delay(400)
+            }
             val next = (pagerState.currentPage + 1) % items.size
             runCatching {
                 pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())

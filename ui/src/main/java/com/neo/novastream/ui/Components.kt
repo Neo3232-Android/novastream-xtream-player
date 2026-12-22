@@ -40,6 +40,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -141,11 +146,38 @@ import java.util.Locale
  * a plain hardware layer. Stagger delay only for the first screenful
  * (index 0..8); cards scrolled into view bounce immediately.
  */
+/**
+ * First-visible placement (v1.2.217): lazy prefetch places cards
+ * beyond the viewport, so plain onGloballyPositioned started
+ * Animation v2 off-screen. Fire once only when bounds intersect
+ * the window; callers drop this modifier after it fires, so no
+ * per-scroll-frame layout callback remains on settled cards.
+ * Spring values/math are unchanged.
+ */
+private fun Modifier.onFirstVisible(onVisible: () -> Unit): Modifier =
+    onGloballyPositioned { coords ->
+        val pos = coords.positionInWindow()
+        val root = coords.findRootCoordinates().size
+        if (pos.y + coords.size.height > 0 && pos.y < root.height &&
+            pos.x + coords.size.width > 0 && pos.x < root.width
+        ) onVisible()
+    }
+
 @Composable
-fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
-    val progress = remember { Animatable(0f) }
-    var finished by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+fun Modifier.bouncyEntrance(
+    index: Int,
+    stagger: Boolean = true,
+    key: Any? = null,
+): Modifier {
+    val progress = remember(key, index, stagger) { Animatable(0f) }
+    var finished by remember(key, index, stagger) {
+        mutableStateOf(false)
+    }
+    var placed by remember(key, index, stagger) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(placed, key, index, stagger) {
+        if (!placed) return@LaunchedEffect
         if (AnimationPrefs.bouncy) {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
@@ -168,8 +200,11 @@ fun Modifier.bouncyEntrance(index: Int, stagger: Boolean = true): Modifier {
     // Drop the hardware layer once settled: an identity
     // graphicsLayer around scrolling content still costs a
     // full compositing layer every frame (v1.2.58).
-    if (finished) return this
-    return this.graphicsLayer {
+    val placedBase = if (placed) this else this.onFirstVisible {
+        if (!placed) placed = true
+    }
+    if (finished) return placedBase
+    return placedBase.graphicsLayer {
         // t overshoots past 1 (spring), so every term below naturally
         // swings past rest and settles — the fancy bounce. All reads
         // are draw-phase only; no alpha (offscreen layer per card).
@@ -272,8 +307,16 @@ fun Modifier.cardMotion(
     pressedScale: Float = 0.94f,
     animateEntrance: Boolean = true,
 ): Modifier {
-    val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
-    var entranceDone by remember { mutableStateOf(!animateEntrance) }
+    // Keyed by item (v1.2.217): a pooled lazy slot reused for a
+    // different card must start a fresh entrance, never inherit
+    // entranceDone/progress from the previous card.
+    val motionKey = "${item.type}_${item.id}"
+    val progress = remember(motionKey) {
+        Animatable(if (animateEntrance) 0f else 1f)
+    }
+    var entranceDone by remember(motionKey) {
+        mutableStateOf(!animateEntrance)
+    }
     // Start the bounce when the card is actually placed on
     // screen (v1.2.216), not when the lazy grid prefetches/
     // composes it beyond the viewport: prefetched cards used
@@ -299,9 +342,6 @@ fun Modifier.cardMotion(
         entranceDone = true
     }
     val pressed by interaction.collectIsPressedAsState()
-    LaunchedEffect(pressed, item.id) {
-        if (pressed) DetailPrefetcher.handler?.invoke(item, true)
-    }
     // Episode prefetch on dwell (v1.2.134): press-only gave the
     // panel ~100ms head start, so episodes still took seconds on
     // first open. A series card that stays composed for 500ms is
@@ -319,10 +359,11 @@ fun Modifier.cardMotion(
             DetailPrefetcher.handler?.invoke(item, false)
         }
     }
-    val press = remember { Animatable(1f) }
-    var pressSettled by remember { mutableStateOf(true) }
-    var pressFirst by remember { mutableStateOf(true) }
-    LaunchedEffect(pressed) {
+    val press = remember(motionKey) { Animatable(1f) }
+    var pressSettled by remember(motionKey) { mutableStateOf(true) }
+    var pressFirst by remember(motionKey) { mutableStateOf(true) }
+    LaunchedEffect(pressed, motionKey) {
+        if (pressed) DetailPrefetcher.handler?.invoke(item, true)
         // Mount is not a press: skipping the first run removes
         // two recompositions + a layer per entering card.
         // Animation v2 values/visuals are unchanged.
@@ -334,7 +375,9 @@ fun Modifier.cardMotion(
         )
         pressSettled = true
     }
-    val placedBase = this.onGloballyPositioned {
+    // Drop the placement callback once visible (v1.2.217):
+    // it fired on every scroll frame for every settled card.
+    val placedBase = if (placed) this else this.onFirstVisible {
         if (!placed) placed = true
     }
     // Perf: drop the hardware layer at rest (bounce identical).
@@ -353,6 +396,73 @@ fun Modifier.cardMotion(
         cameraDistance = 14f * density
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
     }
+}
+
+/**
+ * Clipped-fraction expand (v1.2.217): same spring/fade look as
+ * AnimatedVisibility(expandVertically+fade), but content is
+ * measured once at full height and clipped in layout/draw —
+ * no per-frame re-measure of every child inside a scrolling
+ * LazyColumn (Facts/season picker/catalog frequency).
+ */
+@Composable
+fun ClippedExpand(
+    visible: Boolean,
+    enterDamping: Float = 0.85f,
+    enterStiffness: Float = 380f,
+    exitDamping: Float = 0.9f,
+    exitStiffness: Float = 420f,
+    content: @Composable () -> Unit,
+) {
+    val fraction = remember {
+        Animatable(if (visible) 1f else 0f)
+    }
+    var composed by remember { mutableStateOf(visible) }
+    LaunchedEffect(visible) {
+        if (visible) composed = true
+        fraction.animateTo(
+            if (visible) 1f else 0f,
+            androidx.compose.animation.core.spring(
+                dampingRatio = if (visible) {
+                    enterDamping
+                } else {
+                    exitDamping
+                },
+                stiffness = if (visible) {
+                    enterStiffness
+                } else {
+                    exitStiffness
+                },
+            ),
+        )
+        if (!visible) composed = false
+    }
+    if (!composed) return
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = fraction.value.coerceIn(0f, 1f)
+            }
+            .drawWithContent {
+                clipRect(0f, 0f, size.width, size.height) {
+                    this@drawWithContent.drawContent()
+                }
+            }
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    constraints.copy(
+                        minHeight = 0,
+                        maxHeight = Constraints.Infinity,
+                    )
+                )
+                val height = (placeable.height *
+                    fraction.value.coerceIn(0f, 1f)).toInt()
+                layout(placeable.width, height) {
+                    placeable.placeRelative(0, 0)
+                }
+            },
+    ) { content() }
 }
 
 /** Press scale with spring bounce-back. */
@@ -675,10 +785,14 @@ object ScrollGate {
             if (!scrolling) return
         }
     }
+    // Multi-source (v1.2.217): Home/browse/search, detail,
+    // Settings and Downloads each report under their own name;
+    // one screen settling must not clear another's fling.
+    private val sources = mutableSetOf<String>()
     private var state by mutableStateOf(false)
     var scrolling: Boolean
         get() = state
-        set(value) {
+        private set(value) {
             if (state != value) {
                 state = value
                 settledFlow.value = !value
@@ -686,6 +800,14 @@ object ScrollGate {
                     .onScrollingChanged(value)
             }
         }
+    fun setSource(source: String, value: Boolean) {
+        synchronized(sources) {
+            if (value) sources.add(source) else sources.remove(source)
+            scrolling = sources.isNotEmpty()
+        }
+    }
+    /** Legacy single-source setter (root/detail call sites). */
+    fun setLegacy(value: Boolean) = setSource("legacy", value)
 }
 
 /**
@@ -781,8 +903,15 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
         LaunchedEffect(Unit) {
             var last = 0L
             while (true) {
+                if (ScrollGate.scrolling) {
+                    // Suspend entirely during flings (v1.2.217):
+                    // no per-frame wakeups behind scrolling cards.
+                    ScrollGate.settledFlow.first { it }
+                    last = 0L
+                    continue
+                }
                 withFrameMillis { frame ->
-                    if (last != 0L && !ScrollGate.scrolling) {
+                    if (last != 0L) {
                         phase = (phase + (frame - last) / 18_000f) % 1f
                     }
                     last = frame
@@ -1214,7 +1343,7 @@ fun Modifier.classicButton(
                     ambientColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
                     spotColor = NovaColors.auroraGlowColor.copy(alpha = 0.32f),
                 )
-                else -> Modifier.shadow(if (primary) 4.dp else 0.dp, shape, clip = false)
+                else -> if (primary) Modifier.shadow(4.dp, shape, clip = false) else Modifier
             }
         )
         .clip(shape)
@@ -1769,8 +1898,9 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     // title; derivedStateOf x2 + an unconditional delay coroutine
     // per card was scroll churn. Direct snapshot-map reads below
     // recompose only this badge when ITS entry lands.
+    // TMDB key is defined as the IMDb key; compute once.
     val imdbKey = remember(item.type, item.name) { ImdbRatings.cacheKey(item) }
-    val tmdbKey = remember(item.type, item.name) { TmdbRatings.cacheKey(item) }
+    val tmdbKey = imdbKey
     val imdbRaw = ImdbRatings.resolved[imdbKey]
     val tmdbRaw = TmdbRatings.resolved[tmdbKey]
     // Low-vote guard: > 9.5 averages are a handful of votes (Fight
@@ -1968,6 +2098,15 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
     }
 }
 
+private val chipMeasureCache: MutableMap<String, Int> =
+    java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Int>(128, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, Int>,
+            ) = size > 600
+        }
+    )
+
 @Composable
 fun NovaChip(
     label: String,
@@ -2035,7 +2174,10 @@ fun NovaChip(
                 val density = LocalDensity.current
                 val availablePx = with(density) { maxWidth.toPx() }
                 val measuredPx = remember(label, chipStyle, density.fontScale) {
-                    measurer.measure(label, chipStyle, maxLines = 1, softWrap = false).size.width
+                    val cacheKey = "$label|${chipStyle.fontSize.value}|${density.fontScale}"
+                    chipMeasureCache[cacheKey] ?: measurer.measure(
+                        label, chipStyle, maxLines = 1, softWrap = false,
+                    ).size.width.also { chipMeasureCache[cacheKey] = it }
                 }
                 val scale = if (measuredPx > 0 && availablePx > 0) {
                     (availablePx * 0.98f / measuredPx).coerceIn(0.55f, 1f)
@@ -2230,7 +2372,13 @@ fun PosterImage(
     // Channel logo resolver: server icon first; on missing/error, the
     // iptv-org/Wikidata logo; monogram art as the final fallback.
     if (isLive && title.isNotBlank() && (url.isBlank() || serverFailed)) {
-        LaunchedEffect(title) { ChannelLogos.resolve(title) }
+        LaunchedEffect(title) {
+            // Logo lookup is background work: never compete
+            // with a Live fling (cached logos paint instantly).
+            com.neo.novastream.data.BackgroundWorkGate
+                .awaitNotScrolling()
+            ChannelLogos.resolve(title)
+        }
     }
     val resolvedLogo = if (isLive && title.isNotBlank()) {
         remember(title) { ChannelLogos.logoFor(title) }
@@ -2292,12 +2440,27 @@ fun PosterImage(
     // 450ms if still loading (blank/broken: immediately), and
     // no gradient remains under a loaded poster.
     val posterContext = LocalContext.current
-    var artLoaded by remember(effectiveUrl) {
+    val posterDensity = LocalDensity.current.density
+    // Explicit memory-cache key (v1.2.217): the bare-URL probe
+    // never matched Coil's size-extras storage key, so even
+    // memory-cached posters composed gradient + 450ms timer +
+    // onSuccess recomposition on every entering card.
+    val posterDecode = remember(
+        effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled,
+        posterDensity,
+    ) {
+        com.neo.novastream.data.PosterDecodeSize.grid(
+            posterDensity, thumb, fitLogo, DataSaverPrefs.enabled,
+        )
+    }
+    val posterCacheKey =
+        "$effectiveUrl|${posterDecode.first}x${posterDecode.second}"
+    var artLoaded by remember(posterCacheKey) {
         mutableStateOf(
             effectiveUrl.isNotBlank() && runCatching {
                 coil3.SingletonImageLoader.get(posterContext)
                     .memoryCache?.get(
-                        coil3.memory.MemoryCache.Key(effectiveUrl),
+                        coil3.memory.MemoryCache.Key(posterCacheKey),
                     ) != null
             }.getOrDefault(false),
         )
@@ -2330,16 +2493,13 @@ fun PosterImage(
         }
         if (effectiveUrl.isNotBlank()) {
             val context = LocalContext.current
-            val density = LocalDensity.current.density
-            val request = remember(effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled, density) {
-                val decode = com.neo.novastream.data.PosterDecodeSize.grid(
-                    density, thumb, fitLogo, DataSaverPrefs.enabled,
-                )
+            val request = remember(posterCacheKey) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
-                    .size(decode.first, decode.second)
+                    .size(posterDecode.first, posterDecode.second)
                     .crossfade(false)
-                    .placeholderMemoryCacheKey(effectiveUrl)
+                    .memoryCacheKey(posterCacheKey)
+                    .placeholderMemoryCacheKey(posterCacheKey)
                     // Hardware bitmaps: GPU-resident posters, smooth
                     // 120Hz scrolling (v1.2.9 lag hunt).
                     .allowHardware(true)
@@ -2462,7 +2622,11 @@ fun WideArtImage(
     val needFetch = if (posterFirst) item.icon.isBlank()
         else item.backdrop.isBlank()
     LaunchedEffect(item.id, item.type, needFetch) {
-        if (needFetch) com.neo.novastream.data.BackdropArt.resolve(item)
+        if (needFetch) {
+            com.neo.novastream.data.BackgroundWorkGate
+                .awaitNotScrolling()
+            com.neo.novastream.data.BackdropArt.resolve(item)
+        }
     }
     val fetched = com.neo.novastream.data.BackdropArt.artFor(item)
     // (url, defaultAspect) — backdrops wide, posters portrait.
@@ -2498,6 +2662,8 @@ fun WideArtImage(
     // fetched art even though icon was non-blank.
     LaunchedEffect(index, candidates.size) {
         if (candidates.isNotEmpty() && index >= candidates.size) {
+            com.neo.novastream.data.BackgroundWorkGate
+                .awaitNotScrolling()
             com.neo.novastream.data.BackdropArt.resolve(item)
         }
     }
@@ -2521,12 +2687,23 @@ fun WideArtImage(
         )
     }
     val heroContext = LocalContext.current
-    var heroLoaded by remember(current?.first) {
+    val heroWide = current != null &&
+        (current.second >= 1f || aspect > 1.2f)
+    val heroDensity = LocalDensity.current.density
+    val heroDecode = remember(current?.first, heroWide, heroDensity) {
+        com.neo.novastream.data.PosterDecodeSize.hero(
+            heroDensity, heroWide,
+        )
+    }
+    val heroCacheKey = current?.let {
+        "${it.first}|${heroDecode.first}x${heroDecode.second}"
+    }.orEmpty()
+    var heroLoaded by remember(heroCacheKey) {
         mutableStateOf(
             current != null && runCatching {
                 coil3.SingletonImageLoader.get(heroContext)
                     .memoryCache?.get(
-                        coil3.memory.MemoryCache.Key(current.first),
+                        coil3.memory.MemoryCache.Key(heroCacheKey),
                     ) != null
             }.getOrDefault(false),
         )
@@ -2565,14 +2742,13 @@ fun WideArtImage(
             // ~52% of screen width, hero backdrop ~full width 16:9.
             // A server "poster" that is actually wide art also
             // decodes at banner size once its aspect is known.
-            val wide = current.second >= 1f || aspect > 1.2f
-            val density = LocalDensity.current.density
-            val request = remember(current.first, wide, density) {
-                val decode = com.neo.novastream.data.PosterDecodeSize.hero(density, wide)
+            val request = remember(heroCacheKey) {
                 ImageRequest.Builder(context)
                     .data(current.first)
-                    .size(decode.first, decode.second)
+                    .size(heroDecode.first, heroDecode.second)
                     .crossfade(false)
+                    .memoryCacheKey(heroCacheKey)
+                    .placeholderMemoryCacheKey(heroCacheKey)
                     .allowHardware(true)
                     .build()
             }
@@ -2695,7 +2871,10 @@ fun PersonAvatar(
                 .joinToString("") { it.first().uppercase() }
                 .ifBlank { "?" }
         }
-        Text(
+        var photoLoaded by remember(photoUrl) {
+            mutableStateOf(false)
+        }
+        if (!photoLoaded) Text(
             initials,
             color = Color.White,
             fontWeight = FontWeight.ExtraBold,
@@ -2711,6 +2890,11 @@ fun PersonAvatar(
                     .data(photoUrl)
                     .size(decode, decode)
                     .crossfade(250)
+                    .memoryCacheKey("$photoUrl|${decode}x$decode")
+                    .placeholderMemoryCacheKey(
+                        "$photoUrl|${decode}x$decode"
+                    )
+                    .allowHardware(true)
                     .build()
             }
             AsyncImage(
@@ -2719,6 +2903,7 @@ fun PersonAvatar(
                 contentScale = ContentScale.Crop,
                 placeholder = ColorPainter(Color.Transparent),
                 error = ColorPainter(Color.Transparent),
+                onSuccess = { photoLoaded = true },
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -536,7 +536,7 @@ internal fun DownloadedEpisodeCard(
 }
 
 @Composable
-fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? = null, onPlay: (PlayRequest) -> Unit = {}) {
+fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: ContentType? = null, onPlay: (PlayRequest) -> Unit = {}) {
     val context = LocalContext.current
     // Hot downloads slice collected at this leaf only.
     val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
@@ -544,6 +544,25 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? =
     // downloadId -> (status, progress%, speedText)
     var statuses by remember {
         mutableStateOf<Map<Long, Triple<Int, Int, String>>>(emptyMap())
+    }
+    // Playable ids computed in the IO poll (v1.2.217):
+    // vm.downloadFile() in composition did file stat +
+    // DownloadManager IPC per visible entry per recomposition.
+    var playableIds by remember {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    val downloadsListState =
+        androidx.compose.foundation.lazy.rememberLazyListState()
+    val downloadsGridState = androidx.compose.foundation.lazy
+        .staggeredgrid.rememberLazyStaggeredGridState()
+    LaunchedEffect(downloadsListState, downloadsGridState) {
+        androidx.compose.runtime.snapshotFlow {
+            downloadsListState.isScrollInProgress ||
+                downloadsGridState.isScrollInProgress
+        }.collect { ScrollGate.setSource("downloads", it) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ScrollGate.setSource("downloads", false) }
     }
     val prevSamples = remember { mutableMapOf<Long, Pair<Long, Long>>() }
     // Status polling runs only while a download is active (see
@@ -707,7 +726,14 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? =
                     entry.downloadId to Triple(status, progress, detail)
                 }
             }
-            statuses = polled
+            if (statuses != polled) statuses = polled
+            val playable = withContext(Dispatchers.IO) {
+                visibleDownloads.filter { entry ->
+                    entry.storageUri.isNotBlank() ||
+                        vm.downloadFile(entry) != null
+                }.map { it.downloadId }.toSet()
+            }
+            if (playableIds != playable) playableIds = playable
             // Poll only while something is actually downloading
             // (perf pass): this loop used to query DownloadManager
             // + stat files every 1.5s for as long as the screen
@@ -750,8 +776,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? =
         val (status, progress, detail) =
             statuses[entry.downloadId] ?: Triple(-1, 0, "")
         val missing = status == DownloadManager.STATUS_SUCCESSFUL &&
-            entry.storageUri.isBlank() &&
-            vm.downloadFile(entry) == null
+            entry.downloadId !in playableIds
         val ownMessage = MediaDownloads.progress.value[entry.downloadId]
             ?.message?.ifBlank { null }
         return when (status) {
@@ -798,8 +823,29 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? =
             type = selected.type,
             icon = selected.poster,
         )
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            item { DetailHero(detail = heroItem, onBack = { selectedKey = null }) }
+        val watchedEpisodeSet = remember(
+            progressState.history, state.activeProfileId,
+            selected.itemId,
+        ) {
+            MediumLater.watchedEpisodes(
+                progressState.history,
+                state.activeProfileId,
+                selected.itemId,
+            )
+        }
+        val cachedEpisodeByKey = remember(selected.key, heroItem.id) {
+            val episodes = vm.cachedSeriesDetail(heroItem)
+                ?.episodes.orEmpty()
+            episodes.associateBy { it.id } to
+                episodes.associateBy { it.season to it.episodeNum }
+        }
+        LazyColumn(
+            state = downloadsListState,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "__dl_hero", contentType = "hero") {
+                DetailHero(detail = heroItem, onBack = { selectedKey = null })
+            }
             item {
                 Text(
                     if (selected.type == ContentType.SERIES) {
@@ -863,31 +909,16 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? =
                 val (status, progress, detail) =
                     statuses[entry.downloadId] ?: Triple(-1, 0, "")
                 val playable = status == DownloadManager.STATUS_SUCCESSFUL &&
-                    (entry.storageUri.isNotBlank() ||
-                        vm.downloadFile(entry) != null)
+                    entry.downloadId in playableIds
                 if (selected.type == ContentType.SERIES) {
-                    val cachedEpisode = remember(
-                        entry.downloadId, heroItem.id,
-                    ) {
-                        vm.cachedSeriesDetail(heroItem)?.episodes
-                            ?.firstOrNull { ep ->
-                                (entry.episodeId.isNotBlank() &&
-                                    ep.id == entry.episodeId) ||
-                                    (ep.season to ep.episodeNum) ==
-                                    DownloadGroups.seasonEpisode(entry)
-                            }
-                    }
-                    val watched = remember(
-                        progressState.history, state.activeProfileId,
-                        selected.itemId, entry.downloadId,
-                    ) {
+                    val cachedEpisode =
+                        cachedEpisodeByKey.first[entry.episodeId]
+                            ?: cachedEpisodeByKey.second[
+                                DownloadGroups.seasonEpisode(entry)
+                            ]
+                    val watched =
                         DownloadGroups.seasonEpisode(entry) in
-                            MediumLater.watchedEpisodes(
-                                progressState.history,
-                                state.activeProfileId,
-                                selected.itemId,
-                            )
-                    }
+                            watchedEpisodeSet
                     DownloadedEpisodeCard(
                         entry = entry,
                         fallbackPoster = selected.poster,
@@ -1283,6 +1314,7 @@ fun DownloadsScreen(vm: AppViewModel, state: UiState, filterType: ContentType? =
                 )
             } else {
                 LazyVerticalStaggeredGrid(
+                    state = downloadsGridState,
                     columns = StaggeredGridCells.Fixed(
                         state.settings.gridColumns.coerceIn(2, 6)
                     ),
