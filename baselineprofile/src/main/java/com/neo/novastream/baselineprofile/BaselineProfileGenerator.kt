@@ -106,6 +106,7 @@ class BaselineProfileGenerator {
         )
         assertNotNull("search field not found", field)
         field.click()
+        dismissKeyboardPermission()
         field.text = "Baseline Series 0001"
         waitForText("Baseline Series 0001")
         Thread.sleep(2_000L)
@@ -159,6 +160,7 @@ class BaselineProfileGenerator {
         )
         assertNotNull("search field not found", field)
         field.click()
+        dismissKeyboardPermission()
         field.text = "Baseline Movie 001"
         waitForText("Baseline Movie 001")
         scrollDown()
@@ -173,6 +175,20 @@ class BaselineProfileGenerator {
         scrollDown()
         flingDown()
         scrollDown()
+    }
+
+    /** First keyboard open on a fresh emulator shows the AOSP
+     *  keyboard contacts-permission dialog over the app; it
+     *  blocks taps on search results. Dismiss it if present. */
+    private fun MacrobenchmarkScope.dismissKeyboardPermission() {
+        Thread.sleep(1_500L)
+        val deny = device.findObject(By.textContains("ALLOW"))
+            ?.let { allow ->
+                device.findObjects(By.textContains("ALLOW"))
+                    .firstOrNull { it.text != "ALLOW" }
+            }
+        deny?.click()
+        if (deny != null) Thread.sleep(1_000L)
     }
 
     private fun collectSegment(
