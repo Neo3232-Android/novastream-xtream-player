@@ -1000,16 +1000,19 @@ fun BrowseScreen(
                 // Staggered grid has no count overload in this
                 // Foundation version: one list items() call,
                 // source-selected, identical keys either way.
-                // Real index (audit B masonry): index -1 gave
-                // every masonry card the same Animation v2
-                // parity and no stagger; itemsIndexed matches
-                // the Live grid's alternating entrance exactly.
+                // v1.2.228: exact Animation v2 restored.
+                // Movies/Series masonry cards always used
+                // index -1 in v1.2.181/v1.2.186: same fly/tilt
+                // direction for every card, no stagger delay.
+                // The audit batch passed the real index, which
+                // alternated direction and added stagger —
+                // a different animation. Live keeps real index.
                 staggeredItemsIndexed(
                     windowed,
                     key = { _, item -> "${item.type}_${item.id}" },
                     contentType = { _, _ -> "card" },
-                ) { index, item ->
-                    browseCard(item, index, true)
+                ) { _, item ->
+                    browseCard(item, -1, true)
                 }
             }
         } else if (grid) { // Live grid

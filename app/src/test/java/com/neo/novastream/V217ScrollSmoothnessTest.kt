@@ -41,7 +41,7 @@ class V217ScrollSmoothnessTest {
         assertTrue(c.contains("dampingRatio = 0.42f"))
         assertTrue(c.contains("stiffness = 240f"))
         assertTrue(c.contains("translationY = rest * 190f"))
-        assertTrue(c.contains("onFirstVisible"))
+        assertFalse(c.contains("onFirstVisible"))
         assertTrue(c.contains("val motionKey"))
         assertTrue(c.contains("fun setSource(source: String"))
         assertFalse(c.contains("EntranceOnceGuard"))

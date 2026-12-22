@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -29,8 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
@@ -48,43 +44,6 @@ import com.neo.novastream.data.StreamItem
  * a plain hardware layer. Stagger delay only for the first screenful
  * (index 0..8); cards scrolled into view bounce immediately.
  */
-/**
- * First-visible placement (v1.2.217): lazy prefetch places cards
- * beyond the viewport, so plain onGloballyPositioned started
- * Animation v2 off-screen. Fire once only when bounds intersect
- * the window; callers drop this modifier after it fires, so no
- * per-scroll-frame layout callback remains on settled cards.
- * Spring values/math are unchanged.
- */
-private fun Modifier.onFirstVisible(
-    viewportWidthPx: Int,
-    viewportHeightPx: Int,
-    onVisible: () -> Unit,
-): Modifier =
-    onGloballyPositioned { coords ->
-        // v1.2.221: no root parent-chain walk
-        // on every layout frame for every prefetched card;
-        // the caller captures the window size once.
-        val pos = coords.positionInWindow()
-        if (pos.y + coords.size.height > 0 &&
-            pos.y < viewportHeightPx &&
-            pos.x + coords.size.width > 0 &&
-            pos.x < viewportWidthPx
-        ) onVisible()
-    }
-
-@Composable
-private fun rememberViewportPx(): Pair<Int, Int> {
-    val config = LocalConfiguration.current
-    val density = LocalDensity.current.density
-    return remember(
-        config.screenWidthDp, config.screenHeightDp, density,
-    ) {
-        (config.screenWidthDp * density).toInt() to
-            (config.screenHeightDp * density).toInt()
-    }
-}
-
 @Composable
 fun Modifier.bouncyEntrance(
     index: Int,
@@ -95,11 +54,13 @@ fun Modifier.bouncyEntrance(
     var finished by remember(key, index, stagger) {
         mutableStateOf(false)
     }
-    var placed by remember(key, index, stagger) {
-        mutableStateOf(false)
-    }
-    LaunchedEffect(placed, key, index, stagger) {
-        if (!placed) return@LaunchedEffect
+    // v1.2.228: exact Animation v2 timing restored — the
+    // bounce starts on compose like v1.2.181/v1.2.186.
+    // v1.2.216/217 gated it on first-visible placement, which
+    // changed the fly-in feel Mohammed approved (cards sat
+    // offset, then bounced from the viewport edge) and added
+    // a per-card layout callback on every scroll frame.
+    LaunchedEffect(key, index, stagger) {
         if (AnimationPrefs.bouncy) {
             // Stagger only suits the first screenful. A lazy item far
             // down Home (Downloads/Surprise Me, index 7) is composed
@@ -122,14 +83,8 @@ fun Modifier.bouncyEntrance(
     // Drop the hardware layer once settled: an identity
     // graphicsLayer around scrolling content still costs a
     // full compositing layer every frame (v1.2.58).
-    val viewport = rememberViewportPx()
-    val placedBase = if (placed) this else this.onFirstVisible(
-        viewport.first, viewport.second,
-    ) {
-        if (!placed) placed = true
-    }
-    if (finished) return placedBase
-    return placedBase.graphicsLayer {
+    if (finished) return this
+    return this.graphicsLayer {
         // t overshoots past 1 (spring), so every term below naturally
         // swings past rest and settles — the fancy bounce. All reads
         // are draw-phase only; no alpha (offscreen layer per card).
@@ -244,17 +199,10 @@ fun Modifier.cardMotion(
     var entranceDone by remember(motionKey) {
         mutableStateOf(!animateEntrance)
     }
-    // Start the bounce when the card is actually placed on
-    // screen (v1.2.216), not when the lazy grid prefetches/
-    // composes it beyond the viewport: prefetched cards used
-    // to burn their whole Animation v2 entrance off-screen,
-    // so while scrolling not every poster visibly bounced.
-    // Spring values/design are identical; every card entering
-    // the viewport now bounces once, in view.
-    var placed by remember(motionKey) { mutableStateOf(false) }
-    val parityIndex = remember(motionKey) { index }
-    LaunchedEffect(placed, motionKey) {
-        if (!placed) return@LaunchedEffect
+    // v1.2.228: exact Animation v2 timing restored (see
+    // bouncyEntrance) — start on compose, no first-visible
+    // gate, no per-card layout callback while scrolling.
+    LaunchedEffect(motionKey) {
         if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
@@ -303,27 +251,19 @@ fun Modifier.cardMotion(
         )
         pressSettled = true
     }
-    // Drop the placement callback once visible (v1.2.217):
-    // it fired on every scroll frame for every settled card.
-    val viewport = rememberViewportPx()
-    val placedBase = if (placed) this else this.onFirstVisible(
-        viewport.first, viewport.second,
-    ) {
-        if (!placed) placed = true
-    }
     // Perf: drop the hardware layer at rest (bounce identical).
-    if (entranceDone && pressSettled && !pressed) return placedBase
-    return placedBase.graphicsLayer {
+    if (entranceDone && pressSettled && !pressed) return this
+    return this.graphicsLayer {
         val t = progress.value
         val rest = 1f - t
         val s = press.value
         translationY = rest * 190f + (1f - s) * 26f
-        translationX = rest * if (parityIndex % 2 == 0) -72f else 72f
+        translationX = rest * if (index % 2 == 0) -72f else 72f
         scaleX = (1f - rest * 0.32f) * (1f + (1f - s) * 0.85f)
         scaleY = (1f - rest * 0.22f) * s
         rotationZ = rest * -8f + (1f - s) * -2.5f
         rotationX = rest * 16f + (1f - s) * 12f
-        rotationY = rest * if (parityIndex % 2 == 0) 14f else -14f
+        rotationY = rest * if (index % 2 == 0) 14f else -14f
         cameraDistance = 14f * density
         transformOrigin = CardTransformOrigin
     }
