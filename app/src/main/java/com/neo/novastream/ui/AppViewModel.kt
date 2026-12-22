@@ -212,22 +212,6 @@ data class ProgressState(
     val continueWatching: List<ContinueItem> = emptyList(),
 )
 
-/**
- * Private Bridge settings state, split out of [UiState] so sync
- * status ticks recompose only the Settings card. The pairing code
- * is shown only there; it is never logged or exported.
- */
-data class BridgeUiState(
-    val enabled: Boolean = false,
-    val pairingCode: String = "",
-    val lastSyncedAtMs: Long = 0L,
-    val status: String = "off",
-    val error: String = "",
-    val deviceName: String = "This phone",
-    val deviceNames: List<String> = emptyList(),
-    val syncing: Boolean = false,
-)
-
 data class UiState(
     val profiles: List<Profile> = emptyList(),
     val activeProfileId: String = "",

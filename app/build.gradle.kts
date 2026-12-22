@@ -3,7 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.androidx.baselineprofile)
-    alias(libs.plugins.ksp)
 }
 
 // ONE stable signing key for every shipped APK. CI decodes it from
@@ -33,8 +32,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 216
-        versionName = "1.2.212"
+        versionCode = 217
+        versionName = "1.2.213"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
@@ -193,12 +192,17 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":data"))
+    implementation(project(":ui"))
+    implementation(project(":feature:catalog"))
+    implementation(project(":feature:detail"))
+    implementation(project(":feature:player"))
+    implementation(project(":feature:sync"))
     implementation(libs.androidx.room3.runtime)
     implementation(libs.androidx.room3.paging)
     implementation(libs.androidx.paging.runtime)
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.sqlite.framework)
-    ksp(libs.androidx.room3.compiler)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

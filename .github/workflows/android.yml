@@ -69,6 +69,18 @@ jobs:
             app/buildscript-gradle.lockfile
             core/gradle.lockfile
             core/buildscript-gradle.lockfile
+            data/gradle.lockfile
+            data/buildscript-gradle.lockfile
+            ui/gradle.lockfile
+            ui/buildscript-gradle.lockfile
+            feature/catalog/gradle.lockfile
+            feature/catalog/buildscript-gradle.lockfile
+            feature/detail/gradle.lockfile
+            feature/detail/buildscript-gradle.lockfile
+            feature/player/gradle.lockfile
+            feature/player/buildscript-gradle.lockfile
+            feature/sync/gradle.lockfile
+            feature/sync/buildscript-gradle.lockfile
             baselineprofile/gradle.lockfile
             baselineprofile/buildscript-gradle.lockfile
           if-no-files-found: ignore
@@ -79,7 +91,7 @@ jobs:
       # just debug. Neither task packages an APK, so neither needs
       # the signing keystore and both are safe on pull requests.
       - name: Unit tests + release compile, incl. performance guards)
-        run: ./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :ui:testDebugUnitTest :app:compileReleaseKotlin --stacktrace
 
       - name: Lint (debug + release)
         run: ./gradlew :app:lintDebug :app:lintRelease --stacktrace

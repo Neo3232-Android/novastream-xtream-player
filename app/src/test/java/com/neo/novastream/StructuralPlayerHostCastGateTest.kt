@@ -178,7 +178,7 @@ class StructuralPlayerHostCastGateTest {
         assertTrue(vm.contains("BackgroundWorkGate.canRunNow()"))
 
         val player = source(
-            "app/src/main/java/com/neo/novastream/player/" +
+            "feature/player/src/main/java/com/neo/novastream/player/" +
                 "PlayerScreen.kt",
         )
         assertTrue(

@@ -46,7 +46,7 @@ class V197BatchTest {
 
     @Test fun structuralGuards() {
         fun src(path: String) = File("src/main/java/$path").readText()
-        val components = src("com/neo/novastream/ui/Components.kt")
+        val components = File("../ui/src/main/java/com/neo/novastream/ui/Components.kt").readText()
         assertTrue(components.contains("pressFirst"))
         assertTrue(components.contains("firstPress"))
         val vm = src("com/neo/novastream/ui/AppViewModel.kt")
@@ -55,7 +55,7 @@ class V197BatchTest {
         assertTrue(vm.contains("cachedStampBaseline"))
         val screens = src("com/neo/novastream/ui/Screens.kt")
         assertTrue(screens.contains("Section.HOME, Section.VOD"))
-        val player = src("com/neo/novastream/player/PlayerScreen.kt")
+        val player = File("../feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt").readText()
         assertTrue(player.contains("exact = true"))
         assertTrue(player.contains("player.playWhenReady"))
     }

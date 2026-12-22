@@ -33,7 +33,7 @@ class V204InstantSeekTest {
         // Structural split (v1.2.211): seek core stays in
         // PlayerScreen.kt; Watch Together / Skip Intro exact seeks
         // and the center toggle live in the extracted sections.
-        val playerDir = File("src/main/java/com/neo/novastream/player")
+        val playerDir = File("../feature/player/src/main/java/com/neo/novastream/player")
         val player = listOf(
             "PlayerScreen.kt",
             "PlayerWatchTogetherSync.kt",

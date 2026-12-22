@@ -15,4 +15,10 @@ dependencyResolutionManagement {
 rootProject.name = "NovaStream"
 include(":app")
 include(":core")
+include(":data")
+include(":ui")
+include(":feature:catalog")
+include(":feature:detail")
+include(":feature:player")
+include(":feature:sync")
 include(":baselineprofile")
