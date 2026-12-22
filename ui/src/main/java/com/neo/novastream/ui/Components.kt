@@ -3069,13 +3069,14 @@ fun ItemListRow(
     badgeLabel: String? = null,
     versionsCount: Int = 0,
     onVersionsClick: (() -> Unit)? = null,
+    animateEntrance: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isLive = item.type == ContentType.LIVE
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .cardMotion(index, interaction, item, 0.98f),
+            .cardMotion(index, interaction, item, 0.98f, animateEntrance),
         cornerRadius = 18.dp,
         onClick = onClick,
         contentPadding = PaddingValues(10.dp),

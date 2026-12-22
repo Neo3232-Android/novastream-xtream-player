@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.cachedIn
 import com.neo.novastream.data.AccountInfo
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.AppLog
@@ -354,11 +355,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             UiState().toPlayerSlice(),
         )
 
+    // Room availability + paging flows are cached across
+    // screen re-entry (v1.2.215). Opening a title disposes
+    // Browse/Search; on back, availability used to reset to
+    // false and a brand-new Pager was created, so the grid
+    // painted the in-memory window (entrance animation), then
+    // swapped to the Room paging window and reloaded — the
+    // animation looked like it glitched/repeated fast
+    // ("loading twice"). Cached verdict + cachedIn flow mean
+    // the returning grid is the same paging grid, once.
+    private var roomAvailableCache:
+        Triple<String, Catalog, Boolean>? = null
+    private val pagingFlowCache = HashMap<
+        String,
+        Pair<List<StreamItem>,
+            kotlinx.coroutines.flow.Flow<
+                androidx.paging.PagingData<StreamItem>>>>()
+
+    /** Synchronous cached Room verdict, null if not yet known. */
+    fun peekRoomCatalogAvailable(
+        profileId: String,
+        catalog: Catalog,
+    ): Boolean? {
+        val cached = roomAvailableCache ?: return null
+        return if (cached.first == profileId &&
+            cached.second === catalog
+        ) {
+            cached.third
+        } else {
+            null
+        }
+    }
+
     /** Room mirror matches the published catalog generation. */
-    suspend fun roomCatalogAvailable(catalog: Catalog): Boolean =
-        catalogRepository.roomCatalogAvailable(
-            _state.value.activeProfileId, catalog,
+    suspend fun roomCatalogAvailable(catalog: Catalog): Boolean {
+        val profileId = _state.value.activeProfileId
+        peekRoomCatalogAvailable(profileId, catalog)?.let {
+            return it
+        }
+        val available = catalogRepository.roomCatalogAvailable(
+            profileId, catalog,
         )
+        roomAvailableCache = Triple(profileId, catalog, available)
+        return available
+    }
 
     /** Room Paging 3 flow in the exact ordered result order. */
     fun catalogPagingFlow(
@@ -366,10 +406,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ordered: List<StreamItem>,
         pageSize: Int,
     ): kotlinx.coroutines.flow.Flow<
-        androidx.paging.PagingData<StreamItem>> =
-        catalogRepository.orderedPagingFlow(
-            _state.value.activeProfileId, type, ordered, pageSize,
-        )
+        androidx.paging.PagingData<StreamItem>> {
+        val profileId = _state.value.activeProfileId
+        val key = "$profileId|$type|$pageSize|" +
+            "${System.identityHashCode(ordered)}|${ordered.size}"
+        synchronized(pagingFlowCache) {
+            pagingFlowCache[key]?.let { cached ->
+                if (cached.first === ordered) return cached.second
+            }
+            if (pagingFlowCache.size >= 12) pagingFlowCache.clear()
+            val flow = catalogRepository.orderedPagingFlow(
+                profileId, type, ordered, pageSize,
+            ).cachedIn(viewModelScope)
+            pagingFlowCache[key] = ordered to flow
+            return flow
+        }
+    }
 
     fun resolveRatings(item: StreamItem) =
         metadataRepository.resolveRatings(item)

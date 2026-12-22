@@ -243,6 +243,44 @@ class BrowseUiState(initialSort: SortMode) {
 }
 
 /**
+ * Animation v2 plays ONCE per card per screen visit (v1.2.215).
+ * Returning from a title detail recomposes the grid, so the
+ * entrance correctly plays on back — but the grid then swaps
+ * from the in-memory window to the Room paging window, and a
+ * card remounted by that swap replayed the whole bounce a
+ * second time in quick succession ("loading twice", fast
+ * glitch/repeat). This guard remembers, for this screen
+ * instance only, which cards already started their entrance
+ * moments ago: a remount inside the window lands settled
+ * instead of replaying, while a card entering later (scroll)
+ * or on a fresh visit (tab switch, back from detail) bounces
+ * normally. Animation v2 values/design are untouched.
+ */
+class EntranceOnceGuard(private val windowMs: Long = 1_200L) {
+    private val playedAtMs = HashMap<String, Long>()
+
+    fun shouldAnimate(key: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val last = playedAtMs[key]
+        if (last != null && nowMs - last < windowMs) return false
+        playedAtMs[key] = nowMs
+        if (playedAtMs.size > 2_000) {
+            playedAtMs.entries.removeAll { nowMs - it.value >= windowMs }
+        }
+        return true
+    }
+}
+
+/** Same ordered item ids (identity guard for browse re-entry). */
+fun sameOrderedItemIds(a: List<StreamItem>, b: List<StreamItem>): Boolean {
+    if (a === b) return true
+    if (a.size != b.size) return false
+    for (i in a.indices) {
+        if (a[i].id != b[i].id || a[i].type != b[i].type) return false
+    }
+    return true
+}
+
+/**
  * Instant browse cache (v1.2.139, durable snapshot v1.2.173):
  * Mohammed saw Movies/Series sit on "Loading titles…" for ~2s on
  * first entry every launch while the 32k-title filter/dedupe
@@ -1623,16 +1661,22 @@ fun rememberRoomCatalogAvailable(
     profileId: String,
     catalog: Catalog?,
 ): Boolean {
+    // Cached verdict paints on the first frame (v1.2.215):
+    // resetting to false on every re-entry (back from detail)
+    // painted the in-memory grid first, then swapped to the
+    // Room paging grid moments later — the double-load.
+    val cached = catalog?.let {
+        vm.peekRoomCatalogAvailable(profileId, it)
+    }
     val available by produceState(
-        initialValue = false,
+        initialValue = cached ?: false,
         profileId,
         catalog?.fetchedAt,
         catalog?.live?.size,
         catalog?.vod?.size,
         catalog?.series?.size,
     ) {
-        value = false
-        value = catalog?.let {
+        value = cached ?: catalog?.let {
             runCatching { vm.roomCatalogAvailable(it) }
                 .getOrDefault(false)
         } ?: false
@@ -4236,7 +4280,13 @@ fun BrowseScreen(
                 // effect owns the list now.
                 return@LaunchedEffect
             }
-            sorted = result.items
+            // Identity guard (v1.2.215): re-entering this
+            // section recomputes the same list; replacing it
+            // recreated the paging flow and reloaded the grid
+            // a second time under the entrance animation.
+            if (!sameOrderedItemIds(sorted, result.items)) {
+                sorted = result.items
+            }
             uiState.versionCounts = result.versionCounts
             uiState.totalVersions = result.totalVersions
             uiState.totalItems = result.totalItems
@@ -4327,7 +4377,9 @@ fun BrowseScreen(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     return@collect
                 }
-                sorted = result.items
+                if (!sameOrderedItemIds(sorted, result.items)) {
+                    sorted = result.items
+                }
                 uiState.versionCounts = result.versionCounts
                 uiState.totalVersions = result.totalVersions
                 uiState.totalItems = result.totalItems
@@ -4387,6 +4439,9 @@ fun BrowseScreen(
                 visibleCount = pagingItems.itemCount
             }
         }
+        // Entrance plays once per visit (v1.2.215): the
+        // fallback->paging swap must not replay it.
+        val entranceGuard = remember { EntranceOnceGuard() }
         // One card definition for paging + fallback grids: exact
         // same design, Animation v2 entrance, heart/NEW/versions.
         val browseCard: @Composable (StreamItem, Int, Boolean) -> Unit =
@@ -4404,7 +4459,7 @@ fun BrowseScreen(
                     index = index,
                     watched = cardKey in slice.watchedKeys,
                     naturalAspect = naturalAspect,
-                    animateEntrance = true,
+                    animateEntrance = entranceGuard.shouldAnimate(cardKey),
                     badgeLabel = browseBadgeLabel(slice, item),
                     versionsCount = slice.versionsByItemKey[cardKey]
                         ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -4427,6 +4482,7 @@ fun BrowseScreen(
                     },
                     index = index,
                     watched = cardKey in slice.watchedKeys,
+                    animateEntrance = entranceGuard.shouldAnimate(cardKey),
                     badgeLabel = browseBadgeLabel(slice, item),
                     versionsCount = slice.versionsByItemKey[cardKey]
                         ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -5570,12 +5626,16 @@ fun SearchScreen(
                 roomAvailable, 30,
                 minReadyCount = seriesWindow.size,
             )
+        val entranceGuard = remember { EntranceOnceGuard() }
         val searchCard: @Composable (
             StreamItem, Int, List<StreamItem>,
         ) -> Unit = { item, index, siblings ->
             SearchResultCard(
                 item = item,
                 index = index,
+                animateEntrance = entranceGuard.shouldAnimate(
+                    "${item.type}_${item.id}",
+                ),
                 isFavorite = "${item.type}_${item.id}" in
                     slice.favoriteKeys,
                 watched = "${item.type}_${item.id}" in
@@ -6109,6 +6169,7 @@ private fun SearchSectionHeader(title: String) {
 private fun SearchResultCard(
     item: StreamItem,
     index: Int,
+    animateEntrance: Boolean = true,
     isFavorite: Boolean,
     watched: Boolean,
     onClick: () -> Unit,
@@ -6120,7 +6181,7 @@ private fun SearchResultCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .cardMotion(index, interaction, item, 0.94f)
+            .cardMotion(index, interaction, item, 0.94f, animateEntrance)
             .semantics {
                 contentDescription = item.name
                 role = Role.Button
