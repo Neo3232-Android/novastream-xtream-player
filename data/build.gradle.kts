@@ -46,6 +46,7 @@ dependencies {
     api(libs.media3.datasource)
     api(libs.media3.database)
     api(libs.media3.exoplayer)
+    api(libs.media3.datasource.okhttp)
     // Poster/rating state holders use Compose snapshot state.
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)
