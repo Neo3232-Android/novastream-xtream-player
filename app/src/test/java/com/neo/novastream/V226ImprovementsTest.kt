@@ -12,7 +12,7 @@ import org.junit.Test
 
 class V226ImprovementsTest {
     private fun ep(n: Int, season: Int = 1) =
-        Episode(id = "e$n", title = "Episode $n", season = season, episodeNum = n)
+        Episode(id = "s${season}e$n", title = "Episode $n", season = season, episodeNum = n)
 
     @Test fun episodePackSelections() {
         val episodes = (1..8).map { ep(it) } + ep(1, 2)
@@ -23,7 +23,7 @@ class V226ImprovementsTest {
         assertEquals(7, DownloadPacks.select(
             DownloadPacks.Kind.REST_OF_SEASON, episodes, 1, emptySet()).size)
         assertEquals(7, DownloadPacks.select(
-            DownloadPacks.Kind.UNWATCHED, episodes, 0, setOf("e1", "e2")).size)
+            DownloadPacks.Kind.UNWATCHED, episodes, 0, setOf("s1e1", "s1e2")).size)
     }
 
     @Test fun exactOfflineResumeFreshnessAndFinished() {

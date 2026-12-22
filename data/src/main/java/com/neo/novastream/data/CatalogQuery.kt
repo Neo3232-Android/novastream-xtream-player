@@ -1058,6 +1058,16 @@ object CatalogQuery {
         for ((alias, canonical) in genreAliasesFolded) {
             if (alias.length >= 4 && lower.contains(alias)) out.addAll(canonical)
         }
+        // Canonical genre words inside category names
+        // ("EN | Action Movies") are genres too.
+        for (genre in listOf(
+            "action", "adventure", "animation", "comedy", "crime",
+            "documentary", "drama", "family", "fantasy", "history",
+            "horror", "music", "mystery", "romance", "thriller",
+            "war", "western",
+        )) {
+            if (Regex("\\b" + genre + "\\b").containsMatchIn(lower)) out.add(genre)
+        }
         return out
     }
 
