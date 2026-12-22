@@ -519,6 +519,17 @@ data class PlayRequest(
      */
     val fallbackUrl: String = "",
     /**
+     * Other versions of this same movie (quality/container
+     * copies from the catalog's version group), quality-ranked,
+     * in-memory only like [liveSiblings] — never persisted or
+     * synced, they embed the account like [url] does. The
+     * player tries them, at the same resume position, only
+     * during bounded recovery when the chosen copy fails;
+     * healthy playback never touches them. Empty for live,
+     * series episodes, downloads and single-copy titles.
+     */
+    val alternateUrls: List<String> = emptyList(),
+    /**
      * Downloaded episodes: episodeId -> local file URI. Episode
      * navigation must play these offline instead of re-streaming
      * (which would also burn the account's single connection).

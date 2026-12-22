@@ -20,7 +20,9 @@ import java.security.MessageDigest
  */
 object PlaybackRecovery {
 
-    enum class Action { RETRY_SAME, FLIP_FORMAT, TRY_BACKUP, GIVE_UP }
+    enum class Action {
+        RETRY_SAME, FLIP_FORMAT, TRY_ALTERNATE, TRY_BACKUP, GIVE_UP,
+    }
 
     /** Decoder-family errors (audit playback batch). */
     val decoderErrorCodes: Set<Int> = setOf(
@@ -73,40 +75,178 @@ object PlaybackRecovery {
      *
      * Live with backup: retry → flip HLS/TS → backup server
      * (same format as the flipped attempt) → flip back on backup.
-     * VOD/series: retry → retry → backup (or a third retry with
-     * no backup). The extra VOD retry matters on max-1
-     * accounts: the first reload can still collide with the
-     * server holding the previous connection, and giving up
-     * after that one collision was Mohammed's exact stall
-     * screen. Local files share the same bounded steps; their
-     * reloads are cheap and cannot loop forever.
+     * VOD/series with no alternate copy: retry → retry → backup
+     * (or a third retry with no backup). The extra VOD retry
+     * matters on max-1 accounts: the first reload can still
+     * collide with the server holding the previous connection,
+     * and giving up after that one collision was Mohammed's
+     * exact stall screen. Local files share the same bounded
+     * steps; their reloads are cheap and cannot loop forever.
+     *
+     * VOD/series WITH alternate copies (another version of the
+     * same title, or the same stream id in another container):
+     * one slot-freeing retry of the chosen copy for a transient
+     * failure, then each alternate once, then the backup
+     * server. Retrying a copy that already failed two more
+     * times before touching a working version was the
+     * "stream failed — retrying while other titles play" loop:
+     * the chosen copy is broken, its siblings are not.
+     * [skipRetrySame] drops even that first retry when the
+     * failure proves THIS copy is the problem (see
+     * [isDefinitiveCopyError]) or the first load stalled before
+     * ever playing — the backoff before the alternate still
+     * gives the max-1 slot time to free.
      */
-    fun steps(canFlipFormat: Boolean, hasBackup: Boolean): List<Action> =
-        buildList {
+    fun steps(
+        canFlipFormat: Boolean,
+        hasBackup: Boolean,
+        alternateCount: Int = 0,
+        skipRetrySame: Boolean = false,
+    ): List<Action> = when {
+        canFlipFormat -> buildList {
             add(Action.RETRY_SAME)
-            if (canFlipFormat) {
+            add(Action.FLIP_FORMAT)
+            if (hasBackup) {
+                add(Action.TRY_BACKUP)
                 add(Action.FLIP_FORMAT)
+            }
+        }
+        alternateCount > 0 -> buildList {
+            if (!skipRetrySame) add(Action.RETRY_SAME)
+            repeat(alternateCount.coerceAtMost(MAX_ALTERNATE_TARGETS)) {
+                add(Action.TRY_ALTERNATE)
+            }
+            if (hasBackup) add(Action.TRY_BACKUP)
+        }
+        skipRetrySame -> buildList {
+            // This copy definitively failed and there is no
+            // alternate: only a different server can differ.
+            // Retrying the same URL would just loop the error.
+            if (hasBackup) add(Action.TRY_BACKUP)
+        }
+        else -> buildList {
+            add(Action.RETRY_SAME)
+            add(Action.RETRY_SAME)
+            if (hasBackup) {
+                add(Action.TRY_BACKUP)
             } else {
                 add(Action.RETRY_SAME)
             }
-            if (hasBackup) {
-                add(Action.TRY_BACKUP)
-            } else if (!canFlipFormat) {
-                add(Action.RETRY_SAME)
-            }
-            if (canFlipFormat && hasBackup) add(Action.FLIP_FORMAT)
         }
+    }
 
     /** Step for [attempt] (0-based count of attempts already made). */
     fun nextAction(
         attempt: Int,
         canFlipFormat: Boolean,
         hasBackup: Boolean,
-    ): Action = steps(canFlipFormat, hasBackup)
-        .getOrElse(attempt) { Action.GIVE_UP }
+        alternateCount: Int = 0,
+        skipRetrySame: Boolean = false,
+    ): Action = steps(
+        canFlipFormat, hasBackup, alternateCount, skipRetrySame,
+    ).getOrElse(attempt) { Action.GIVE_UP }
 
-    fun maxAttempts(canFlipFormat: Boolean, hasBackup: Boolean): Int =
-        steps(canFlipFormat, hasBackup).size
+    fun maxAttempts(
+        canFlipFormat: Boolean,
+        hasBackup: Boolean,
+        alternateCount: Int = 0,
+        skipRetrySame: Boolean = false,
+    ): Int = steps(
+        canFlipFormat, hasBackup, alternateCount, skipRetrySame,
+    ).size
+
+    /** Alternate copies tried per incident, at most. */
+    const val MAX_ALTERNATE_TARGETS = 4
+
+    /**
+     * Failures that prove THIS copy/container is the problem,
+     * so retrying the identical URL cannot help: the server
+     * says the stream does not exist, or the container/codec
+     * format itself is unsupported. Network, timeout, 403
+     * (connection limit) and generic decoder failures are NOT
+     * definitive — they can be transient or device-side, and
+     * keep the slot-freeing retry of the chosen copy.
+     */
+    fun isDefinitiveCopyError(
+        errorCode: Int,
+        httpStatus: Int? = null,
+    ): Boolean =
+        httpStatus == 404 ||
+            errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+            errorCode ==
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            errorCode ==
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+            errorCode ==
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+            errorCode == PlaybackException
+                .ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+
+    /**
+     * The same Xtream movie/episode stream id in another
+     * container extension. Panels sometimes catalog a title
+     * with the wrong container_extension (or the file was
+     * replaced), so the catalogued .mkv 404s / will not parse
+     * while the same id as .mp4 plays. Only /movie/ and
+     * /series/ paths swap — live has its own HLS/TS flip, and
+     * direct/local URLs are never rewritten. Query preserved.
+     * At most two swaps, most-likely container first.
+     */
+    fun containerSwaps(url: String): List<String> {
+        if (isLocalUrl(url)) return emptyList()
+        val path = url.substringBefore('?').substringBefore('#')
+        if (!path.contains("/movie/") && !path.contains("/series/")) {
+            return emptyList()
+        }
+        val suffix = url.substring(path.length)
+        val ext = path.substringAfterLast('.', "")
+            .lowercase()
+            .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+            ?: ""
+        val candidates = when (ext) {
+            "mkv" -> listOf("mp4", "ts")
+            "mp4", "m4v", "mov" -> listOf("mkv", "ts")
+            "avi", "wmv", "flv" -> listOf("mp4", "mkv")
+            "ts" -> listOf("mp4", "mkv")
+            // No/unknown extension: appending the two common
+            // containers is the only rewrite available.
+            else -> listOf("mkv", "mp4")
+        }
+        val base = if (ext.isEmpty()) path else path.dropLast(ext.length + 1)
+        return candidates.map { "$base.$it$suffix" }
+            .filter { it != url }
+    }
+
+    /**
+     * Ordered alternate targets for one title: other versions
+     * of the same title first (already quality-ranked by the
+     * catalog: FHD before HD before 4K), with the chosen
+     * copy's container swap right after the first version —
+     * if every version shares the broken container, the swap
+     * is reached early; if the chosen copy is simply dead,
+     * the next version is reached first. The primary and
+     * backup-server URLs are never repeated as alternates,
+     * duplicates drop, and the list is capped so recovery
+     * stays bounded. URLs are used as-is and never logged.
+     */
+    fun alternateTargets(
+        primaryUrl: String,
+        fallbackUrl: String,
+        alternateUrls: List<String>,
+    ): List<String> {
+        val versions = alternateUrls
+            .filter { it.isNotBlank() && it != primaryUrl && it != fallbackUrl }
+            .distinct()
+        val swaps = containerSwaps(primaryUrl)
+            .filter { it != fallbackUrl && it !in versions }
+        val ordered = buildList {
+            versions.firstOrNull()?.let { add(it) }
+            swaps.firstOrNull()?.let { add(it) }
+            addAll(versions.drop(1))
+            addAll(swaps.drop(1))
+        }
+        return ordered.distinct().take(MAX_ALTERNATE_TARGETS)
+    }
 
     /**
      * Backoff before attempt [attempt] (0-based): 2.5s, 5s,

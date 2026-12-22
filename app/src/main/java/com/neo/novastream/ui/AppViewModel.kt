@@ -5355,6 +5355,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return streamUrlOn(fallback, profile, item)
     }
 
+    /**
+     * Other versions of this movie for player recovery: when
+     * the chosen copy fails (dead file, wrong container) while
+     * sibling copies play, the player tries these at the same
+     * resume position instead of retrying the broken copy.
+     * Quality-ranked by the version group (FHD first), capped,
+     * primary/backup excluded. Movies only — a series version
+     * is a different series entry whose episode ids differ,
+     * so episodes recover via container swap + backup instead.
+     */
+    private fun alternateVersionUrls(
+        item: StreamItem,
+        primaryUrl: String,
+        fallbackUrl: String,
+    ): List<String> {
+        if (item.type != ContentType.VOD) return emptyList()
+        val versions = _state.value.versionsByItemKey[
+            Taste.itemKey(item)
+        ].orEmpty()
+        if (versions.size < 2) return emptyList()
+        return versions.asSequence()
+            .filter { it.id != item.id }
+            .map { streamUrlFor(it) }
+            .filter {
+                it.isNotBlank() && it != primaryUrl && it != fallbackUrl
+            }
+            .distinct()
+            .take(4)
+            .toList()
+    }
+
     private fun streamUrlOn(
         serverProfile: Profile,
         accountProfile: Profile,
@@ -5409,16 +5440,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptyList()
         }
+        val primaryUrl = streamUrlFor(item)
+        val fallbackUrl = fallbackStreamUrlFor(item)
         return PlayRequest(
             title = item.name,
-            url = streamUrlFor(item),
+            url = primaryUrl,
             type = item.type,
             itemId = item.id,
             icon = item.icon,
             ext = item.ext,
             directUrl = item.directUrl,
             resumePositionMs = if (item.type == ContentType.VOD) resume else 0L,
-            fallbackUrl = fallbackStreamUrlFor(item),
+            fallbackUrl = fallbackUrl,
+            alternateUrls = alternateVersionUrls(
+                item, primaryUrl, fallbackUrl,
+            ),
             liveSiblings = visibleSiblings,
             channelNumber = if (item.type == ContentType.LIVE) {
                 visibleSiblings.indexOfFirst { it.id == item.id } + 1
@@ -5657,6 +5693,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ""
             },
             fallbackUrl = fallbackUrl,
+            alternateUrls = if (item.type == ContentType.VOD) {
+                _state.value.itemIndex["${item.type}_${item.itemId}"]
+                    ?.let {
+                        alternateVersionUrls(it, url, fallbackUrl)
+                    }
+                    .orEmpty()
+            } else {
+                emptyList()
+            },
         )
     }
 
@@ -5730,6 +5775,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 resumePositionMs = resume,
                 episodeIndex = nextIdx,
                 fallbackUrl = "",
+                alternateUrls = emptyList(),
             )
         }
         val seriesStub = StreamItem(

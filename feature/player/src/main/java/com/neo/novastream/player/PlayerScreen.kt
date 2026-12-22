@@ -762,6 +762,31 @@ fun PlayerScreen(
     // stable playing or on manual Retry. Never loops forever.
     val recoveryAttemptState = remember(request.url) { mutableIntStateOf(0) }
     var recoveryAttempt by recoveryAttemptState
+    // Alternate copies of this title for recovery only: other
+    // versions (from the request) interleaved with this copy's
+    // container swap. Computed once per title; healthy playback
+    // and instant seek/play never read it. Live keeps its own
+    // HLS/TS flip and gets no alternates.
+    val alternateTargets = remember(request.url) {
+        if (request.type == ContentType.LIVE || request.isCatchup) {
+            emptyList()
+        } else {
+            PlaybackRecovery.alternateTargets(
+                request.url, request.fallbackUrl, request.alternateUrls,
+            )
+        }
+    }
+    // Alternates already attempted for this title: a copy that
+    // failed once is not retried again this session, even when
+    // a later incident (or manual Retry) earns a fresh budget.
+    val triedAlternateUrls = remember(request.url) {
+        mutableSetOf<String>()
+    }
+    // Latched at each incident's first attempt so the step list
+    // cannot change shape mid-incident (see PlaybackRecovery).
+    var recoverySkipRetrySame by remember(request.url) {
+        mutableStateOf(false)
+    }
     var hasPlayedThisTitle by remember(request.url) { mutableStateOf(false) }
     // Local playback deliberately stopped for a download /
     // external-player handoff (max-1 connection). Play resumes.
@@ -1611,9 +1636,17 @@ fun PlayerScreen(
      * One bounded recovery step. Returns false when the bounded
      * steps are exhausted (caller shows the real error) or when
      * recovery must not run (casting owns playback, local
-     * handoff stop, user paused).
+     * handoff stop, user paused). [errorCode]/[httpStatus] are
+     * the player error that triggered this step, when there is
+     * one: a failure that proves this copy is broken skips the
+     * retry-same step and goes straight to another version /
+     * container of the same title, at the same resume point.
      */
-    fun attemptRecovery(reason: String): Boolean {
+    fun attemptRecovery(
+        reason: String,
+        errorCode: Int? = null,
+        httpStatus: Int? = null,
+    ): Boolean {
         if (dlnaDevice != null || castActive || castGateHeld() ||
             localStoppedForHandoff || !player.playWhenReady
         ) {
@@ -1621,24 +1654,63 @@ fun PlayerScreen(
             // the user paused: never auto-recover over them.
             return false
         }
+        if (recoveryAttempt == 0) {
+            recoverySkipRetrySame =
+                (errorCode != null &&
+                    PlaybackRecovery.isDefinitiveCopyError(
+                        errorCode, httpStatus,
+                    )) ||
+                    // First load stalled before ever playing and
+                    // another copy exists: this copy already had
+                    // its full stall window; the backoff before
+                    // the alternate still frees the max-1 slot.
+                    (reason == "stall" && !hasPlayedThisTitle &&
+                        alternateTargets.isNotEmpty())
+        }
         val canFlip = isLive &&
             PlaybackRecovery.flipLiveFormat(activePlaybackUrl) != null
         val backupTarget = PlaybackRecovery.backupTarget(
             activePlaybackUrl, request.url, request.fallbackUrl,
         )
-        val action = PlaybackRecovery.nextAction(
+        var action = PlaybackRecovery.nextAction(
             recoveryAttempt, canFlip, backupTarget != null,
+            alternateTargets.size, recoverySkipRetrySame,
         )
         if (action == PlaybackRecovery.Action.GIVE_UP) return false
+        // Next untried alternate; when every alternate was
+        // already attempted (fresh budget after manual Retry),
+        // fall through to the backup server or give up — never
+        // reload a copy that already failed.
+        val alternateTarget =
+            if (action == PlaybackRecovery.Action.TRY_ALTERNATE) {
+                alternateTargets.firstOrNull {
+                    it != activePlaybackUrl &&
+                        it !in triedAlternateUrls
+                }
+            } else {
+                null
+            }
+        if (action == PlaybackRecovery.Action.TRY_ALTERNATE &&
+            alternateTarget == null
+        ) {
+            if (backupTarget == null) return false
+            action = PlaybackRecovery.Action.TRY_BACKUP
+        }
         val attemptIndex = recoveryAttempt
         val maxAttempts = PlaybackRecovery.maxAttempts(
             canFlip, backupTarget != null,
+            alternateTargets.size, recoverySkipRetrySame,
         )
         recoveryAttempt += 1
+        if (alternateTarget != null) {
+            triedAlternateUrls += alternateTarget
+        }
         val targetUrl = when (action) {
             PlaybackRecovery.Action.FLIP_FORMAT ->
                 PlaybackRecovery.flipLiveFormat(activePlaybackUrl)
                     ?: activePlaybackUrl
+            PlaybackRecovery.Action.TRY_ALTERNATE ->
+                alternateTarget ?: activePlaybackUrl
             PlaybackRecovery.Action.TRY_BACKUP ->
                 backupTarget ?: activePlaybackUrl
             else -> activePlaybackUrl
@@ -1656,6 +1728,8 @@ fun PlayerScreen(
                 }
             PlaybackRecovery.Action.FLIP_FORMAT ->
                 "Trying $formatName format for this channel…"
+            PlaybackRecovery.Action.TRY_ALTERNATE ->
+                "This copy failed — trying another version…"
             PlaybackRecovery.Action.TRY_BACKUP ->
                 "Trying backup server…"
             PlaybackRecovery.Action.GIVE_UP -> ""
@@ -2149,7 +2223,10 @@ fun PlayerScreen(
                     PlaybackRecovery.isDecoderError(error.errorCode)
                 ) {
                     decoderErrorCount += 1
-                    if (attemptRecovery("decoder")) return
+                    if (attemptRecovery(
+                            "decoder", error.errorCode,
+                        )
+                    ) return
                     rebuildResumeMs =
                         runCatching { player.currentPosition }
                             .getOrDefault(0L).takeIf { it > 0L } ?: -1L
@@ -2170,19 +2247,9 @@ fun PlayerScreen(
                     isBuffering = true
                     return
                 }
-                // Bounded auto-recovery (Batch A): retry, flip
-                // live format, backup server — then stop and
-                // show the real error below. Never an endless
-                // loop on the single connection.
-                if (!localStoppedForHandoff && attemptRecovery("error")) {
-                    return
-                }
-                isBuffering = false
-                isPlaying = false
-                PlayerHolder.isPlaying = false
-                // Real error: HTTP status / DNS / timeout /
-                // decoder, sanitized so credentials in the
-                // stream URL can never reach the screen.
+                // HTTP status first: a 404 proves this copy is
+                // gone, so recovery skips retrying it and goes
+                // straight to another version/container.
                 var httpStatus: Int? = null
                 var cause: Throwable? = error
                 var depth = 0
@@ -2196,6 +2263,23 @@ fun PlayerScreen(
                     cause = cause.cause
                     depth++
                 }
+                // Bounded auto-recovery (Batch A): retry, flip
+                // live format, another version/container of the
+                // same title, backup server — then stop and
+                // show the real error below. Never an endless
+                // loop on the single connection.
+                if (!localStoppedForHandoff && attemptRecovery(
+                        "error", error.errorCode, httpStatus,
+                    )
+                ) {
+                    return
+                }
+                isBuffering = false
+                isPlaying = false
+                PlayerHolder.isPlaying = false
+                // Real error: HTTP status / DNS / timeout /
+                // decoder, sanitized so credentials in the
+                // stream URL can never reach the screen.
                 errorText = PlaybackRecovery.describeError(
                     errorCode = error.errorCode,
                     httpStatus = httpStatus,
