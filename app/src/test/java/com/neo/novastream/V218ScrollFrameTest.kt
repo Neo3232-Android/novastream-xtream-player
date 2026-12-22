@@ -23,6 +23,6 @@ class V218ScrollFrameTest {
         val s = read("app/src/main/java/com/neo/novastream/ui/Screens.kt")
         assertTrue(c.contains("val reservedAspect = remember(effectiveUrl, wideFallback)"))
         assertTrue(s.contains("sorted.subList("))
-        assertTrue(s.contains("val pagingSnapshot = remember("))
+        assertTrue(s.contains("Room Paging over the"))
     }
 }
