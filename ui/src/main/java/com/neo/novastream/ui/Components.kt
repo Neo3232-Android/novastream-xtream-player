@@ -419,10 +419,20 @@ fun CardMotionBox(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    // Modifier order is the animation (v1.2.220): cardMotion's
+    // graphicsLayer must come FIRST, before the caller's clip /
+    // background / border. v1.2.218 appended cardMotion after
+    // those, so only the poster art/badges inside the Box moved
+    // while the card border/background stayed static — Mohammed
+    // saw the art sliding inside a fixed frame. Layer-first
+    // moves the WHOLE card (border, background, badges, art)
+    // as one, exactly like pre-v218, with the same spring.
     Box(
-        modifier = modifier.cardMotion(
-            index, interaction, item, pressedScale, animateEntrance,
-        ),
+        modifier = Modifier
+            .cardMotion(
+                index, interaction, item, pressedScale, animateEntrance,
+            )
+            .then(modifier),
     ) { content() }
 }
 
