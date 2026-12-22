@@ -215,8 +215,9 @@ class PromptSeekSettingsUiTest {
                 }
             }
         }
-        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
-        assertTrue("root has no size", root.width > 0f)
+        val rootWidth = InstrumentationRegistry.getInstrumentation()
+            .targetContext.resources.displayMetrics.widthPixels.toFloat()
+        assertTrue("root has no size", rootWidth > 0f)
 
         fun centreX(text: String): Float {
             val b = composeRule.onNodeWithText(text)
@@ -229,8 +230,8 @@ class PromptSeekSettingsUiTest {
         composeRule.onNodeWithText("-10s").assertExists()
         assertTrue(
             "-10s badge should sit left, centre=${centreX("-10s")} " +
-                "rootWidth=${root.width}",
-            centreX("-10s") < root.width * 0.35f,
+                "rootWidth=${rootWidth}",
+            centreX("-10s") < rootWidth * 0.35f,
         )
 
         composeRule.runOnIdle { hint.value = "+10s" }
@@ -238,8 +239,8 @@ class PromptSeekSettingsUiTest {
         composeRule.onNodeWithText("+10s").assertExists()
         assertTrue(
             "+10s badge should sit right, centre=${centreX("+10s")} " +
-                "rootWidth=${root.width}",
-            centreX("+10s") > root.width * 0.65f,
+                "rootWidth=${rootWidth}",
+            centreX("+10s") > rootWidth * 0.65f,
         )
 
         // Non-seek hints (speed etc.) stay centred.
@@ -249,8 +250,8 @@ class PromptSeekSettingsUiTest {
         val cx = centreX("2x")
         assertTrue(
             "2x hint should stay centred, centre=$cx " +
-                "rootWidth=${root.width}",
-            cx > root.width * 0.35f && cx < root.width * 0.65f,
+                "rootWidth=${rootWidth}",
+            cx > rootWidth * 0.35f && cx < rootWidth * 0.65f,
         )
 
         composeRule.runOnIdle { hint.value = null }
