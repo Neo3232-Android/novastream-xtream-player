@@ -30,13 +30,13 @@ class NavSmoothnessTest {
         val s = screens()
         assertTrue(s.contains("Tab switch: no whole-screen"))
         assertTrue(s.contains("uiState.categoryCountsKey == countsKey"))
-        // v1.2.215: entrance still plays on tab switch and on
-        // back from detail, once per visit — the guard only
-        // stops the in-memory->paging swap replaying it.
-        assertTrue(s.contains("EntranceOnceGuard()"))
-        assertTrue(
-            s.contains("animateEntrance = entranceGuard.shouldAnimate(cardKey)"),
-        )
+        // v1.2.216: every entering card bounces once. No
+        // time guard (it suppressed scroll entries remounted
+        // within its window); the fallback->paging swap
+        // cannot replay because both sources feed ONE
+        // items() call with identical keys.
+        assertFalse(s.contains("EntranceOnceGuard"))
+        assertTrue(s.contains("ONE items() for both sources"))
         assertFalse(s.contains("uiState.visited"))
         assertFalse(s.contains("animateCardEntrance"))
         assertTrue(s.contains("BackgroundWorkGate.onTransition()"))

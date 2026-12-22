@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -273,7 +274,16 @@ fun Modifier.cardMotion(
 ): Modifier {
     val progress = remember { Animatable(if (animateEntrance) 0f else 1f) }
     var entranceDone by remember { mutableStateOf(!animateEntrance) }
-    LaunchedEffect(Unit) {
+    // Start the bounce when the card is actually placed on
+    // screen (v1.2.216), not when the lazy grid prefetches/
+    // composes it beyond the viewport: prefetched cards used
+    // to burn their whole Animation v2 entrance off-screen,
+    // so while scrolling not every poster visibly bounced.
+    // Spring values/design are identical; every card entering
+    // the viewport now bounces once, in view.
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(placed) {
+        if (!placed) return@LaunchedEffect
         if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
@@ -324,9 +334,12 @@ fun Modifier.cardMotion(
         )
         pressSettled = true
     }
+    val placedBase = this.onGloballyPositioned {
+        if (!placed) placed = true
+    }
     // Perf: drop the hardware layer at rest (bounce identical).
-    if (entranceDone && pressSettled && !pressed) return this
-    return this.graphicsLayer {
+    if (entranceDone && pressSettled && !pressed) return placedBase
+    return placedBase.graphicsLayer {
         val t = progress.value
         val rest = 1f - t
         val s = press.value

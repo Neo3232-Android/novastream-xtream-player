@@ -69,7 +69,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -122,8 +121,6 @@ import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemContentType
-import androidx.paging.compose.itemKey
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
@@ -240,34 +237,6 @@ class BrowseUiState(initialSort: SortMode) {
     fun scrollFor(filterKey: String): BrowseScroll =
         scrollByFilter.getOrPut(filterKey) { BrowseScroll() }
     fun scrollByFilterSnapshot(): List<BrowseScroll> = scrollByFilter.values.toList()
-}
-
-/**
- * Animation v2 plays ONCE per card per screen visit (v1.2.215).
- * Returning from a title detail recomposes the grid, so the
- * entrance correctly plays on back — but the grid then swaps
- * from the in-memory window to the Room paging window, and a
- * card remounted by that swap replayed the whole bounce a
- * second time in quick succession ("loading twice", fast
- * glitch/repeat). This guard remembers, for this screen
- * instance only, which cards already started their entrance
- * moments ago: a remount inside the window lands settled
- * instead of replaying, while a card entering later (scroll)
- * or on a fresh visit (tab switch, back from detail) bounces
- * normally. Animation v2 values/design are untouched.
- */
-class EntranceOnceGuard(private val windowMs: Long = 1_200L) {
-    private val playedAtMs = HashMap<String, Long>()
-
-    fun shouldAnimate(key: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val last = playedAtMs[key]
-        if (last != null && nowMs - last < windowMs) return false
-        playedAtMs[key] = nowMs
-        if (playedAtMs.size > 2_000) {
-            playedAtMs.entries.removeAll { nowMs - it.value >= windowMs }
-        }
-        return true
-    }
 }
 
 /** Same ordered item ids (identity guard for browse re-entry). */
@@ -4439,9 +4408,11 @@ fun BrowseScreen(
                 visibleCount = pagingItems.itemCount
             }
         }
-        // Entrance plays once per visit (v1.2.215): the
-        // fallback->paging swap must not replay it.
-        val entranceGuard = remember { EntranceOnceGuard() }
+        // Every newly entering card bounces once (v1.2.216):
+        // no time guard. The fallback->paging swap cannot
+        // replay it because both sources feed ONE items()
+        // call below with identical keys, so visible cards
+        // keep their composition across the swap.
         // One card definition for paging + fallback grids: exact
         // same design, Animation v2 entrance, heart/NEW/versions.
         val browseCard: @Composable (StreamItem, Int, Boolean) -> Unit =
@@ -4459,7 +4430,6 @@ fun BrowseScreen(
                     index = index,
                     watched = cardKey in slice.watchedKeys,
                     naturalAspect = naturalAspect,
-                    animateEntrance = entranceGuard.shouldAnimate(cardKey),
                     badgeLabel = browseBadgeLabel(slice, item),
                     versionsCount = slice.versionsByItemKey[cardKey]
                         ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -4482,7 +4452,6 @@ fun BrowseScreen(
                     },
                     index = index,
                     watched = cardKey in slice.watchedKeys,
-                    animateEntrance = entranceGuard.shouldAnimate(cardKey),
                     badgeLabel = browseBadgeLabel(slice, item),
                     versionsCount = slice.versionsByItemKey[cardKey]
                         ?.size ?: uiState.versionCounts[cardKey] ?: 0,
@@ -4606,28 +4575,35 @@ fun BrowseScreen(
                     span = StaggeredGridItemSpan.FullLine,
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
-                if (pagingReady) {
-                    items(
-                        count = pagingItems.itemCount,
-                        key = pagingItems.itemKey {
-                            "${it.type}_${it.id}"
-                        },
-                        contentType = pagingItems.itemContentType {
-                            "card"
-                        },
-                    ) { index ->
-                        pagingItems[index]?.let { item ->
-                            browseCard(item, -1, true)
+                // ONE items() for both sources (v1.2.216):
+                // identical keys retain visible card
+                // compositions across the fallback->paging
+                // swap, so Animation v2 never replays
+                // (double-load) and every card entering
+                // while scrolling still bounces once.
+                staggeredItems(
+                    count = if (pagingReady) {
+                        pagingItems.itemCount
+                    } else {
+                        windowed.size
+                    },
+                    key = { index ->
+                        val item = if (pagingReady) {
+                            pagingItems.peek(index)
+                        } else {
+                            windowed.getOrNull(index)
                         }
+                        item?.let { "${it.type}_${it.id}" }
+                            ?: "placeholder_$index"
+                    },
+                    contentType = { "card" },
+                ) { index ->
+                    val item = if (pagingReady) {
+                        pagingItems[index]
+                    } else {
+                        windowed.getOrNull(index)
                     }
-                } else {
-                    staggeredItems(
-                        windowed,
-                        key = { "${it.type}_${it.id}" },
-                        contentType = { "card" },
-                    ) { item ->
-                        browseCard(item, -1, true)
-                    }
+                    item?.let { browseCard(it, -1, true) }
                 }
             }
         } else if (grid) { // Live grid
@@ -4659,28 +4635,29 @@ fun BrowseScreen(
                     span = { GridItemSpan(maxLineSpan) },
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
-                if (pagingReady) {
-                    items(
-                        count = pagingItems.itemCount,
-                        key = pagingItems.itemKey {
-                            "${it.type}_${it.id}"
-                        },
-                        contentType = pagingItems.itemContentType {
-                            "card"
-                        },
-                    ) { index ->
-                        pagingItems[index]?.let { item ->
-                            browseCard(item, index, false)
+                items(
+                    count = if (pagingReady) {
+                        pagingItems.itemCount
+                    } else {
+                        windowed.size
+                    },
+                    key = { index ->
+                        val item = if (pagingReady) {
+                            pagingItems.peek(index)
+                        } else {
+                            windowed.getOrNull(index)
                         }
+                        item?.let { "${it.type}_${it.id}" }
+                            ?: "placeholder_$index"
+                    },
+                    contentType = { "card" },
+                ) { index ->
+                    val item = if (pagingReady) {
+                        pagingItems[index]
+                    } else {
+                        windowed.getOrNull(index)
                     }
-                } else {
-                    gridItemsIndexed(
-                        windowed,
-                        key = { _, it -> "${it.type}_${it.id}" },
-                        contentType = { _, _ -> "card" },
-                    ) { index, item ->
-                        browseCard(item, index, false)
-                    }
+                    item?.let { browseCard(it, index, false) }
                 }
             }
         } else {
@@ -4703,28 +4680,29 @@ fun BrowseScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(key = "__browse_header", contentType = "header") { browseHeader(20) }
-                if (pagingReady) {
-                    items(
-                        count = pagingItems.itemCount,
-                        key = pagingItems.itemKey {
-                            "${it.type}_${it.id}"
-                        },
-                        contentType = pagingItems.itemContentType {
-                            "row"
-                        },
-                    ) { index ->
-                        pagingItems[index]?.let { item ->
-                            browseRow(item, index)
+                items(
+                    count = if (pagingReady) {
+                        pagingItems.itemCount
+                    } else {
+                        windowed.size
+                    },
+                    key = { index ->
+                        val item = if (pagingReady) {
+                            pagingItems.peek(index)
+                        } else {
+                            windowed.getOrNull(index)
                         }
+                        item?.let { "${it.type}_${it.id}" }
+                            ?: "placeholder_$index"
+                    },
+                    contentType = { "row" },
+                ) { index ->
+                    val item = if (pagingReady) {
+                        pagingItems[index]
+                    } else {
+                        windowed.getOrNull(index)
                     }
-                } else {
-                    itemsIndexed(
-                        windowed,
-                        key = { _, it -> "${it.type}_${it.id}" },
-                        contentType = { _, _ -> "row" },
-                    ) { index, item ->
-                        browseRow(item, index)
-                    }
+                    item?.let { browseRow(it, index) }
                 }
             }
         }
@@ -5626,16 +5604,12 @@ fun SearchScreen(
                 roomAvailable, 30,
                 minReadyCount = seriesWindow.size,
             )
-        val entranceGuard = remember { EntranceOnceGuard() }
         val searchCard: @Composable (
             StreamItem, Int, List<StreamItem>,
         ) -> Unit = { item, index, siblings ->
             SearchResultCard(
                 item = item,
                 index = index,
-                animateEntrance = entranceGuard.shouldAnimate(
-                    "${item.type}_${item.id}",
-                ),
                 isFavorite = "${item.type}_${item.id}" in
                     slice.favoriteKeys,
                 watched = "${item.type}_${item.id}" in
@@ -5776,26 +5750,29 @@ fun SearchScreen(
                         SearchSectionHeader("Live (${live.size})")
                     }
                 }
-                if (livePagingReady) {
-                    items(
-                        count = livePaging.itemCount,
-                        key = livePaging.itemKey { "live_${it.id}" },
-                        contentType = livePaging.itemContentType {
-                            "card"
-                        },
-                    ) { index ->
-                        livePaging[index]?.let { item ->
-                            searchCard(item, index, live)
+                items(
+                    count = if (livePagingReady) {
+                        livePaging.itemCount
+                    } else {
+                        liveWindow.size
+                    },
+                    key = { index ->
+                        val item = if (livePagingReady) {
+                            livePaging.peek(index)
+                        } else {
+                            liveWindow.getOrNull(index)
                         }
+                        item?.let { "live_${it.id}" }
+                            ?: "live_placeholder_$index"
+                    },
+                    contentType = { "card" },
+                ) { index ->
+                    val item = if (livePagingReady) {
+                        livePaging[index]
+                    } else {
+                        liveWindow.getOrNull(index)
                     }
-                } else {
-                    gridItemsIndexed(
-                        liveWindow,
-                        key = { _, item -> "live_${item.id}" },
-                        contentType = { _, _ -> "card" },
-                    ) { index, item ->
-                        searchCard(item, index, live)
-                    }
+                    item?.let { searchCard(it, index, live) }
                 }
                 if (live.size > visibleLive) {
                     item(
@@ -5818,26 +5795,29 @@ fun SearchScreen(
                         SearchSectionHeader("Movies (${vod.size})")
                     }
                 }
-                if (vodPagingReady) {
-                    items(
-                        count = vodPaging.itemCount,
-                        key = vodPaging.itemKey { "vod_${it.id}" },
-                        contentType = vodPaging.itemContentType {
-                            "card"
-                        },
-                    ) { index ->
-                        vodPaging[index]?.let { item ->
-                            searchCard(item, index, vod)
+                items(
+                    count = if (vodPagingReady) {
+                        vodPaging.itemCount
+                    } else {
+                        vodWindow.size
+                    },
+                    key = { index ->
+                        val item = if (vodPagingReady) {
+                            vodPaging.peek(index)
+                        } else {
+                            vodWindow.getOrNull(index)
                         }
+                        item?.let { "vod_${it.id}" }
+                            ?: "vod_placeholder_$index"
+                    },
+                    contentType = { "card" },
+                ) { index ->
+                    val item = if (vodPagingReady) {
+                        vodPaging[index]
+                    } else {
+                        vodWindow.getOrNull(index)
                     }
-                } else {
-                    gridItemsIndexed(
-                        vodWindow,
-                        key = { _, item -> "vod_${item.id}" },
-                        contentType = { _, _ -> "card" },
-                    ) { index, item ->
-                        searchCard(item, index, vod)
-                    }
+                    item?.let { searchCard(it, index, vod) }
                 }
                 if (vod.size > visibleVod) {
                     item(
@@ -5860,26 +5840,29 @@ fun SearchScreen(
                         SearchSectionHeader("Series (${series.size})")
                     }
                 }
-                if (seriesPagingReady) {
-                    items(
-                        count = seriesPaging.itemCount,
-                        key = seriesPaging.itemKey { "series_${it.id}" },
-                        contentType = seriesPaging.itemContentType {
-                            "card"
-                        },
-                    ) { index ->
-                        seriesPaging[index]?.let { item ->
-                            searchCard(item, index, series)
+                items(
+                    count = if (seriesPagingReady) {
+                        seriesPaging.itemCount
+                    } else {
+                        seriesWindow.size
+                    },
+                    key = { index ->
+                        val item = if (seriesPagingReady) {
+                            seriesPaging.peek(index)
+                        } else {
+                            seriesWindow.getOrNull(index)
                         }
+                        item?.let { "series_${it.id}" }
+                            ?: "series_placeholder_$index"
+                    },
+                    contentType = { "card" },
+                ) { index ->
+                    val item = if (seriesPagingReady) {
+                        seriesPaging[index]
+                    } else {
+                        seriesWindow.getOrNull(index)
                     }
-                } else {
-                    gridItemsIndexed(
-                        seriesWindow,
-                        key = { _, item -> "series_${item.id}" },
-                        contentType = { _, _ -> "card" },
-                    ) { index, item ->
-                        searchCard(item, index, series)
-                    }
+                    item?.let { searchCard(it, index, series) }
                 }
                 if (series.size > visibleSeries) {
                     item(
