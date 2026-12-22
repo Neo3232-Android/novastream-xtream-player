@@ -932,7 +932,7 @@ object PlaybackIntelligence {
             if (p.size == 2 && p[0].isNotBlank()) p[0] to p[1] else null
         }.toMap().toMutableMap()
         if (useBackup) map[channelKey] = "backup" else map.remove(channelKey)
-        return map.entries.takeLast(100).joinToString(";") { "${it.key}=${it.value}" }
+        return map.entries.toList().takeLast(100).joinToString(";") { "${it.key}=${it.value}" }
     }
     fun prefersBackup(raw: String, channelKey: String): Boolean =
         raw.split(';').any { it == "$channelKey=backup" }
