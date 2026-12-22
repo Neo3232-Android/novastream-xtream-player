@@ -1478,9 +1478,8 @@ fun NovaApp(vm: AppViewModel) {
                             }
                         }
                         when (currentSection) {
-                            Section.HOME -> HomeScreen(
+                            Section.HOME -> HomeHost(
                                 vm = vm,
-                                state = state,
                                 listState = homeListState,
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
@@ -1627,6 +1626,26 @@ fun browseBadgeLabel(slice: BrowseSlice, item: StreamItem): String? =
         ].orEmpty().isNotEmpty(),
     )
 
+fun adultHidden(slice: HomeSlice): Boolean =
+    (slice.settings.parentalEnabled && !slice.adultUnlocked) ||
+        com.neo.novastream.data.MaturityFilter.hidesAdult(
+            slice.activeViewer?.maturity
+                ?: com.neo.novastream.data.ViewerMaturity.ADULT,
+        )
+
+fun hiddenKeys(slice: HomeSlice): Set<String> = Visibility.hiddenKeys(
+    slice.hiddenCategories, slice.activeProfileId,
+)
+
+fun browseBadgeLabel(slice: HomeSlice, item: StreamItem): String? =
+    com.neo.novastream.data.Discovery.badgeLabel(
+        item = item,
+        diff = slice.catalogDiff,
+        hasExactNewEpisodes = slice.newEpisodeIds[
+            "${slice.activeProfileId}_${item.type}_${item.id}"
+        ].orEmpty().isNotEmpty(),
+    )
+
 fun browseBadgeLabel(slice: DetailSlice, item: StreamItem): String? =
     com.neo.novastream.data.Discovery.badgeLabel(
         item = item,
@@ -1733,6 +1752,27 @@ fun rememberRoomPagingItems(
 // Screen hosts (v1.2.212): each collects only its slice, so
 // unrelated UiState updates do not recompose the screen.
 @Composable
+private fun HomeHost(
+    vm: AppViewModel,
+    listState: LazyListState,
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onPlay: (PlayRequest) -> Unit,
+    onSection: (Section) -> Unit,
+    onProfiles: () -> Unit,
+    onMyList: () -> Unit,
+    onGuide: () -> Unit,
+) {
+    // v1.2.221: Home finally collects its slice (exposed
+    // since v1.2.212 but never collected); unrelated UiState
+    // ticks no longer recompose the whole Home tree.
+    val slice by vm.homeSlice.collectAsStateWithLifecycle()
+    HomeScreen(
+        vm, slice, listState, onOpenItem, onPlay,
+        onSection, onProfiles, onMyList, onGuide,
+    )
+}
+
+@Composable
 private fun BrowseHost(
     vm: AppViewModel,
     type: ContentType,
@@ -1808,7 +1848,7 @@ private fun ViewerSwitcherHost(
  * Home or the root.
  */
 @Composable
-private fun DownloadsCountText(vm: AppViewModel, state: UiState, cacheMb: Long) {
+private fun DownloadsCountText(vm: AppViewModel, state: HomeSlice, cacheMb: Long) {
     val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
     Text(
         "${Visibility.visibleDownloads(downloadsState.downloads, state.activeProfileId, state.itemIndex, adultHidden(state), hiddenKeys(state)).size} saved · catalog cache ${cacheMb} MB",
@@ -1821,7 +1861,7 @@ private fun DownloadsCountText(vm: AppViewModel, state: UiState, cacheMb: Long) 
 @Composable
 fun HomeScreen(
     vm: AppViewModel,
-    state: UiState,
+    state: HomeSlice,
     listState: LazyListState = rememberLazyListState(),
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onPlay: (PlayRequest) -> Unit,

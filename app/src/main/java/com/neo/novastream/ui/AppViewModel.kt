@@ -354,13 +354,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope, SharingStarted.Eagerly,
             UiState().toDownloadsSlice(),
         )
-    val playerSlice: StateFlow<PlayerSlice> = state
-        .map { it.toPlayerSlice() }
-        .distinctUntilChanged()
-        .stateIn(
-            viewModelScope, SharingStarted.Eagerly,
-            UiState().toPlayerSlice(),
-        )
+    // v1.2.221: no playerSlice flow — it was eagerly
+    // projected on every UiState update but never collected
+    // (PlayerScreen takes settings directly). The PlayerSlice
+    // type/projection stay for tests/future wiring.
 
     // Room availability + paging flows are cached across
     // screen re-entry (v1.2.215). Opening a title disposes
@@ -2613,6 +2610,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Merge browse/acknowledge writes that landed
                 // while the badge pass computed, instead of
                 // overwriting them with the older snapshot.
+                // v1.2.221: decode/merge/filter/encode off Main —
+                // this publish could land mid-scroll in the
+                // first minutes and hitch a frame; only the
+                // final state publication stays on Main.
+                val badgeMerge = withContext(Dispatchers.Default) {
                 val latestBaselines = runCatching {
                     store.seriesStampBaselines.first()
                 }.getOrDefault(persistedBaselines)
@@ -2706,6 +2708,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     suppressedBadgeKeys =
                         mergedBaseline.suppressedBadgeKeys,
                 )
+                mergedDiff
+                }
+                val mergedDiff = badgeMerge
                 if (_state.value.catalog !== catalog) return@launch
                 // Repaint badges immediately; the full versions
                 // pass must not delay cleared NEW leaving the grid
@@ -2743,6 +2748,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (_state.value.catalog === catalog) {
                         RatingPrefetch.enqueue(plan)
                     }
+                    // Cold-scroll poster prewarm (v1.2.221):
+                    // first Movies/Series screenfuls decode
+                    // into Coil memory cache while idle, so
+                    // the first scroll after opening does not
+                    // pay decode+JIT on entering cards. Gated
+                    // on the same idle/scroll gate; enqueue
+                    // only, never blocks a frame.
+                    awaitBackgroundIdle()
+                    if (_state.value.catalog === catalog &&
+                        gateAllowed(GateAction.PREFETCH)
+                    ) {
+                        prewarmFirstPosters(catalog, hideAdult, hiddenKeys)
+                    }
                 }
                 // Similar-warm: 8 titles (was 30), each gated on
                 // idle so it never competes with a fling.
@@ -2759,6 +2777,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun prewarmFirstPosters(
+        catalog: Catalog,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+    ) {
+        val urls = withContext(Dispatchers.Default) {
+            (catalog.vod.asSequence()
+                .filter {
+                    it.icon.isNotBlank() &&
+                        Visibility.isVisible(it, hideAdult, hiddenKeys)
+                }
+                .take(36) + catalog.series.asSequence()
+                .filter {
+                    it.icon.isNotBlank() &&
+                        Visibility.isVisible(it, hideAdult, hiddenKeys)
+                }
+                .take(36))
+                .map { it.icon }
+                .distinct()
+                .toList()
+        }
+        if (urls.isEmpty()) return
+        val context = getApplication<Application>()
+        val density = context.resources.displayMetrics.density
+        val decode = com.neo.novastream.data.PosterDecodeSize.grid(
+            density, thumb = false, fitLogo = false,
+            dataSaver = DataSaverPrefs.enabled,
+        )
+        val loader = coil3.SingletonImageLoader.get(context)
+        for (url in urls) {
+            val key = "$url|${decode.first}x${decode.second}"
+            if (loader.memoryCache?.get(
+                    coil3.memory.MemoryCache.Key(key),
+                ) != null
+            ) continue
+            loader.enqueue(
+                coil3.request.ImageRequest.Builder(context)
+                    .data(url)
+                    .size(decode.first, decode.second)
+                    .memoryCacheKey(key)
+                    .build(),
+            )
         }
     }
 

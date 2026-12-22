@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -98,6 +97,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -155,14 +155,34 @@ import java.util.Locale
  * per-scroll-frame layout callback remains on settled cards.
  * Spring values/math are unchanged.
  */
-private fun Modifier.onFirstVisible(onVisible: () -> Unit): Modifier =
+private fun Modifier.onFirstVisible(
+    viewportWidthPx: Int,
+    viewportHeightPx: Int,
+    onVisible: () -> Unit,
+): Modifier =
     onGloballyPositioned { coords ->
+        // v1.2.221: no findRootCoordinates() parent-chain walk
+        // on every layout frame for every prefetched card;
+        // the caller captures the window size once.
         val pos = coords.positionInWindow()
-        val root = coords.findRootCoordinates().size
-        if (pos.y + coords.size.height > 0 && pos.y < root.height &&
-            pos.x + coords.size.width > 0 && pos.x < root.width
+        if (pos.y + coords.size.height > 0 &&
+            pos.y < viewportHeightPx &&
+            pos.x + coords.size.width > 0 &&
+            pos.x < viewportWidthPx
         ) onVisible()
     }
+
+@Composable
+private fun rememberViewportPx(): Pair<Int, Int> {
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current.density
+    return remember(
+        config.screenWidthDp, config.screenHeightDp, density,
+    ) {
+        (config.screenWidthDp * density).toInt() to
+            (config.screenHeightDp * density).toInt()
+    }
+}
 
 @Composable
 fun Modifier.bouncyEntrance(
@@ -201,7 +221,10 @@ fun Modifier.bouncyEntrance(
     // Drop the hardware layer once settled: an identity
     // graphicsLayer around scrolling content still costs a
     // full compositing layer every frame (v1.2.58).
-    val placedBase = if (placed) this else this.onFirstVisible {
+    val viewport = rememberViewportPx()
+    val placedBase = if (placed) this else this.onFirstVisible(
+        viewport.first, viewport.second,
+    ) {
         if (!placed) placed = true
     }
     if (finished) return placedBase
@@ -379,7 +402,10 @@ fun Modifier.cardMotion(
     }
     // Drop the placement callback once visible (v1.2.217):
     // it fired on every scroll frame for every settled card.
-    val placedBase = if (placed) this else this.onFirstVisible {
+    val viewport = rememberViewportPx()
+    val placedBase = if (placed) this else this.onFirstVisible(
+        viewport.first, viewport.second,
+    ) {
         if (!placed) placed = true
     }
     // Perf: drop the hardware layer at rest (bounce identical).
@@ -2490,20 +2516,15 @@ fun PosterImage(
         PosterAspects.byUrl[effectiveUrl]
             ?: if (wideFallback) 16f / 9f else 2f / 3f
     }
-    // Smoothness-first fallback (v1.2.210): v1.2.198 composed
-    // full title art (icon + up to 4 text lines) under EVERY
-    // loading poster and kept the gradient under loaded art —
-    // per-card composition/layout/overdraw during scroll.
-    // Cached art paints with no fallback at all; uncached art
-    // shows only the cheap gradient first, title art after
-    // 450ms if still loading (blank/broken: immediately), and
-    // no gradient remains under a loaded poster.
-    val posterContext = LocalContext.current
+    // v1.2.221 cold-scroll: back to the proven v1.2.196
+    // loading path. The v1.2.198/210 title-art timer +
+    // gradient under every loading poster + memory-cache
+    // probe + onSuccess artLoaded recomposition ran per
+    // entering card and competed with decode/JIT warmup.
+    // Blank/broken art still shows gradient title art
+    // immediately below; a valid loading poster paints
+    // over the card surface with zero extra state/effects.
     val posterDensity = LocalDensity.current.density
-    // Explicit memory-cache key (v1.2.217): the bare-URL probe
-    // never matched Coil's size-extras storage key, so even
-    // memory-cached posters composed gradient + 450ms timer +
-    // onSuccess recomposition on every entering card.
     val posterDecode = remember(
         effectiveUrl, fitLogo, thumb, DataSaverPrefs.enabled,
         posterDensity,
@@ -2514,25 +2535,6 @@ fun PosterImage(
     }
     val posterCacheKey =
         "$effectiveUrl|${posterDecode.first}x${posterDecode.second}"
-    var artLoaded by remember(posterCacheKey) {
-        mutableStateOf(
-            effectiveUrl.isNotBlank() && runCatching {
-                coil3.SingletonImageLoader.get(posterContext)
-                    .memoryCache?.get(
-                        coil3.memory.MemoryCache.Key(posterCacheKey),
-                    ) != null
-            }.getOrDefault(false),
-        )
-    }
-    var showTitleArt by remember(effectiveUrl) {
-        mutableStateOf(effectiveUrl.isBlank())
-    }
-    LaunchedEffect(effectiveUrl, artLoaded, serverFailed) {
-        if (!artLoaded && effectiveUrl.isNotBlank() && !showTitleArt) {
-            kotlinx.coroutines.delay(450)
-            if (!artLoaded) showTitleArt = true
-        }
-    }
     Box(
         modifier = modifier
             .then(
@@ -2540,14 +2542,13 @@ fun PosterImage(
                 else Modifier
             )
             .then(
-                if (artLoaded) Modifier
-                else Modifier.background(
+                if (effectiveUrl.isBlank()) Modifier.background(
                     NovaColors.posterGradient(title.ifBlank { url }),
-                )
+                ) else Modifier
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (!artLoaded && (showTitleArt || effectiveUrl.isBlank())) {
+        if (effectiveUrl.isBlank()) {
             MonogramArt(title = title, type = type)
         }
         if (effectiveUrl.isNotBlank()) {
@@ -2584,7 +2585,6 @@ fun PosterImage(
                     }
                 },
                 onSuccess = { result ->
-                    artLoaded = true
                     val size = result.painter.intrinsicSize
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()
@@ -2745,7 +2745,6 @@ fun WideArtImage(
             }
         )
     }
-    val heroContext = LocalContext.current
     val heroWide = current != null &&
         (current.second >= 1f || aspect > 1.2f)
     val heroDensity = LocalDensity.current.density
@@ -2757,25 +2756,6 @@ fun WideArtImage(
     val heroCacheKey = current?.let {
         "${it.first}|${heroDecode.first}x${heroDecode.second}"
     }.orEmpty()
-    var heroLoaded by remember(heroCacheKey) {
-        mutableStateOf(
-            current != null && runCatching {
-                coil3.SingletonImageLoader.get(heroContext)
-                    .memoryCache?.get(
-                        coil3.memory.MemoryCache.Key(heroCacheKey),
-                    ) != null
-            }.getOrDefault(false),
-        )
-    }
-    var showHeroTitleArt by remember(current?.first) {
-        mutableStateOf(current == null)
-    }
-    LaunchedEffect(current?.first, heroLoaded) {
-        if (!heroLoaded && current != null && !showHeroTitleArt) {
-            kotlinx.coroutines.delay(450)
-            if (!heroLoaded) showHeroTitleArt = true
-        }
-    }
     Box(
         modifier = modifier
             .aspectRatio(
@@ -2783,16 +2763,15 @@ fun WideArtImage(
                 else aspect.coerceIn(0.5f, 2.4f)
             )
             .then(
-                if (heroLoaded) Modifier
-                else Modifier.background(
+                if (current == null) Modifier.background(
                     NovaColors.posterGradient(
                         item.name.ifBlank { item.icon },
                     ),
-                )
+                ) else Modifier
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (!heroLoaded && (showHeroTitleArt || current == null)) {
+        if (current == null) {
             MonogramArt(title = item.name, type = item.type)
         }
         if (current != null) {
@@ -2821,7 +2800,6 @@ fun WideArtImage(
                 error = TransparentPainter,
                 onError = { index += 1 },
                 onSuccess = { result ->
-                    heroLoaded = true
                     val size = result.painter.intrinsicSize
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()
@@ -3073,6 +3051,25 @@ fun ItemGridCard(
     val displayName = remember(item.name, isLive) {
         if (isLive) cleanLiveChannelName(item.name) else item.name
     }
+    val cardDescription = remember(
+        item.name, item.type, badgeLabel, watched, isFavorite,
+    ) {
+        buildString {
+            append(item.name); append(", ")
+            append(
+                when (item.type) {
+                    ContentType.LIVE -> "Live channel"
+                    ContentType.VOD -> "Movie"
+                    ContentType.SERIES -> "Series"
+                },
+            )
+            if (badgeLabel != null) {
+                append(", "); append(badgeLabel)
+            }
+            if (watched) append(", Watched")
+            if (isFavorite) append(", Favorite")
+        }
+    }
     CardMotionBox(
         index = index,
         interaction = interaction,
@@ -3103,22 +3100,7 @@ fun ItemGridCard(
                 }
             )
             .semantics {
-                contentDescription = buildString {
-                    append(item.name)
-                    append(", ")
-                    append(
-                        when (item.type) {
-                            ContentType.LIVE -> "Live channel"
-                            ContentType.VOD -> "Movie"
-                            ContentType.SERIES -> "Series"
-                        },
-                    )
-                    if (badgeLabel != null) {
-                        append(", "); append(badgeLabel)
-                    }
-                    if (watched) append(", Watched")
-                    if (isFavorite) append(", Favorite")
-                }
+                contentDescription = cardDescription
                 role = Role.Button
                 if (onRemove != null) {
                     onLongClick(label = removeLabel) {

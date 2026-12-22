@@ -66,6 +66,7 @@ data class HomeSlice(
     val tasteByKey: Map<String, TasteSignal> = emptyMap(),
     val catalogDiff: Discovery.CatalogDiff = Discovery.CatalogDiff(),
     val versionsByItemKey: Map<String, List<StreamItem>> = emptyMap(),
+    val newEpisodeIds: Map<String, Set<String>> = emptyMap(),
 ) {
     val activeProfile: Profile?
         get() = profiles.firstOrNull { it.id == activeProfileId }
@@ -204,6 +205,7 @@ fun UiState.toHomeSlice(): HomeSlice = HomeSlice(
     tasteByKey = tasteByKey,
     catalogDiff = catalogDiff,
     versionsByItemKey = versionsByItemKey,
+    newEpisodeIds = newEpisodeIds,
 )
 
 fun UiState.toBrowseSlice(): BrowseSlice = BrowseSlice(
