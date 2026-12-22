@@ -93,7 +93,10 @@ class BaselineProfileGenerator {
         flingDown()
         scrollUp()
         tapVisibleSeededTitle("Baseline Series")
-        waitForTextScrolling("Baseline Episode")
+        // Episode titles render split beside the E badge
+        // ("Baseline" / "Episode 1" as separate text nodes), so
+        // prove episodes via their watched-toggle description.
+        waitForDescScrolling("Mark episode watched")
         scrollDown()
         flingDown()
     }
@@ -252,23 +255,6 @@ class BaselineProfileGenerator {
         )
     }
 
-    private fun MacrobenchmarkScope.waitForTextScrolling(
-        text: String,
-    ) {
-        repeat(10) {
-            val found = device.wait(
-                Until.findObject(By.textContains(text)),
-                6_000L,
-            )
-            if (found != null) return
-            scrollDown()
-        }
-        throw AssertionError(
-            "expected text not found: $text; hierarchy: " +
-                hierarchy(),
-        )
-    }
-
     /**
      * Tap a bottom-panel item by its content description. The
      * icon object itself may not be the clickable node, so click
@@ -276,6 +262,23 @@ class BaselineProfileGenerator {
      * No back-retry: segments always start from clean Home, so a
      * missing nav item is a real failure with hierarchy proof.
      */
+    private fun MacrobenchmarkScope.waitForDescScrolling(
+        desc: String,
+    ) {
+        repeat(10) {
+            val found = device.wait(
+                Until.findObject(By.descContains(desc)),
+                6_000L,
+            )
+            if (found != null) return
+            scrollDown()
+        }
+        throw AssertionError(
+            "expected description not found: $desc; hierarchy: " +
+                hierarchy(),
+        )
+    }
+
     private fun MacrobenchmarkScope.tapNav(desc: String) {
         val obj = device.wait(
             Until.findObject(By.desc(desc)),
