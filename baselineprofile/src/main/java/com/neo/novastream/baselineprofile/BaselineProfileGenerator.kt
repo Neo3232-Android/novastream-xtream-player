@@ -24,7 +24,13 @@ import org.junit.runner.RunWith
  * classes are filtered out of the generated profile. Waits are
  * object-based (ambient animation means the UI may never report
  * idle); a missing fake title fails loudly instead of silently
- * profiling the wrong screen. Play is never tapped.
+ * profiling the wrong screen.
+ *
+ * v1.2.223 regeneration journey: Home, Live, Movies and Series
+ * fast flings, movie detail, player entry (seeded local direct
+ * URL, entry/error paths only — no real stream), series
+ * episodes, Search and Settings, so current module-split code
+ * paths are in the profile instead of the stale 2026-12-18 set.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -59,31 +65,44 @@ class BaselineProfileGenerator {
             pressHome()
             startActivityAndWait()
             waitForHome()
+            flingDown()
+            flingDown()
             scrollDown()
+            tapDesc("Live")
+            waitForText("Baseline Channel")
+            flingDown()
+            flingDown()
+            flingDown()
             scrollDown()
-            device.swipe(
-                (device.displayWidth * 0.82).toInt(),
-                device.displayHeight / 2,
-                (device.displayWidth * 0.18).toInt(),
-                device.displayHeight / 2,
-                10,
-            )
             tapDesc("Movies")
             waitForText("Baseline Movie")
-            scrollDown()
-            scrollDown()
-            tapText("Baseline Movie")
-            waitForText("Baseline Movie")
+            flingDown()
+            flingDown()
+            flingDown()
+            repeat(5) { flingUp() }
+            waitForText("Baseline Movie 0001")
+            tapText("Baseline Movie 0001")
+            waitForText("Baseline Movie 0001")
+            // Player entry: seeded local direct URL, entry and
+            // error/recovery composition only, then straight back.
+            tapExactText("Play")
+            Thread.sleep(3_000L)
+            device.pressBack()
+            waitForText("Baseline Movie 0001")
             scrollDown()
             scrollDown()
             device.pressBack()
             waitForText("Baseline Movie")
             tapDesc("Series")
             waitForText("Baseline Series")
-            scrollDown()
+            flingDown()
+            flingDown()
+            repeat(5) { flingUp() }
+            waitForText("Baseline Series 0001")
             tapText("Baseline Series 0001")
             waitForTextScrolling("Baseline Episode")
             scrollDown()
+            flingDown()
             device.pressBack()
             waitForText("Baseline Series")
             tapDesc("Search")
@@ -96,6 +115,11 @@ class BaselineProfileGenerator {
             field.click()
             field.text = "Baseline Movie 001"
             waitForText("Baseline Movie 001")
+            scrollDown()
+            tapDesc("Settings")
+            waitForText("Appearance")
+            scrollDown()
+            flingDown()
             scrollDown()
         }
     }
@@ -177,6 +201,37 @@ class BaselineProfileGenerator {
         )
         assertNotNull("expected nav item not found: $desc", obj)
         obj.click()
+    }
+
+    private fun MacrobenchmarkScope.tapExactText(text: String) {
+        val obj = device.wait(
+            Until.findObject(By.text(text)),
+            TIMEOUT_MS,
+        )
+        assertNotNull("expected exact text not found: $text", obj)
+        obj.click()
+    }
+
+    /** Fast fling: few steps, long travel — profiles the
+     *  entering-card Animation v2 + poster decode path at speed. */
+    private fun MacrobenchmarkScope.flingDown() {
+        device.swipe(
+            device.displayWidth / 2,
+            (device.displayHeight * 0.85).toInt(),
+            device.displayWidth / 2,
+            (device.displayHeight * 0.15).toInt(),
+            5,
+        )
+    }
+
+    private fun MacrobenchmarkScope.flingUp() {
+        device.swipe(
+            device.displayWidth / 2,
+            (device.displayHeight * 0.15).toInt(),
+            device.displayWidth / 2,
+            (device.displayHeight * 0.85).toInt(),
+            5,
+        )
     }
 
     private fun MacrobenchmarkScope.scrollDown() {

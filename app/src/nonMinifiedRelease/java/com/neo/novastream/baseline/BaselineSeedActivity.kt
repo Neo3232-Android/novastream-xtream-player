@@ -98,6 +98,10 @@ class BaselineSeedActivity : Activity() {
                 releaseDate = "$year-01-15",
                 durationSecs = 5_400L + (i % 60) * 60L,
                 backdrop = poster(i + 5),
+                // First movie only: local direct URL so the
+                // generator can profile player entry without a
+                // server or network. Entry/error paths only.
+                directUrl = if (i == 1) poster(i) else "",
             )
         }
         fun series(i: Int): StreamItem {
