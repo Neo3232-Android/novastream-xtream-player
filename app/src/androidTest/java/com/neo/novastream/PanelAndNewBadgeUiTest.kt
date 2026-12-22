@@ -7,13 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
-import androidx.compose.ui.test.hasRole
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -87,7 +85,7 @@ class PanelAndNewBadgeUiTest {
             Section.SEARCH to "Search",
             Section.SETTINGS to "Settings",
         )
-        composeRule.onAllNodes(hasRole(Role.Tab), useUnmergedTree = true)
+        composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab), useUnmergedTree = true)
             .assertCountEquals(6)
         expected.forEach { (_, label) ->
             composeRule.onNodeWithContentDescription(
@@ -112,7 +110,7 @@ class PanelAndNewBadgeUiTest {
             composeRule.waitForIdle()
             assertEquals(section, current.value)
             composeRule.onAllNodes(
-                hasRole(Role.Tab) and isSelected(),
+                SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and isSelected(),
                 useUnmergedTree = true,
             ).assertCountEquals(1)
         }
