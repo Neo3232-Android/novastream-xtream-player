@@ -199,7 +199,12 @@ class BaselineProfileGenerator {
             if (found != null) return
             scrollDown()
         }
-        throw AssertionError("expected text not found: $text")
+        val out = java.io.ByteArrayOutputStream()
+        runCatching { device.dumpWindowHierarchy(out) }
+        throw AssertionError(
+            "expected text not found: $text; hierarchy: " +
+                out.toString().take(9000),
+        )
     }
 
     private fun MacrobenchmarkScope.tapText(text: String) {
