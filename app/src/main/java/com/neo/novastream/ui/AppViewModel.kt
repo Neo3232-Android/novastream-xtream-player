@@ -2772,7 +2772,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 accountActiveConnections = catalog.account?.activeConnections ?: 0,
                 accountIsTrial = catalog.account?.isTrial ?: false,
             )
-            fun persistSnapshot(snapshot: HomeSnapshot) {
+            suspend fun persistSnapshot(snapshot: HomeSnapshot) {
                 lastHomeSnapshot = snapshot
                 store.saveHomeSnapshot(snapshot)
             }
