@@ -142,7 +142,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.neo.novastream.R
+import com.neo.novastream.ui.R
 import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.MediaDownloads

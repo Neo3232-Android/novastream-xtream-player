@@ -14,7 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.neo.novastream.R
+import com.neo.novastream.ui.R
 import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.BufferProfile

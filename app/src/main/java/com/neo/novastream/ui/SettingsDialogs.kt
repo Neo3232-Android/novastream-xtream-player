@@ -23,7 +23,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.neo.novastream.R
+import com.neo.novastream.ui.R
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 
