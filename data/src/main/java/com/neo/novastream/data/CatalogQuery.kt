@@ -472,7 +472,7 @@ object CatalogQuery {
     }
 
     /** Harakat, tatweel and bidi/zero-width marks: never significant. */
-    private fun isArabicMark(ch: Char): Boolean =
+    internal fun isArabicMark(ch: Char): Boolean =
         ch.code in 0x064B..0x065F || ch.code == 0x0670 ||
             ch.code == 0x0640 || ch.code in 0x06D6..0x06DC ||
             ch.code in 0x06DF..0x06E4 || ch.code == 0x06E7 ||

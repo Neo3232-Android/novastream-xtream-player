@@ -986,7 +986,7 @@ class Store(rawContext: Context) {
         current[profileId] = state.normalized()
         saveStringMap(
             Keys.MULTIVIEW_STATES,
-            current.entries.takeLast(50).associate { (id, value) ->
+            current.entries.toList().takeLast(50).associate { (id, value) ->
                 id to json.encodeToString(
                     MultiViewState.serializer(), value,
                 )
@@ -1010,7 +1010,7 @@ class Store(rawContext: Context) {
         current[profileId] = follow
         saveStringMap(
             Keys.MULTIVIEW_AUDIO_FOLLOW,
-            current.entries.takeLast(50).associate { (id, value) ->
+            current.entries.toList().takeLast(50).associate { (id, value) ->
                 id to if (value) "1" else "0"
             },
             cap = 50,
