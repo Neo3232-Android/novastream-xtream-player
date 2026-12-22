@@ -70,6 +70,16 @@ class BaselineProfileGenerator {
             device.executeShellCommand("am force-stop $PACKAGE")
             pressHome()
             startActivityAndWait()
+            // Saved navigation can restore detail/player on a
+            // later collect() pass; back out to the bottom panel.
+            repeat(6) {
+                if (device.findObject(By.desc("Live")) != null) {
+                    return@repeat
+                }
+                device.pressBack()
+                Thread.sleep(800L)
+            }
+            tapDesc("Home")
             waitForHome()
             flingDown()
             flingDown()
