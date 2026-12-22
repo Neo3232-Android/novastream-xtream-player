@@ -24,6 +24,7 @@ import com.neo.novastream.data.WatchTogetherSession
  * playback behaviour are unchanged; vals are a per-recomposition
  * snapshot of the screen parameters and local helpers.
  */
+@androidx.media3.common.util.UnstableApi
 internal class PlayerRefs(
     private val subtitleDelayMsState: MutableLongState,
     private val useDelayProcessorState: MutableState<Boolean>,
