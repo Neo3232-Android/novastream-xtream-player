@@ -1428,7 +1428,7 @@ fun PlayerScreen(
         pendingSeekJob = null
         pendingSeekTargetMs = -1L
         seekGeneration += 1
-        if (!isLive) {
+        if (!(request.type == ContentType.LIVE && !request.isCatchup)) {
             // Distance-aware sync tolerance (seconds or
             // minutes): exact inside the buffer, nearby
             // keyframe outside it instead of exact-frame
