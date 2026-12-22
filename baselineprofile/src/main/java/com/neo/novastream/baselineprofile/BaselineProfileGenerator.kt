@@ -60,6 +60,7 @@ class BaselineProfileGenerator {
         flingDown()
         flingDown()
         tapNav("Live")
+        waitForText("All categories")
         waitForText("Baseline Channel")
         flingDown()
         flingDown()
@@ -71,6 +72,7 @@ class BaselineProfileGenerator {
     fun moviesGrid() = collectSegment(prefix = "movies") {
         resetSeedAndLaunch()
         tapNav("Movies")
+        waitForText("All categories")
         waitForText("Baseline Movie")
         flingDown()
         flingDown()
@@ -83,6 +85,9 @@ class BaselineProfileGenerator {
     fun seriesDetail() = collectSegment(prefix = "series-detail") {
         resetSeedAndLaunch()
         tapNav("Series")
+        // "Baseline Series" also appears on Home rows; the
+        // category picker proves the Series browse screen.
+        waitForText("All categories")
         waitForText("Baseline Series")
         flingDown()
         flingDown()
@@ -97,6 +102,7 @@ class BaselineProfileGenerator {
     fun movieDetailAndPlayer() = collectSegment(prefix = "movie-player") {
         resetSeedAndLaunch()
         tapNav("Movies")
+        waitForText("All categories")
         waitForText("Baseline Movie")
         tapVisibleSeededTitle("Baseline Movie")
         tapExactText("Play")
@@ -296,15 +302,15 @@ class BaselineProfileGenerator {
     ) {
         repeat(6) {
             val candidate = device
-                .findObjects(By.textContains(prefix))
+                .findObjects(By.descContains(prefix))
                 .firstOrNull { obj ->
                     val b = obj.visibleBounds
                     b.top > device.displayHeight / 10 &&
                         b.bottom < device.displayHeight * 85 / 100 &&
                         b.left >= 0 &&
                         b.right <= device.displayWidth &&
-                        b.width() > 40 &&
-                        b.height() > 20
+                        b.width() > 100 &&
+                        b.height() > 100
                 }
             if (candidate != null) {
                 val b = candidate.visibleBounds
