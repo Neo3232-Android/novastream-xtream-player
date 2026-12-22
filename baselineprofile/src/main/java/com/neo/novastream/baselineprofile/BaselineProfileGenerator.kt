@@ -100,17 +100,17 @@ class BaselineProfileGenerator {
         // Series 0001 is inside the seeded cache by construction.
         tapNav("Search")
         waitForText("Titles, channels, actors")
-        val field = device.wait(
-            Until.findObject(By.clazz("android.widget.EditText")),
-            TIMEOUT_MS,
-        )
-        assertNotNull("search field not found", field)
-        field.click()
-        dismissKeyboardPermission()
-        field.text = "Baseline Series 0001"
-        waitForText("Baseline Series 0001")
-        Thread.sleep(2_000L)
-        tapVisibleSeededTitle("Baseline Series 0001")
+        typeSearch("Baseline Series 0001")
+        // Hide the keyboard before tapping: it covers the lower
+        // result grid, and a centre tap can land on keys instead
+        // of the card. Back with the IME open only hides the IME.
+        device.pressBack()
+        Thread.sleep(600L)
+        // Exact description: the search card's desc is the bare
+        // title, while its favourite button desc CONTAINS the
+        // title and is big enough to pass the visible-title
+        // size filter — a contains match can tap the heart.
+        tapExactDesc("Baseline Series 0001")
         // Episode titles render split beside the E badge
         // ("Baseline" / "Episode 1" as separate text nodes), so
         // prove episodes via their watched-toggle description.
@@ -154,15 +154,9 @@ class BaselineProfileGenerator {
         resetSeedAndLaunch()
         tapNav("Search")
         waitForText("Titles, channels, actors")
-        val field = device.wait(
-            Until.findObject(By.clazz("android.widget.EditText")),
-            TIMEOUT_MS,
-        )
-        assertNotNull("search field not found", field)
-        field.click()
-        dismissKeyboardPermission()
-        field.text = "Baseline Movie 001"
-        waitForText("Baseline Movie 001")
+        typeSearch("Baseline Movie 001")
+        device.pressBack()
+        Thread.sleep(600L)
         scrollDown()
     }
 
@@ -177,18 +171,46 @@ class BaselineProfileGenerator {
         scrollDown()
     }
 
-    /** First keyboard open on a fresh emulator shows the AOSP
-     *  keyboard contacts-permission dialog over the app; it
-     *  blocks taps on search results. Dismiss it if present. */
-    private fun MacrobenchmarkScope.dismissKeyboardPermission() {
-        Thread.sleep(1_500L)
-        val deny = device.findObject(By.textContains("ALLOW"))
-            ?.let { allow ->
-                device.findObjects(By.textContains("ALLOW"))
-                    .firstOrNull { it.text != "ALLOW" }
-            }
-        deny?.click()
-        if (deny != null) Thread.sleep(1_000L)
+    /**
+     * Type a search query and wait for a RESULT card, not the
+     * field: waitForText(query) matches the EditText itself, so
+     * it proves nothing about results painting. Result cards
+     * carry the title as content description.
+     */
+    private fun MacrobenchmarkScope.typeSearch(query: String) {
+        val field = device.wait(
+            Until.findObject(By.clazz("android.widget.EditText")),
+            TIMEOUT_MS,
+        )
+        assertNotNull("search field not found", field)
+        field.click()
+        field.text = query
+        val result = device.wait(
+            Until.findObject(By.descContains(query)),
+            TIMEOUT_MS,
+        )
+        if (result == null) {
+            throw AssertionError(
+                "search result not found: $query; hierarchy: " +
+                    hierarchy(),
+            )
+        }
+    }
+
+    private fun MacrobenchmarkScope.tapExactDesc(desc: String) {
+        val obj = device.wait(
+            Until.findObject(By.desc(desc)),
+            TIMEOUT_MS,
+        )
+        if (obj == null) {
+            throw AssertionError(
+                "expected exact description not found: $desc; " +
+                    "hierarchy: " + hierarchy(),
+            )
+        }
+        val b = obj.visibleBounds
+        device.click(b.centerX(), b.centerY())
+        Thread.sleep(800L)
     }
 
     private fun collectSegment(
@@ -216,6 +238,17 @@ class BaselineProfileGenerator {
      * to a clean logged-in Home.
      */
     private fun MacrobenchmarkScope.resetSeedAndLaunch() {
+        // Pre-grant the AOSP keyboard's contacts permission.
+        // On a fresh emulator its first open otherwise raises a
+        // system permission dialog ~5s later (logcat-proven:
+        // showSoftInput 18:23:45, GrantPermissionsActivity
+        // displayed 18:23:52) that covers search results and
+        // eats taps. Granting up front removes the dialog
+        // deterministically instead of timing a dismissal.
+        device.executeShellCommand(
+            "pm grant com.android.inputmethod.latin " +
+                "android.permission.READ_CONTACTS",
+        )
         device.executeShellCommand("pm clear $PACKAGE")
         seed()
         pressHome()
