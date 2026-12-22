@@ -98,10 +98,10 @@ class BaselineSeedActivity : Activity() {
                 releaseDate = "$year-01-15",
                 durationSecs = 5_400L + (i % 60) * 60L,
                 backdrop = poster(i + 5),
-                // First movie only: local direct URL so the
-                // generator can profile player entry without a
-                // server or network. Entry/error paths only.
-                directUrl = if (i == 1) poster(i) else "",
+                // Local direct URL so the generator can profile
+                // player entry without a server or network.
+                // Entry/error paths only.
+                directUrl = poster(i),
             )
         }
         fun series(i: Int): StreamItem {
@@ -202,11 +202,12 @@ class BaselineSeedActivity : Activity() {
                 )
         }
         store.saveTmdbCast(castCache)
-        // One fresh series detail so episodes paint instantly.
+        // Fresh series details so episodes paint instantly for
+        // whichever seeded series the journey opens.
         val firstSeries = seriesList.first()
-        val episodes = (1..24).map { n ->
+        fun episodesFor(seriesId: String) = (1..24).map { n ->
             Episode(
-                id = "bse$n",
+                id = "${seriesId}e$n",
                 title = "Baseline Episode $n",
                 season = 1,
                 episodeNum = n,
@@ -217,18 +218,18 @@ class BaselineSeedActivity : Activity() {
                 rating = 8.0,
             )
         }
-        val detail = SeriesDetail(
-            item = firstSeries,
-            seasons = listOf(1),
-            episodes = episodes,
-        )
         store.saveSeriesDetailCache(
-            mapOf(
-                "${PROFILE_ID}_SERIES_${firstSeries.id}" to
+            seriesList.take(60).associate { item ->
+                "${PROFILE_ID}_SERIES_${item.id}" to
                     "$now\n" + JsonUtil.json.encodeToString(
-                        SeriesDetail.serializer(), detail,
-                    ),
-            ),
+                        SeriesDetail.serializer(),
+                        SeriesDetail(
+                            item = item,
+                            seasons = listOf(1),
+                            episodes = episodesFor(item.id),
+                        ),
+                    )
+            },
         )
         store.saveFavorites(
             vod.take(6).map {
@@ -244,12 +245,12 @@ class BaselineSeedActivity : Activity() {
             listOf(
                 ContinueItem(
                     profileId = PROFILE_ID,
-                    key = "SERIES_${firstSeries.id}_bse3",
+                    key = "SERIES_${firstSeries.id}_bs1e3",
                     title = firstSeries.name,
                     icon = firstSeries.icon,
                     type = ContentType.SERIES,
                     itemId = firstSeries.id,
-                    episodeId = "bse3",
+                    episodeId = "bs1e3",
                     ext = "mp4",
                     positionMs = 600_000L,
                     durationMs = 2_700_000L,

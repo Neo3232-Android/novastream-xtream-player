@@ -80,15 +80,15 @@ class BaselineProfileGenerator {
             flingDown()
             flingDown()
             repeat(5) { flingUp() }
-            waitForTextScrolling("Baseline Movie 0001")
-            tapText("Baseline Movie 0001")
-            waitForText("Baseline Movie 0001")
+            waitForTextScrolling("Baseline Movie")
+            tapText("Baseline Movie")
+            waitForText("Baseline Movie")
             // Player entry: seeded local direct URL, entry and
             // error/recovery composition only, then straight back.
             tapExactText("Play")
             Thread.sleep(3_000L)
             device.pressBack()
-            waitForText("Baseline Movie 0001")
+            waitForText("Baseline Movie")
             scrollDown()
             scrollDown()
             device.pressBack()
@@ -98,8 +98,8 @@ class BaselineProfileGenerator {
             flingDown()
             flingDown()
             repeat(5) { flingUp() }
-            waitForTextScrolling("Baseline Series 0001")
-            tapText("Baseline Series 0001")
+            waitForTextScrolling("Baseline Series")
+            tapText("Baseline Series")
             waitForTextScrolling("Baseline Episode")
             scrollDown()
             flingDown()
