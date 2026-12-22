@@ -3590,7 +3590,7 @@ private fun SurpriseDialog(
 @Composable
 private fun WatchTogetherJoinDialog(
     vm: AppViewModel,
-    state: UiState,
+    state: HomeSlice,
     onDismiss: () -> Unit,
     onPlay: (PlayRequest) -> Unit,
 ) {
@@ -6999,7 +6999,7 @@ private fun HomeShimmerRows(dataSaver: Boolean) {
 @Composable
 private fun LiveNowRow(
     vm: AppViewModel,
-    state: UiState,
+    state: HomeSlice,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onPlay: (PlayRequest) -> Unit,
 ) {
