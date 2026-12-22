@@ -202,13 +202,14 @@ class BaselineSeedActivity : Activity() {
                 )
         }
         store.saveTmdbCast(castCache)
-        // Fresh series details so episodes paint instantly for
-        // whichever seeded series the journey opens (browse
-        // order is not seed order). Six episodes each: decoding
-        // 300 x 24 at startup raced the journey tap and the
-        // detail opened before its cache landed.
+        // Fresh series details so episodes paint instantly.
+        // Store.saveSeriesDetailCache caps the map at 40
+        // entries, so seed exactly the first 40; the journey
+        // opens Series 0001 by exact search. Seeding all 300
+        // silently truncated and arbitrary grid cards opened
+        // with no episodes (no network on the seed profile).
         val firstSeries = seriesList.first()
-        fun episodesFor(seriesId: String) = (1..6).map { n ->
+        fun episodesFor(seriesId: String) = (1..24).map { n ->
             Episode(
                 id = "${seriesId}e$n",
                 title = "Baseline Episode $n",
@@ -222,7 +223,7 @@ class BaselineSeedActivity : Activity() {
             )
         }
         store.saveSeriesDetailCache(
-            seriesList.associate { item ->
+            seriesList.take(40).associate { item ->
                 "${PROFILE_ID}_SERIES_${item.id}" to
                     "$now\n" + JsonUtil.json.encodeToString(
                         SeriesDetail.serializer(),

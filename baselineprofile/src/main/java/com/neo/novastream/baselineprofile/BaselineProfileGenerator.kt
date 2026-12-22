@@ -89,12 +89,27 @@ class BaselineProfileGenerator {
         // category picker proves the Series browse screen.
         waitForText("All categories")
         waitForText("Baseline Series")
-        // No grid fling here (moviesGrid covers fling paths).
-        // Give the persisted episode-cache decode time to land
-        // before opening detail; opening earlier races it and
-        // the M3U seed profile has no network fallback.
-        Thread.sleep(5_000L)
-        tapVisibleSeededTitle("Baseline Series")
+        flingDown()
+        flingDown()
+        // Open one exact seeded series via Search. Browse order
+        // is not seed order, and the persisted episode cache is
+        // capped at 40 entries (Store.saveSeriesDetailCache), so
+        // tapping an arbitrary grid card can open a series whose
+        // episodes were never cached — with no network fallback
+        // on the seed profile, detail then has no episodes.
+        // Series 0001 is inside the seeded cache by construction.
+        tapNav("Search")
+        waitForText("Titles, channels, actors")
+        val field = device.wait(
+            Until.findObject(By.clazz("android.widget.EditText")),
+            TIMEOUT_MS,
+        )
+        assertNotNull("search field not found", field)
+        field.click()
+        field.text = "Baseline Series 0001"
+        waitForText("Baseline Series 0001")
+        Thread.sleep(2_000L)
+        tapVisibleSeededTitle("Baseline Series 0001")
         // Episode titles render split beside the E badge
         // ("Baseline" / "Episode 1" as separate text nodes), so
         // prove episodes via their watched-toggle description.
