@@ -90,7 +90,7 @@ object PlaybackMediaCache {
                 val upstream = OkHttpDataSource.Factory(PlaybackNet.client)
                     .setUserAgent(userAgent)
                     .apply { if (headers.isNotEmpty()) setDefaultRequestProperties(headers) }
-                val dataSource = factory(context, upstream).createDataSource()
+                val dataSource = factory(context, upstream).createDataSource() as CacheDataSource
                 val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(maxBytes).setKey(keyFor(url)).build()
                 CacheWriter(dataSource, spec, null, null).cache()
             }
