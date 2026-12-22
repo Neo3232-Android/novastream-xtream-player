@@ -32,8 +32,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 217
-        versionName = "1.2.213"
+        versionCode = 218
+        versionName = "1.2.214"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
@@ -251,6 +251,14 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)
+    // Compose UI tests for regressed flows (v1.2.214): versions come
+    // from the Compose BOM above, so they can never drift from the
+    // shipped Compose runtime. ui-test-manifest provides the blank
+    // ComponentActivity createComposeRule() hosts tests in; debug
+    // only, never in the release APK.
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }
 
 // The baselineprofile plugin clones the release variant as

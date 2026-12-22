@@ -64,6 +64,38 @@ behaviour are untouched.
   never need the stable signing key; release install/update-over
   stays covered by the existing `smoke` job.
 
+## Compose UI regression tests (v1.2.214)
+- `PanelAndNewBadgeUiTest` / `PromptSeekSettingsUiTest`
+  (androidTest, Compose ui-test-junit4 pinned by the Compose BOM,
+  ui-test-manifest debug-only): real composables with fake hoisted
+  state in a blank activity — no account/server/network. Covers
+  6-item bottom-panel rapid switching, NEW/NEW EP earn/precedence/
+  clear-on-detail-entry/no-resurrect, catalog prompt Later/Refresh
+  now, seek-badge side (-10 left, +10 right), and Settings group
+  expand/collapse including Streamora Sync.
+- Honest limits are documented in the test files: the prompt card
+  is inline in NovaApp (decision table + real button row tested
+  instead of extracting shipped UI), and the seek badge fixture
+  sets only the one PlayerRefs field the composable reads.
+- Runs in the existing `instrumented` CI job
+  (`:app:connectedDebugAndroidTest`, API 35 emulator, animations
+  disabled).
+
+## Macrobenchmark (v1.2.214)
+- `:macrobenchmark` (test-only, mirrors `:baselineprofile`
+  variants): cold startup with/without Baseline Profile
+  (`CompilationMode.None` vs `Partial(UseIfAvailable)`) and
+  Movies scroll + panel-switch `FrameTimingMetric`, targeting
+  `com.neo.novastream`.
+- CI never requires a device for it: the manual
+  **Macrobenchmark (manual compile)** workflow only assembles the
+  module. Emulator timings are meaningless; real numbers need
+  Mohammed's GT 6 via
+  `./gradlew :macrobenchmark:connectedBenchmarkReleaseAndroidTest`
+  with a logged-in catalog. The nonMinifiedRelease variant can
+  run the scroll/panel journey seeded (baseline seed activity)
+  as a smoke signal only.
+
 ## Performance guards
 - `PerfGuardTest` (unit): smart search, filter+sort (all modes), and
   More-Like-This (`similarFast`) over 32,581 synthetic movies with

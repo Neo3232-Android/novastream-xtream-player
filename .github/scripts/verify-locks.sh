@@ -20,7 +20,7 @@ tracked="$(git ls-files -- 'gradle.lockfile' '*/gradle.lockfile' \
 
 # NB: bare `dependencies` only resolves the root project; name every
 # subproject so app + baselineprofile configurations are locked too.
-./gradlew dependencies :app:dependencies :core:dependencies :data:dependencies :ui:dependencies :feature:catalog:dependencies :feature:detail:dependencies :feature:player:dependencies :feature:sync:dependencies :baselineprofile:dependencies --write-locks --stacktrace > /tmp/dependencies.log 2>&1 || {
+./gradlew dependencies :app:dependencies :core:dependencies :data:dependencies :ui:dependencies :feature:catalog:dependencies :feature:detail:dependencies :feature:player:dependencies :feature:sync:dependencies :baselineprofile:dependencies :macrobenchmark:dependencies --write-locks --stacktrace > /tmp/dependencies.log 2>&1 || {
   echo "ERROR: dependency resolution failed; failure summary:"
   grep -A 15 "What went wrong" /tmp/dependencies.log | head -n 40 || true
   grep -E "^e: |error:" /tmp/dependencies.log | head -n 20 || true
@@ -37,7 +37,7 @@ fi
 if ! git diff --exit-code -- 'gradle.lockfile' '*/gradle.lockfile' \
     'buildscript-gradle.lockfile' '*/buildscript-gradle.lockfile'; then
   echo "ERROR: Gradle lockfiles drifted from the committed state."
-  echo "Run ./gradlew dependencies :app:dependencies :core:dependencies :data:dependencies :ui:dependencies :feature:catalog:dependencies :feature:detail:dependencies :feature:player:dependencies :feature:sync:dependencies :baselineprofile:dependencies --write-locks, review the diff, and commit it."
+  echo "Run ./gradlew dependencies :app:dependencies :core:dependencies :data:dependencies :ui:dependencies :feature:catalog:dependencies :feature:detail:dependencies :feature:player:dependencies :feature:sync:dependencies :baselineprofile:dependencies :macrobenchmark:dependencies --write-locks, review the diff, and commit it."
   exit 1
 fi
 

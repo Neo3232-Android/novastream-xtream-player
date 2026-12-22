@@ -83,6 +83,8 @@ jobs:
             feature/sync/buildscript-gradle.lockfile
             baselineprofile/gradle.lockfile
             baselineprofile/buildscript-gradle.lockfile
+            macrobenchmark/gradle.lockfile
+            macrobenchmark/buildscript-gradle.lockfile
           if-no-files-found: ignore
           retention-days: 3
 
@@ -286,7 +288,7 @@ jobs:
           retention-days: 3
 
   instrumented:
-    name: Instrumented UI smoke tests
+    name: Instrumented UI tests (smoke + Compose regressions)
     # Emulator minutes are the expensive part of CI (and Dependabot
     # PRs would multiply them), so instrumented tests run on push to
     # main and manual dispatch; pull requests are gated by the
@@ -325,7 +327,11 @@ jobs:
 
       # Debug variant on purpose: instrumented tests must never need
       # the stable signing key. Release install/update-over behaviour
-      # stays covered by the smoke job above.
+      # stays covered by the smoke job above. This runs the whole
+      # androidTest source set: launch smoke, player/settings
+      # regressions, and the v1.2.214 Compose UI tests (bottom-panel
+      # switching, NEW badge path, catalog prompt, seek-badge side,
+      # Settings expand/collapse incl. Streamora Sync).
       - name: Run instrumented tests on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
