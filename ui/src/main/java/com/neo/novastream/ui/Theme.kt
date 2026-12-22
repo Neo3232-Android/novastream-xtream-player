@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -732,7 +733,10 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // Reduce motion (opt-in, default off): calms bouncy/ambient
     // animation through the same gate as Data saver. Animation v2
     // itself is untouched — with the toggle off nothing changes.
-    L10n.arabic = settings.appLanguage.startsWith("ar") || (settings.appLanguage.isBlank() && java.util.Locale.getDefault().language == "ar")
+    val configuration = LocalConfiguration.current
+    val systemArabic = configuration.locales.get(0)?.language == "ar"
+    val arabic = settings.appLanguage.startsWith("ar") || (settings.appLanguage.isBlank() && systemArabic)
+    L10n.arabic = arabic
     AnimationPrefs.bouncy = settings.bouncyAnimations &&
         !settings.dataSaver && !settings.reduceMotion
     DataSaverPrefs.enabled = settings.dataSaver
@@ -870,7 +874,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
         MaterialTheme(
             colorScheme = effectiveScheme,
-            typography = remember(settings.fontScale, settings.appLanguage) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.6f), settings.appLanguage.startsWith("ar") || (settings.appLanguage.isBlank() && java.util.Locale.getDefault().language == "ar")) },
+            typography = remember(settings.fontScale, arabic) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.6f), arabic) },
             shapes = NovaShapes,
         ) {
             // Surface sets LocalContentColor from the scheme. Without it,
