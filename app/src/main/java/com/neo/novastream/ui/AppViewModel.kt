@@ -21,7 +21,6 @@ import com.neo.novastream.data.BackupData
 import com.neo.novastream.data.BackupMerge
 import com.neo.novastream.data.BackupLimits
 import com.neo.novastream.data.BackupPreview
-import com.neo.novastream.data.BridgeClient
 import com.neo.novastream.data.BridgeCrypto
 import com.neo.novastream.data.BridgeLocalState
 import com.neo.novastream.data.BridgeSync
@@ -64,7 +63,6 @@ import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.LoginDiagnostics
 import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.MediaDownloadService
-import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.PersonPhoto
 import com.neo.novastream.data.PinSecurity
 import com.neo.novastream.data.ProfileCleanup
@@ -102,7 +100,11 @@ import com.neo.novastream.data.TasteSignal
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
@@ -308,9 +310,85 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = com.neo.novastream.di.AppContainer(application)
     private val store get() = container.store
+    private val catalogRepository get() = container.catalogRepository
+    private val metadataRepository get() = container.metadataRepository
+    private val downloadsRepository get() = container.downloadsRepository
+    private val syncRepository get() = container.syncRepository
     private val castDb get() = container.castDb
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    // Per-screen slices (v1.2.212): projections of UiState with
+    // distinctUntilChanged, collected only by their screen host
+    // so unrelated updates do not recompose that screen.
+    // Eagerly: a host's first collect must be the current
+    // projection, never the empty initial slice (that would
+    // flash skeleton/empty states on entering a section).
+    // Projection is field copies + reference-fast equality, and
+    // hot progress/downloads/metadata already live outside
+    // UiState, so this never runs per frame/tick.
+    val homeSlice: StateFlow<HomeSlice> = state
+        .map { it.toHomeSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toHomeSlice(),
+        )
+    val browseSlice: StateFlow<BrowseSlice> = state
+        .map { it.toBrowseSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toBrowseSlice(),
+        )
+    val searchSlice: StateFlow<SearchSlice> = state
+        .map { it.toSearchSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toSearchSlice(),
+        )
+    val detailSlice: StateFlow<DetailSlice> = state
+        .map { it.toDetailSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toDetailSlice(),
+        )
+    val settingsSlice: StateFlow<SettingsSlice> = state
+        .map { it.toSettingsSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toSettingsSlice(),
+        )
+    val playerSlice: StateFlow<PlayerSlice> = state
+        .map { it.toPlayerSlice() }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            UiState().toPlayerSlice(),
+        )
+
+    /** Room mirror matches the published catalog generation. */
+    suspend fun roomCatalogAvailable(catalog: Catalog): Boolean =
+        catalogRepository.roomCatalogAvailable(
+            _state.value.activeProfileId, catalog,
+        )
+
+    /** Room Paging 3 flow in the exact ordered result order. */
+    fun catalogPagingFlow(
+        type: ContentType,
+        ordered: List<StreamItem>,
+        pageSize: Int,
+    ): kotlinx.coroutines.flow.Flow<
+        androidx.paging.PagingData<StreamItem>> =
+        catalogRepository.orderedPagingFlow(
+            _state.value.activeProfileId, type, ordered, pageSize,
+        )
+
+    fun resolveRatings(item: StreamItem) =
+        metadataRepository.resolveRatings(item)
     private val _catalogLoadState = MutableStateFlow(CatalogLoadState())
     val catalogLoadState: StateFlow<CatalogLoadState> =
         _catalogLoadState.asStateFlow()
@@ -337,10 +415,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         override suspend fun applyApplied(applied: BridgeSync.Applied) =
             applyBridgeApplied(applied)
         override suspend fun saveLocal(state: BridgeLocalState) =
-            store.saveBridgeState(state)
+            syncRepository.saveLocal(state)
         override fun encryptCode(code: String): String? =
             Crypto.encrypt(code)
-    })
+    }, syncRepository)
     val bridgeUiState: StateFlow<BridgeUiState> = sync.uiState
     private var bridgeDownloadsReady = false
     private var bridgeContinueReady = false
@@ -377,13 +455,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewerId: String,
         type: ContentType,
     ): com.neo.novastream.data.BrowseSnapshot? =
-        store.loadBrowseSnapshot(profileId, viewerId, type)
+        catalogRepository.loadBrowseSnapshot(profileId, viewerId, type)
 
     suspend fun saveBrowseSnapshot(
         profileId: String,
         viewerId: String,
         snapshot: com.neo.novastream.data.BrowseSnapshot,
-    ) = store.saveBrowseSnapshot(profileId, viewerId, snapshot)
+    ) = catalogRepository.saveBrowseSnapshot(profileId, viewerId, snapshot)
     /** Profile whose catalog is currently published in state. */
     private var catalogProfileId: String = ""
     private var catalogJob: Job? = null
@@ -425,7 +503,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         searchIndexCatalog = null
     }
     private var lastHomeSnapshot: HomeSnapshot? = null
-    private var cachedApi: Pair<String, XtreamApi>? = null
 
     // ---- Viewer profiles ----
     // UiState lists (favorites/history/continue/watched/groups/
@@ -1019,7 +1096,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Batch D: merge finished-download locations (SAF folder
         // moves + sizes) into persisted entries.
         viewModelScope.launch {
-            MediaDownloads.completions.collect { completions ->
+            downloadsRepository.completions.collect { completions ->
                 if (completions.isEmpty()) return@collect
                 val current = _downloadsState.value.downloads
                 var changed = false
@@ -1040,7 +1117,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (changed) {
                     _downloadsState.update { it.copy(downloads = updated) }
-                    store.saveDownloads(updated)
+                    downloadsRepository.saveEntries(updated)
                 }
             }
         }
@@ -1154,13 +1231,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            store.downloads.collect { list ->
+            downloadsRepository.entries.collect { list ->
                 // Downloads are local-only: never trigger Bridge.
                 if (!bridgeDownloadsReady) {
                     // Queue persistence: restore paused entries;
                     // incomplete entries interrupted by process
                     // death become paused/resumable, not failed.
-                    val activeIds = MediaDownloads.progress.value.keys
+                    val activeIds = downloadsRepository.progress.value.keys
                     val completedIds = list
                         .filter { downloadFile(it) != null }
                         .map { it.downloadId }.toSet()
@@ -1168,7 +1245,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         .markInterruptedAsPaused(
                             list, activeIds, completedIds,
                         )
-                    MediaDownloads.restorePaused(
+                    downloadsRepository.restorePaused(
                         DownloadsViewModel.restoredPausedIds(restored),
                     )
                     _downloadsState.update {
@@ -1176,7 +1253,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     if (restored != list) {
                         viewModelScope.launch(Dispatchers.IO) {
-                            store.saveDownloads(restored)
+                            downloadsRepository.saveEntries(restored)
                         }
                     }
                 } else {
@@ -1186,7 +1263,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            store.bridgeState.collect { stored ->
+            syncRepository.storedState.collect { stored ->
                 sync.onStored(
                     stored,
                     if (stored.pairingCodeEnc.isBlank()) {
@@ -1280,7 +1357,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // One-shot: recordCastIndex updates state itself;
             // collecting re-decoded the whole index after every
             // detail open that saved it.
-            val list = store.castIndex.first()
+            val list = metadataRepository.castIndex.first()
             // Merge under the same mutex recordCastIndex uses:
             // a record landing before this load must not be
             // overwritten, and persisted entries must not be lost.
@@ -1298,7 +1375,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // One-shot: resolvePersonPhoto/loadTmdbCast own state
             // after this; collecting overwrote newer photos with
             // the just-saved map and recomposed the whole UI.
-            val map = store.personPhotos.first()
+            val map = metadataRepository.personPhotos.first()
             _metadataState.update {
                 // Merge, never overwrite photos resolved meanwhile.
                 it.copy(personPhotos = map + it.personPhotos)
@@ -1317,7 +1394,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // in parallel on Dispatchers.Default, competing with
             // poster decode/scroll exactly while browsing Series.
             // This VM already has each fetched detail in memory.
-            val map = store.seriesDetailCache.first()
+            val map = metadataRepository.seriesDetailCache.first()
             run {
                 val decoded = withContext(Dispatchers.Default) {
                     coroutineScope {
@@ -1351,7 +1428,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             delay(900)
             // One-shot + off-main decode: collecting re-decoded
             // every cached cast list on Main after each save.
-            val map = store.tmdbCast.first()
+            val map = metadataRepository.tmdbCast.first()
             val decoded = withContext(Dispatchers.Default) {
                 map.mapValues { (_, raw) ->
                     runCatching {
@@ -1365,12 +1442,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(900)
-            val map = store.filmography.first()
+            val map = metadataRepository.filmography.first()
             filmographyCache = map + filmographyCache
         }
         viewModelScope.launch {
             delay(900)
-            val map = store.trailerCache.first()
+            val map = metadataRepository.trailerCache.first()
             trailerCache = map + trailerCache
         }
         ChannelLogos.init(application, emptyMap())
@@ -1417,47 +1494,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        ChannelLogos.persist = debouncedPersist { store.saveChannelLogos(it) }
+        ChannelLogos.persist = debouncedPersist { metadataRepository.saveChannelLogos(it) }
         ImdbRatings.persist = debouncedPersistLazy {
-            store.saveImdbRatings(ImdbRatings.resolved.toMap())
+            metadataRepository.saveImdbRatings(ImdbRatings.resolved.toMap())
         }
         viewModelScope.launch {
             delay(900)
-            ChannelLogos.loadCached(store.channelLogos.first())
+            ChannelLogos.loadCached(metadataRepository.channelLogos.first())
         }
         // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
         // delay meant even cached chips popped in after launch.
         viewModelScope.launch {
             // One-shot: collecting re-decoded the 20k-entry map
             // and re-iterated it on Main after every persist.
-            ImdbRatings.loadCached(store.imdbRatings.first())
+            ImdbRatings.loadCached(metadataRepository.imdbRatings.first())
         }
         TmdbRatings.persist = debouncedPersistLazy {
-            store.saveTmdbRatings(TmdbRatings.resolved.toMap())
+            metadataRepository.saveTmdbRatings(TmdbRatings.resolved.toMap())
         }
         viewModelScope.launch {
-            TmdbRatings.loadCached(store.tmdbRatings.first())
+            TmdbRatings.loadCached(metadataRepository.tmdbRatings.first())
         }
         com.neo.novastream.data.BackdropArt.persist =
-            debouncedPersist { store.saveBackdropArt(it) }
+            debouncedPersist { metadataRepository.saveBackdropArt(it) }
         viewModelScope.launch {
             delay(900)
             // One-shot: collecting forever re-decoded the whole map
             // on every DataStore emission (any pref change).
             com.neo.novastream.data.BackdropArt.loadCached(
-                store.backdropArt.first()
+                metadataRepository.backdropArt.first()
             )
         }
-        SkipSegments.persist = debouncedPersist { store.saveSkipSegments(it) }
+        SkipSegments.persist = debouncedPersist { metadataRepository.saveSkipSegments(it) }
         viewModelScope.launch {
             delay(900)
-            SkipSegments.loadCached(store.skipSegments.first())
+            SkipSegments.loadCached(metadataRepository.skipSegments.first())
         }
         com.neo.novastream.data.WikidataFranchise.persist =
-            debouncedPersist { store.saveFranchiseMembers(it) }
+            debouncedPersist { metadataRepository.saveFranchiseMembers(it) }
         viewModelScope.launch {
             com.neo.novastream.data.WikidataFranchise.loadCached(
-                store.franchiseMembers.first(),
+                metadataRepository.franchiseMembers.first(),
             )
         }
     }
@@ -1634,15 +1711,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 
     /** One shared client (connection pool) per user-agent, not one per call. */
-    private fun api(): XtreamApi {
-        val ua = _state.value.settings.effectiveUserAgent()
-        val cached = cachedApi
-        if (cached != null && cached.first == ua) return cached.second
-        return XtreamApi(ua).also { cachedApi = ua to it }
-    }
+    private fun api(): XtreamApi =
+        catalogRepository.api(_state.value.settings.effectiveUserAgent())
 
     private fun apiForPreset(preset: String): XtreamApi =
-        XtreamApi(_state.value.settings.copy(userAgentPreset = preset).effectiveUserAgent())
+        catalogRepository.apiForUserAgent(
+            _state.value.settings.copy(userAgentPreset = preset)
+                .effectiveUserAgent(),
+        )
 
     fun currentUserAgentPreset(): String = _state.value.settings.userAgentPreset
 
@@ -1786,8 +1862,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.saveFavGroups(cleaned.groups)
             store.saveHiddenCategories(cleaned.hiddenCategories)
             store.saveReminders(cleaned.reminders)
-            store.saveCastIndex(cleaned.castIndex)
-            store.saveDownloads(cleaned.downloads)
+            metadataRepository.saveCastIndex(cleaned.castIndex)
+            downloadsRepository.saveEntries(cleaned.downloads)
             allFavorites = cleaned.favorites
             allWatched = cleaned.watched
             allHistory = cleaned.history
@@ -1842,7 +1918,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 lastHomeSnapshot = null
                 store.saveHomeSnapshot(HomeSnapshot())
             }
-            store.deleteCatalogCache(id)
+            catalogRepository.deleteCatalogCache(id)
             runCatching { castDb.deleteProfile(id) }
             _metadataState.update {
                 it.copy(externalActorTitles = emptyMap())
@@ -1867,7 +1943,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             DownloadStorage.deleteDocument(context, entry.storageUri)
         }
         if (entry.downloadId < 0) {
-            MediaDownloads.cancel(entry.downloadId)
+            downloadsRepository.cancel(entry.downloadId)
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             runCatching { java.io.File(dir, java.io.File(entry.fileName).name).delete() }
             runCatching {
@@ -3154,7 +3230,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val inMemory = _state.value.catalog
                 ?.takeIf { catalogProfileId == profile.id }
             val cacheStartNs = System.nanoTime()
-            val cached = inMemory ?: store.loadCatalogCache(profile.id)
+            val cached = inMemory ?: catalogRepository.loadCachedCatalog(profile.id)
             if (!isCurrent()) return@launch
             if (inMemory == null) {
                 AppLog.d("StreamoraPerf") {
@@ -3225,7 +3301,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // last successful section size (persisted), else estimate
             // from previous counts. Monotonic, capped 99 until done.
             val persistedBytes = runCatching {
-                store.catalogSectionBytes(profile.id)
+                catalogRepository.catalogSectionBytes(profile.id)
             }.getOrDefault(emptyMap())
             val estimates = mapOf(
                 "live" to CatalogProgress.estimate(
@@ -3342,7 +3418,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!isCurrent()) return@launch
                 runCatching {
-                    store.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
+                    catalogRepository.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
                 }
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
                     _catalogLoadState.update { it.copy(loadStep = "") }
@@ -3359,7 +3435,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         // Commit-time guard: cancel/delete/clear
                         // must not resurrect this cache afterwards.
                         runCatching {
-                            store.saveCatalogCache(profile.id, fresh) {
+                            catalogRepository.saveCatalogCache(profile.id, fresh) {
                                 isCurrent()
                             }
                         }
@@ -3463,7 +3539,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         personPhotosSaveJob?.cancel()
         personPhotosSaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(2_000)
-            store.savePersonPhotos(_metadataState.value.personPhotos)
+            metadataRepository.savePersonPhotos(_metadataState.value.personPhotos)
         }
     }
 
@@ -3695,7 +3771,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // default) each time a title's cast landed.
                 val castSnapshot = _metadataState.value.tmdbCast
                 withContext(Dispatchers.IO) {
-                    store.savePersonPhotos(photos)
+                    metadataRepository.savePersonPhotos(photos)
                     val cacheKey = imdbId ?: ImdbRatings.cacheKey(item)
                     val raw = JsonUtil.json.encodeToString(
                         kotlinx.serialization.builtins.ListSerializer(CastMember.serializer()),
@@ -3707,7 +3783,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             v.take(40),
                         )
                     } + (cacheKey to raw) + (itemKey to raw)
-                    store.saveTmdbCast(persisted)
+                    metadataRepository.saveTmdbCast(persisted)
                 }
             } finally {
                 tmdbCastInFlight.remove(itemKey)
@@ -3746,7 +3822,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (fetched.entries.isNotEmpty()) {
                         filmographyCache =
                             filmographyCache + (key to fetched)
-                        store.saveFilmography(filmographyCache)
+                        metadataRepository.saveFilmography(filmographyCache)
                         fetched
                     } else {
                         cached ?: fetched
@@ -3921,7 +3997,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val value = listOf(candidate.videoId, candidate.title, candidate.channel)
             .joinToString("|") { it.replace('|', ' ') }
         trailerCache = trailerCache + (key to value)
-        viewModelScope.launch(Dispatchers.IO) { store.saveTrailerCache(trailerCache) }
+        viewModelScope.launch(Dispatchers.IO) { metadataRepository.saveTrailerCache(trailerCache) }
     }
 
     // ---- Instant detail (v1.2.34): description must not say
@@ -4176,7 +4252,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 key to raw
             }
-            runCatching { store.saveSeriesDetailCache(encoded) }
+            runCatching { metadataRepository.saveSeriesDetailCache(encoded) }
         }
     }
 
@@ -4939,7 +5015,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _metadataState.update { it.copy(castIndex = merged) }
                 withContext(Dispatchers.IO) {
-                    store.saveCastIndex(merged)
+                    metadataRepository.saveCastIndex(merged)
                 }
             }
         }
@@ -5787,7 +5863,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val next = transform(_downloadsState.value.downloads)
         if (next == _downloadsState.value.downloads) return
         _downloadsState.update { it.copy(downloads = next) }
-        viewModelScope.launch { store.saveDownloads(next) }
+        viewModelScope.launch { downloadsRepository.saveEntries(next) }
         // Downloads are local-only; never trigger Bridge sync.
     }
 
@@ -6197,7 +6273,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _downloadsState.update { it.copy(downloads = updated) }
                 viewModelScope.launch(Dispatchers.IO) {
-                    store.saveDownloads(updated)
+                    downloadsRepository.saveEntries(updated)
                 }
             }
             if (reuseEntry == null) {
@@ -6217,7 +6293,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ) + _downloadsState.value.downloads).take(100)
                 _downloadsState.update { it.copy(downloads = updated) }
                 viewModelScope.launch(Dispatchers.IO) {
-                    store.saveDownloads(updated)
+                    downloadsRepository.saveEntries(updated)
                 }
             }
             return true
@@ -6262,7 +6338,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         ) + _downloadsState.value.downloads).take(100)
         _downloadsState.update { it.copy(downloads = updated) }
-        viewModelScope.launch(Dispatchers.IO) { store.saveDownloads(updated) }
+        viewModelScope.launch(Dispatchers.IO) { downloadsRepository.saveEntries(updated) }
         return true
     }
 
@@ -6283,7 +6359,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // In-app download: the destination only appears once the
             // segmented download completes and renames .part -> file,
             // but a failed/running state for this entry wins.
-            val own = MediaDownloads.progress.value[entry.downloadId]
+            val own = downloadsRepository.progress.value[entry.downloadId]
             if (own != null && own.state != "done") return null
             if (own != null && own.totalBytes > 0 &&
                 file.length() < own.totalBytes
@@ -6324,7 +6400,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun downloadPlayableUri(entry: DownloadEntry): Uri? {
         if (entry.storageUri.isNotBlank()) {
-            val own = MediaDownloads.progress.value[entry.downloadId]
+            val own = downloadsRepository.progress.value[entry.downloadId]
             if (own != null && own.state != "done") return null
             return Uri.parse(entry.storageUri).takeIf {
                 DownloadStorage.documentExists(
@@ -6351,7 +6427,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pauseDownload(entry: DownloadEntry) {
         if (entry.downloadId < 0) {
-            MediaDownloads.pause(entry.downloadId)
+            downloadsRepository.pause(entry.downloadId)
             updateDownloads {
                 DownloadsViewModel.markPaused(it, entry.downloadId, true)
             }
@@ -6363,12 +6439,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         updateDownloads {
             DownloadsViewModel.markPaused(it, entry.downloadId, false)
         }
-        if (MediaDownloads.isActive(entry.downloadId)) {
-            MediaDownloads.resume(entry.downloadId)
+        if (downloadsRepository.isActive(entry.downloadId)) {
+            downloadsRepository.resume(entry.downloadId)
         } else {
             // Process-death restore: no live job, re-resolve from
             // the catalog and continue the same .part file.
-            MediaDownloads.resume(entry.downloadId)
+            downloadsRepository.resume(entry.downloadId)
             retryDownload(entry.copy(paused = false))
         }
     }
@@ -6470,7 +6546,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val context = getApplication<Application>()
         val entries = _downloadsState.value.downloads
         val activeNames = entries
-            .filter { MediaDownloads.isActive(it.downloadId) }
+            .filter { downloadsRepository.isActive(it.downloadId) }
             .flatMap {
                 val base = java.io.File(it.fileName).name
                 listOf(base, "$base.part", "$base.part.meta")
@@ -6586,7 +6662,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun stopDownloads(entries: List<DownloadEntry>): Int {
         val distinct = entries.distinctBy { it.downloadId }
-        var stopped = MediaDownloads.stopAll(
+        var stopped = downloadsRepository.stopAll(
             distinct.filter { it.downloadId < 0 }.map { it.downloadId },
         )
         // Legacy system-DownloadManager downloads: remove only
@@ -6642,7 +6718,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             downloads.filterNot { it.downloadId in ids }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            MediaDownloads.cancelAndAwait(
+            downloadsRepository.cancelAndAwait(
                 distinct.filter { it.downloadId < 0 }.map { it.downloadId },
             )
             distinct.forEach { deleteDownloadFiles(it) }
@@ -6815,7 +6891,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // re-save the cache we are about to clear.
         catalogVm.invalidate()
         catalogJob?.cancel()
-        store.clearCatalogCaches()
+        catalogRepository.clearCatalogCaches()
         clearSearchIndex()
         _catalogLoadState.update { it.copy(loadStep = "") }
         _state.update {

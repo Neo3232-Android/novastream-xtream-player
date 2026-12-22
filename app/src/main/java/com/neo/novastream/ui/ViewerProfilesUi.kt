@@ -170,7 +170,7 @@ fun ViewerAvatar(
 @Composable
 fun ViewerSwitcherDialog(
     vm: AppViewModel,
-    state: UiState,
+    slice: SettingsSlice,
     onDismiss: () -> Unit,
     onServerProfiles: () -> Unit,
 ) {
@@ -180,8 +180,8 @@ fun ViewerSwitcherDialog(
     var pendingPinAction by remember {
         mutableStateOf<(() -> Unit)?>(null)
     }
-    val parentalLocked = state.settings.parentalEnabled &&
-        !state.adultUnlocked
+    val parentalLocked = slice.settings.parentalEnabled &&
+        !slice.adultUnlocked
     // With a parental PIN set, leaving a restricted viewer for
     // an adult one — and creating/editing/deleting viewers at
     // all — needs the PIN, so a child cannot simply switch or
@@ -198,7 +198,7 @@ fun ViewerSwitcherDialog(
     if (creating || editing != null) {
         ViewerEditorDialog(
             vm = vm,
-            state = state,
+            slice = slice,
             existing = editing,
             onDismiss = {
                 creating = false
@@ -218,7 +218,7 @@ fun ViewerSwitcherDialog(
         icon = Icons.Filled.Groups,
         title = "Profiles",
         subtitle = "Who's watching? • " +
-            (state.activeProfile?.name ?: "this server"),
+            (slice.activeProfile?.name ?: "this server"),
         buttons = {
             GlassButton(
                 text = "Switch server",
@@ -253,11 +253,11 @@ fun ViewerSwitcherDialog(
                     .heightIn(max = 340.dp),
             ) {
                 items(
-                    state.viewerProfiles,
+                    slice.viewerProfiles,
                     key = { it.id },
                     contentType = { "viewer" },
                 ) { viewer ->
-                    val isActive = viewer.id == state.activeViewerId
+                    val isActive = viewer.id == slice.activeViewerId
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -269,7 +269,7 @@ fun ViewerSwitcherDialog(
                                     }
                                 } else {
                                     val leavingRestricted =
-                                        state.activeViewer?.maturity !=
+                                        slice.activeViewer?.maturity !=
                                             ViewerMaturity.ADULT &&
                                             viewer.maturity ==
                                             ViewerMaturity.ADULT
@@ -364,7 +364,7 @@ fun ViewerSwitcherDialog(
                     }
                 }
                 if (ViewerProfiles.canCreate(
-                        state.viewerProfiles, state.activeProfileId,
+                        slice.viewerProfiles, slice.activeProfileId,
                     )
                 ) {
                     item(contentType = { "addViewer" }) {
@@ -467,7 +467,7 @@ fun ViewerSwitcherDialog(
 @Composable
 private fun ViewerEditorDialog(
     vm: AppViewModel,
-    state: UiState,
+    slice: SettingsSlice,
     existing: ViewerProfile?,
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
@@ -478,7 +478,7 @@ private fun ViewerEditorDialog(
     var avatar by remember(existing?.id) {
         mutableStateOf(
             existing?.avatar
-                ?: ViewerAvatars.suggest(state.viewerProfiles),
+                ?: ViewerAvatars.suggest(slice.viewerProfiles),
         )
     }
     var maturity by remember(existing?.id) {
@@ -488,7 +488,7 @@ private fun ViewerEditorDialog(
     var confirmDelete by remember { mutableStateOf(false) }
     val nameValid = ViewerProfiles.sanitizeName(name).isNotBlank() &&
         !ViewerProfiles.nameTaken(
-            state.viewerProfiles, state.activeProfileId, name,
+            slice.viewerProfiles, slice.activeProfileId, name,
             exceptId = existing?.id,
         )
 
@@ -531,7 +531,7 @@ private fun ViewerEditorDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Person,
         title = if (existing == null) "Add viewer" else "Edit viewer",
-        subtitle = state.activeProfile?.name ?: "Viewer profile",
+        subtitle = slice.activeProfile?.name ?: "Viewer profile",
         buttons = {
             GlassButton(
                 text = "Cancel",
@@ -568,7 +568,7 @@ private fun ViewerEditorDialog(
                 ViewerAvatar(
                     viewer = (existing ?: ViewerProfile(
                         id = "",
-                        serverProfileId = state.activeProfileId,
+                        serverProfileId = slice.activeProfileId,
                         name = name,
                     )).copy(avatar = avatar, maturity = maturity),
                     size = 56.dp,

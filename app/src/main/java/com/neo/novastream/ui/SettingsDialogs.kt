@@ -28,7 +28,7 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SettingsDialogs(vm: AppViewModel, state: UiState, onProfiles: () -> Unit, refs: SettingsRefs) {
+internal fun SettingsDialogs(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Unit, refs: SettingsRefs) {
     if (refs.showLicenses) {
         val clipboard = LocalClipboardManager.current
         val ffmpegSourceUrl =
@@ -285,7 +285,7 @@ internal fun SettingsDialogs(vm: AppViewModel, state: UiState, onProfiles: () ->
     if (refs.showViewers) {
         ViewerSwitcherDialog(
             vm = vm,
-            state = state,
+            slice = slice,
             onDismiss = { refs.showViewers = false },
             onServerProfiles = {
                 refs.showViewers = false

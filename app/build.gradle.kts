@@ -33,8 +33,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 215
-        versionName = "1.2.211"
+        versionCode = 216
+        versionName = "1.2.212"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
@@ -196,6 +196,7 @@ dependencies {
     implementation(libs.androidx.room3.runtime)
     implementation(libs.androidx.room3.paging)
     implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.sqlite.framework)
     ksp(libs.androidx.room3.compiler)
     implementation(libs.androidx.core.ktx)

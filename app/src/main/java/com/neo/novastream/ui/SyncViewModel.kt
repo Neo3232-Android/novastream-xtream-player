@@ -1,7 +1,7 @@
 package com.neo.novastream.ui
 
 import com.neo.novastream.data.AppLog
-import com.neo.novastream.data.BridgeClient
+import com.neo.novastream.data.SyncRepository
 import com.neo.novastream.data.BridgeCrypto
 import com.neo.novastream.data.BridgeLocalState
 import com.neo.novastream.data.BridgeState
@@ -28,7 +28,10 @@ import kotlinx.coroutines.withContext
  * sync on open/change, never during playback, fingerprint-checked
  * so it settles instead of looping.
  */
-class SyncViewModel(private val host: Host) {
+class SyncViewModel(
+    private val host: Host,
+    private val syncRepository: SyncRepository,
+) {
 
     interface Host {
         val scope: CoroutineScope
@@ -43,7 +46,6 @@ class SyncViewModel(private val host: Host) {
     private val _uiState = MutableStateFlow(BridgeUiState())
     val uiState: StateFlow<BridgeUiState> = _uiState.asStateFlow()
 
-    private val client = BridgeClient()
     var local: BridgeLocalState = BridgeLocalState()
         private set
     var pairingCode: String = ""
@@ -242,7 +244,7 @@ class SyncViewModel(private val host: Host) {
                         System.currentTimeMillis(),
                     )
                 }
-                val result = client.syncNow(code, prepared.state)
+                val result = syncRepository.syncNow(code, prepared.state)
                 ensureActive()
                 if (generation != generation ||
                     !local.enabled || code != pairingCode

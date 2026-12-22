@@ -188,7 +188,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ItemDetailScreen(
     vm: AppViewModel,
-    state: UiState,
+    slice: DetailSlice,
     item: StreamItem,
     siblings: List<StreamItem>,
     onBack: () -> Unit,
@@ -209,7 +209,7 @@ fun ItemDetailScreen(
         androidx.compose.runtime.rememberUpdatedState(onOpenItem)
     // Profile+type+id: numeric ids collide across VOD/SERIES and
     // profiles; id-only remembers reused stale detail/episodes.
-    val detailStateKey = "${state.activeProfileId}_${item.type}_${item.id}"
+    val detailStateKey = "${slice.activeProfileId}_${item.type}_${item.id}"
     // Instant description: cached detail (prefetched / previously
     // opened) or catalog plot shows on first frame, no "Loading".
     var detail by remember(detailStateKey) { mutableStateOf(vm.cachedDetail(item) ?: item) }
@@ -245,7 +245,7 @@ fun ItemDetailScreen(
 
     // Batch C: recompute only when taste signals change (a tap on
     // Like/Not for me/Hide), never on enrichment landing.
-    LaunchedEffect(detailStateKey, state.tasteByKey) {
+    LaunchedEffect(detailStateKey, slice.tasteByKey) {
         // More Like This computes ONCE per title (v1.2.133 stutter
         // fix): keying on detail.genre/cast re-ran the matcher over
         // the whole series pool the moment enrichment landed, mid
@@ -438,26 +438,26 @@ fun ItemDetailScreen(
             .orEmpty()
     }
     val watchedEpisodeSet = remember(
-        progress.history, state.activeProfileId, detail.id,
+        progress.history, slice.activeProfileId, detail.id,
     ) {
         MediumLater.watchedEpisodes(
-            progress.history, state.activeProfileId, detail.id,
+            progress.history, slice.activeProfileId, detail.id,
         )
     }
     // Batch C NEW episode badges: exact ids from detail refresh;
     // for a stamp-updated series with no exact set yet, badge the
     // latest episode only.
     val newEpisodeIdSet = remember(
-        state.newEpisodeIds, state.catalogDiff, state.activeProfileId,
+        slice.newEpisodeIds, slice.catalogDiff, slice.activeProfileId,
         detail.id, seriesDetail,
     ) {
-        val exact = state.newEpisodeIds[
-            "${state.activeProfileId}_${detail.type}_${detail.id}"
+        val exact = slice.newEpisodeIds[
+            "${slice.activeProfileId}_${detail.type}_${detail.id}"
         ].orEmpty()
         if (exact.isNotEmpty()) {
             exact
         } else if (Taste.itemKey(detail) in
-            state.catalogDiff.newEpisodeSeriesKeys
+            slice.catalogDiff.newEpisodeSeriesKeys
         ) {
             seriesDetail?.episodes
                 ?.maxWithOrNull(
@@ -518,13 +518,13 @@ fun ItemDetailScreen(
             // the bar drops Download (no Trailer either).
             val seriesTarget = if (detail.type == ContentType.SERIES) {
                 remember(
-                    seriesDetail, detail.id, state.activeProfileId,
+                    seriesDetail, detail.id, slice.activeProfileId,
                     progress.continueWatching, progress.history,
                 ) {
                     seriesDetail?.let { sd ->
                         SeriesPlay.target(
                             seriesId = detail.id,
-                            profileId = state.activeProfileId,
+                            profileId = slice.activeProfileId,
                             episodes = sd.episodes,
                             continueWatching = progress.continueWatching,
                             history = progress.history,
@@ -539,7 +539,7 @@ fun ItemDetailScreen(
             // matches what tapping actually does.
             val movieResuming = detail.type == ContentType.VOD &&
                 progress.continueWatching.any {
-                    it.profileId == state.activeProfileId &&
+                    it.profileId == slice.activeProfileId &&
                         it.type == detail.type &&
                         it.itemId == detail.id &&
                         it.positionMs > 0L
@@ -570,7 +570,7 @@ fun ItemDetailScreen(
                         val loadedTarget = loaded?.let {
                             SeriesPlay.target(
                                 seriesId = detail.id,
-                                profileId = state.activeProfileId,
+                                profileId = slice.activeProfileId,
                                 episodes = it.episodes,
                                 continueWatching = progress.continueWatching,
                                 history = progress.history,
@@ -787,12 +787,12 @@ fun ItemDetailScreen(
                     ),
                 ) {
                     TasteSignalRow(
-                        current = state.tasteByKey[Taste.itemKey(detail)],
+                        current = slice.tasteByKey[Taste.itemKey(detail)],
                         onSignal = { signal ->
                             vm.setTasteSignal(detail, signal)
                         },
                     )
-                    val versions = state.versionsByItemKey[
+                    val versions = slice.versionsByItemKey[
                         Taste.itemKey(detail)
                     ].orEmpty()
                     if (versions.size > 1) {
@@ -924,9 +924,9 @@ fun ItemDetailScreen(
         if (detail.type != ContentType.LIVE) {
             item(key = "facts", contentType = "facts") {
                 val categoryName = remember(
-                    state.catalog, detail.categoryId, detail.type,
+                    slice.catalog, detail.categoryId, detail.type,
                 ) {
-                    val catalog = state.catalog
+                    val catalog = slice.catalog
                     val categories = when (detail.type) {
                         ContentType.VOD -> catalog?.vodCategories
                         ContentType.SERIES -> catalog?.seriesCategories
@@ -1603,14 +1603,14 @@ fun ItemDetailScreen(
                         val entryKey = "${entry.type}_${entry.id}"
                         ItemGridCard(
                             item = entry,
-                            isFavorite = entryKey in state.favoriteKeys,
+                            isFavorite = entryKey in slice.favoriteKeys,
                             onClick = {
                                 onOpenItemState.value(entry, franchise)
                             },
                             onToggleFavorite = { vm.toggleFavorite(entry) },
                             modifier = Modifier.width(130.dp),
-                            watched = entryKey in state.watchedKeys,
-                            badgeLabel = browseBadgeLabel(state, entry),
+                            watched = entryKey in slice.watchedKeys,
+                            badgeLabel = browseBadgeLabel(slice, entry),
                         )
                     }
                 }
@@ -1654,7 +1654,7 @@ fun ItemDetailScreen(
                             Column(modifier = Modifier.width(130.dp)) {
                                 ItemGridCard(
                                     item = sim,
-                                    isFavorite = simKey in state.favoriteKeys,
+                                    isFavorite = simKey in slice.favoriteKeys,
                                     onClick = remember(simKey) {
                                         {
                                             onOpenItemState.value(
@@ -1668,9 +1668,9 @@ fun ItemDetailScreen(
                                         { vm.toggleFavorite(sim) }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
-                                    watched = simKey in state.watchedKeys,
-                                    badgeLabel = browseBadgeLabel(state, sim),
-                                    versionsCount = state
+                                    watched = simKey in slice.watchedKeys,
+                                    badgeLabel = browseBadgeLabel(slice, sim),
+                                    versionsCount = slice
                                         .versionsByItemKey[simKey]?.size ?: 0,
                                 )
                                 ReasonText(explained.reason)
@@ -1728,10 +1728,10 @@ fun ItemDetailScreen(
         }
     }
     if (showGroups) {
-        FavGroupsDialog(vm, state, item = detail, onDismiss = { showGroups = false })
+        FavGroupsDialog(vm, slice.favGroups, slice.activeProfileId, item = detail, onDismiss = { showGroups = false })
     }
     if (showVersions) {
-        val versions = state.versionsByItemKey[
+        val versions = slice.versionsByItemKey[
             Taste.itemKey(detail)
         ].orEmpty().ifEmpty { listOf(detail) }
         VersionsDialog(
@@ -1739,11 +1739,11 @@ fun ItemDetailScreen(
             versions = versions,
             currentItemId = detail.id,
             onWarm = { vm.warmVersions(detail, versions) },
-            categoryNames = remember(state.catalog, detail.type) {
+            categoryNames = remember(slice.catalog, detail.type) {
                 val cats = when (detail.type) {
-                    ContentType.VOD -> state.catalog?.vodCategories
-                    ContentType.SERIES -> state.catalog?.seriesCategories
-                    ContentType.LIVE -> state.catalog?.liveCategories
+                    ContentType.VOD -> slice.catalog?.vodCategories
+                    ContentType.SERIES -> slice.catalog?.seriesCategories
+                    ContentType.LIVE -> slice.catalog?.liveCategories
                 }.orEmpty()
                 cats.associate { it.id to it.name }
             },

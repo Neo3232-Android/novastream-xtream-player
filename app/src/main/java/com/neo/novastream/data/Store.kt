@@ -1082,6 +1082,38 @@ class Store(rawContext: Context) {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * True only when the Room mirror is exactly this catalog
+     * generation (same fetchedAt + section counts). The mirror
+     * is written in the background after a refresh (v1.2.210),
+     * so right after a refresh it is legitimately stale: the
+     * paging UI must keep using the in-memory list until the
+     * mirror catches up, never page a previous catalog.
+     */
+    suspend fun roomCatalogAvailable(
+        profileId: String,
+        catalog: Catalog,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (profileId.isBlank()) return@withContext false
+        val meta = runCatching {
+            catalogRoom.meta(profileHash(profileId))
+        }.getOrNull() ?: return@withContext false
+        meta.fetchedAt == catalog.fetchedAt &&
+            meta.liveCount == catalog.live.size &&
+            meta.vodCount == catalog.vod.size &&
+            meta.seriesCount == catalog.series.size
+    }
+
+    /** One ordered Room page, plain form (see CatalogRoomStore). */
+    suspend fun catalogItemsByIds(
+        profileId: String,
+        type: ContentType,
+        itemIds: List<String>,
+    ): List<StreamItem> = withContext(Dispatchers.IO) {
+        catalogRoom.itemsByIds(profileHash(profileId), type, itemIds)
+            .map { it.plainForm() }
+    }
+
     fun deleteCatalogCache(profileId: String) {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { catalogRoom.delete(profileHash(profileId)) }

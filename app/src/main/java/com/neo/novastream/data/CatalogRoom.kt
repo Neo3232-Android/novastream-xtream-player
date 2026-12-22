@@ -139,6 +139,24 @@ interface CatalogDao {
     )
     fun pagingSource(profileHash: String, type: String): PagingSource<Int, CatalogItemEntity>
 
+    /**
+     * One ordered page by item id (v1.2.212 Room Paging UI). The
+     * caller supplies the exact browse/search order (dedupe,
+     * versions, adult/hidden/taste, smart-search ranking and
+     * external-rating sort cannot be expressed in SQL without
+     * changing behaviour); Room supplies the page payloads.
+     * Result order is unspecified: callers re-order by [itemIds].
+     */
+    @Query(
+        "SELECT * FROM catalog_items WHERE profileHash = :profileHash AND type = :type " +
+            "AND itemId IN (:itemIds)",
+    )
+    suspend fun itemsByIds(
+        profileHash: String,
+        type: String,
+        itemIds: List<String>,
+    ): List<CatalogItemEntity>
+
     @Transaction
     suspend fun replaceCatalog(
         profileHash: String,
@@ -277,6 +295,32 @@ class CatalogRoomStore(context: Context) {
         type: ContentType,
     ): PagingSource<Int, CatalogItemEntity> =
         dao.pagingSource(profileHash, type.name)
+
+    suspend fun meta(profileHash: String): CatalogMetaEntity? =
+        dao.meta(profileHash)
+
+    /**
+     * Stored-form items for [itemIds], re-ordered to match it
+     * exactly. Returns fewer items than requested when Room is
+     * missing rows (stale/partial mirror); the paging source
+     * treats any mismatch as an error so the UI falls back to
+     * the in-memory list instead of showing a shifted grid.
+     */
+    suspend fun itemsByIds(
+        profileHash: String,
+        type: ContentType,
+        itemIds: List<String>,
+    ): List<StreamItem> {
+        if (itemIds.isEmpty()) return emptyList()
+        val rows = dao.itemsByIds(profileHash, type.name, itemIds)
+        if (rows.size != itemIds.size) return emptyList()
+        val byId = rows.associateBy { it.itemId }
+        if (byId.size != itemIds.size) return emptyList()
+        return itemIds.map { id ->
+            val row = byId[id] ?: return emptyList()
+            JsonUtil.json.decodeFromString<StreamItem>(row.payloadJson)
+        }
+    }
 
     suspend fun delete(profileHash: String) {
         dao.deleteItems(profileHash)

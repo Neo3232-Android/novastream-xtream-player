@@ -503,7 +503,7 @@ fun MyListScreen(
     // Groups always show in My List — even when the heart list is
     // empty — and group items resolve from the catalog, so a title
     // added to a group is visible whether or not it was hearted.
-    val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
+    val groups = favGroups.filter { it.profileId == activeProfileId }
     var selectedGroupId by remember(state.activeProfileId) {
         mutableStateOf<String?>(null)
     }
@@ -946,14 +946,15 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
 @Composable
 fun FavGroupsDialog(
     vm: AppViewModel,
-    state: UiState,
+    favGroups: List<com.neo.novastream.data.FavGroup>,
+    activeProfileId: String,
     item: StreamItem?,
     onDismiss: () -> Unit,
 ) {
     var newName by remember { mutableStateOf("") }
     var renamingId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
-    val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
+    val groups = favGroups.filter { it.profileId == activeProfileId }
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Favorite,

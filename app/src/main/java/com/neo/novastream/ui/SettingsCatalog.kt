@@ -50,7 +50,7 @@ import com.neo.novastream.data.CatalogQuery
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SettingsCatalogGroup(vm: AppViewModel, state: UiState, settings: AppSettings, refs: SettingsRefs) {
+internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settings: AppSettings, refs: SettingsRefs) {
     // Catalog, cleaned up (v1.2.161): frequency is a
     // stylish picker shape (not chips), status is one
     // pill line, refresh is primary, health is a flat
@@ -209,7 +209,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, state: UiState, settings: Ap
                 }
             }
         }
-        val fetchedAt = state.catalog?.fetchedAt ?: 0L
+        val fetchedAt = slice.catalogFetchedAt
         if (fetchedAt > 0) {
             val nextAuto = CatalogQuery.nextAutoRefreshAt(
                 settings.autoRefresh, fetchedAt,

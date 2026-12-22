@@ -185,9 +185,9 @@ import kotlinx.coroutines.withContext
 // ---------------------------------------------------------------- Detail
 
 @Composable
-fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Unit) {
     val context = LocalContext.current
-    val settings = state.settings
+    val settings = slice.settings
     // Hot downloads/progress slices: only Settings (summary
     // refresh, clear-row counts) and the Downloads screen
     // collect them, never the root.
@@ -531,7 +531,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         if (settingsGroupVisible(
                 settingsQuery,
                 "Manage profiles profile server account connected viewer viewers who watching kids teen maturity avatar switch " +
-                    (state.activeProfile?.name ?: ""),
+                    (slice.activeProfile?.name ?: ""),
             )
         ) {
             // One smart Profiles entry (v1.2.139): viewers and
@@ -541,10 +541,10 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                 SettingsGroupCard(
                     title = "Profiles",
                     subtitle = listOfNotNull(
-                        state.activeViewer?.let {
+                        slice.activeViewer?.let {
                             "${it.name} • ${maturityLabel(it.maturity)}"
                         },
-                        state.activeProfile?.let { "${it.name} • Connected" },
+                        slice.activeProfile?.let { "${it.name} • Connected" },
                     ).joinToString("  ·  ").ifBlank { "Who's watching" },
                     icon = "profile",
                     expanded = false,
@@ -637,7 +637,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
-                SettingsCatalogGroup(vm, state, settings, refs)
+                SettingsCatalogGroup(vm, slice, settings, refs)
                 }
             }
         }
@@ -725,7 +725,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
                         }
                     },
                 ) {
-                SettingsDataGroup(vm, state, progress, refs)
+                SettingsDataGroup(vm, slice, progress, refs)
                 }
             }
         }
@@ -752,7 +752,7 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
             }
         }
 
-        if (settingsQuery.isNotBlank() && !settingsAnyVisible(settingsQuery, state.activeProfile?.name ?: "")) {
+        if (settingsQuery.isNotBlank() && !settingsAnyVisible(settingsQuery, slice.activeProfile?.name ?: "")) {
             item(key = "none") {
                 SettingsGroupCard(
                     title = "No settings found",
@@ -765,6 +765,6 @@ fun SettingsScreen(vm: AppViewModel, state: UiState, onProfiles: () -> Unit) {
         }
     }
 
-    SettingsDialogs(vm, state, onProfiles, refs)
+    SettingsDialogs(vm, slice, onProfiles, refs)
 }
 

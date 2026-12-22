@@ -118,6 +118,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.PagingData
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
@@ -1136,8 +1142,8 @@ fun NovaApp(vm: AppViewModel) {
             // detail opens over kids home:
             detailItem?.let { detail ->
                 BackHandler { detailItem = null }
-                ItemDetailScreen(
-                    vm = vm, state = state, item = detail,
+                DetailHost(
+                    vm = vm, item = detail,
                     siblings = detailSiblings,
                     onBack = { detailItem = null },
                     onPlay = { playRequest = it },
@@ -1410,9 +1416,8 @@ fun NovaApp(vm: AppViewModel) {
                             )
                         } else if (detail != null) {
                             BackHandler { detailItem = null }
-                            ItemDetailScreen(
+                            DetailHost(
                                 vm = vm,
-                                state = state,
                                 item = detail,
                                 siblings = detailSiblings,
                                 onBack = { detailItem = null },
@@ -1472,15 +1477,15 @@ fun NovaApp(vm: AppViewModel) {
                                 onMyList = { overlay = "mylist" },
                                 onGuide = { overlay = "guide" },
                             )
-                            Section.LIVE -> BrowseScreen(
-                                vm, state, ContentType.LIVE,
+                            Section.LIVE -> BrowseHost(
+                                vm, ContentType.LIVE,
                                 uiState = browseStates.getValue(ContentType.LIVE),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
                                 },
                             )
-                            Section.VOD -> BrowseScreen(
-                                vm, state, ContentType.VOD,
+                            Section.VOD -> BrowseHost(
+                                vm, ContentType.VOD,
                                 uiState = browseStates.getValue(ContentType.VOD),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
@@ -1490,8 +1495,8 @@ fun NovaApp(vm: AppViewModel) {
                                     section = Section.DOWNLOADS
                                 },
                             )
-                            Section.SERIES -> BrowseScreen(
-                                vm, state, ContentType.SERIES,
+                            Section.SERIES -> BrowseHost(
+                                vm, ContentType.SERIES,
                                 uiState = browseStates.getValue(ContentType.SERIES),
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
@@ -1501,8 +1506,8 @@ fun NovaApp(vm: AppViewModel) {
                                     section = Section.DOWNLOADS
                                 },
                             )
-                            Section.SEARCH -> SearchScreen(
-                                vm, state, seedGenre = searchGenre,
+                            Section.SEARCH -> SearchHost(
+                                vm, seedGenre = searchGenre,
                                 uiState = searchUiState,
                                 onOpenItem = { item, siblings ->
                                     detailItem = item; detailSiblings = siblings
@@ -1510,8 +1515,8 @@ fun NovaApp(vm: AppViewModel) {
                                 onOpenActor = { actorPerson = it },
                             )
                             Section.DOWNLOADS -> DownloadsScreen(vm, state, filterType = downloadsType, onPlay = { playRequest = it })
-                            Section.SETTINGS -> SettingsScreen(
-                                vm, state,
+                            Section.SETTINGS -> SettingsHost(
+                                vm,
                                 onProfiles = { showProfiles = true },
                             )
                         }
@@ -1523,9 +1528,8 @@ fun NovaApp(vm: AppViewModel) {
             }
         }
         if (showViewers) {
-            ViewerSwitcherDialog(
+            ViewerSwitcherHost(
                 vm = vm,
-                state = state,
                 onDismiss = { showViewers = false },
                 onServerProfiles = {
                     showViewers = false
@@ -1564,6 +1568,196 @@ fun browseBadgeLabel(state: UiState, item: StreamItem): String? =
             "${state.activeProfileId}_${item.type}_${item.id}"
         ].orEmpty().isNotEmpty(),
     )
+
+// Slice overloads (v1.2.212): identical rules, projected inputs.
+fun adultHidden(slice: BrowseSlice): Boolean =
+    (slice.settings.parentalEnabled && !slice.adultUnlocked) ||
+        com.neo.novastream.data.MaturityFilter.hidesAdult(
+            slice.activeViewer?.maturity
+                ?: com.neo.novastream.data.ViewerMaturity.ADULT,
+        )
+
+fun adultHidden(slice: SearchSlice): Boolean =
+    (slice.settings.parentalEnabled && !slice.adultUnlocked) ||
+        com.neo.novastream.data.MaturityFilter.hidesAdult(
+            slice.activeViewer?.maturity
+                ?: com.neo.novastream.data.ViewerMaturity.ADULT,
+        )
+
+fun hiddenKeys(slice: BrowseSlice): Set<String> = Visibility.hiddenKeys(
+    slice.hiddenCategories, slice.activeProfileId,
+)
+
+fun hiddenKeys(slice: SearchSlice): Set<String> = Visibility.hiddenKeys(
+    slice.hiddenCategories, slice.activeProfileId,
+)
+
+fun browseBadgeLabel(slice: BrowseSlice, item: StreamItem): String? =
+    com.neo.novastream.data.Discovery.badgeLabel(
+        item = item,
+        diff = slice.catalogDiff,
+        hasExactNewEpisodes = slice.newEpisodeIds[
+            "${slice.activeProfileId}_${item.type}_${item.id}"
+        ].orEmpty().isNotEmpty(),
+    )
+
+fun browseBadgeLabel(slice: DetailSlice, item: StreamItem): String? =
+    com.neo.novastream.data.Discovery.badgeLabel(
+        item = item,
+        diff = slice.catalogDiff,
+        hasExactNewEpisodes = slice.newEpisodeIds[
+            "${slice.activeProfileId}_${item.type}_${item.id}"
+        ].orEmpty().isNotEmpty(),
+    )
+
+/**
+ * Room Paging availability for the published catalog (v1.2.212).
+ * False until proven: the in-memory grid paints instantly and
+ * stays if Room is empty, stale (mirror still writing after a
+ * refresh) or unavailable. Re-checked per catalog generation /
+ * profile, i.e. on entering a section with a new catalog.
+ */
+@Composable
+fun rememberRoomCatalogAvailable(
+    vm: AppViewModel,
+    profileId: String,
+    catalog: Catalog?,
+): Boolean {
+    val available by produceState(
+        initialValue = false,
+        profileId,
+        catalog?.fetchedAt,
+        catalog?.live?.size,
+        catalog?.vod?.size,
+        catalog?.series?.size,
+    ) {
+        value = false
+        value = catalog?.let {
+            runCatching { vm.roomCatalogAvailable(it) }
+                .getOrDefault(false)
+        } ?: false
+    }
+    return available
+}
+
+/**
+ * LazyPagingItems over Room pages in the exact [ordered] order,
+ * plus whether the paging grid may replace the in-memory grid.
+ * Ready only after the first Room page loaded with items and
+ * no append error; until then (and on any Room error) the
+ * caller renders the identical in-memory window, so posters
+ * are instant and a Room failure can never blank/shift a grid.
+ * Same item keys + same lazy state on swap: visible cards are
+ * retained, Animation v2 does not replay, posters stay cached.
+ */
+@Composable
+fun rememberRoomPagingItems(
+    vm: AppViewModel,
+    type: ContentType,
+    ordered: List<StreamItem>,
+    available: Boolean,
+    pageSize: Int,
+    // Loaded count required before swapping grids: the current
+    // fallback window / scroll depth, so the swap can never
+    // truncate the grid under the user (rating re-sort while
+    // deep-scrolled, Search Show-more). Appends are driven
+    // below until this is reached; fallback renders meanwhile.
+    minReadyCount: Int,
+): Pair<LazyPagingItems<StreamItem>, Boolean> {
+    val emptyFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow(
+            PagingData.empty<StreamItem>(),
+        )
+    }
+    val flow = remember(ordered, available, type, pageSize) {
+        if (available && ordered.isNotEmpty()) {
+            vm.catalogPagingFlow(type, ordered, pageSize)
+        } else {
+            emptyFlow
+        }
+    }
+    val pagingItems = flow.collectAsLazyPagingItems()
+    val required = minOf(ordered.size, minReadyCount)
+    // Drive appends while the fallback grid is showing: no
+    // paging item is composed yet, so nothing else hints loads.
+    LaunchedEffect(
+        pagingItems.itemCount, available, required,
+        pagingItems.loadState.append,
+    ) {
+        if (available && pagingItems.itemCount in 1 until required &&
+            pagingItems.loadState.append !is LoadState.Error
+        ) {
+            pagingItems[pagingItems.itemCount - 1]
+        }
+    }
+    val ready = available && ordered.isNotEmpty() &&
+        pagingItems.itemCount >= required &&
+        pagingItems.itemCount > 0 &&
+        pagingItems.loadState.refresh is LoadState.NotLoading &&
+        pagingItems.loadState.append !is LoadState.Error
+    return pagingItems to ready
+}
+
+// Screen hosts (v1.2.212): each collects only its slice, so
+// unrelated UiState updates do not recompose the screen.
+@Composable
+private fun BrowseHost(
+    vm: AppViewModel,
+    type: ContentType,
+    uiState: BrowseUiState,
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onDownloads: (() -> Unit)? = null,
+) {
+    val slice by vm.browseSlice.collectAsStateWithLifecycle()
+    BrowseScreen(vm, slice, type, uiState, onOpenItem, onDownloads)
+}
+
+@Composable
+private fun SearchHost(
+    vm: AppViewModel,
+    seedGenre: String,
+    uiState: SearchUiState,
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
+    onOpenActor: (CastMember) -> Unit,
+) {
+    val slice by vm.searchSlice.collectAsStateWithLifecycle()
+    SearchScreen(vm, slice, seedGenre, uiState, onOpenItem, onOpenActor)
+}
+
+@Composable
+private fun SettingsHost(vm: AppViewModel, onProfiles: () -> Unit) {
+    val slice by vm.settingsSlice.collectAsStateWithLifecycle()
+    SettingsScreen(vm, slice, onProfiles)
+}
+
+@Composable
+private fun DetailHost(
+    vm: AppViewModel,
+    item: StreamItem,
+    siblings: List<StreamItem>,
+    onBack: () -> Unit,
+    onPlay: (PlayRequest) -> Unit,
+    onSearch: (String) -> Unit = {},
+    onOpenItem: (StreamItem, List<StreamItem>) -> Unit = { _, _ -> },
+    onOpenActor: (CastMember) -> Unit = {},
+) {
+    val slice by vm.detailSlice.collectAsStateWithLifecycle()
+    ItemDetailScreen(
+        vm = vm, slice = slice, item = item, siblings = siblings,
+        onBack = onBack, onPlay = onPlay, onSearch = onSearch,
+        onOpenItem = onOpenItem, onOpenActor = onOpenActor,
+    )
+}
+
+@Composable
+private fun ViewerSwitcherHost(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onServerProfiles: () -> Unit,
+) {
+    val slice by vm.settingsSlice.collectAsStateWithLifecycle()
+    ViewerSwitcherDialog(vm, slice, onDismiss, onServerProfiles)
+}
 
 /**
  * Home Downloads-card count, collecting the hot downloads slice
@@ -2921,7 +3115,7 @@ fun HomeScreen(
     )
     }
     if (showGroups) {
-        FavGroupsDialog(vm, state, item = null, onDismiss = { showGroups = false })
+        FavGroupsDialog(vm, state.favGroups, state.activeProfileId, item = null, onDismiss = { showGroups = false })
     }
     // See-all: full grid of one Home row (already-derived items,
     // no extra catalog work).
@@ -3643,13 +3837,13 @@ private fun CategoryRow(name: String, count: Int, selected: Boolean, onClick: ()
 @Composable
 fun BrowseScreen(
     vm: AppViewModel,
-    state: UiState,
+    slice: BrowseSlice,
     type: ContentType,
     uiState: BrowseUiState,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onDownloads: (() -> Unit)? = null,
 ) {
-    val catalog = state.catalog
+    val catalog = slice.catalog
     // v1.2.32: hoisted state — survives opening a title, so back
     // returns to the exact category/search/scroll position.
     var selectedCategory by uiState::selectedCategory
@@ -3690,12 +3884,12 @@ fun BrowseScreen(
                 softWrap = false,
                 modifier = Modifier.weight(1f),
             )
-            if (state.settings.parentalEnabled) {
+            if (slice.settings.parentalEnabled) {
                 IconButton(onClick = {
-                    if (state.adultUnlocked) vm.lockAdult() else showPinDialog = true
+                    if (slice.adultUnlocked) vm.lockAdult() else showPinDialog = true
                 }) {
                     Icon(
-                        if (state.adultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                        if (slice.adultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
                         contentDescription = "Parental lock", tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -3792,8 +3986,8 @@ fun BrowseScreen(
             browseTopBar(0)
             browseSearch(0)
             when {
-                state.catalogLoading -> SkeletonGrid(state.settings.gridColumns)
-                state.catalogError != null -> ErrorState(state.catalogError) {
+                slice.catalogLoading -> SkeletonGrid(slice.settings.gridColumns)
+                slice.catalogError != null -> ErrorState(slice.catalogError) {
                     vm.refreshCatalog()
                 }
                 else -> EmptyState("Nothing loaded yet. Tap refresh.")
@@ -3801,10 +3995,10 @@ fun BrowseScreen(
             return@Column
         }
 
-        val hideAdult = adultHidden(state)
-        val hiddenIds = remember(state.hiddenCategories, state.activeProfileId, type) {
-            state.hiddenCategories
-                .filter { it.profileId == state.activeProfileId && it.type == type }
+        val hideAdult = adultHidden(slice)
+        val hiddenIds = remember(slice.hiddenCategories, slice.activeProfileId, type) {
+            slice.hiddenCategories
+                .filter { it.profileId == slice.activeProfileId && it.type == type }
                 .map { it.categoryId }.toSet()
         }
         val allCategories = remember(catalog, type, hideAdult) {
@@ -3830,11 +4024,11 @@ fun BrowseScreen(
 
         // Off-main (v1.2.135): counting scanned the whole section
         // in composition (32k items, AdultFilter tokenising every
-        // name when parental hid adult, hiddenKeys(state) rebuilt
+        // name when parental hid adult, hiddenKeys(slice) rebuilt
         // per item) on entering Movies/Series.
         val browseHiddenKeys = remember(
-            state.hiddenCategories, state.activeProfileId,
-        ) { hiddenKeys(state) }
+            slice.hiddenCategories, slice.activeProfileId,
+        ) { hiddenKeys(slice) }
         // Previous counts stay while recomputing (v1.2.135):
         // produceState reset to emptyMap, flashing 0 counts.
         var categoryCounts by uiState::categoryCounts
@@ -3877,7 +4071,7 @@ fun BrowseScreen(
         }
         val downloadsState by vm.downloadsState.collectAsStateWithLifecycle()
         val downloadedKeys = remember(
-            downloadsState.downloads, state.activeProfileId,
+            downloadsState.downloads, slice.activeProfileId,
             filters.downloadedOnly, type,
         ) {
             // Only built while the Downloaded filter is on:
@@ -3891,7 +4085,7 @@ fun BrowseScreen(
                 downloadsState.downloads
                     .filter {
                         it.profileId.isBlank() ||
-                            it.profileId == state.activeProfileId
+                            it.profileId == slice.activeProfileId
                     }
                     .map { "${it.type}_${it.itemId}" }.toSet()
             }
@@ -3906,7 +4100,7 @@ fun BrowseScreen(
             if (type != ContentType.LIVE &&
                 filters.watched != Discovery.WatchedFilter.ANY
             ) {
-                state.watchedKeys
+                slice.watchedKeys
             } else {
                 emptySet()
             }
@@ -3916,8 +4110,8 @@ fun BrowseScreen(
             } else {
                 emptySet()
             }
-        val tasteHiddenKeys = remember(state.tasteByKey) {
-            state.tasteByKey.entries
+        val tasteHiddenKeys = remember(slice.tasteByKey) {
+            slice.tasteByKey.entries
                 .filter { it.value == TasteSignal.HIDDEN }
                 .map { it.key }.toSet()
         }
@@ -3932,7 +4126,7 @@ fun BrowseScreen(
         // Read directly (not remember) so a snapshot seed/verify
         // swap landing after entry repaints via the state map.
         val browseCacheKey = BrowseResultCache.key(
-            type, state.activeProfileId, state.activeViewerId,
+            type, slice.activeProfileId, slice.activeViewerId,
             selectedCategory, query, sort, hideAdult,
             browseHiddenKeys,
             if (type == ContentType.LIVE) {
@@ -3972,7 +4166,7 @@ fun BrowseScreen(
             }
             // Snapshot paint already on screen stays while the
             // shared verify/compute runs; only an empty list shows
-            // the loading state.
+            // the loading slice.
             querying = sorted.isEmpty()
             if (query.isNotBlank()) delay(160)
             val result = try {
@@ -3983,8 +4177,8 @@ fun BrowseScreen(
                         vm = vm,
                         catalog = catalog,
                         type = type,
-                        profileId = state.activeProfileId,
-                        viewerId = state.activeViewerId,
+                        profileId = slice.activeProfileId,
+                        viewerId = slice.activeViewerId,
                         sort = sort,
                         hideAdult = hideAdult,
                         hiddenKeys = browseHiddenKeys,
@@ -4064,8 +4258,7 @@ fun BrowseScreen(
                 sorted.take(150)
                     .filter { CatalogQuery.knownRating(it) <= 0.0 }
                     .forEach { item ->
-                        com.neo.novastream.data.ImdbRatings.resolve(item)
-                        com.neo.novastream.data.TmdbRatings.resolve(item)
+                        vm.resolveRatings(item)
                     }
             }
         }
@@ -4165,6 +4358,83 @@ fun BrowseScreen(
             sorted.take(visibleCount)
         }
 
+        // Room Paging UI (v1.2.212): when the Room mirror is this
+        // exact catalog generation, the grid reads pages from
+        // Room via LazyPagingItems in the identical sorted/
+        // deduped/filtered order. Until the first page lands —
+        // and whenever Room is empty/stale/unavailable or a page
+        // errors — the in-memory window above renders, so first
+        // paint/posters/scroll are exactly as before. Page size
+        // matches the old +150 window expansion.
+        val roomAvailable = rememberRoomCatalogAvailable(
+            vm, slice.activeProfileId, catalog,
+        )
+        val (pagingItems, pagingReady) = rememberRoomPagingItems(
+            vm = vm,
+            type = type,
+            ordered = sorted,
+            available = roomAvailable,
+            pageSize = 150,
+            minReadyCount = visibleCount,
+        )
+        val pagingReadyState = rememberUpdatedState(pagingReady)
+        // Keep the fallback window covering wherever paging has
+        // scrolled to, so a mid-scroll Room error swapping back
+        // to the in-memory grid cannot truncate/jump.
+        LaunchedEffect(pagingReady, pagingItems.itemCount) {
+            if (pagingReady && visibleCount < pagingItems.itemCount) {
+                visibleCount = pagingItems.itemCount
+            }
+        }
+        // One card definition for paging + fallback grids: exact
+        // same design, Animation v2 entrance, heart/NEW/versions.
+        val browseCard: @Composable (StreamItem, Int, Boolean) -> Unit =
+            { item, index, naturalAspect ->
+                val cardKey = "${item.type}_${item.id}"
+                ItemGridCard(
+                    item = item,
+                    isFavorite = cardKey in slice.favoriteKeys,
+                    onClick = remember(cardKey) {
+                        { openState.value(item, sortedState.value) }
+                    },
+                    onToggleFavorite = remember(cardKey) {
+                        { vm.toggleFavorite(item) }
+                    },
+                    index = index,
+                    watched = cardKey in slice.watchedKeys,
+                    naturalAspect = naturalAspect,
+                    animateEntrance = true,
+                    badgeLabel = browseBadgeLabel(slice, item),
+                    versionsCount = slice.versionsByItemKey[cardKey]
+                        ?.size ?: uiState.versionCounts[cardKey] ?: 0,
+                    onVersionsClick = remember(cardKey) {
+                        { versionsFor = item }
+                    },
+                )
+            }
+        val browseRow: @Composable (StreamItem, Int) -> Unit =
+            { item, index ->
+                val cardKey = "${item.type}_${item.id}"
+                ItemListRow(
+                    item = item,
+                    isFavorite = cardKey in slice.favoriteKeys,
+                    onClick = remember(cardKey) {
+                        { openState.value(item, sortedState.value) }
+                    },
+                    onToggleFavorite = remember(cardKey) {
+                        { vm.toggleFavorite(item) }
+                    },
+                    index = index,
+                    watched = cardKey in slice.watchedKeys,
+                    badgeLabel = browseBadgeLabel(slice, item),
+                    versionsCount = slice.versionsByItemKey[cardKey]
+                        ?.size ?: uiState.versionCounts[cardKey] ?: 0,
+                    onVersionsClick = remember(cardKey) {
+                        { versionsFor = item }
+                    },
+                )
+            }
+
         // Rating ahead-prefetch (v1.2.122): resolve the next
         // windows of THIS grid order (category/sort/search) before
         // they scroll into view, front of the prefetch queue, so
@@ -4209,7 +4479,7 @@ fun BrowseScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-            if (sorted.isEmpty() && (querying || state.catalogLoading)) {
+            if (sorted.isEmpty() && (querying || slice.catalogLoading)) {
                 "Loading titles…"
             } else (if (type != ContentType.LIVE && filters.dedupe &&
                 uiState.totalVersions >
@@ -4255,7 +4525,8 @@ fun BrowseScreen(
                     (staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
                         visibleCount - 60
                 }.collect { nearEnd ->
-                    if (nearEnd && visibleCount < sorted.size) {
+                    if (nearEnd && !pagingReadyState.value &&
+                        visibleCount < sorted.size) {
                         visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
@@ -4263,7 +4534,7 @@ fun BrowseScreen(
             LazyVerticalStaggeredGrid(
                 state = staggeredState,
                 columns = StaggeredGridCells.Fixed(
-                    state.settings.gridColumns.coerceIn(2, 6)
+                    slice.settings.gridColumns.coerceIn(2, 6)
                 ),
                 contentPadding = PaddingValues(
                     start = if (DesignPrefs.aurora) 14.dp else 20.dp,
@@ -4278,31 +4549,28 @@ fun BrowseScreen(
                     span = StaggeredGridItemSpan.FullLine,
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
-                staggeredItems(
-                    windowed,
-                    key = { "${it.type}_${it.id}" },
-                    contentType = { "card" },
-                ) { item ->
-                    val cardKey = "${item.type}_${item.id}"
-                    ItemGridCard(
-                        item = item,
-                        isFavorite = cardKey in state.favoriteKeys,
-                        onClick = remember(cardKey) {
-                            { openState.value(item, sortedState.value) }
+                if (pagingReady) {
+                    items(
+                        count = pagingItems.itemCount,
+                        key = pagingItems.itemKey {
+                            "${it.type}_${it.id}"
                         },
-                        onToggleFavorite = remember(cardKey) {
-                            { vm.toggleFavorite(item) }
+                        contentType = pagingItems.itemContentType {
+                            "card"
                         },
-                        watched = cardKey in state.watchedKeys,
-                        naturalAspect = true,
-                        animateEntrance = true,
-                        badgeLabel = browseBadgeLabel(state, item),
-                        versionsCount = state.versionsByItemKey[cardKey]
-                            ?.size ?: uiState.versionCounts[cardKey] ?: 0,
-                        onVersionsClick = remember(cardKey) {
-                            { versionsFor = item }
-                        },
-                    )
+                    ) { index ->
+                        pagingItems[index]?.let { item ->
+                            browseCard(item, -1, true)
+                        }
+                    }
+                } else {
+                    staggeredItems(
+                        windowed,
+                        key = { "${it.type}_${it.id}" },
+                        contentType = { "card" },
+                    ) { item ->
+                        browseCard(item, -1, true)
+                    }
                 }
             }
         } else if (grid) { // Live grid
@@ -4312,14 +4580,15 @@ fun BrowseScreen(
                     (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
                         visibleCount - 60
                 }.collect { nearEnd ->
-                    if (nearEnd && visibleCount < sorted.size) {
+                    if (nearEnd && !pagingReadyState.value &&
+                        visibleCount < sorted.size) {
                         visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
             }
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
+                columns = GridCells.Fixed(slice.settings.gridColumns.coerceIn(2, 6)),
                 contentPadding = PaddingValues(
                     start = if (DesignPrefs.aurora) 14.dp else 20.dp,
                     end = if (DesignPrefs.aurora) 14.dp else 20.dp,
@@ -4333,31 +4602,28 @@ fun BrowseScreen(
                     span = { GridItemSpan(maxLineSpan) },
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
-                gridItemsIndexed(
-                    windowed,
-                    key = { _, it -> "${it.type}_${it.id}" },
-                    contentType = { _, _ -> "card" },
-                ) { index, item ->
-                    val cardKey = "${item.type}_${item.id}"
-                    ItemGridCard(
-                        item = item,
-                        isFavorite = cardKey in state.favoriteKeys,
-                        onClick = remember(cardKey) {
-                            { openState.value(item, sortedState.value) }
+                if (pagingReady) {
+                    items(
+                        count = pagingItems.itemCount,
+                        key = pagingItems.itemKey {
+                            "${it.type}_${it.id}"
                         },
-                        onToggleFavorite = remember(cardKey) {
-                            { vm.toggleFavorite(item) }
+                        contentType = pagingItems.itemContentType {
+                            "card"
                         },
-                        index = index,
-                        watched = cardKey in state.watchedKeys,
-                        animateEntrance = true,
-                        badgeLabel = browseBadgeLabel(state, item),
-                        versionsCount = state.versionsByItemKey[cardKey]
-                            ?.size ?: uiState.versionCounts[cardKey] ?: 0,
-                        onVersionsClick = remember(cardKey) {
-                            { versionsFor = item }
-                        },
-                    )
+                    ) { index ->
+                        pagingItems[index]?.let { item ->
+                            browseCard(item, index, false)
+                        }
+                    }
+                } else {
+                    gridItemsIndexed(
+                        windowed,
+                        key = { _, it -> "${it.type}_${it.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { index, item ->
+                        browseCard(item, index, false)
+                    }
                 }
             }
         } else {
@@ -4367,7 +4633,8 @@ fun BrowseScreen(
                     (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
                         visibleCount - 60
                 }.collect { nearEnd ->
-                    if (nearEnd && visibleCount < sorted.size) {
+                    if (nearEnd && !pagingReadyState.value &&
+                        visibleCount < sorted.size) {
                         visibleCount = (visibleCount + 150).coerceAtMost(sorted.size)
                     }
                 }
@@ -4379,37 +4646,35 @@ fun BrowseScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(key = "__browse_header", contentType = "header") { browseHeader(20) }
-                itemsIndexed(
-                    windowed,
-                    key = { _, it -> "${it.type}_${it.id}" },
-                    contentType = { _, _ -> "row" },
-                ) { index, item ->
-                    val cardKey = "${item.type}_${item.id}"
-                    ItemListRow(
-                        item = item,
-                        isFavorite = cardKey in state.favoriteKeys,
-                        onClick = remember(cardKey) {
-                            { openState.value(item, sortedState.value) }
+                if (pagingReady) {
+                    items(
+                        count = pagingItems.itemCount,
+                        key = pagingItems.itemKey {
+                            "${it.type}_${it.id}"
                         },
-                        onToggleFavorite = remember(cardKey) {
-                            { vm.toggleFavorite(item) }
+                        contentType = pagingItems.itemContentType {
+                            "row"
                         },
-                        index = index,
-                        watched = cardKey in state.watchedKeys,
-                        badgeLabel = browseBadgeLabel(state, item),
-                        versionsCount = state.versionsByItemKey[cardKey]
-                            ?.size ?: uiState.versionCounts[cardKey] ?: 0,
-                        onVersionsClick = remember(cardKey) {
-                            { versionsFor = item }
-                        },
-                    )
+                    ) { index ->
+                        pagingItems[index]?.let { item ->
+                            browseRow(item, index)
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        windowed,
+                        key = { _, it -> "${it.type}_${it.id}" },
+                        contentType = { _, _ -> "row" },
+                    ) { index, item ->
+                        browseRow(item, index)
+                    }
                 }
             }
         }
     }
 
     if (showCategoryManager) {
-        val catalogNow = state.catalog
+        val catalogNow = slice.catalog
         NovaDialog(
             onDismissRequest = { showCategoryManager = false },
             icon = Icons.Filled.Visibility,
@@ -4533,7 +4798,7 @@ fun BrowseScreen(
     }
 
     versionsFor?.let { representative ->
-        val versions = state.versionsByItemKey[
+        val versions = slice.versionsByItemKey[
             Taste.itemKey(representative)
         ].orEmpty().ifEmpty { listOf(representative) }
         VersionsDialog(
@@ -4603,7 +4868,7 @@ fun SkeletonGrid(columns: Int) {
 @Composable
 fun SearchScreen(
     vm: AppViewModel,
-    state: UiState,
+    slice: SearchSlice,
     seedGenre: String = "",
     uiState: SearchUiState,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
@@ -4622,7 +4887,7 @@ fun SearchScreen(
     var arabicOnly by uiState::arabicOnly
     var minRating by uiState::minRating
     var yearText by uiState::yearText
-    val catalog = state.catalog
+    val catalog = slice.catalog
     val context = androidx.compose.ui.platform.LocalContext.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var showYearDialog by remember { mutableStateOf(false) }
@@ -4772,14 +5037,14 @@ fun SearchScreen(
             // trending-row titles. Bounded small lists only — the
             // catalog scan stays in the results pipeline below.
             val suggestions = remember(
-                query, state.searchHistory, state.heroItems,
-                state.topRated, state.recentlyAdded,
+                query, slice.searchHistory, slice.heroItems,
+                slice.topRated, slice.recentlyAdded,
             ) {
                 MediumLater.searchSuggestions(
                     query = query,
-                    history = state.searchHistory,
-                    titles = (state.heroItems + state.topRated +
-                        state.recentlyAdded)
+                    history = slice.searchHistory,
+                    titles = (slice.heroItems + slice.topRated +
+                        slice.recentlyAdded)
                         .map { MediumLater.cleanTitle(it.name) },
                 )
             }
@@ -4861,7 +5126,7 @@ fun SearchScreen(
                     borderColors = listOf(NovaColors.Violet, NovaColors.Cyan),
                     modifier = Modifier.weight(1f),
                 ) { showYearDialog = true }
-                val saved = query.isNotBlank() && state.searchHistory.any {
+                val saved = query.isNotBlank() && slice.searchHistory.any {
                     it.equals(query.trim(), ignoreCase = true)
                 }
                 SearchFilterPill(
@@ -4928,7 +5193,7 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (state.searchHistory.isNotEmpty()) {
+                if (slice.searchHistory.isNotEmpty()) {
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -4948,7 +5213,7 @@ fun SearchScreen(
                         }
                     }
                     items(
-                        state.searchHistory.take(3),
+                        slice.searchHistory.take(3),
                         key = { "recent_$it" },
                         contentType = { "recent" },
                     ) { past ->
@@ -4995,7 +5260,7 @@ fun SearchScreen(
                 // Trending titles (Featured/top-rated, cleaned):
                 // one tap searches the exact title.
                 val trending = MediumLater.trendingTitles(
-                    state.heroItems, state.topRated,
+                    slice.heroItems, slice.topRated,
                 )
                 if (trending.isNotEmpty()) {
                     item {
@@ -5033,10 +5298,10 @@ fun SearchScreen(
             return@Column
         }
 
-        val hideAdult = adultHidden(state)
+        val hideAdult = adultHidden(slice)
         val year = yearText.toIntOrNull()
-        val hidden = remember(state.hiddenCategories, state.activeProfileId) {
-            hiddenKeys(state)
+        val hidden = remember(slice.hiddenCategories, slice.activeProfileId) {
+            hiddenKeys(slice)
         }
         val liveCategoryNames = remember(catalog) {
             catalog.liveCategories.associate { it.id to it.name }
@@ -5051,7 +5316,7 @@ fun SearchScreen(
         // from a title (same hoisted-state pattern as the query).
         val searchKey = listOf(
             query, genreFilter, typeFilter, arabicOnly, minRating,
-            yearText, hideAdult, state.activeProfileId, catalog.fetchedAt,
+            yearText, hideAdult, slice.activeProfileId, catalog.fetchedAt,
         ).joinToString("|")
         if (searchKey != uiState.lastWindowKey) {
             uiState.lastWindowKey = searchKey
@@ -5067,11 +5332,11 @@ fun SearchScreen(
             initialValue = uiState.results,
             catalog, query, genreFilter, hideAdult, typeFilter,
             arabicOnly, minRating, year, hidden,
-            state.activeProfileId, state.titleIndex,
+            slice.activeProfileId, slice.titleIndex,
         ) {
             // Stale people from a previous query / lock state must
             // not paint under the new one.
-            val peopleKey = "$query|$hideAdult|${state.activeProfileId}"
+            val peopleKey = "$query|$hideAdult|${slice.activeProfileId}"
             if (uiState.peopleKey != peopleKey) {
                 uiState.people = emptyList()
                 uiState.peopleKey = peopleKey
@@ -5271,6 +5536,57 @@ fun SearchScreen(
                 ?.let { CatalogQuery.didYouMean(query, it) }
         }
 
+        // Room Paging UI (v1.2.212): each section reads its
+        // ranked results from Room via LazyPagingItems, capped
+        // at the same Show-more window as before (30 at a time);
+        // people/closest/suggestion logic is unchanged. Until a
+        // section's first Room page lands — or if Room is
+        // empty/stale/unavailable — the identical in-memory
+        // window renders, so search stays instant.
+        val roomAvailable = rememberRoomCatalogAvailable(
+            vm, slice.activeProfileId, catalog,
+        )
+        val liveWindow = remember(live, visibleLive) {
+            live.take(visibleLive)
+        }
+        val vodWindow = remember(vod, visibleVod) {
+            vod.take(visibleVod)
+        }
+        val seriesWindow = remember(series, visibleSeries) {
+            series.take(visibleSeries)
+        }
+        val (livePaging, livePagingReady) = rememberRoomPagingItems(
+            vm, ContentType.LIVE, liveWindow, roomAvailable, 30,
+            minReadyCount = liveWindow.size,
+        )
+        val (vodPaging, vodPagingReady) = rememberRoomPagingItems(
+            vm, ContentType.VOD, vodWindow, roomAvailable, 30,
+            minReadyCount = vodWindow.size,
+        )
+        val (seriesPaging, seriesPagingReady) =
+            rememberRoomPagingItems(
+                vm, ContentType.SERIES, seriesWindow,
+                roomAvailable, 30,
+                minReadyCount = seriesWindow.size,
+            )
+        val searchCard: @Composable (
+            StreamItem, Int, List<StreamItem>,
+        ) -> Unit = { item, index, siblings ->
+            SearchResultCard(
+                item = item,
+                index = index,
+                isFavorite = "${item.type}_${item.id}" in
+                    slice.favoriteKeys,
+                watched = "${item.type}_${item.id}" in
+                    slice.watchedKeys,
+                onClick = {
+                    vm.recordSearch(query)
+                    onOpenItem(item, siblings)
+                },
+                onToggleFavorite = { vm.toggleFavorite(item) },
+            )
+        }
+
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             state = uiState.gridState,
@@ -5399,19 +5715,26 @@ fun SearchScreen(
                         SearchSectionHeader("Live (${live.size})")
                     }
                 }
-                gridItemsIndexed(
-                    live.take(visibleLive),
-                    key = { _, item -> "live_${item.id}" },
-                    contentType = { _, _ -> "card" },
-                ) { index, item ->
-                    SearchResultCard(
-                        item = item,
-                        index = index,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
-                        onClick = { vm.recordSearch(query); onOpenItem(item, live) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
-                    )
+                if (livePagingReady) {
+                    items(
+                        count = livePaging.itemCount,
+                        key = livePaging.itemKey { "live_${it.id}" },
+                        contentType = livePaging.itemContentType {
+                            "card"
+                        },
+                    ) { index ->
+                        livePaging[index]?.let { item ->
+                            searchCard(item, index, live)
+                        }
+                    }
+                } else {
+                    gridItemsIndexed(
+                        liveWindow,
+                        key = { _, item -> "live_${item.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { index, item ->
+                        searchCard(item, index, live)
+                    }
                 }
                 if (live.size > visibleLive) {
                     item(
@@ -5434,19 +5757,26 @@ fun SearchScreen(
                         SearchSectionHeader("Movies (${vod.size})")
                     }
                 }
-                gridItemsIndexed(
-                    vod.take(visibleVod),
-                    key = { _, item -> "vod_${item.id}" },
-                    contentType = { _, _ -> "card" },
-                ) { index, item ->
-                    SearchResultCard(
-                        item = item,
-                        index = index,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
-                        onClick = { vm.recordSearch(query); onOpenItem(item, vod) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
-                    )
+                if (vodPagingReady) {
+                    items(
+                        count = vodPaging.itemCount,
+                        key = vodPaging.itemKey { "vod_${it.id}" },
+                        contentType = vodPaging.itemContentType {
+                            "card"
+                        },
+                    ) { index ->
+                        vodPaging[index]?.let { item ->
+                            searchCard(item, index, vod)
+                        }
+                    }
+                } else {
+                    gridItemsIndexed(
+                        vodWindow,
+                        key = { _, item -> "vod_${item.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { index, item ->
+                        searchCard(item, index, vod)
+                    }
                 }
                 if (vod.size > visibleVod) {
                     item(
@@ -5469,19 +5799,26 @@ fun SearchScreen(
                         SearchSectionHeader("Series (${series.size})")
                     }
                 }
-                gridItemsIndexed(
-                    series.take(visibleSeries),
-                    key = { _, item -> "series_${item.id}" },
-                    contentType = { _, _ -> "card" },
-                ) { index, item ->
-                    SearchResultCard(
-                        item = item,
-                        index = index,
-                        isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
-                        watched = "${item.type}_${item.id}" in state.watchedKeys,
-                        onClick = { vm.recordSearch(query); onOpenItem(item, series) },
-                        onToggleFavorite = { vm.toggleFavorite(item) },
-                    )
+                if (seriesPagingReady) {
+                    items(
+                        count = seriesPaging.itemCount,
+                        key = seriesPaging.itemKey { "series_${it.id}" },
+                        contentType = seriesPaging.itemContentType {
+                            "card"
+                        },
+                    ) { index ->
+                        seriesPaging[index]?.let { item ->
+                            searchCard(item, index, series)
+                        }
+                    }
+                } else {
+                    gridItemsIndexed(
+                        seriesWindow,
+                        key = { _, item -> "series_${item.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { index, item ->
+                        searchCard(item, index, series)
+                    }
                 }
                 if (series.size > visibleSeries) {
                     item(

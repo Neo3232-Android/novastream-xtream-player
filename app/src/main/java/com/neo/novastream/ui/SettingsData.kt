@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsDataGroup(
-    vm: AppViewModel, state: UiState, progress: ProgressState, refs: SettingsRefs,
+    vm: AppViewModel, slice: SettingsSlice, progress: ProgressState, refs: SettingsRefs,
 ) {
     // Data & backup, cleaned up (v1.2.161): cache total +
     // compact breakdown with two clear chips, library
@@ -144,7 +144,7 @@ internal fun SettingsDataGroup(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
         Text(
-            "Library" + (state.activeViewer?.let {
+            "Library" + (slice.activeViewer?.let {
                 " • ${it.name}"
             } ?: ""),
             style = MaterialTheme.typography.titleMedium,
@@ -165,7 +165,7 @@ internal fun SettingsDataGroup(
                 },
             )
             GlassButton(
-                text = "Favorites (${state.favorites.size})",
+                text = "Favorites (${slice.favoritesCount})",
                 small = true,
                 compact = true,
                 modifier = Modifier.weight(1f),
