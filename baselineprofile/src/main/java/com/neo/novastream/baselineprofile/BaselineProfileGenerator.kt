@@ -19,18 +19,24 @@ import org.junit.runner.RunWith
  * The nonMinifiedRelease-only BaselineSeedActivity writes a fake
  * profile/catalog/Home snapshot/caches (no server, credentials or
  * network), so these journeys profile the real logged-in Home,
- * poster grids, title detail, series episodes and search — not
- * the login form. Seeding happens outside collect(); the seed
- * classes are filtered out of the generated profile. Waits are
- * object-based (ambient animation means the UI may never report
- * idle); a missing fake title fails loudly instead of silently
- * profiling the wrong screen.
+ * poster grids, title detail, series episodes, player entry,
+ * search and Settings — not the login form. Seeding happens
+ * outside the profiled app process and seed classes are filtered
+ * out of the generated profile.
  *
- * v1.2.223 regeneration journey: Home, Live, Movies and Series
- * fast flings, movie detail, player entry (seeded local direct
- * URL, entry/error paths only — no real stream), series
- * episodes, Search and Settings, so current module-split code
- * paths are in the profile instead of the stale 2026-12-18 set.
+ * Determinism (2026-12-22, after repeated journey failures):
+ * BaselineProfileRule.collect() repeats its block until the
+ * profile is stable (default max 15 / stable 3). One giant
+ * Home→Live→Series→Movies→player→Search→Settings journey made
+ * every repeat depend on saved navigation, back-stack state,
+ * the player immersive cling and wherever the previous pass
+ * ended. Instead each segment below is its own collect() with
+ * its own output prefix, bounded iterations, and a hard reset
+ * (pm clear + reseed) at the start of EVERY iteration. Segments
+ * end in place — no segment depends on backing out to the
+ * bottom panel — so a repeat can never inherit detail/player
+ * state. The plugin merges the segment profiles into
+ * baseline-prof.txt; only startup() feeds startup-prof.txt.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -39,108 +45,140 @@ class BaselineProfileGenerator {
     val baselineProfileRule = BaselineProfileRule()
 
     @Test
-    fun startup() {
-        seed()
-        baselineProfileRule.collect(
-            packageName = PACKAGE,
-            includeInStartupProfile = true,
-            filterPredicate = { !it.contains("baseline/BaselineSeed") },
-        ) {
-            // collect() iterates and saved navigation restores
-            // detail/player on later passes (2026-12-22 failures):
-            // clear data and reseed for a clean Home every pass.
-            // Workflow stays disabled until re-enabled deliberately.
-            device.executeShellCommand("pm clear $PACKAGE")
-            seed()
-            pressHome()
-            startActivityAndWait()
-            waitForHome()
-            scrollDown()
-            scrollDown()
+    fun startup() = collectSegment(
+        prefix = "startup",
+        includeInStartupProfile = true,
+    ) {
+        resetSeedAndLaunch()
+        scrollDown()
+        scrollDown()
+    }
+
+    @Test
+    fun homeAndLive() = collectSegment(prefix = "home-live") {
+        resetSeedAndLaunch()
+        flingDown()
+        flingDown()
+        tapNav("Live")
+        waitForText("Baseline Channel")
+        flingDown()
+        flingDown()
+        flingDown()
+        scrollDown()
+    }
+
+    @Test
+    fun moviesGrid() = collectSegment(prefix = "movies") {
+        resetSeedAndLaunch()
+        tapNav("Movies")
+        waitForText("Baseline Movie")
+        flingDown()
+        flingDown()
+        flingDown()
+        flingDown()
+        scrollDown()
+    }
+
+    @Test
+    fun seriesDetail() = collectSegment(prefix = "series-detail") {
+        resetSeedAndLaunch()
+        tapNav("Series")
+        waitForText("Baseline Series")
+        flingDown()
+        flingDown()
+        scrollUp()
+        tapVisibleSeededTitle("Baseline Series")
+        waitForTextScrolling("Baseline Episode")
+        scrollDown()
+        flingDown()
+    }
+
+    @Test
+    fun movieDetailAndPlayer() = collectSegment(prefix = "movie-player") {
+        resetSeedAndLaunch()
+        tapNav("Movies")
+        waitForText("Baseline Movie")
+        tapVisibleSeededTitle("Baseline Movie")
+        tapExactText("Play")
+        // Player entry/error composition only: the seeded direct
+        // URL is a local poster file, so no real stream plays.
+        // The system immersive cling ("Got it") may cover the
+        // first entry; dismiss it if present, then tap centre so
+        // controls compose. End inside the player — the next
+        // iteration hard-resets, so no exit path is needed.
+        Thread.sleep(3_000L)
+        device.findObject(By.text("Got it"))?.click()
+        device.click(device.displayWidth / 2, device.displayHeight / 2)
+        Thread.sleep(2_000L)
+        device.findObject(By.text("Got it"))?.click()
+        val playerMarker = device.wait(
+            Until.findObject(By.desc("Back")),
+            10_000L,
+        ) ?: device.findObject(By.textContains("Baseline Movie"))
+        if (playerMarker == null) {
+            throw AssertionError(
+                "player did not compose; hierarchy: " + hierarchy(),
+            )
         }
     }
 
     @Test
-    fun criticalJourney() {
-        seed()
+    fun search() = collectSegment(prefix = "search") {
+        resetSeedAndLaunch()
+        tapNav("Search")
+        waitForText("Titles, channels, actors")
+        val field = device.wait(
+            Until.findObject(By.clazz("android.widget.EditText")),
+            TIMEOUT_MS,
+        )
+        assertNotNull("search field not found", field)
+        field.click()
+        field.text = "Baseline Movie 001"
+        waitForText("Baseline Movie 001")
+        scrollDown()
+    }
+
+    @Test
+    fun settings() = collectSegment(prefix = "settings") {
+        resetSeedAndLaunch()
+        tapNav("Settings")
+        waitForText("Appearance")
+        tapVisibleText("Appearance")
+        scrollDown()
+        flingDown()
+        scrollDown()
+    }
+
+    private fun collectSegment(
+        prefix: String,
+        includeInStartupProfile: Boolean = false,
+        block: MacrobenchmarkScope.() -> Unit,
+    ) {
         baselineProfileRule.collect(
             packageName = PACKAGE,
-            includeInStartupProfile = false,
+            // Bounded repeats: enough for a stable profile per
+            // segment without 15 giant-journey iterations.
+            maxIterations = 5,
+            stableIterations = 2,
+            outputFilePrefix = prefix,
+            includeInStartupProfile = includeInStartupProfile,
             filterPredicate = { !it.contains("baseline/BaselineSeed") },
-        ) {
-            // collect() iterates and saved navigation restores
-            // detail/player on later passes (2026-12-22 failures):
-            // clear data and reseed for a clean Home every pass.
-            // Workflow stays disabled until re-enabled deliberately.
-            device.executeShellCommand("pm clear $PACKAGE")
-            seed()
-            pressHome()
-            startActivityAndWait()
-            waitForHome()
-            flingDown()
-            flingDown()
-            scrollDown()
-            tapDesc("Live")
-            waitForText("Baseline Channel")
-            flingDown()
-            flingDown()
-            flingDown()
-            scrollDown()
-            tapDesc("Series")
-            waitForText("Baseline Series")
-            flingDown()
-            flingDown()
-            waitForText("Baseline Series")
-            tapText("Baseline Series")
-            waitForTextScrolling("Baseline Episode")
-            scrollDown()
-            flingDown()
-            device.pressBack()
-            waitForText("Baseline Series")
-            tapDesc("Movies")
-            waitForText("Baseline Movie")
-            flingDown()
-            flingDown()
-            flingDown()
-            waitForText("Baseline Movie")
-            tapText("Baseline Movie")
-            waitForText("Baseline Movie")
-            scrollDown()
-            scrollDown()
-            // Player entry last among detail paths: seeded local
-            // direct URL, entry/error composition only.
-            device.pressBack()
-            waitForText("Baseline Movie")
-            tapText("Baseline Movie")
-            waitForText("Baseline Movie")
-            tapExactText("Play")
-            Thread.sleep(3_000L)
-            device.findObject(By.text("Got it"))?.click()
-            device.pressBack()
-            Thread.sleep(1_000L)
-            if (device.findObject(By.textContains("Baseline Movie")) == null) {
-                device.pressBack()
-            }
-            waitForText("Baseline Movie")
-            device.pressBack()
-            waitForText("Baseline Movie")
-            tapDesc("Search")
-            waitForText("Titles, channels, actors")
-            val field = device.wait(
-                Until.findObject(By.clazz("android.widget.EditText")),
-                TIMEOUT_MS,
-            )
-            assertNotNull("search field not found", field)
-            field.click()
-            field.text = "Baseline Movie 001"
-            waitForText("Baseline Movie 001")
-            scrollDown()
-            tapDesc("Settings")
-            waitForText("Appearance")
-            scrollDown()
-            flingDown()
-            scrollDown()
-        }
+            profileBlock = block,
+        )
+    }
+
+    /**
+     * Hard reset for every collect() iteration: clear all app
+     * data (saved navigation, detail key, search state, player
+     * state), reseed the deterministic fake catalog, then launch
+     * to a clean logged-in Home.
+     */
+    private fun MacrobenchmarkScope.resetSeedAndLaunch() {
+        device.executeShellCommand("pm clear $PACKAGE")
+        seed()
+        pressHome()
+        startActivityAndWait()
+        waitForHome()
     }
 
     private fun seed() {
@@ -169,6 +207,12 @@ class BaselineProfileGenerator {
         device.executeShellCommand("am force-stop $PACKAGE")
     }
 
+    private fun MacrobenchmarkScope.hierarchy(): String {
+        val out = java.io.ByteArrayOutputStream()
+        runCatching { device.dumpWindowHierarchy(out) }
+        return out.toString().take(9000)
+    }
+
     private fun MacrobenchmarkScope.waitForText(
         text: String,
     ): UiObject2 {
@@ -177,11 +221,9 @@ class BaselineProfileGenerator {
             TIMEOUT_MS,
         )
         if (obj == null) {
-            val out = java.io.ByteArrayOutputStream()
-            runCatching { device.dumpWindowHierarchy(out) }
             throw AssertionError(
                 "expected text not found: $text; hierarchy: " +
-                    out.toString().take(6000),
+                    hierarchy(),
             )
         }
         return obj
@@ -199,7 +241,9 @@ class BaselineProfileGenerator {
             if (found != null) return
             scrollDown()
         }
-        throw AssertionError("seeded Home did not paint")
+        throw AssertionError(
+            "seeded Home did not paint; hierarchy: " + hierarchy(),
+        )
     }
 
     private fun MacrobenchmarkScope.waitForTextScrolling(
@@ -213,41 +257,86 @@ class BaselineProfileGenerator {
             if (found != null) return
             scrollDown()
         }
-        val out = java.io.ByteArrayOutputStream()
-        runCatching { device.dumpWindowHierarchy(out) }
         throw AssertionError(
             "expected text not found: $text; hierarchy: " +
-                out.toString().take(9000),
+                hierarchy(),
         )
     }
 
-    private fun MacrobenchmarkScope.tapText(text: String) {
-        waitForText(text).click()
-    }
-
-    private fun MacrobenchmarkScope.tapDesc(desc: String) {
-        var obj = device.wait(
+    /**
+     * Tap a bottom-panel item by its content description. The
+     * icon object itself may not be the clickable node, so click
+     * its centre coordinates (inside the tab's touch target).
+     * No back-retry: segments always start from clean Home, so a
+     * missing nav item is a real failure with hierarchy proof.
+     */
+    private fun MacrobenchmarkScope.tapNav(desc: String) {
+        val obj = device.wait(
             Until.findObject(By.desc(desc)),
             TIMEOUT_MS,
         )
         if (obj == null) {
-            // Detail/player back can land on a screen without the
-            // bottom panel; one back should restore browsing.
-            device.pressBack()
-            obj = device.wait(
-                Until.findObject(By.desc(desc)),
-                TIMEOUT_MS,
-            )
-        }
-        if (obj == null) {
-            val out = java.io.ByteArrayOutputStream()
-            runCatching { device.dumpWindowHierarchy(out) }
             throw AssertionError(
                 "expected nav item not found: $desc; hierarchy: " +
-                    out.toString().take(6000),
+                    hierarchy(),
             )
         }
-        obj.click()
+        val bounds = obj.visibleBounds
+        device.click(bounds.centerX(), bounds.centerY())
+        Thread.sleep(600L)
+    }
+
+    /**
+     * Tap a fully-visible seeded title. After flings, the first
+     * text match can be half off-screen or under the bottom
+     * panel; only accept objects fully inside the safe area.
+     */
+    private fun MacrobenchmarkScope.tapVisibleSeededTitle(
+        prefix: String,
+    ) {
+        repeat(6) {
+            val candidate = device
+                .findObjects(By.textContains(prefix))
+                .firstOrNull { obj ->
+                    val b = obj.visibleBounds
+                    b.top > device.displayHeight / 10 &&
+                        b.bottom < device.displayHeight * 85 / 100 &&
+                        b.left >= 0 &&
+                        b.right <= device.displayWidth &&
+                        b.width() > 40 &&
+                        b.height() > 20
+                }
+            if (candidate != null) {
+                val b = candidate.visibleBounds
+                device.click(b.centerX(), b.centerY())
+                Thread.sleep(800L)
+                return
+            }
+            scrollUp()
+        }
+        throw AssertionError(
+            "no fully-visible seeded title: $prefix; hierarchy: " +
+                hierarchy(),
+        )
+    }
+
+    private fun MacrobenchmarkScope.tapVisibleText(text: String) {
+        val obj = device
+            .findObjects(By.textContains(text))
+            .firstOrNull { candidate ->
+                val b = candidate.visibleBounds
+                b.top > 0 &&
+                    b.bottom < device.displayHeight * 90 / 100
+            }
+        if (obj == null) {
+            throw AssertionError(
+                "expected visible text not found: $text; hierarchy: " +
+                    hierarchy(),
+            )
+        }
+        val b = obj.visibleBounds
+        device.click(b.centerX(), b.centerY())
+        Thread.sleep(600L)
     }
 
     private fun MacrobenchmarkScope.tapExactText(text: String) {
@@ -255,12 +344,19 @@ class BaselineProfileGenerator {
             Until.findObject(By.text(text)),
             TIMEOUT_MS,
         )
-        assertNotNull("expected exact text not found: $text", obj)
-        obj.click()
+        if (obj == null) {
+            throw AssertionError(
+                "expected exact text not found: $text; hierarchy: " +
+                    hierarchy(),
+            )
+        }
+        val b = obj.visibleBounds
+        device.click(b.centerX(), b.centerY())
     }
 
     /** Fast fling: few steps, long travel — profiles the
-     *  entering-card Animation v2 + poster decode path at speed. */
+     *  entering-card Animation v2 + poster decode path at speed.
+     *  Short settle lets the bounce/decode actually run. */
     private fun MacrobenchmarkScope.flingDown() {
         device.swipe(
             device.displayWidth / 2,
@@ -269,16 +365,7 @@ class BaselineProfileGenerator {
             (device.displayHeight * 0.20).toInt(),
             8,
         )
-    }
-
-    private fun MacrobenchmarkScope.flingUp() {
-        device.swipe(
-            device.displayWidth / 2,
-            (device.displayHeight * 0.15).toInt(),
-            device.displayWidth / 2,
-            (device.displayHeight * 0.85).toInt(),
-            5,
-        )
+        Thread.sleep(450L)
     }
 
     private fun MacrobenchmarkScope.scrollDown() {
@@ -289,6 +376,18 @@ class BaselineProfileGenerator {
             (device.displayHeight * 0.28).toInt(),
             10,
         )
+        Thread.sleep(350L)
+    }
+
+    private fun MacrobenchmarkScope.scrollUp() {
+        device.swipe(
+            device.displayWidth / 2,
+            (device.displayHeight * 0.25).toInt(),
+            device.displayWidth / 2,
+            (device.displayHeight * 0.80).toInt(),
+            10,
+        )
+        Thread.sleep(350L)
     }
 
     private companion object {

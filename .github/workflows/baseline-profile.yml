@@ -56,6 +56,11 @@ jobs:
           test -s "$DIR/startup-prof.txt"
           grep -q 'com/neo/novastream/MainActivity' "$DIR/startup-prof.txt"
           grep -q 'com/neo/novastream/ui/' "$DIR/baseline-prof.txt"
+          # Current module-split paths must be present: a stale
+          # pre-split profile has no PlayerScreen/SettingsScreen.
+          grep -q 'com/neo/novastream/player/PlayerScreen' "$DIR/baseline-prof.txt"
+          grep -q 'com/neo/novastream/ui/Settings' "$DIR/baseline-prof.txt"
+          grep -q 'com/neo/novastream/data/' "$DIR/baseline-prof.txt"
           if grep -qi 'BaselineSeed' "$DIR"/*.txt; then
             echo "ERROR: seed classes leaked into profile"; exit 1
           fi
@@ -75,5 +80,7 @@ jobs:
           path: |
             app/src/main/generated/baselineProfiles/**
             baselineprofile/build/outputs/**
+            baselineprofile/build/reports/**
+            baselineprofile/build/test-results/**
           if-no-files-found: error
           retention-days: 7
