@@ -251,6 +251,15 @@ object BridgeSync {
             value.split("|").take(2).joinToString("|")
         }.filter { it.isNotBlank() }.take(200)
 
+    /** Dismissed Live Now keys travel without the local
+     *  profile id (ids differ per device), like pinned keys;
+     *  the receiving device re-scopes them to its profile. */
+    private fun sanitizeDismissedKeys(values: List<String>): List<String> =
+        values.map { value ->
+            value.substringAfter("|", value)
+        }.filter { it.startsWith("LIVE_") && it.length > 5 }
+            .distinct().take(200)
+
     private fun sanitizePinnedKeys(values: List<String>): List<String> =
         values.map { value ->
             value.substringAfterLast("|", value)
@@ -272,6 +281,10 @@ object BridgeSync {
         )
         encoded["myListPinnedKeys"] = JsonArray(
             sanitizePinnedKeys(settings.myListPinnedKeys).map(::JsonPrimitive),
+        )
+        encoded["liveNowDismissedKeys"] = JsonArray(
+            sanitizeDismissedKeys(settings.liveNowDismissedKeys)
+                .map(::JsonPrimitive),
         )
         return JsonObject(encoded)
     }
@@ -323,6 +336,7 @@ object BridgeSync {
             myListFilter = current.myListFilter,
             myListPinnedKeys = current.myListPinnedKeys,
             homeHiddenRows = current.homeHiddenRows,
+            liveNowDismissedKeys = current.liveNowDismissedKeys,
             homeRowOrder = current.homeRowOrder,
             followedActors = current.followedActors,
             fontScale = decoded.fontScale.coerceIn(0.85f, 1.6f),
@@ -372,6 +386,12 @@ object BridgeSync {
                     if (photo.isBlank()) value else "$value|$photo"
                 },
             homeHiddenRows = decoded.homeHiddenRows.take(50),
+            liveNowDismissedKeys = sanitizeDismissedKeys(
+                decoded.liveNowDismissedKeys,
+            ).map { key ->
+                if (profileId.isBlank() || "|" in key) key
+                else "$profileId|$key"
+            },
             homeRowOrder = decoded.homeRowOrder.take(50),
         )
     }

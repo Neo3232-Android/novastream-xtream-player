@@ -11,7 +11,8 @@ object SettingsRegistry {
         "accent","gridColumns","startSection","autoNextEpisode","subtitleSizeSp",
         "subtitleColor","subtitleBackground","subtitleBold","subtitleOutline",
         "preferredAudioLanguage","preferredSubtitleLanguage","myListSort",
-        "myListFilter","myListPinnedKeys","homeHiddenRows","homeRowOrder","followedActors",
+        "myListFilter","myListPinnedKeys","homeHiddenRows","liveNowDismissedKeys",
+        "homeRowOrder","followedActors",
     )
     val secretFields = setOf(
         "parentalPinHash","parentalPinFailCount","parentalPinLockUntilMs",

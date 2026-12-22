@@ -51,6 +51,8 @@ data class ViewerSettings(
     /** Pinned My List keys, "profileId|TYPE_id" (own slice only). */
     val myListPinnedKeys: List<String> = emptyList(),
     val homeHiddenRows: List<String> = emptyList(),
+    /** Dismissed Live Now keys, "profileId|LIVE_channelId". */
+    val liveNowDismissedKeys: List<String> = emptyList(),
     val homeRowOrder: List<String> = emptyList(),
     /** Followed people, encoded "personKey|Name|photoUrl". */
     val followedActors: List<String> = emptyList(),
@@ -72,6 +74,7 @@ data class ViewerSettings(
         myListFilter = myListFilter,
         myListPinnedKeys = myListPinnedKeys,
         homeHiddenRows = homeHiddenRows,
+        liveNowDismissedKeys = liveNowDismissedKeys,
         homeRowOrder = homeRowOrder,
         followedActors = followedActors,
     )
@@ -94,6 +97,7 @@ data class ViewerSettings(
             myListFilter = settings.myListFilter,
             myListPinnedKeys = settings.myListPinnedKeys,
             homeHiddenRows = settings.homeHiddenRows,
+            liveNowDismissedKeys = settings.liveNowDismissedKeys,
             homeRowOrder = settings.homeRowOrder,
             followedActors = settings.followedActors,
         )
@@ -128,6 +132,55 @@ data class ViewerProfile(
     val syncId: String = "",
 ) {
     val isKids: Boolean get() = maturity == ViewerMaturity.KIDS
+}
+
+/**
+ * Home Live Now dismissals (the card X, same as Continue
+ * Watching): channels the viewer removed from the Live Now
+ * row. Stored in the per-viewer settings subset, keyed by
+ * server profile + channel so one server's channel ids never
+ * hide another server's, and one viewer's dismissals never
+ * hide another viewer's row. Dismissing only hides the card
+ * from Live Now — the channel stays in Live, My List and
+ * history, and Undo restores the exact key. Bounded: the
+ * oldest dismissal is evicted past [MAX] (that channel can
+ * simply reappear in Live Now; nothing else is lost).
+ */
+object LiveNowDismissals {
+    const val MAX = 200
+
+    fun key(profileId: String, channelId: String): String =
+        "$profileId|LIVE_$channelId"
+
+    fun isDismissed(
+        keys: List<String>,
+        profileId: String,
+        channelId: String,
+    ): Boolean = key(profileId, channelId) in keys
+
+    /** Dismiss, most-recent last, capped at [MAX]. Idempotent. */
+    fun dismiss(
+        keys: List<String>,
+        profileId: String,
+        channelId: String,
+    ): List<String> {
+        val k = key(profileId, channelId)
+        return (keys.filter { it != k } + k).takeLast(MAX)
+    }
+
+    /** Undo a dismissal. Idempotent. */
+    fun restore(
+        keys: List<String>,
+        profileId: String,
+        channelId: String,
+    ): List<String> = keys.filter { it != key(profileId, channelId) }
+
+    /** Clamp stored/synced keys: well-formed, distinct, capped. */
+    fun sanitize(keys: List<String>): List<String> = keys
+        .map { it.trim() }
+        .filter { it.contains("|LIVE_") && it.substringAfter("|LIVE_").isNotBlank() }
+        .distinct()
+        .takeLast(MAX)
 }
 
 /** Built-in avatar set: gradient + symbol, no image downloads. */
@@ -368,6 +421,9 @@ object ViewerProfiles {
                 } ?: "all",
                 myListPinnedKeys = s.myListPinnedKeys.take(500),
                 homeHiddenRows = s.homeHiddenRows.take(50),
+                liveNowDismissedKeys = LiveNowDismissals.sanitize(
+                    s.liveNowDismissedKeys,
+                ),
                 homeRowOrder = s.homeRowOrder.take(50),
                 followedActors = s.followedActors.take(200),
             ),

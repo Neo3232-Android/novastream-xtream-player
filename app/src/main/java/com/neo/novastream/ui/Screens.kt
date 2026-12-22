@@ -2460,6 +2460,9 @@ fun HomeScreen(
                     state = state,
                     onOpenItem = onOpenItem,
                     onPlay = onPlay,
+                    undoSnackbar = { message, undo ->
+                        undoSnackbar(message, undo)
+                    },
                 )
             }
         }
@@ -7011,18 +7014,26 @@ private fun LiveNowRow(
     state: HomeSlice,
     onOpenItem: (StreamItem, List<StreamItem>) -> Unit,
     onPlay: (PlayRequest) -> Unit,
+    undoSnackbar: (String, () -> Unit) -> Unit,
 ) {
     val progress by vm.progressState.collectAsStateWithLifecycle()
     val channels = remember(
         state.favorites, progress.history, state.itemIndex, state.activeProfileId,
         state.settings.parentalEnabled, state.adultUnlocked,
-        state.hiddenCategories,
+        state.hiddenCategories, state.settings.liveNowDismissedKeys,
     ) {
+        // Channels dismissed with the card X (per viewer +
+        // server profile) never enter the row, so the next
+        // channels fill their slots instead of leaving gaps.
+        val dismissed = state.settings.liveNowDismissedKeys.toSet()
         val seen = LinkedHashSet<String>()
         val out = ArrayList<StreamItem>()
         fun add(item: StreamItem?) {
             if (item != null && item.type == ContentType.LIVE &&
                 Visibility.isVisible(item, adultHidden(state), hiddenKeys(state)) &&
+                com.neo.novastream.data.LiveNowDismissals.key(
+                    state.activeProfileId, item.id,
+                ) !in dismissed &&
                 seen.add(item.id)
             ) {
                 out.add(item)
@@ -7065,7 +7076,12 @@ private fun LiveNowRow(
             val program = epgByChannel[channel.id]
             GlassCard(
                 onClick = { onPlay(vm.playRequestFor(channel, channels)) },
-                modifier = Modifier.width(220.dp),
+                // Same width as the rest of the Home cards
+                // (130dp ItemGridCard rows); the exact Live Now
+                // design is unchanged, just no longer oversized.
+                // The 96dp logo area is the live grid card's
+                // 4:3 poster height at this width.
+                modifier = Modifier.width(130.dp),
                 cornerRadius = 20.dp,
                 contentPadding = PaddingValues(0.dp),
             ) {
@@ -7081,6 +7097,25 @@ private fun LiveNowRow(
                                 .height(96.dp),
                         )
                         Box(modifier = Modifier.padding(8.dp)) { LiveBadge() }
+                        // Exact Continue Watching dismiss X
+                        // (shared DismissXButton, same corner
+                        // inset), opposite the LIVE badge so
+                        // nothing overlaps or is cut off at
+                        // 130dp: badge ends ~53dp in, the X
+                        // visual starts ~82dp in.
+                        DismissXButton(
+                            contentDescription =
+                                "Remove from Live Now",
+                            onClick = {
+                                vm.dismissLiveNow(channel)
+                                undoSnackbar(
+                                    "Removed from Live Now",
+                                ) { vm.restoreLiveNow(channel) }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp),
+                        )
                     }
                     Column(
                         modifier = Modifier
@@ -7088,7 +7123,10 @@ private fun LiveNowRow(
                             .height(72.dp),
                     ) {
                         Text(
-                            channel.name,
+                            // Same readable-name cleaning as the
+                            // live grid cards: provider decoration
+                            // must not eat the narrower card.
+                            cleanLiveChannelName(channel.name),
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,

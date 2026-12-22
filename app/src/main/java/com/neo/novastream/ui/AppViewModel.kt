@@ -69,6 +69,7 @@ import com.neo.novastream.data.PinSecurity
 import com.neo.novastream.data.ProfileCleanup
 import com.neo.novastream.data.Visibility
 import com.neo.novastream.data.MaturityFilter
+import com.neo.novastream.data.LiveNowDismissals
 import com.neo.novastream.data.ViewerMaturity
 import com.neo.novastream.data.ViewerProfile
 import com.neo.novastream.data.ViewerProfiles
@@ -6230,6 +6231,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         // Pending only while watching; runs after player exit.
         sync.schedule()
+    }
+
+    /**
+     * Live Now card X (same dismiss as Continue Watching):
+     * hide this channel from Home Live Now for the active
+     * viewer on this server profile, persisted in the viewer
+     * settings subset. The channel itself is untouched — it
+     * stays in Live, My List and history. Undo restores it.
+     */
+    fun dismissLiveNow(channel: StreamItem) {
+        val pid = _state.value.activeProfileId
+        updateSettings {
+            it.copy(
+                liveNowDismissedKeys = LiveNowDismissals.dismiss(
+                    it.liveNowDismissedKeys, pid, channel.id,
+                ),
+            )
+        }
+    }
+
+    fun restoreLiveNow(channel: StreamItem) {
+        val pid = _state.value.activeProfileId
+        updateSettings {
+            it.copy(
+                liveNowDismissedKeys = LiveNowDismissals.restore(
+                    it.liveNowDismissedKeys, pid, channel.id,
+                ),
+            )
+        }
     }
 
     fun removeContinue(item: ContinueItem) {

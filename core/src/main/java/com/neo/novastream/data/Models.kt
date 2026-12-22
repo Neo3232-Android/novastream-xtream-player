@@ -423,6 +423,10 @@ data class AppSettings(
     val myListPinnedKeys: List<String> = emptyList(),
     /** Hidden Home row ids (see MediumLater.HOME_ROWS). */
     val homeHiddenRows: List<String> = emptyList(),
+    /** Live Now channels dismissed with the card X, profile-
+     *  scoped: "profileId|LIVE_channelId" (see LiveNowDismissals).
+     *  Per-viewer subset field, like [homeHiddenRows]. */
+    val liveNowDismissedKeys: List<String> = emptyList(),
     /** Home discovery-row order (ids; empty = default order). */
     val homeRowOrder: List<String> = emptyList(),
     /** Followed people, encoded "personKey|Name|photoUrl". */
