@@ -259,12 +259,19 @@ object PlayerAuditC {
     ): List<String> {
         val current = PlaybackTuning.originOf(currentUrl)
         val origins = LinkedHashSet<String>()
-        PlaybackTuning.originOf(fallbackUrl)?.let { origins += it }
+        // Exclude the current origin BEFORE the cap: removing
+        // it after filling to cap wasted a preconnect slot
+        // (and a fallback on the current origin must not
+        // re-add it).
+        fun add(url: String) {
+            val origin = PlaybackTuning.originOf(url) ?: return
+            if (origin != current) origins += origin
+        }
+        add(fallbackUrl)
         for (url in channelUrls) {
             if (origins.size >= cap) break
-            PlaybackTuning.originOf(url)?.let { origins += it }
+            add(url)
         }
-        origins.remove(current)
         return origins.take(cap)
     }
 

@@ -6,12 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavSmoothnessTest {
+    // Screens.kt was split (audit J): FloatingGlassNav lives
+    // in ScreensChrome.kt, browse/home/search in their own
+    // files. Guard the whole split package, not one file.
     private fun screens(): String {
         val candidates = listOf(
-            File("app/src/main/java/com/neo/novastream/ui/Screens.kt"),
-            File("src/main/java/com/neo/novastream/ui/Screens.kt"),
+            File("app/src/main/java/com/neo/novastream/ui"),
+            File("src/main/java/com/neo/novastream/ui"),
         )
-        return candidates.first { it.exists() }.readText()
+        val dir = candidates.first { it.isDirectory }
+        return dir.listFiles { f -> f.extension == "kt" }
+            .orEmpty().sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
     }
 
     @Test

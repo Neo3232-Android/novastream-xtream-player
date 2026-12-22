@@ -5,9 +5,20 @@ import org.junit.Test
 import java.io.File
 
 class V218ScrollFrameTest {
+    // Components.kt / Screens.kt split (audit J): for those
+    // guards read the whole split package; other files as-is.
     private fun read(path: String): String {
-        val candidates = listOf(File(path), File("../$path"), File("../../$path"))
-        return candidates.first { it.exists() }.readText()
+        val file = listOf(File(path), File("../$path"), File("../../$path"))
+            .first { it.exists() }
+        if (!path.endsWith("Components.kt") &&
+            !path.endsWith("Screens.kt")
+        ) {
+            return file.readText()
+        }
+        return file.parentFile
+            .listFiles { f -> f.extension == "kt" }
+            .orEmpty().sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
     }
 
     @Test fun motionStateIsolatedFromCardBody() {

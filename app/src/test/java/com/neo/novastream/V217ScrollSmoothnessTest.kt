@@ -15,8 +15,15 @@ import org.junit.Test
  * hot download/progress state kept off browse/settings roots.
  */
 class V217ScrollSmoothnessTest {
-    private fun read(vararg paths: String): String =
-        paths.map(::File).first { it.exists() }.readText()
+    // Components.kt / Screens.kt split (audit J): read the
+    // whole split package so guards follow the moved code.
+    private fun read(vararg paths: String): String {
+        val file = paths.map(::File).first { it.exists() }
+        val dir = file.parentFile
+        return dir.listFiles { f -> f.extension == "kt" }
+            .orEmpty().sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
+    }
 
     private fun components(): String = read(
         "ui/src/main/java/com/neo/novastream/ui/Components.kt",

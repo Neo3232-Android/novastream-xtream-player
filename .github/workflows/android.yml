@@ -99,7 +99,7 @@ jobs:
       # tests of their own yet (their logic is covered from :app
       # tests); they are still linted below.
       - name: Unit tests (debug + release)
-        run: ./gradlew :app:testDebugUnitTest :app:compileReleaseKotlin :ui:testDebugUnitTest :ui:compileReleaseKotlin --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :ui:testDebugUnitTest :ui:testReleaseUnitTest --stacktrace
 
       # Lint every module, both variants (audit E): previously
       # only :app was linted, so library/feature lint errors were

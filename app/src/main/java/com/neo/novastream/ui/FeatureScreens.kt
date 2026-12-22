@@ -1430,8 +1430,8 @@ private fun GuideProgramDialog(
                                 createdAtMs =
                                     System.currentTimeMillis(),
                             )
-                            val refusal = RecordingEngine
-                                .scheduleRule(
+                            val refusal =
+                                RecordingEngine.scheduleRule(
                                     context, rule,
                                     maxConcurrent = state.catalog
                                         ?.account

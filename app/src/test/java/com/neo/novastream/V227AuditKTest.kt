@@ -121,7 +121,18 @@ class V227AuditKTest {
             snap, prepared.state, now,
         )
         assertEquals(listOf("9"), applied.watched.map { it.itemId })
-        assertEquals("", applied.watched.single().directUrl)
+        // directUrl is local-only: preserved from the local
+        // row on apply (like favorites/history/continue), but
+        // never carried in the synced record (asserted above).
+        assertEquals(
+            "https://user:pass@host.example.com/x.mkv",
+            applied.watched.single().directUrl,
+        )
+        // A device with no local row receives no directUrl.
+        val remoteApplied = BridgeSync.applyMerged(
+            snapshot(watched = emptyList()), prepared.state, now,
+        )
+        assertEquals("", remoteApplied.watched.single().directUrl)
         assertEquals("Weekend", applied.favGroups.single().name)
         assertEquals(
             listOf("VOD:9"), applied.favGroups.single().itemKeys,

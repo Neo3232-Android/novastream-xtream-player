@@ -558,26 +558,20 @@ class WatchTogetherSecurityTest {
     @Test
     fun memberCapBoundsRoomButHostCanStillEstablish() {
         val guard = guestGuard()
-        // Fill the room with legacy guests (self + 31 = cap of 32).
-        for (i in 1..31) {
-            assertNotNull(
-                guard.accept(
-                    WatchTogether.Message(
-                        kind = "hello", memberId = "guest$i",
-                        memberName = "Guest", seq = 1,
-                    ),
-                ),
-            )
-        }
-        assertEquals(WatchTogether.MAX_MEMBERS, guard.memberCount)
-        assertNull(
-            guard.accept(
-                WatchTogether.Message(
-                    kind = "hello", memberId = "guest32",
-                    memberName = "Guest", seq = 1,
-                ),
+        // Fill the room with signed guests (self + 31 = cap of
+        // 32); unsigned legacy guests are dropped (audit C).
+        fun guestHello(i: Int) = signed(
+            WatchTogether.newSigningKeyPair(),
+            WatchTogether.Message(
+                kind = "hello", memberId = "guest$i",
+                memberName = "Guest", seq = 1,
             ),
         )
+        for (i in 1..31) {
+            assertNotNull(guard.accept(guestHello(i)))
+        }
+        assertEquals(WatchTogether.MAX_MEMBERS, guard.memberCount)
+        assertNull(guard.accept(guestHello(32)))
         // A Sybil-filled room cannot lock the real host out.
         val hostKeys = WatchTogether.newSigningKeyPair()
         assertNotNull(

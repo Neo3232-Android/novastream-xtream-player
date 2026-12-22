@@ -139,8 +139,11 @@ class V227AuditJTest {
 
     // --------------------------------- split sizes + detekt wiring
 
+    // Unit tests run from :app, so File("build.gradle.kts")
+    // would find app/build.gradle.kts; repo-root paths must
+    // resolve via ../ first.
     private fun repoFile(path: String): File? = listOf(
-        File(path), File("../$path"),
+        File("../$path"), File(path),
     ).firstOrNull { it.isFile }
 
     @Test

@@ -6,9 +6,21 @@ import org.junit.Test
 import java.io.File
 
 class V219ZeroStutterTest {
-    private fun read(path: String): String =
-        listOf(File(path), File("../$path"), File("../../$path"))
-            .first { it.exists() }.readText()
+    // Components.kt / Screens.kt split (audit J): for those
+    // guards read the whole split package; other files as-is.
+    private fun read(path: String): String {
+        val file = listOf(File(path), File("../$path"), File("../../$path"))
+            .first { it.exists() }
+        if (!path.endsWith("Components.kt") &&
+            !path.endsWith("Screens.kt")
+        ) {
+            return file.readText()
+        }
+        return file.parentFile
+            .listFiles { f -> f.extension == "kt" }
+            .orEmpty().sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
+    }
 
     @Test fun browseDoesNotRenderRoomPaging() {
         val s = read("app/src/main/java/com/neo/novastream/ui/Screens.kt")

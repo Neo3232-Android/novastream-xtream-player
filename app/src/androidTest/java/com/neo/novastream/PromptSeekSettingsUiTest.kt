@@ -14,12 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -279,28 +278,29 @@ class PromptSeekSettingsUiTest {
         }
         composeRule.onNodeWithText("Group body marker")
             .assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(
-            "Expand Appearance", useUnmergedTree = true,
-        ).assertExists()
+        // Audit D merged header semantics: one button node
+        // named "title, subtitle" with Expanded/Collapsed
+        // state (the chevron icon itself is decorative).
+        fun header(state: String) = composeRule.onNode(
+            hasContentDescription(
+                "Appearance, Theme • accent • animations",
+            ) and hasStateDescription(state),
+            useUnmergedTree = true,
+        )
+        header("Collapsed").assertExists()
 
-        composeRule.onNodeWithText("Appearance").performClick()
+        header("Collapsed").performClick()
         composeRule.waitForIdle()
         assertTrue(expanded.value)
         composeRule.onNodeWithText("Group body marker").assertExists()
-        composeRule.onNodeWithContentDescription(
-            "Collapse Appearance", useUnmergedTree = true,
-        ).assertExists()
+        header("Expanded").assertExists()
 
-        composeRule.onNodeWithContentDescription(
-            "Collapse Appearance", useUnmergedTree = true,
-        ).performTouchInput { click() }
+        header("Expanded").performClick()
         composeRule.waitForIdle()
         assertTrue(!expanded.value)
         composeRule.onNodeWithText("Group body marker")
             .assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(
-            "Expand Appearance", useUnmergedTree = true,
-        ).assertExists()
+        header("Collapsed").assertExists()
     }
 
     @Test
@@ -336,30 +336,31 @@ class PromptSeekSettingsUiTest {
         composeRule.onNodeWithText(
             "Encrypted on this phone", substring = true,
         ).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(
-            "Expand Streamora Sync", useUnmergedTree = true,
-        ).assertExists()
+        // Merged header semantics (audit D), as above; the
+        // subtitle varies with sync status, so match the
+        // title prefix plus the Expanded/Collapsed state.
+        fun header(state: String) = composeRule.onNode(
+            hasContentDescription(
+                "Streamora Sync, ", substring = true,
+            ) and hasStateDescription(state),
+            useUnmergedTree = true,
+        )
+        header("Collapsed").assertExists()
 
-        composeRule.onNodeWithText("Streamora Sync").performClick()
+        header("Collapsed").performClick()
         composeRule.waitForIdle()
         assertTrue(expanded.value)
         composeRule.onNodeWithText(
             "Encrypted on this phone", substring = true,
         ).assertExists()
-        composeRule.onNodeWithContentDescription(
-            "Collapse Streamora Sync", useUnmergedTree = true,
-        ).assertExists()
+        header("Expanded").assertExists()
 
-        composeRule.onNodeWithContentDescription(
-            "Collapse Streamora Sync", useUnmergedTree = true,
-        ).performTouchInput { click() }
+        header("Expanded").performClick()
         composeRule.waitForIdle()
         assertTrue(!expanded.value)
         composeRule.onNodeWithText(
             "Encrypted on this phone", substring = true,
         ).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(
-            "Expand Streamora Sync", useUnmergedTree = true,
-        ).assertExists()
+        header("Collapsed").assertExists()
     }
 }

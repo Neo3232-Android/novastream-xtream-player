@@ -392,9 +392,12 @@ class V227AuditDTest {
 
     @Test fun accessibilityWiringPresent() {
         val root = repoRoot()
+        // Components.kt split (audit J): guard the package.
         val components = File(
-            root, "ui/src/main/java/com/neo/novastream/ui/Components.kt",
-        ).readText()
+            root, "ui/src/main/java/com/neo/novastream/ui",
+        ).listFiles { f -> f.extension == "kt" }
+            .orEmpty().sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
         // Main buttons announce as buttons (Gradient/Glass/
         // Danger/SectionPill/QualityPicker/GlassIconButton).
         assertTrue(

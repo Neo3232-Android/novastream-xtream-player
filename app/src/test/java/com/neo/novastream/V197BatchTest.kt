@@ -46,7 +46,11 @@ class V197BatchTest {
 
     @Test fun structuralGuards() {
         fun src(path: String) = File("src/main/java/$path").readText()
-        val components = File("../ui/src/main/java/com/neo/novastream/ui/Components.kt").readText()
+        // Components.kt split (audit J): guard the package.
+        val components = File("../ui/src/main/java/com/neo/novastream/ui")
+            .listFiles { f -> f.extension == "kt" }
+            .orEmpty().sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
         assertTrue(components.contains("pressFirst"))
         assertTrue(components.contains("firstPress"))
         val vm = src("com/neo/novastream/ui/AppViewModel.kt")
