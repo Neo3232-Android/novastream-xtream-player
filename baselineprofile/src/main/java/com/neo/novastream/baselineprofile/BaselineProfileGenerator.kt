@@ -155,7 +155,14 @@ class BaselineProfileGenerator {
             Until.findObject(By.textContains(text)),
             TIMEOUT_MS,
         )
-        assertNotNull("expected text not found: $text", obj)
+        if (obj == null) {
+            val out = java.io.ByteArrayOutputStream()
+            runCatching { device.dumpWindowHierarchy(out) }
+            throw AssertionError(
+                "expected text not found: $text; hierarchy: " +
+                    out.toString().take(6000),
+            )
+        }
         return obj
     }
 
@@ -215,10 +222,10 @@ class BaselineProfileGenerator {
     private fun MacrobenchmarkScope.flingDown() {
         device.swipe(
             device.displayWidth / 2,
-            (device.displayHeight * 0.85).toInt(),
+            (device.displayHeight * 0.80).toInt(),
             device.displayWidth / 2,
-            (device.displayHeight * 0.15).toInt(),
-            5,
+            (device.displayHeight * 0.20).toInt(),
+            8,
         )
     }
 
