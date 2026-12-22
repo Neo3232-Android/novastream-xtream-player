@@ -1280,5 +1280,3 @@ fun SkeletonGrid(columns: Int) {
         }
     }
 }
-
-@OptIn(ExperimentalLayoutApi::class)

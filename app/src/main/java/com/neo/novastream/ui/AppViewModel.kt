@@ -98,6 +98,7 @@ import com.neo.novastream.data.ReleaseInfo
 import com.neo.novastream.data.TrailerSearch
 import com.neo.novastream.data.Updater
 import com.neo.novastream.data.WatchTogether
+import com.neo.novastream.data.WatchTogetherSession
 import com.neo.novastream.data.DownloadGroups
 import com.neo.novastream.data.XtreamApi
 import com.neo.novastream.data.Discovery

@@ -1125,12 +1125,12 @@ fun TvGuideScreen(
                                                 "Loading guide…"
                                             row.nowProgram != null ->
                                                 "Now: " +
-                                                    row.nowProgram
+                                                    row.nowProgram!!
                                                         .title
                                             row.nextProgram !=
                                                 null ->
                                                 "Next: " +
-                                                    row.nextProgram
+                                                    row.nextProgram!!
                                                         .title
                                             else ->
                                                 "No guide data " +
