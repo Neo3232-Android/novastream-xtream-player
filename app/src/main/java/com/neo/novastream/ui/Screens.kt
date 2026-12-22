@@ -4557,6 +4557,24 @@ fun BrowseScreen(
                     }
                 }
             }
+            // Paging append hint for the staggered grid: its
+            // list items() never accesses pagingItems[index],
+            // so hint the next page when scrolling near the
+            // loaded end (v1.2.216).
+            LaunchedEffect(
+                staggeredState, pagingReady, pagingItems.itemCount,
+            ) {
+                if (pagingReady && pagingItems.itemCount > 0) {
+                    snapshotFlow {
+                        staggeredState.layoutInfo
+                            .visibleItemsInfo.lastOrNull()?.index ?: 0
+                    }.collect { last ->
+                        if (last >= pagingItems.itemCount - 60) {
+                            pagingItems[pagingItems.itemCount - 1]
+                        }
+                    }
+                }
+            }
             LazyVerticalStaggeredGrid(
                 state = staggeredState,
                 columns = StaggeredGridCells.Fixed(
@@ -4581,29 +4599,19 @@ fun BrowseScreen(
                 // swap, so Animation v2 never replays
                 // (double-load) and every card entering
                 // while scrolling still bounces once.
+                // Staggered grid has no count overload in this
+                // Foundation version: one list items() call,
+                // source-selected, identical keys either way.
                 staggeredItems(
-                    count = if (pagingReady) {
-                        pagingItems.itemCount
+                    if (pagingReady) {
+                        pagingItems.itemSnapshotList.items
                     } else {
-                        windowed.size
+                        windowed
                     },
-                    key = { index ->
-                        val item = if (pagingReady) {
-                            pagingItems.peek(index)
-                        } else {
-                            windowed.getOrNull(index)
-                        }
-                        item?.let { "${it.type}_${it.id}" }
-                            ?: "placeholder_$index"
-                    },
+                    key = { "${it.type}_${it.id}" },
                     contentType = { "card" },
-                ) { index ->
-                    val item = if (pagingReady) {
-                        pagingItems[index]
-                    } else {
-                        windowed.getOrNull(index)
-                    }
-                    item?.let { browseCard(it, -1, true) }
+                ) { item ->
+                    browseCard(item, -1, true)
                 }
             }
         } else if (grid) { // Live grid
