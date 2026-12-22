@@ -6,8 +6,6 @@
 config:
   validation: true
   warningsAsErrors: false
-build:
-  maxIssues: 0
 style:
   # Compose layout code legitimately runs long; line length is
   # already kept readable by hand and lint. Magic numbers and
@@ -17,12 +15,8 @@ style:
 complexity:
   LongMethod:
     active: true
-    threshold: 120
-    ignoreAnnotated:
-      - 'Composable'
+    allowedLines: 120
   LongParameterList:
     active: true
-    functionThreshold: 10
-    constructorThreshold: 12
-    ignoreAnnotated:
-      - 'Composable'
+    allowedFunctionParameters: 10
+    allowedConstructorParameters: 12
