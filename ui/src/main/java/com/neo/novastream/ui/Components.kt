@@ -3777,7 +3777,7 @@ fun NovaSlider(
             ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterLeft)
+                        .align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
                         .fillMaxWidth(fraction)
                         .height(6.dp)
                         .clip(RoundedCornerShape(50))
@@ -3788,7 +3788,7 @@ fun NovaSlider(
                         val tickFraction = i.toFloat() / (state.steps + 1)
                         Box(
                             modifier = Modifier
-                                .align(Alignment.CenterLeft)
+                                .align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
                                 .offset(x = (maxWidth - 5.dp) * tickFraction)
                                 .size(5.dp)
                                 .clip(CircleShape)

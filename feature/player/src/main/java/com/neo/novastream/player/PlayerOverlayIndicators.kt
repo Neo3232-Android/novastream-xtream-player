@@ -167,8 +167,8 @@ fun BoxScope.PlayerSwipeIndicator(refs: PlayerRefs) {
                 modifier = Modifier
                     .align(
                         if (refs.swipeKind == "brightness")
-                            Alignment.CenterLeft
-                        else Alignment.CenterRight
+                            androidx.compose.ui.AbsoluteAlignment.CenterLeft
+                        else androidx.compose.ui.AbsoluteAlignment.CenterRight
                     )
                     .padding(horizontal = 22.dp)
                     .graphicsLayer { this.alpha = alpha }
@@ -233,8 +233,8 @@ fun BoxScope.PlayerGestureHint(refs: PlayerRefs) {
             modifier = Modifier
                 .align(
                     when {
-                        seekBack -> Alignment.CenterLeft
-                        seekForward -> Alignment.CenterRight
+                        seekBack -> androidx.compose.ui.AbsoluteAlignment.CenterLeft
+                        seekForward -> androidx.compose.ui.AbsoluteAlignment.CenterRight
                         else -> Alignment.Center
                     }
                 )

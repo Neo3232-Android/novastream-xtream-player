@@ -678,7 +678,7 @@ private fun scaledTypography(scale: Float, arabic: Boolean = false): Typography 
     if (scale == 1f && !arabic) return NovaTypography
     fun TextStyle.scaled() = copy(
         fontSize = fontSize * scale,
-        lineHeight = if (arabic) maxOf(lineHeight * scale, fontSize * scale * 1.45f) else lineHeight * scale,
+        lineHeight = if (arabic && fontSize.value * scale * 1.45f > lineHeight.value * scale) fontSize * scale * 1.45f else lineHeight * scale,
         letterSpacing = if (arabic) 0.sp else letterSpacing,
     )
     val t = NovaTypography

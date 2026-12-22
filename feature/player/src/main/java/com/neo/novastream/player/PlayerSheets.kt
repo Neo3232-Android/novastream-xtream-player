@@ -990,7 +990,7 @@ fun NovaSeekBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterLeft)
+                        .align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
                         .fillMaxWidth(bufferedFraction)
                         .height(12.dp)
                         .clip(RoundedCornerShape(50))
@@ -998,7 +998,7 @@ fun NovaSeekBar(
                 )
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterLeft)
+                        .align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
                         .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
                         .height(12.dp)
                         .shadow(
@@ -1029,7 +1029,7 @@ fun NovaSeekBar(
             // Thumb: white core + gradient ring, springs up while scrubbing.
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomLeft)
+                    .align(androidx.compose.ui.AbsoluteAlignment.BottomLeft)
                     .offset {
                         IntOffset(
                             (trackWidth * displayFraction - 14.dp).roundToPx(),
