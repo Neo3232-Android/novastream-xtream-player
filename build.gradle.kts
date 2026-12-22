@@ -43,7 +43,7 @@ allprojects {
 // -Pstreamora.coverage=true (see :app debug build type).
 subprojects {
     apply(plugin = "dev.detekt")
-    detekt {
+    extensions.configure<dev.detekt.gradle.extensions.DetektExtension> {
         buildUponDefaultConfig = true
         allRules = false
         config.setFrom(rootProject.file("config/detekt/detekt.yml"))
