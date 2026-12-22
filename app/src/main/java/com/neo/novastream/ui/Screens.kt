@@ -2197,7 +2197,7 @@ fun HomeScreen(
             }
         }
 
-        item {
+        item(key = "home_quick", contentType = "home") {
             LazyRow(
                 state = homeRowState("quick"),
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -2233,7 +2233,7 @@ fun HomeScreen(
             }
         }
         state.serverNotice?.let { notice ->
-            item {
+            item(key = "home_notice", contentType = "home") {
                 Text(
                     notice,
                     color = if (LocalNovaDark.current) NovaColors.Gold
@@ -2260,7 +2260,7 @@ fun HomeScreen(
                 state.heroProfileId == state.activeProfileId
         }.orEmpty()
         if (catalog != null || heroItems.isNotEmpty()) {
-            item {
+            item(key = "home_hero", contentType = "home") {
                 AnimatedContent(
                     targetState = heroItems,
                     transitionSpec = {
@@ -2334,7 +2334,7 @@ fun HomeScreen(
             }
         }
         state.catalogError?.let { error ->
-            item {
+            item(key = "home_error", contentType = "home") {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2358,7 +2358,7 @@ fun HomeScreen(
         ) {
             // Reserved exact-height placeholders (first launch only) so
             // account/count cards never pop in and shift Home.
-            item {
+            item(key = "home_account_placeholder", contentType = "home") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2378,7 +2378,7 @@ fun HomeScreen(
             }
         }
         (catalog?.account ?: state.homeAccount)?.let { account ->
-            item {
+            item(key = "home_account", contentType = "home") {
                 GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2415,7 +2415,7 @@ fun HomeScreen(
         }
 
         if (catalog != null || state.visibleCounts != Triple(0, 0, 0)) {
-            item {
+            item(key = "home_counts", contentType = "home") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2454,7 +2454,7 @@ fun HomeScreen(
 
         // Live Now: favorite/recent channels with EPG now-playing.
         if (catalog != null) {
-            item {
+            item(key = "home_live_now", contentType = "home") {
                 LiveNowRow(
                     vm = vm,
                     state = state,
@@ -2465,7 +2465,7 @@ fun HomeScreen(
         }
 
         if (continueItems.isNotEmpty() && "continue" !in hiddenRows) {
-            item {
+            item(key = "continue_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Continue watching")
@@ -2475,7 +2475,7 @@ fun HomeScreen(
                     )
                 }
             }
-            item {
+            item(key = "continue_row", contentType = "home") {
                 LazyRow(
                     state = homeRowState("continue"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -2687,7 +2687,7 @@ fun HomeScreen(
         }
 
         if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null && "mylist" !in hiddenRows) {
-            item {
+            item(key = "mylist_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader("My List") }
                     GlassButton(text = "Groups", small = true, compact = true, onClick = { showGroups = true })
@@ -2711,7 +2711,7 @@ fun HomeScreen(
                     Spacer(Modifier.height(10.dp))
                 }
             }
-            item {
+            item(key = "mylist_row", contentType = "home") {
                 LazyRow(
                     state = homeRowState("favorites"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -2808,7 +2808,7 @@ fun HomeScreen(
                 "recommended" -> {
         // Smart recommendations from watch history (computed above)
         if (recommendations.isNotEmpty() && "recommended" !in hiddenRows) {
-                item {
+                item(key = "recommended_header", contentType = "home") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader("Recommended for you")
@@ -2819,7 +2819,7 @@ fun HomeScreen(
                             })
                     }
                 }
-                item {
+                item(key = "recommended_row", contentType = "home") {
                     LazyRow(
                         state = homeRowState("recommended"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -2873,7 +2873,7 @@ fun HomeScreen(
                 "recentAdded" -> {
         // Recently Added + Top Rated (precomputed off-main)
         if (state.recentlyAdded.isNotEmpty() && "recentAdded" !in hiddenRows) {
-            item {
+            item(key = "recent_added_header", contentType = "home") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader("Recently Added")
@@ -2881,7 +2881,7 @@ fun HomeScreen(
                         SeeAllButton(onClick = { seeAll = "Recently Added" to state.recentlyAdded })
                     }
                 }
-            item {
+            item(key = "recent_added_row", contentType = "home") {
                 LazyRow(
                     state = homeRowState("recently_added"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -2908,7 +2908,7 @@ fun HomeScreen(
                 }
                 "topRated" -> {
         if (state.topRated.isNotEmpty() && "topRated" !in hiddenRows) {
-            item {
+            item(key = "top_rated_header", contentType = "home") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader("Top Rated")
@@ -2916,7 +2916,7 @@ fun HomeScreen(
                         SeeAllButton(onClick = { seeAll = "Top Rated" to state.topRated })
                     }
                 }
-            item {
+            item(key = "top_rated_row", contentType = "home") {
                 LazyRow(
                     state = homeRowState("top_rated"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -2995,7 +2995,7 @@ fun HomeScreen(
         // watching repeating the same posters (v1.2.156). It is a
         // discovery row now: hideable/reorderable in Customize Home.
         if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows) {
-            item {
+            item(key = "recent_header", contentType = "home") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader("Recently watched")
@@ -3005,7 +3005,7 @@ fun HomeScreen(
                     )
                 }
             }
-            item {
+            item(key = "recent_row", contentType = "home") {
                 LazyRow(
                     state = homeRowState("recently_watched"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -4167,8 +4167,17 @@ fun BrowseScreen(
         val categoryNames = remember(allCategories) {
             allCategories.associate { it.id to it.name }
         }
-        val allDownloadedKeys by vm.downloadedKeys
-            .collectAsStateWithLifecycle()
+        // v1.2.222: collect only while Downloaded filter on;
+        // download ticks must not recompose Browse root.
+        val downloadedFlow = remember(filters.downloadedOnly, type) {
+            if (filters.downloadedOnly && type != ContentType.LIVE) {
+                vm.downloadedKeys
+            } else {
+                kotlinx.coroutines.flow.flowOf(emptySet<String>())
+            }
+        }
+        val allDownloadedKeys by downloadedFlow
+            .collectAsStateWithLifecycle(emptySet())
         val downloadedKeys = remember(
             allDownloadedKeys, slice.activeProfileId,
             filters.downloadedOnly, type,

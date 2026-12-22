@@ -193,8 +193,6 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
     // collect them, never the root.
     // Identity keys only: download progress ticks must not
     // recompose Settings (v1.2.217).
-    val downloadedKeys by vm.downloadedKeys
-        .collectAsStateWithLifecycle()
     val showPinSetupState = remember { mutableStateOf(false) }
     var showPinSetup by showPinSetupState
     val showViewersState = remember { mutableStateOf(false) }
@@ -276,6 +274,13 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
             settingsQuery, SETTINGS_KEYWORDS.getValue("downloads"),
         ) && "downloads" !in searchCollapsed
     }
+    // v1.2.222: collect only while Downloads group open.
+    val downloadedFlow = remember(downloadsGroupOpen) {
+        if (downloadsGroupOpen) vm.downloadedKeys
+        else kotlinx.coroutines.flow.flowOf(emptySet<String>())
+    }
+    val downloadedKeys by downloadedFlow
+        .collectAsStateWithLifecycle(emptySet())
     LaunchedEffect(downloadsGroupOpen, downloadedKeys) {
         if (downloadsGroupOpen) {
             downloadSummary = runCatching {

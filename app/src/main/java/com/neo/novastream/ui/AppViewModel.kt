@@ -314,42 +314,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // UiState, so this never runs per frame/tick.
     val homeSlice: StateFlow<HomeSlice> = state
         .map { it.toHomeSlice() }
-        .distinctUntilChanged()
+        .distinctUntilChanged { a, b -> a.sameAs(b) }
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
             UiState().toHomeSlice(),
         )
     val browseSlice: StateFlow<BrowseSlice> = state
         .map { it.toBrowseSlice() }
-        .distinctUntilChanged()
+        .distinctUntilChanged { a, b -> a.sameAs(b) }
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
             UiState().toBrowseSlice(),
         )
     val searchSlice: StateFlow<SearchSlice> = state
         .map { it.toSearchSlice() }
-        .distinctUntilChanged()
+        .distinctUntilChanged { a, b -> a.sameAs(b) }
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
             UiState().toSearchSlice(),
         )
     val detailSlice: StateFlow<DetailSlice> = state
         .map { it.toDetailSlice() }
-        .distinctUntilChanged()
+        .distinctUntilChanged { a, b -> a.sameAs(b) }
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
             UiState().toDetailSlice(),
         )
     val settingsSlice: StateFlow<SettingsSlice> = state
         .map { it.toSettingsSlice() }
-        .distinctUntilChanged()
+        .distinctUntilChanged { a, b -> a.sameAs(b) }
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
             UiState().toSettingsSlice(),
         )
     val downloadsSlice: StateFlow<DownloadsSlice> = state
         .map { it.toDownloadsSlice() }
-        .distinctUntilChanged()
+        .distinctUntilChanged { a, b -> a.sameAs(b) }
         .stateIn(
             viewModelScope, SharingStarted.Eagerly,
             UiState().toDownloadsSlice(),

@@ -32,7 +32,7 @@ import com.neo.novastream.data.ViewerProfile
  * Settings shows does not recompose it either.
  */
 
-data class HomeSlice(
+class HomeSlice(
     val activeProfileId: String = "",
     val activeViewerId: String = "",
     val profiles: List<Profile> = emptyList(),
@@ -68,13 +68,18 @@ data class HomeSlice(
     val versionsByItemKey: Map<String, List<StreamItem>> = emptyMap(),
     val newEpisodeIds: Map<String, Set<String>> = emptyMap(),
 ) {
+    override fun equals(other: Any?): Boolean =
+        other is HomeSlice && sameAs(other)
+    override fun hashCode(): Int =
+        activeProfileId.hashCode() * 31 + activeViewerId.hashCode() * 31 + System.identityHashCode(profiles) * 31 + System.identityHashCode(viewerProfiles) * 31 + settings.hashCode() * 31 + System.identityHashCode(catalog) * 31 + catalogLoading.hashCode() * 31 + catalogError.hashCode() * 31 + adultUnlocked.hashCode() * 31 + System.identityHashCode(favoriteKeys) * 31 + System.identityHashCode(favorites) * 31 + System.identityHashCode(watchlist) * 31 + System.identityHashCode(watchlistKeys) * 31 + System.identityHashCode(favGroups) * 31 + System.identityHashCode(hiddenCategories) * 31 + System.identityHashCode(watchedKeys) * 31 + System.identityHashCode(heroItems) * 31 + heroProfileId.hashCode() * 31 + System.identityHashCode(homeAccount) * 31 + System.identityHashCode(itemIndex) * 31 + System.identityHashCode(recentlyAdded) * 31 + System.identityHashCode(topRated) * 31 + spotlightTitle.hashCode() * 31 + System.identityHashCode(spotlightItems) * 31 + System.identityHashCode(smartCollections) * 31 + smartCollectionsKey.hashCode() * 31 + derivedReady.hashCode() * 31 + serverNotice.hashCode() * 31 + visibleCounts.hashCode() * 31 + System.identityHashCode(tasteSignals) * 31 + System.identityHashCode(tasteByKey) * 31 + System.identityHashCode(catalogDiff) * 31 + System.identityHashCode(versionsByItemKey) * 31 + System.identityHashCode(newEpisodeIds)
+
     val activeProfile: Profile?
         get() = profiles.firstOrNull { it.id == activeProfileId }
     val activeViewer: ViewerProfile?
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
 
-data class BrowseSlice(
+class BrowseSlice(
     val catalog: Catalog? = null,
     val settings: AppSettings = AppSettings(),
     val adultUnlocked: Boolean = false,
@@ -90,9 +95,15 @@ data class BrowseSlice(
     val versionsByItemKey: Map<String, List<StreamItem>> = emptyMap(),
     val catalogDiff: Discovery.CatalogDiff = Discovery.CatalogDiff(),
     val newEpisodeIds: Map<String, Set<String>> = emptyMap(),
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        other is BrowseSlice && sameAs(other)
+    override fun hashCode(): Int =
+        System.identityHashCode(catalog) * 31 + settings.hashCode() * 31 + adultUnlocked.hashCode() * 31 + System.identityHashCode(activeViewer) * 31 + catalogLoading.hashCode() * 31 + catalogError.hashCode() * 31 + System.identityHashCode(hiddenCategories) * 31 + activeProfileId.hashCode() * 31 + activeViewerId.hashCode() * 31 + System.identityHashCode(favoriteKeys) * 31 + System.identityHashCode(watchedKeys) * 31 + System.identityHashCode(tasteByKey) * 31 + System.identityHashCode(versionsByItemKey) * 31 + System.identityHashCode(catalogDiff) * 31 + System.identityHashCode(newEpisodeIds)
+}
 
-data class SearchSlice(
+
+class SearchSlice(
     val catalog: Catalog? = null,
     val settings: AppSettings = AppSettings(),
     val adultUnlocked: Boolean = false,
@@ -106,9 +117,15 @@ data class SearchSlice(
     val titleIndex: CatalogQuery.TitleIndex? = null,
     val favoriteKeys: Set<String> = emptySet(),
     val watchedKeys: Set<String> = emptySet(),
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        other is SearchSlice && sameAs(other)
+    override fun hashCode(): Int =
+        System.identityHashCode(catalog) * 31 + settings.hashCode() * 31 + adultUnlocked.hashCode() * 31 + System.identityHashCode(activeViewer) * 31 + System.identityHashCode(searchHistory) * 31 + System.identityHashCode(heroItems) * 31 + System.identityHashCode(topRated) * 31 + System.identityHashCode(recentlyAdded) * 31 + System.identityHashCode(hiddenCategories) * 31 + activeProfileId.hashCode() * 31 + System.identityHashCode(titleIndex) * 31 + System.identityHashCode(favoriteKeys) * 31 + System.identityHashCode(watchedKeys)
+}
 
-data class DetailSlice(
+
+class DetailSlice(
     val activeProfileId: String = "",
     val catalog: Catalog? = null,
     val tasteByKey: Map<String, TasteSignal> = emptyMap(),
@@ -118,9 +135,15 @@ data class DetailSlice(
     val favoriteKeys: Set<String> = emptySet(),
     val watchedKeys: Set<String> = emptySet(),
     val favGroups: List<FavGroup> = emptyList(),
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        other is DetailSlice && sameAs(other)
+    override fun hashCode(): Int =
+        activeProfileId.hashCode() * 31 + System.identityHashCode(catalog) * 31 + System.identityHashCode(tasteByKey) * 31 + System.identityHashCode(newEpisodeIds) * 31 + System.identityHashCode(catalogDiff) * 31 + System.identityHashCode(versionsByItemKey) * 31 + System.identityHashCode(favoriteKeys) * 31 + System.identityHashCode(watchedKeys) * 31 + System.identityHashCode(favGroups)
+}
 
-data class SettingsSlice(
+
+class SettingsSlice(
     val settings: AppSettings = AppSettings(),
     val profiles: List<Profile> = emptyList(),
     val activeProfileId: String = "",
@@ -130,6 +153,11 @@ data class SettingsSlice(
     val catalogFetchedAt: Long = 0L,
     val favoritesCount: Int = 0,
 ) {
+    override fun equals(other: Any?): Boolean =
+        other is SettingsSlice && sameAs(other)
+    override fun hashCode(): Int =
+        settings.hashCode() * 31 + System.identityHashCode(profiles) * 31 + activeProfileId.hashCode() * 31 + System.identityHashCode(viewerProfiles) * 31 + activeViewerId.hashCode() * 31 + adultUnlocked.hashCode() * 31 + catalogFetchedAt.hashCode() * 31 + favoritesCount.hashCode()
+
     val activeProfile: Profile?
         get() = profiles.firstOrNull { it.id == activeProfileId }
     val activeViewer: ViewerProfile?
@@ -148,7 +176,7 @@ data class PlayerSlice(
     val activeProfileId: String = "",
 )
 
-data class DownloadsSlice(
+class DownloadsSlice(
     val activeProfileId: String = "",
     val activeViewerId: String = "",
     val viewerProfiles: List<ViewerProfile> = emptyList(),
@@ -157,9 +185,118 @@ data class DownloadsSlice(
     val hiddenCategories: List<HiddenCategory> = emptyList(),
     val itemIndex: Map<String, StreamItem> = emptyMap(),
 ) {
+    override fun equals(other: Any?): Boolean =
+        other is DownloadsSlice && sameAs(other)
+    override fun hashCode(): Int =
+        activeProfileId.hashCode() * 31 + activeViewerId.hashCode() * 31 + System.identityHashCode(viewerProfiles) * 31 + settings.hashCode() * 31 + adultUnlocked.hashCode() * 31 + System.identityHashCode(hiddenCategories) * 31 + System.identityHashCode(itemIndex)
+
     val activeViewer: ViewerProfile?
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
+
+// Identity distinct (v1.2.222): UiState updates immutably, so
+// reference change == content change for catalog/collections/
+// maps. Plain data-class equals deep-walked ~60k StreamItems
+// per slice on Main at every catalog publish (cold-scroll
+// hitch). Primitives/strings/settings compare by value.
+
+fun HomeSlice.sameAs(other: HomeSlice): Boolean =
+    activeProfileId == other.activeProfileId &&
+    activeViewerId == other.activeViewerId &&
+    profiles === other.profiles &&
+    viewerProfiles === other.viewerProfiles &&
+    settings == other.settings &&
+    catalog === other.catalog &&
+    catalogLoading == other.catalogLoading &&
+    catalogError == other.catalogError &&
+    adultUnlocked == other.adultUnlocked &&
+    favoriteKeys === other.favoriteKeys &&
+    favorites === other.favorites &&
+    watchlist === other.watchlist &&
+    watchlistKeys === other.watchlistKeys &&
+    favGroups === other.favGroups &&
+    hiddenCategories === other.hiddenCategories &&
+    watchedKeys === other.watchedKeys &&
+    heroItems === other.heroItems &&
+    heroProfileId == other.heroProfileId &&
+    homeAccount === other.homeAccount &&
+    itemIndex === other.itemIndex &&
+    recentlyAdded === other.recentlyAdded &&
+    topRated === other.topRated &&
+    spotlightTitle == other.spotlightTitle &&
+    spotlightItems === other.spotlightItems &&
+    smartCollections === other.smartCollections &&
+    smartCollectionsKey == other.smartCollectionsKey &&
+    derivedReady == other.derivedReady &&
+    serverNotice == other.serverNotice &&
+    visibleCounts == other.visibleCounts &&
+    tasteSignals === other.tasteSignals &&
+    tasteByKey === other.tasteByKey &&
+    catalogDiff === other.catalogDiff &&
+    versionsByItemKey === other.versionsByItemKey &&
+    newEpisodeIds === other.newEpisodeIds
+
+fun BrowseSlice.sameAs(other: BrowseSlice): Boolean =
+    catalog === other.catalog &&
+    settings == other.settings &&
+    adultUnlocked == other.adultUnlocked &&
+    activeViewer === other.activeViewer &&
+    catalogLoading == other.catalogLoading &&
+    catalogError == other.catalogError &&
+    hiddenCategories === other.hiddenCategories &&
+    activeProfileId == other.activeProfileId &&
+    activeViewerId == other.activeViewerId &&
+    favoriteKeys === other.favoriteKeys &&
+    watchedKeys === other.watchedKeys &&
+    tasteByKey === other.tasteByKey &&
+    versionsByItemKey === other.versionsByItemKey &&
+    catalogDiff === other.catalogDiff &&
+    newEpisodeIds === other.newEpisodeIds
+
+fun SearchSlice.sameAs(other: SearchSlice): Boolean =
+    catalog === other.catalog &&
+    settings == other.settings &&
+    adultUnlocked == other.adultUnlocked &&
+    activeViewer === other.activeViewer &&
+    searchHistory === other.searchHistory &&
+    heroItems === other.heroItems &&
+    topRated === other.topRated &&
+    recentlyAdded === other.recentlyAdded &&
+    hiddenCategories === other.hiddenCategories &&
+    activeProfileId == other.activeProfileId &&
+    titleIndex === other.titleIndex &&
+    favoriteKeys === other.favoriteKeys &&
+    watchedKeys === other.watchedKeys
+
+fun DetailSlice.sameAs(other: DetailSlice): Boolean =
+    activeProfileId == other.activeProfileId &&
+    catalog === other.catalog &&
+    tasteByKey === other.tasteByKey &&
+    newEpisodeIds === other.newEpisodeIds &&
+    catalogDiff === other.catalogDiff &&
+    versionsByItemKey === other.versionsByItemKey &&
+    favoriteKeys === other.favoriteKeys &&
+    watchedKeys === other.watchedKeys &&
+    favGroups === other.favGroups
+
+fun SettingsSlice.sameAs(other: SettingsSlice): Boolean =
+    settings == other.settings &&
+    profiles === other.profiles &&
+    activeProfileId == other.activeProfileId &&
+    viewerProfiles === other.viewerProfiles &&
+    activeViewerId == other.activeViewerId &&
+    adultUnlocked == other.adultUnlocked &&
+    catalogFetchedAt == other.catalogFetchedAt &&
+    favoritesCount == other.favoritesCount
+
+fun DownloadsSlice.sameAs(other: DownloadsSlice): Boolean =
+    activeProfileId == other.activeProfileId &&
+    activeViewerId == other.activeViewerId &&
+    viewerProfiles === other.viewerProfiles &&
+    settings == other.settings &&
+    adultUnlocked == other.adultUnlocked &&
+    hiddenCategories === other.hiddenCategories &&
+    itemIndex === other.itemIndex
 
 fun UiState.toDownloadsSlice(): DownloadsSlice = DownloadsSlice(
     activeProfileId = activeProfileId,

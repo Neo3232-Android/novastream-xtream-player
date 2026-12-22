@@ -334,7 +334,9 @@ fun Modifier.cardMotion(
     // Keyed by item (v1.2.217): a pooled lazy slot reused for a
     // different card must start a fresh entrance, never inherit
     // entranceDone/progress from the previous card.
-    val motionKey = "${item.type}_${item.id}"
+    val motionKey = remember(item.type, item.id) {
+        "${item.type}_${item.id}"
+    }
     val progress = remember(motionKey) {
         Animatable(if (animateEntrance) 0f else 1f)
     }
@@ -2533,8 +2535,9 @@ fun PosterImage(
             posterDensity, thumb, fitLogo, DataSaverPrefs.enabled,
         )
     }
-    val posterCacheKey =
+    val posterCacheKey = remember(effectiveUrl, posterDecode) {
         "$effectiveUrl|${posterDecode.first}x${posterDecode.second}"
+    }
     Box(
         modifier = modifier
             .then(
