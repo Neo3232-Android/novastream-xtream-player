@@ -161,7 +161,7 @@ private fun Modifier.onFirstVisible(
     onVisible: () -> Unit,
 ): Modifier =
     onGloballyPositioned { coords ->
-        // v1.2.221: no findRootCoordinates() parent-chain walk
+        // v1.2.221: no root parent-chain walk
         // on every layout frame for every prefetched card;
         // the caller captures the window size once.
         val pos = coords.positionInWindow()
