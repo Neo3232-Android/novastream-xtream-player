@@ -254,6 +254,9 @@ data class FavItem(
     val isAdult: Boolean = false,
     /** Owning viewer ("" = legacy row, default viewer owns it). */
     val viewerId: String = "",
+    /** Stable title identity for provider re-uploads (v1.2.225). */
+    val canonicalId: String = "",
+    val releaseYear: Int = 0,
 )
 
 @Serializable
@@ -281,6 +284,9 @@ data class HistoryItem(
     val isAdult: Boolean = false,
     /** Owning viewer ("" = legacy row, default viewer owns it). */
     val viewerId: String = "",
+    /** Stable title identity for provider re-uploads (v1.2.225). */
+    val canonicalId: String = "",
+    val releaseYear: Int = 0,
 )
 
 @Serializable
@@ -301,6 +307,9 @@ data class ContinueItem(
     val isAdult: Boolean = false,
     /** Owning viewer ("" = legacy row, default viewer owns it). */
     val viewerId: String = "",
+    /** Stable title identity for provider re-uploads (v1.2.225). */
+    val canonicalId: String = "",
+    val releaseYear: Int = 0,
 )
 
 @Serializable
@@ -541,6 +550,9 @@ data class PlayRequest(
     val localEpisodeUrls: Map<String, String> = emptyMap(),
     /** Detail-page Watch Together: open the room sheet on entry. */
     val openWatchTogether: Boolean = false,
+    /** Stable title identity carried into Continue/History. */
+    val canonicalId: String = "",
+    val releaseYear: Int = 0,
 )
 
 @Serializable

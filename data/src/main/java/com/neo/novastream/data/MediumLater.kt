@@ -784,6 +784,8 @@ object MediumLater {
                     durationMs = durationMs,
                     categoryId = series.categoryId,
                     isAdult = AdultFilter.isAdult(series),
+                    canonicalId = series.canonicalId,
+                    releaseYear = CatalogQuery.yearOf(series) ?: 0,
                 )
             ) + rest
         }.take(100)

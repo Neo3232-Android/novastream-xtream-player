@@ -72,6 +72,7 @@ import androidx.fragment.app.FragmentActivity
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.CatalogReconcile
 import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.PersonBio
 import com.neo.novastream.data.Visibility
@@ -521,13 +522,22 @@ fun MyListScreen(
         selectedGroup.itemKeys.distinct()
     }
     val shown: List<StreamItem> = shownKeys.mapNotNull { key ->
-        val catalogItem = state.itemIndex[key]
         val saved = savedByKey[key]
-        val item = catalogItem ?: saved?.let { entry ->
+        val catalogItem = state.itemIndex[key]?.takeIf { item ->
+            saved == null || CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(saved), item,
+            )
+        }
+        val item = catalogItem ?: saved?.takeIf {
+            state.itemIndex.isEmpty() || it.directUrl.isNotBlank()
+        }?.let { entry ->
             StreamItem(
                 id = entry.itemId, name = entry.name, icon = entry.icon,
                 type = entry.type, ext = entry.ext, directUrl = entry.directUrl,
                 categoryId = entry.categoryId, isAdult = entry.isAdult,
+                canonicalId = entry.canonicalId,
+                releaseDate = entry.releaseYear.takeIf { it > 0 }
+                    ?.toString().orEmpty(),
             )
         }
         item?.takeIf {
@@ -545,13 +555,20 @@ fun MyListScreen(
     }
     fun visibleGroupCount(group: com.neo.novastream.data.FavGroup): Int =
         group.itemKeys.distinct().count { key ->
-            val catalogItem = state.itemIndex[key]
             val saved = savedByKey[key]
+            val catalogItem = state.itemIndex[key]?.takeIf { item ->
+                saved == null || CatalogReconcile.isExactCurrent(
+                    CatalogReconcile.ref(saved), item,
+                )
+            }
             when {
                 catalogItem != null -> Visibility.isVisible(
                     catalogItem, adultHidden(state), hiddenKeys(state),
                 )
-                saved != null -> Visibility.isRowVisible(
+                saved != null &&
+                    (state.itemIndex.isEmpty() ||
+                        saved.directUrl.isNotBlank()) ->
+                    Visibility.isRowVisible(
                     saved.type, saved.categoryId, saved.isAdult, saved.name,
                     adultHidden(state), hiddenKeys(state),
                 )

@@ -86,6 +86,7 @@ import com.neo.novastream.data.SortMode
 import com.neo.novastream.data.Store
 import com.neo.novastream.data.TmdbCast
 import com.neo.novastream.data.Featured
+import com.neo.novastream.data.CatalogReconcile
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TrailerCandidate
@@ -1624,6 +1625,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             snapshot, st.activeProfileId, adultHiddenNow(), hiddenKeysNow(),
         )
         if (st.catalog != null) {
+            // Catalog already published: persisted rows must prove
+            // their ids are current before painting (v1.2.225).
+            // Exact-current entries swap to the catalog object;
+            // stale ids wait for publish reconciliation to replace
+            // or purge them instead of painting a dead copy.
+            fun exactCurrent(items: List<StreamItem>): List<StreamItem> =
+                if (st.itemIndex.isEmpty()) {
+                    items
+                } else {
+                    items.mapNotNull { item ->
+                        st.itemIndex["${item.type}_${item.id}"]?.takeIf {
+                            CatalogReconcile.isExactCurrent(
+                                CatalogReconcile.ref(item), it,
+                            )
+                        }
+                    }
+                }
             val smartKey = smartKey(snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult)
             if (st.smartCollections.isEmpty() && snapshot.smartCollections.isNotEmpty() &&
                 snapshot.catalogFetchedAt == st.catalog.fetchedAt
@@ -1637,7 +1655,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             snapshot.smartCollections.map { row ->
                                 SmartCollections.Collection(
                                     row.title,
-                                    row.items.filter {
+                                    exactCurrent(row.items).filter {
                                         Visibility.isVisible(
                                             it, hideNow, hiddenNow,
                                         )
@@ -1655,10 +1673,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
-            if (st.heroItems.isEmpty() && cachedHero.isNotEmpty()) {
+            val exactHero = exactCurrent(cachedHero)
+            if (st.heroItems.isEmpty() && exactHero.isNotEmpty()) {
                 _state.update {
                     it.copy(
-                        heroItems = cachedHero,
+                        heroItems = exactHero,
                         heroIsFeatured = true,
                         heroProfileId = snapshot.profileId,
                     )
@@ -1763,6 +1782,284 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+
+    /** v1.2.225 catalog reconciliation computed off-main at publish. */
+    private data class PublishReconcile(
+        val featured: CatalogReconcile.ItemsResult,
+        val rawFeaturedCount: Int,
+        val snapshotRecent: List<StreamItem>,
+        val snapshotTop: List<StreamItem>,
+        val snapshotSpotlight: List<StreamItem>,
+        val snapshotSmart: List<SmartCollections.Collection>,
+        val stateRecent: List<StreamItem>,
+        val stateTop: List<StreamItem>,
+        val stateSpotlight: List<StreamItem>,
+        val continueRows: Pair<List<ContinueItem>, Boolean>,
+        val historyRows: Pair<List<HistoryItem>, Boolean>,
+        val favoriteRows: Pair<List<FavItem>, Boolean>,
+        val watchedRows: Pair<List<FavItem>, Boolean>,
+        val capturedContinue: List<ContinueItem>,
+        val capturedHistory: List<HistoryItem>,
+        val capturedFavorites: List<FavItem>,
+        val capturedWatched: List<FavItem>,
+        val capturedGroups: List<FavGroup>,
+    )
+
+
+    /**
+     * Apply saved-row remaps computed at catalog publish. Only when
+     * the captured lists are still current: a playback tick or user
+     * mutation landing during derivation must never be overwritten.
+     * In that case a bounded off-main retry reconciles the newer
+     * lists instead.
+     */
+    private fun applyPublishReconcile(
+        catalog: Catalog,
+        profileId: String,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+        rec: PublishReconcile,
+    ) {
+        if (_state.value.catalog !== catalog ||
+            catalogProfileId != profileId
+        ) {
+            return
+        }
+        val listsCurrent =
+            allContinue === rec.capturedContinue &&
+                allHistory === rec.capturedHistory &&
+                allFavorites === rec.capturedFavorites &&
+                allWatched === rec.capturedWatched &&
+                allFavGroups === rec.capturedGroups
+        if (!listsCurrent) {
+            scheduleSavedReconcile(catalog, profileId, hideAdult, hiddenKeys, 1)
+            return
+        }
+        var changed = false
+        if (rec.continueRows.second) {
+            allContinue = rec.continueRows.first
+            changed = true
+        }
+        if (rec.historyRows.second) {
+            allHistory = rec.historyRows.first
+            changed = true
+        }
+        if (rec.favoriteRows.second) {
+            allFavorites = rec.favoriteRows.first
+            changed = true
+            val full = allFavorites
+            viewModelScope.launch { store.saveFavorites(full) }
+        }
+        if (rec.watchedRows.second) {
+            allWatched = rec.watchedRows.first
+            changed = true
+            val full = allWatched
+            viewModelScope.launch { store.saveWatched(full) }
+        }
+        // Group keys follow favorite remaps (same title, new id).
+        val groupRemap = HashMap<String, String>()
+        fun collectGroupRemap(
+            before: List<FavItem>,
+            after: List<FavItem>,
+        ) {
+            val afterByIdentity = after.associateBy {
+                "${it.profileId}|${it.viewerId}|${it.type}|" +
+                    CatalogQuery.titleKey(it.name)
+            }
+            for (row in before) {
+                if (row.profileId != profileId) continue
+                val next = afterByIdentity[
+                    "${row.profileId}|${row.viewerId}|${row.type}|" +
+                        CatalogQuery.titleKey(row.name)
+                ] ?: continue
+                if (next.itemId != row.itemId) {
+                    groupRemap["${row.type}_${row.itemId}"] =
+                        "${next.type}_${next.itemId}"
+                }
+            }
+        }
+        collectGroupRemap(rec.capturedFavorites, rec.favoriteRows.first)
+        collectGroupRemap(rec.capturedWatched, rec.watchedRows.first)
+        if (groupRemap.isNotEmpty()) {
+            val groups = allFavGroups.map { group ->
+                if (group.profileId != profileId) {
+                    group
+                } else {
+                    group.copy(
+                        itemKeys = group.itemKeys
+                            .map { groupRemap[it] ?: it }
+                            .distinct(),
+                    )
+                }
+            }
+            if (groups != allFavGroups) {
+                allFavGroups = groups
+                changed = true
+                viewModelScope.launch { store.saveFavGroups(groups) }
+            }
+            // Last-live key follows a remapped channel.
+            val liveRemap = groupRemap.entries.firstOrNull {
+                it.key.startsWith("${ContentType.LIVE}_")
+            }
+            val lastKey = _state.value.lastLiveKey
+            if (liveRemap != null && lastKey.isNotBlank()) {
+                val oldId = liveRemap.key.substringAfter('_')
+                val newId = liveRemap.value.substringAfter('_')
+                if (lastKey.endsWith("|$oldId")) {
+                    val nextKey = lastKey.removeSuffix(oldId) + newId
+                    _state.update { it.copy(lastLiveKey = nextKey) }
+                    viewModelScope.launch { store.setLastLiveKey(nextKey) }
+                }
+            }
+        }
+        if (rec.continueRows.second || rec.historyRows.second) {
+            queueContinueHistoryPersist(immediate = true)
+        }
+        if (changed) {
+            publishViewerState()
+            sync.schedule()
+        }
+    }
+
+    private fun scheduleSavedReconcile(
+        catalog: Catalog,
+        profileId: String,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+        attempt: Int,
+    ) {
+        if (attempt > 3) return
+        val capturedContinue = allContinue
+        val capturedHistory = allHistory
+        val capturedFavorites = allFavorites
+        val capturedWatched = allWatched
+        val capturedGroups = allFavGroups
+        viewModelScope.launch {
+            val rec = withContext(Dispatchers.Default) {
+                val refs = ArrayList<CatalogReconcile.Ref>()
+                capturedContinue.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                capturedHistory.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                capturedFavorites.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                capturedWatched.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                val resolver = CatalogReconcile.Resolver(
+                    catalog, _state.value.itemIndex, hideAdult, hiddenKeys, refs,
+                )
+                PublishReconcile(
+                    featured = CatalogReconcile.ItemsResult(
+                        emptyList(), false, 0, 0,
+                    ),
+                    rawFeaturedCount = 0,
+                    snapshotRecent = emptyList(),
+                    snapshotTop = emptyList(),
+                    snapshotSpotlight = emptyList(),
+                    snapshotSmart = emptyList(),
+                    stateRecent = emptyList(),
+                    stateTop = emptyList(),
+                    stateSpotlight = emptyList(),
+                    continueRows = resolver.remapContinue(
+                        capturedContinue, profileId,
+                    ),
+                    historyRows = resolver.remapHistory(
+                        capturedHistory, profileId,
+                    ),
+                    favoriteRows = resolver.remapFavorites(
+                        capturedFavorites, profileId,
+                    ),
+                    watchedRows = resolver.remapFavorites(
+                        capturedWatched, profileId,
+                    ),
+                    capturedContinue = capturedContinue,
+                    capturedHistory = capturedHistory,
+                    capturedFavorites = capturedFavorites,
+                    capturedWatched = capturedWatched,
+                    capturedGroups = capturedGroups,
+                )
+            }
+            if (_state.value.catalog !== catalog) return@launch
+            val listsCurrent =
+                allContinue === capturedContinue &&
+                    allHistory === capturedHistory &&
+                    allFavorites === capturedFavorites &&
+                    allWatched === capturedWatched &&
+                    allFavGroups === capturedGroups
+            if (!listsCurrent) {
+                scheduleSavedReconcile(
+                    catalog, profileId, hideAdult, hiddenKeys, attempt + 1,
+                )
+            } else {
+                applyPublishReconcile(
+                    catalog, profileId, hideAdult, hiddenKeys, rec,
+                )
+            }
+        }
+    }
+
+    /**
+     * Current-catalog object for a possibly stale item (Featured /
+     * detail tap before publish reconciliation landed). Null when
+     * the title is gone with no provable replacement. Pre-catalog
+     * instant paint returns the item unchanged: nothing to validate
+     * against yet.
+     */
+    private suspend fun resolveCurrentItem(item: StreamItem): StreamItem? {
+        val st = _state.value
+        val catalog = st.catalog ?: return item
+        if (st.itemIndex.isEmpty()) return item
+        val exact = st.itemIndex["${item.type}_${item.id}"]
+        if (CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(item), exact,
+            )
+        ) {
+            return exact
+        }
+        return withContext(Dispatchers.Default) {
+            CatalogReconcile.Resolver(
+                catalog, st.itemIndex, adultHiddenNow(), hiddenKeysNow(),
+                listOf(CatalogReconcile.ref(item)),
+            ).resolve(CatalogReconcile.ref(item), visibleOnly = false)
+        }
+    }
+
+    private suspend fun resolveCurrentContinue(
+        row: ContinueItem,
+    ): ContinueItem? {
+        val st = _state.value
+        val catalog = st.catalog ?: return row
+        if (st.itemIndex.isEmpty() ||
+            row.directUrl.startsWith("file://") ||
+            row.directUrl.startsWith("content://")
+        ) {
+            return row
+        }
+        val exact = st.itemIndex["${row.type}_${row.itemId}"]
+        if (CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(row), exact,
+            )
+        ) {
+            return row
+        }
+        return withContext(Dispatchers.Default) {
+            val resolver = CatalogReconcile.Resolver(
+                catalog, st.itemIndex, adultHiddenNow(), hiddenKeysNow(),
+                listOf(CatalogReconcile.ref(row)),
+            )
+            val mapped = resolver.remapContinue(
+                listOf(row), row.profileId,
+            ).first.firstOrNull()
+            // remap keeps the row when no replacement exists; that
+            // stale row must not play.
+            mapped?.takeIf {
+                CatalogReconcile.isExactCurrent(
+                    CatalogReconcile.ref(it),
+                    st.itemIndex["${it.type}_${it.itemId}"],
+                )
+            }
+        }
+    }
 
     /** One shared client (connection pool) per user-agent, not one per call. */
     private fun api(): XtreamApi =
@@ -2182,6 +2479,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val tasteHiddenKeys = Taste.hiddenKeys(
                 _state.value.tasteSignals, profileId,
             )
+            // v1.2.225: capture every persisted/displayed reference
+            // that must prove its id against THIS catalog. A panel
+            // re-upload changes the stream id; Featured/Home rows
+            // and Continue/History/Favorites used to keep playing
+            // the removed copy forever.
+            val snapshotAtPublish = lastHomeSnapshot?.takeIf {
+                it.profileId == profileId && it.hideAdult == hideAdult &&
+                    it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
+                    snapshotViewerMatches(it)
+            }
+            val stateAtPublish = _state.value
+            val rawFeatured = when {
+                stateAtPublish.heroIsFeatured &&
+                    stateAtPublish.heroProfileId == profileId &&
+                    stateAtPublish.heroItems.isNotEmpty() ->
+                    stateAtPublish.heroItems
+                else -> Featured.cachedHero(
+                    snapshotAtPublish, profileId, hideAdult, hiddenKeys,
+                )
+            }
+            val capturedContinue = allContinue
+            val capturedHistory = allHistory
+            val capturedFavorites = allFavorites
+            val capturedWatched = allWatched
+            val capturedGroups = allFavGroups
             val derivedAll =
                 withContext(Dispatchers.Default) {
                 val derivedRaw = CatalogQuery.homeDerived(
@@ -2206,17 +2528,104 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         spotlightItems = derivedRaw.spotlightItems.visible(),
                     )
                 }
+                val itemIndex = CatalogQuery.itemIndex(catalog)
+                // Reconcile persisted/displayed references against
+                // this catalog, off-main, inside the derivation
+                // that already runs at publish. Exact-current refs
+                // (the normal case) trigger no catalog scan.
+                val refs = ArrayList<CatalogReconcile.Ref>()
+                fun addItems(items: List<StreamItem>) {
+                    items.forEach { refs.add(CatalogReconcile.ref(it)) }
+                }
+                addItems(rawFeatured)
+                snapshotAtPublish?.let { snap ->
+                    addItems(snap.hero)
+                    addItems(snap.recentlyAdded)
+                    addItems(snap.topRated)
+                    addItems(snap.spotlight)
+                    snap.smartCollections.forEach { addItems(it.items) }
+                }
+                addItems(stateAtPublish.recentlyAdded)
+                addItems(stateAtPublish.topRated)
+                addItems(stateAtPublish.spotlightItems)
+                stateAtPublish.smartCollections.forEach { addItems(it.items) }
+                retainedSmart?.forEach { addItems(it.items) }
+                capturedContinue.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                capturedHistory.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                capturedFavorites.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                capturedWatched.filter { it.profileId == profileId }
+                    .forEach { refs.add(CatalogReconcile.ref(it)) }
+                val resolver = CatalogReconcile.Resolver(
+                    catalog, itemIndex, hideAdult, hiddenKeys, refs,
+                )
+                fun reconcileRow(
+                    items: List<StreamItem>,
+                ): List<StreamItem> =
+                    resolver.resolveItems(items).items
+                fun reconcileSmart(
+                    rows: List<SmartCollections.Collection>,
+                ): List<SmartCollections.Collection> =
+                    rows.mapNotNull { row ->
+                        val items = reconcileRow(row.items)
+                        if (items.isEmpty()) null
+                        else SmartCollections.Collection(row.title, items)
+                    }
+                val reconcile = PublishReconcile(
+                    featured = resolver.resolveItems(rawFeatured),
+                    rawFeaturedCount = rawFeatured.size,
+                    snapshotRecent = reconcileRow(
+                        snapshotAtPublish?.recentlyAdded.orEmpty(),
+                    ),
+                    snapshotTop = reconcileRow(
+                        snapshotAtPublish?.topRated.orEmpty(),
+                    ),
+                    snapshotSpotlight = reconcileRow(
+                        snapshotAtPublish?.spotlight.orEmpty(),
+                    ),
+                    snapshotSmart = reconcileSmart(
+                        snapshotAtPublish?.smartCollections?.map { row ->
+                            SmartCollections.Collection(row.title, row.items)
+                        }.orEmpty(),
+                    ),
+                    stateRecent = reconcileRow(stateAtPublish.recentlyAdded),
+                    stateTop = reconcileRow(stateAtPublish.topRated),
+                    stateSpotlight = reconcileRow(
+                        stateAtPublish.spotlightItems,
+                    ),
+                    continueRows = resolver.remapContinue(
+                        capturedContinue, profileId,
+                    ),
+                    historyRows = resolver.remapHistory(
+                        capturedHistory, profileId,
+                    ),
+                    favoriteRows = resolver.remapFavorites(
+                        capturedFavorites, profileId,
+                    ),
+                    watchedRows = resolver.remapFavorites(
+                        capturedWatched, profileId,
+                    ),
+                    capturedContinue = capturedContinue,
+                    capturedHistory = capturedHistory,
+                    capturedFavorites = capturedFavorites,
+                    capturedWatched = capturedWatched,
+                    capturedGroups = capturedGroups,
+                )
                 Quint(
                     derived,
-                    CatalogQuery.itemIndex(catalog),
+                    itemIndex,
                     // Precompute with the other Home rows during catalog
                     // load; reuse retained/disk rows for same catalog.
                     // Repeat cap counts the main rows too, so a title
                     // already in Recently Added + Top Rated does not
-                    // also fill every smart row (v1.2.125).
+                    // also fill every smart row (v1.2.125). Retained
+                    // rows are reconciled first: a re-uploaded title
+                    // swaps to its current copy, a removed one purges.
                     retainedSmart?.let { rows ->
                         SmartCollections.limitRepeats(
-                            rows,
+                            reconcileSmart(rows),
                             SmartCollections.shownCounts(
                                 listOf(
                                     derived.recentlyAdded, derived.topRated,
@@ -2225,12 +2634,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             ),
                         )
                     } ?: emptyList<SmartCollections.Collection>(),
-                    // Smart rows build in the deferred idle pass:
-                    // Home titles must paint instantly like before,
-                    // not wait behind another full-catalog pass.
-                    // Diff + versions deferred to idle (below);
-                    // placeholders keep the Quint shape.
-                    Discovery.CatalogDiff(),
+                    reconcile,
                     emptyMap<String, List<StreamItem>>(),
                 )
             }
@@ -2253,38 +2657,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     "(${catalog.live.size}/${catalog.vod.size}/${catalog.series.size})"
             }
             if (_state.value.catalog !== catalog) return@launch
-            // ---- Home stability (v1.2.9) ----
+            // ---- Home stability (v1.2.9) + reconciliation ----
             // Mohammed: Home changed 3 times — snapshot rows, then old
-            // rating hero, then TMDB Featured. Now Home paints ONCE:
-            //  * Rows: if the snapshot already painted rows for this
-            //    exact catalog, keep them (no visible reshuffle).
-            //  * Hero: a displayed Featured selection NEVER swaps
-            //    mid-session. Background refresh only seeds the
-            //    persisted snapshot for the NEXT launch. With no cached
-            //    Featured, the slot stays a reserved skeleton until
-            //    TMDB answers, then swaps in ONCE (crossfade); the
-            //    rating hero is only a one-time offline fallback.
-            val snapshot = lastHomeSnapshot?.takeIf {
-                it.profileId == profileId && it.hideAdult == hideAdult &&
-                    it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
-                    snapshotViewerMatches(it)
-            }
+            // rating hero, then TMDB Featured. Home paints ONCE, with
+            // one correctness exception (v1.2.225): a Featured/Home
+            // entry whose stream id was removed/re-uploaded swaps to
+            // the current copy or purges at publish. A dead copy must
+            // never keep painting just because it was stable.
+            val rec = derivedAll.d
+            val snapshot = snapshotAtPublish
             val st = _state.value
             val keepRows = snapshot != null &&
                 snapshot.catalogFetchedAt == catalog.fetchedAt &&
                 st.recentlyAdded.isNotEmpty()
-            val displayedFeatured = when {
-                st.heroIsFeatured && st.heroProfileId == profileId &&
-                    st.heroItems.isNotEmpty() -> st.heroItems
-                else -> Featured.cachedHero(snapshot, profileId, hideAdult, hiddenKeys)
+            val displayedFeatured = rec.featured.items
+            val displayedFeaturedDay = if (displayedFeatured.isEmpty()) {
+                -1
+            } else {
+                snapshot?.featuredDay ?: -1
             }
-            val displayedFeaturedDay = when {
-                displayedFeatured.isEmpty() -> -1
-                snapshot?.heroIsFeatured == true &&
-                    displayedFeatured === snapshot.hero ->
-                    snapshot.featuredDay
-                else -> snapshot?.featuredDay ?: -1
-            }
+            val featuredNeedsRepair =
+                rec.featured.purged > 0 ||
+                    (rec.rawFeaturedCount > 0 && displayedFeatured.size < 3)
             _state.update {
                 it.copy(
                     heroItems = displayedFeatured,
@@ -2293,21 +2687,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     visibleCounts = home.visibleCounts,
                     homeAccount = catalog.account ?: it.homeAccount,
                     itemIndex = itemIndex,
-                    // Empty derivation never blanks a painted Home.
-                    recentlyAdded = if (keepRows ||
-                        (home.recentlyAdded.isEmpty() &&
-                            it.recentlyAdded.isNotEmpty())
-                    ) {
-                        it.recentlyAdded
-                    } else {
-                        home.recentlyAdded
+                    // Empty derivation never blanks a painted Home,
+                    // but retained rows are the RECONCILED ones.
+                    recentlyAdded = when {
+                        keepRows -> rec.snapshotRecent
+                            .ifEmpty { rec.stateRecent }
+                        home.recentlyAdded.isEmpty() &&
+                            it.recentlyAdded.isNotEmpty() -> rec.stateRecent
+                        else -> home.recentlyAdded
                     },
-                    topRated = if (keepRows ||
-                        (home.topRated.isEmpty() && it.topRated.isNotEmpty())
-                    ) {
-                        it.topRated
-                    } else {
-                        home.topRated
+                    topRated = when {
+                        keepRows -> rec.snapshotTop.ifEmpty { rec.stateTop }
+                        home.topRated.isEmpty() &&
+                            it.topRated.isNotEmpty() -> rec.stateTop
+                        else -> home.topRated
                     },
                     spotlightTitle = if (keepRows ||
                         (home.spotlightItems.isEmpty() &&
@@ -2317,13 +2710,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         home.spotlightTitle
                     },
-                    spotlightItems = if (keepRows ||
-                        (home.spotlightItems.isEmpty() &&
-                            it.spotlightItems.isNotEmpty())
-                    ) {
-                        it.spotlightItems
-                    } else {
-                        home.spotlightItems
+                    spotlightItems = when {
+                        keepRows -> rec.snapshotSpotlight
+                            .ifEmpty { rec.stateSpotlight }
+                        home.spotlightItems.isEmpty() &&
+                            it.spotlightItems.isNotEmpty() ->
+                            rec.stateSpotlight
+                        else -> home.spotlightItems
                     },
                     smartCollections = smartCollections,
                     smartCollectionsKey = key,
@@ -2334,6 +2727,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     derivedReady = true,
                 )
             }
+            // Saved rows remap onto re-uploaded copies in the same
+            // publish, so Continue/My List/Recently Watched play
+            // the current id from this frame on.
+            applyPublishReconcile(catalog, profileId, hideAdult, hiddenKeys, rec)
             fun snapshotWith(
                 hero: List<StreamItem>,
                 isFeatured: Boolean,
@@ -2345,23 +2742,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 hiddenKey = Visibility.hiddenKey(hiddenKeys),
                 viewerKey = viewerKey(),
                 hero = hero,
-                // Never persist empty rows over a good snapshot.
+                // Fallbacks are reconciled rows only: raw snapshot
+                // rows would resurrect removed ids next launch.
                 recentlyAdded = home.recentlyAdded.ifEmpty {
-                    lastHomeSnapshot?.recentlyAdded ?: emptyList()
+                    rec.snapshotRecent
                 },
-                topRated = home.topRated.ifEmpty {
-                    lastHomeSnapshot?.topRated ?: emptyList()
-                },
+                topRated = home.topRated.ifEmpty { rec.snapshotTop },
                 spotlightTitle = home.spotlightTitle.ifBlank {
-                    lastHomeSnapshot?.spotlightTitle ?: ""
+                    snapshot?.spotlightTitle ?: ""
                 },
                 spotlight = home.spotlightItems.ifEmpty {
-                    lastHomeSnapshot?.spotlight ?: emptyList()
+                    rec.snapshotSpotlight
                 },
                 smartCollections = smartCollections.ifEmpty {
-                    lastHomeSnapshot?.smartCollections?.map { row ->
-                        SmartCollections.Collection(row.title, row.items)
-                    } ?: emptyList()
+                    rec.snapshotSmart
                 }.map { row ->
                     SmartCollectionSnapshot(row.title, row.items)
                 },
@@ -2378,43 +2772,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 accountActiveConnections = catalog.account?.activeConnections ?: 0,
                 accountIsTrial = catalog.account?.isTrial ?: false,
             )
-            // Persist rows + displayed Featured for instant stable
-            // paint on next launch. NEVER persist an empty hero here:
-            // if the snapshot flow simply hasn't emitted yet, that
-            // would overwrite the cached Featured on disk with
-            // nothing and the next open would sit empty (v1.2.10).
-            // Rows/hero persist when Featured/fallback resolves below.
-            if (displayedFeatured.isEmpty() && smartCollections.isNotEmpty() &&
-                lastHomeSnapshot != null
-            ) {
-                // Persist smart rows for instant next launch without
-                // touching a cached Featured hero.
-                val prev = lastHomeSnapshot
-                store.saveHomeSnapshot(
-                    snapshotWith(
-                        prev?.hero ?: emptyList(),
-                        prev?.heroIsFeatured ?: false,
-                        prev?.featuredDay ?: -1,
-                    )
-                )
+            fun persistSnapshot(snapshot: HomeSnapshot) {
+                lastHomeSnapshot = snapshot
+                store.saveHomeSnapshot(snapshot)
             }
-            if (displayedFeatured.isNotEmpty()) {
-                store.saveHomeSnapshot(
+            // Persist rows + displayed Featured for instant stable
+            // paint on next launch. An empty hero persists ONLY when
+            // reconciliation proved the cached selection stale
+            // (purged): never when the snapshot simply has not
+            // emitted yet (v1.2.10).
+            when {
+                displayedFeatured.isNotEmpty() -> persistSnapshot(
                     snapshotWith(
-                        displayedFeatured,
-                        true,
-                        displayedFeaturedDay,
-                    )
+                        displayedFeatured, true, displayedFeaturedDay,
+                    ),
                 )
+                featuredNeedsRepair -> persistSnapshot(
+                    snapshotWith(emptyList(), false, -1),
+                )
+                smartCollections.isNotEmpty() && snapshot != null ->
+                    persistSnapshot(
+                        snapshotWith(emptyList(), false, -1),
+                    )
             }
             // Featured refresh: famous/popular only (TMDB trending+
             // popular matched to his catalog).
             launch {
                 val day = java.util.Calendar.getInstance()
                     .get(java.util.Calendar.DAY_OF_YEAR)
-                // Today's Featured already on screen: nothing to do.
+                // Today's Featured already on screen and every id
+                // proved current: nothing to do. A purge forces a
+                // rematch even same-day (v1.2.225).
                 if (displayedFeatured.isNotEmpty() &&
-                    displayedFeaturedDay == day
+                    displayedFeaturedDay == day &&
+                    !featuredNeedsRepair
                 ) {
                     return@launch
                 }
@@ -2431,11 +2822,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 when {
                     featured.size >= 3 -> {
                         // Seed next launch with today's selection.
-                        store.saveHomeSnapshot(
-                            snapshotWith(featured, true, day)
-                        )
-                        if (displayedFeatured.isEmpty()) {
-                            // No cache: swap in ONCE (UI crossfades).
+                        persistSnapshot(snapshotWith(featured, true, day))
+                        if (displayedFeatured.isEmpty() ||
+                            featuredNeedsRepair
+                        ) {
+                            // No cache, or stale entries purged:
+                            // swap in the repaired selection ONCE.
                             _state.update {
                                 it.copy(
                                     heroItems = featured,
@@ -2449,6 +2841,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     displayedFeatured.isEmpty() -> {
                         // Offline / no match: rating hero, once only.
+                        // home.heroItems comes from THIS catalog, so
+                        // it can never be a removed copy.
                         _state.update {
                             it.copy(
                                 heroItems = home.heroItems,
@@ -2456,20 +2850,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 heroProfileId = profileId,
                             )
                         }
-                        // Don't overwrite a possibly-unread cached
-                        // Featured with the rating fallback.
-                        if (lastHomeSnapshot != null &&
-                            Featured.cachedHero(
-                                lastHomeSnapshot, profileId, hideAdult,
-                                hiddenKeys,
-                            ).isEmpty()
-                        ) {
-                            store.saveHomeSnapshot(
-                                snapshotWith(home.heroItems, false, -1)
+                        if (snapshot != null || featuredNeedsRepair) {
+                            persistSnapshot(
+                                snapshotWith(home.heroItems, false, -1),
                             )
                         }
                     }
-                    // Else keep displayed Featured; retry next launch.
+                    // Else keep repaired Featured; retry next launch.
                 }
             }
             buildIndexesAsync(catalog)
@@ -4567,7 +4954,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val seriesDetailInFlight =
         mutableMapOf<String, Deferred<Result<SeriesDetail>>>()
 
-    suspend fun fetchVodDetail(item: StreamItem): StreamItem {
+    suspend fun fetchVodDetail(rawItem: StreamItem): StreamItem {
+        // Stale snapshot/detail id: resolve to the current copy
+        // before cache/network so episodes/metadata/play all use
+        // the re-uploaded id (v1.2.225).
+        val item = resolveCurrentItem(rawItem) ?: rawItem
         cachedDetail(item)?.let { return it }
         val profile = _state.value.activeProfile ?: return item
         if (profile.type != ProfileType.XTREAM) return item
@@ -4617,10 +5008,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * lands afterwards via [onRefreshed] and the cache.
      */
     suspend fun fetchSeriesDetail(
-        item: StreamItem,
+        rawItem: StreamItem,
         onRefreshed: ((SeriesDetail) -> Unit)? = null,
         hedge: Boolean = true,
     ): Result<SeriesDetail> {
+        val item = resolveCurrentItem(rawItem) ?: rawItem
         val key = detailKey(item)
         if (onRefreshed != null) {
             synchronized(seriesDetailListeners) {
@@ -5463,6 +5855,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             categoryId = item.categoryId,
             isAdult = AdultFilter.isAdult(item),
             httpHeaders = item.httpHeaders,
+            canonicalId = item.canonicalId,
+            releaseYear = CatalogQuery.yearOf(item) ?: 0,
         ).also {
             if (item.type == ContentType.LIVE) {
                 viewModelScope.launch {
@@ -5490,15 +5884,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onPlay: (PlayRequest) -> Unit,
         onFallback: (StreamItem) -> Unit,
     ) {
-        if (item.type != ContentType.SERIES) {
-            onPlay(playRequestFor(item, siblings))
+        // Validate against the current catalog at tap time too:
+        // publish reconciliation normally swaps the hero first,
+        // but a tap landing before it must play the re-upload,
+        // never the removed copy (v1.2.225).
+        val exact = _state.value.itemIndex["${item.type}_${item.id}"]
+        val catalogReady = _state.value.catalog != null &&
+            _state.value.itemIndex.isNotEmpty()
+        if (catalogReady &&
+            !CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(item), exact,
+            )
+        ) {
+            viewModelScope.launch {
+                val current = resolveCurrentItem(item)
+                if (current == null) {
+                    // Gone with no replacement: republish so the
+                    // hero purges/rematches instead of playing dead.
+                    refreshDerived()
+                } else {
+                    playFeatured(current, siblings, onPlay, onFallback)
+                }
+            }
+            return
+        }
+        val currentItem = exact ?: item
+        if (currentItem.type != ContentType.SERIES) {
+            onPlay(playRequestFor(currentItem, siblings))
             return
         }
         viewModelScope.launch {
-            val sd = fetchSeriesDetail(item).getOrNull()
+            val sd = fetchSeriesDetail(currentItem).getOrNull()
             val target = sd?.let {
                 SeriesPlay.target(
-                    seriesId = item.id,
+                    seriesId = currentItem.id,
                     profileId = _state.value.activeProfileId,
                     episodes = it.episodes,
                     continueWatching = _progressState.value.continueWatching,
@@ -5506,9 +5925,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (sd != null && target != null) {
-                onPlay(playRequestForEpisode(item, target.episode, sd.episodes, target.resumePositionMs))
+                onPlay(playRequestForEpisode(sd.item, target.episode, sd.episodes, target.resumePositionMs))
             } else {
-                onFallback(item)
+                onFallback(sd?.item ?: currentItem)
             }
         }
     }
@@ -5540,6 +5959,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             isAdult = AdultFilter.isAdult(series),
             httpHeaders = series.httpHeaders,
             fallbackUrl = fallbackUrl,
+            canonicalId = series.canonicalId,
+            releaseYear = CatalogQuery.yearOf(series) ?: 0,
         )
     }
 
@@ -5703,6 +6124,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 emptyList()
             },
+            canonicalId = item.canonicalId.ifBlank {
+                _state.value.itemIndex["${item.type}_${item.itemId}"]
+                    ?.canonicalId.orEmpty()
+            },
+            releaseYear = item.releaseYear.takeIf { it > 0 }
+                ?: _state.value.itemIndex["${item.type}_${item.itemId}"]
+                    ?.let { CatalogQuery.yearOf(it) } ?: 0,
         )
     }
 
@@ -5714,7 +6142,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * the direct episode request if the detail fetch fails, so
      * playback is never blocked by the list lookup.
      */
-    fun playContinue(item: ContinueItem, onPlay: (PlayRequest) -> Unit) {
+    fun playContinue(rawItem: ContinueItem, onPlay: (PlayRequest) -> Unit) {
+        // Validate/remap at tap time as well as publish: a stale
+        // Continue id must play the re-uploaded copy, never the
+        // removed one (v1.2.225).
+        val exact = _state.value.itemIndex[
+            "${rawItem.type}_${rawItem.itemId}"
+        ]
+        val catalogReady = _state.value.catalog != null &&
+            _state.value.itemIndex.isNotEmpty() &&
+            !rawItem.directUrl.startsWith("file://") &&
+            !rawItem.directUrl.startsWith("content://")
+        if (catalogReady &&
+            !CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(rawItem), exact,
+            )
+        ) {
+            viewModelScope.launch {
+                val current = resolveCurrentContinue(rawItem)
+                if (current == null) {
+                    refreshDerived()
+                } else {
+                    playContinue(current, onPlay)
+                }
+            }
+            return
+        }
+        val item = rawItem
         if (item.type != ContentType.SERIES || item.directUrl.isNotBlank()) {
             playRequestForContinue(item)?.let(onPlay)
             return
@@ -5727,6 +6181,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 name = item.title.substringBefore(" —"),
                 icon = item.icon,
                 type = ContentType.SERIES,
+                canonicalId = item.canonicalId,
+                releaseDate = item.releaseYear.takeIf { it > 0 }
+                    ?.toString().orEmpty(),
             )
             val detail = fetchSeriesDetail(seriesItem).getOrNull()
             val code = Regex("""S(\d+)\s*E(\d+)""").find(item.title)
@@ -6048,6 +6505,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     categoryId = item.categoryId,
                     isAdult = AdultFilter.isAdult(item),
                     viewerId = _state.value.activeViewerId,
+                    canonicalId = item.canonicalId,
+                    releaseYear = CatalogQuery.yearOf(item) ?: 0,
                 )
             )
             current
@@ -6085,6 +6544,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 durationMs = existing?.durationMs ?: 0L,
                 categoryId = request.categoryId, isAdult = request.isAdult,
                 viewerId = _state.value.activeViewerId,
+                canonicalId = request.canonicalId.ifBlank {
+                    existing?.canonicalId.orEmpty()
+                },
+                releaseYear = request.releaseYear.takeIf { it > 0 }
+                    ?: existing?.releaseYear ?: 0,
             )
             // Cap is per viewer now: this slice's 100 never
             // evict another viewer's history.
@@ -6178,6 +6642,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         categoryId = request.categoryId,
                         isAdult = request.isAdult,
                         viewerId = _state.value.activeViewerId,
+                        canonicalId = request.canonicalId,
+                        releaseYear = request.releaseYear,
                     )
                 )
             }
@@ -6199,6 +6665,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 positionMs = positionMs, durationMs = durationMs,
                 categoryId = request.categoryId, isAdult = request.isAdult,
                 viewerId = _state.value.activeViewerId,
+                canonicalId = request.canonicalId.ifBlank {
+                    historyEntry?.canonicalId.orEmpty()
+                },
+                releaseYear = request.releaseYear.takeIf { it > 0 }
+                    ?: historyEntry?.releaseYear ?: 0,
             )
             if (hIdx >= 0) history[hIdx] = progress else history.add(0, progress)
             val historyList = history.take(100)
@@ -7152,6 +7623,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         directUrl = item.directUrl, addedAt = System.currentTimeMillis(),
         categoryId = item.categoryId, isAdult = AdultFilter.isAdult(item),
         viewerId = _state.value.activeViewerId,
+        canonicalId = item.canonicalId,
+        releaseYear = CatalogQuery.yearOf(item) ?: 0,
     )
 
     // Heart = My List (merged v1.2.8): one list, one toggle.

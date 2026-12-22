@@ -99,11 +99,21 @@ object Visibility {
     ): List<FavItem> = favorites.filter { fav ->
         if (fav.profileId != profileId) return@filter false
         val item = index["${fav.type}_${fav.itemId}"]
-        if (item != null) isVisible(item, hideAdult, hiddenKeys)
-        else isRowVisible(
-            fav.type, fav.categoryId, fav.isAdult, fav.name,
-            hideAdult, hiddenKeys,
-        )
+        when {
+            // Exact id reused by a different title is stale, not
+            // current (v1.2.225 re-upload reconciliation).
+            item != null -> CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(fav), item,
+            ) && isVisible(item, hideAdult, hiddenKeys)
+            // Catalog published and the id is gone: hide until a
+            // re-upload remaps it. Pre-catalog paint and direct-URL
+            // rows keep the old snapshot behaviour.
+            index.isNotEmpty() && fav.directUrl.isBlank() -> false
+            else -> isRowVisible(
+                fav.type, fav.categoryId, fav.isAdult, fav.name,
+                hideAdult, hiddenKeys,
+            )
+        }
     }
 
     fun visibleHistory(
@@ -116,11 +126,16 @@ object Visibility {
         history.filter { row ->
         if (row.profileId != profileId) return@filter false
         val item = index["${row.type}_${row.itemId}"]
-        if (item != null) isVisible(item, hideAdult, hiddenKeys)
-        else isRowVisible(
-            row.type, row.categoryId, row.isAdult, row.name,
-            hideAdult, hiddenKeys,
-        )
+        when {
+            item != null -> CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(row), item,
+            ) && isVisible(item, hideAdult, hiddenKeys)
+            index.isNotEmpty() && row.directUrl.isBlank() -> false
+            else -> isRowVisible(
+                row.type, row.categoryId, row.isAdult, row.name,
+                hideAdult, hiddenKeys,
+            )
+        }
         },
     )
 
@@ -134,11 +149,16 @@ object Visibility {
         rows.filter { row ->
         if (row.profileId != profileId) return@filter false
         val item = index["${row.type}_${row.itemId}"]
-        if (item != null) isVisible(item, hideAdult, hiddenKeys)
-        else isRowVisible(
-            row.type, row.categoryId, row.isAdult, row.title,
-            hideAdult, hiddenKeys,
-        )
+        when {
+            item != null -> CatalogReconcile.isExactCurrent(
+                CatalogReconcile.ref(row), item,
+            ) && isVisible(item, hideAdult, hiddenKeys)
+            index.isNotEmpty() && row.directUrl.isBlank() -> false
+            else -> isRowVisible(
+                row.type, row.categoryId, row.isAdult, row.title,
+                hideAdult, hiddenKeys,
+            )
+        }
         },
     )
 

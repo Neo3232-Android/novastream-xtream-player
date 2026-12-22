@@ -141,6 +141,7 @@ import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.CatalogQuery
+import com.neo.novastream.data.CatalogReconcile
 import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.SharedCompute
@@ -2048,10 +2049,25 @@ fun HomeScreen(
             selectedGroup.itemKeys.distinct()
         }
         val favorites: List<StreamItem> = shownKeys.mapNotNull { key ->
-            state.itemIndex[key] ?: savedByKey[key]?.let { fav ->
+            val saved = savedByKey[key]
+            val catalogItem = state.itemIndex[key]?.takeIf { item ->
+                saved == null || CatalogReconcile.isExactCurrent(
+                    CatalogReconcile.ref(saved), item,
+                )
+            }
+            catalogItem ?: saved?.takeIf {
+                // Pre-catalog instant paint / direct-URL rows only:
+                // once the catalog is published a missing id is a
+                // removed copy, not a playable Home card.
+                state.itemIndex.isEmpty() || it.directUrl.isNotBlank()
+            }?.let { fav ->
                 StreamItem(
                     id = fav.itemId, name = fav.name, icon = fav.icon,
                     type = fav.type, ext = fav.ext, directUrl = fav.directUrl,
+                    categoryId = fav.categoryId, isAdult = fav.isAdult,
+                    canonicalId = fav.canonicalId,
+                    releaseDate = fav.releaseYear.takeIf { it > 0 }
+                        ?.toString().orEmpty(),
                 )
             }
         }

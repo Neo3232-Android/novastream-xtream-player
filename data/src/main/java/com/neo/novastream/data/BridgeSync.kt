@@ -443,6 +443,8 @@ object BridgeSync {
                 put("ext", row.ext)
                 put("categoryId", row.categoryId)
                 put("isAdult", row.isAdult)
+                put("canonicalId", row.canonicalId)
+                put("releaseYear", row.releaseYear)
                 put("addedAt", row.addedAt)
             }
             favorites[id] = record(
@@ -487,6 +489,8 @@ object BridgeSync {
                 put("durationMs", row.durationMs)
                 put("categoryId", row.categoryId)
                 put("isAdult", row.isAdult)
+                put("canonicalId", row.canonicalId)
+                put("releaseYear", row.releaseYear)
             }
             history[id] = record(
                 id,
@@ -539,6 +543,8 @@ object BridgeSync {
                 put("updatedAtMs", row.updatedAt)
                 put("categoryId", row.categoryId)
                 put("isAdult", row.isAdult)
+                put("canonicalId", row.canonicalId)
+                put("releaseYear", row.releaseYear)
             }
             progress[id] = record(
                 id,
@@ -812,6 +818,8 @@ object BridgeSync {
                     put("ext", row.ext)
                     put("categoryId", row.categoryId)
                     put("isAdult", row.isAdult)
+                    put("canonicalId", row.canonicalId)
+                    put("releaseYear", row.releaseYear)
                     put("addedAt", row.addedAt)
                 }
             }.sortedBy { it.toString() }))
@@ -826,6 +834,8 @@ object BridgeSync {
                     row.finished?.let { put("finished", it) }
                     put("positionMs", row.positionMs)
                     put("durationMs", row.durationMs)
+                    put("canonicalId", row.canonicalId)
+                    put("releaseYear", row.releaseYear)
                 }
             }.sortedBy { it.toString() }))
             put("progress", JsonArray(snapshot.continueWatching.map { row ->
@@ -837,6 +847,8 @@ object BridgeSync {
                     put("positionMs", row.positionMs)
                     put("durationMs", row.durationMs)
                     put("updatedAt", row.updatedAt)
+                    put("canonicalId", row.canonicalId)
+                    put("releaseYear", row.releaseYear)
                 }
             }.sortedBy { it.toString() }))
             put("globalSettings", safeGlobalSettings(snapshot.globalSettings))
@@ -950,6 +962,10 @@ object BridgeSync {
                         categoryId = data.str("categoryId"),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer?.id.orEmpty(),
+                        canonicalId = data.str("canonicalId")
+                            .ifBlank { current?.canonicalId.orEmpty() },
+                        releaseYear = data.long("releaseYear").toInt()
+                            .takeIf { it > 0 } ?: current?.releaseYear ?: 0,
                     )
                 }.distinctBy {
                     "${it.profileId}|${it.viewerId}|${it.type.name}|${it.itemId}"
@@ -992,6 +1008,10 @@ object BridgeSync {
                         categoryId = data.str("categoryId"),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer?.id.orEmpty(),
+                        canonicalId = data.str("canonicalId")
+                            .ifBlank { current?.canonicalId.orEmpty() },
+                        releaseYear = data.long("releaseYear").toInt()
+                            .takeIf { it > 0 } ?: current?.releaseYear ?: 0,
                     )
                 }
             // Same per-(profile, viewer) cap the app enforces.
@@ -1045,6 +1065,10 @@ object BridgeSync {
                         categoryId = data.str("categoryId"),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer?.id.orEmpty(),
+                        canonicalId = data.str("canonicalId")
+                            .ifBlank { current?.canonicalId.orEmpty() },
+                        releaseYear = data.long("releaseYear").toInt()
+                            .takeIf { it > 0 } ?: current?.releaseYear ?: 0,
                     )
                 }
             val counts = mutableMapOf<Pair<String, String>, Int>()
