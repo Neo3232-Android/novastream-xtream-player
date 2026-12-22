@@ -219,7 +219,7 @@ class BaselineSeedActivity : Activity() {
             )
         }
         store.saveSeriesDetailCache(
-            seriesList.take(60).associate { item ->
+            seriesList.associate { item ->
                 "${PROFILE_ID}_SERIES_${item.id}" to
                     "$now\n" + JsonUtil.json.encodeToString(
                         SeriesDetail.serializer(),

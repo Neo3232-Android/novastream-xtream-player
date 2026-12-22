@@ -191,7 +191,7 @@ class BaselineProfileGenerator {
     private fun MacrobenchmarkScope.waitForTextScrolling(
         text: String,
     ) {
-        repeat(5) {
+        repeat(10) {
             val found = device.wait(
                 Until.findObject(By.textContains(text)),
                 6_000L,
