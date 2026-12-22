@@ -1730,6 +1730,7 @@ private fun SettingsHost(vm: AppViewModel, onProfiles: () -> Unit) {
     SettingsScreen(vm, slice, onProfiles)
 }
 
+@androidx.media3.common.util.UnstableApi
 @Composable
 private fun DetailHost(
     vm: AppViewModel,
