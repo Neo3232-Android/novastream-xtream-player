@@ -954,7 +954,7 @@ fun FavGroupsDialog(
     var newName by remember { mutableStateOf("") }
     var renamingId by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
-    val groups = state.favGroups.filter { it.profileId == state.activeProfileId }
+    val groups = favGroups.filter { it.profileId == activeProfileId }
     NovaDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Filled.Favorite,
