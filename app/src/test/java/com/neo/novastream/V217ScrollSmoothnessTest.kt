@@ -68,7 +68,7 @@ class V217ScrollSmoothnessTest {
     fun searchUsesInMemoryWindowsAndHomeRowsHoisted() {
         val s = screens()
         assertTrue(s.contains("homeRowState(\"continue\")"))
-        assertTrue(s.contains("itemsIndexed(\n                    liveWindow,"))
+        assertTrue(s.contains("gridItemsIndexed(\n                    liveWindow,"))
         assertTrue(s.contains("vm.downloadedKeys"))
         assertTrue(s.contains("ScrollGate.setSource(\"root\""))
     }

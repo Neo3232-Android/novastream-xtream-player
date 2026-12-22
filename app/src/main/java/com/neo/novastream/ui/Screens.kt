@@ -69,6 +69,8 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -5803,7 +5805,7 @@ fun SearchScreen(
                         SearchSectionHeader("Live (${live.size})")
                     }
                 }
-                itemsIndexed(
+                gridItemsIndexed(
                     liveWindow,
                     key = { _, item -> "live_${item.id}" },
                     contentType = { _, _ -> "card" },
@@ -5831,7 +5833,7 @@ fun SearchScreen(
                         SearchSectionHeader("Movies (${vod.size})")
                     }
                 }
-                itemsIndexed(
+                gridItemsIndexed(
                     vodWindow,
                     key = { _, item -> "vod_${item.id}" },
                     contentType = { _, _ -> "card" },
@@ -5859,7 +5861,7 @@ fun SearchScreen(
                         SearchSectionHeader("Series (${series.size})")
                     }
                 }
-                itemsIndexed(
+                gridItemsIndexed(
                     seriesWindow,
                     key = { _, item -> "series_${item.id}" },
                     contentType = { _, _ -> "card" },

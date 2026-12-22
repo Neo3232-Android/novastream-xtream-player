@@ -89,17 +89,8 @@ class MainActivity : FragmentActivity(), SingletonImageLoader.Factory {
                 override fun onCancel(request: ImageRequest) =
                     PosterLoads.onFinish()
             })
-            // Bounded decode/fetch parallelism (v1.2.217):
-            // Coil defaults ride Dispatchers.IO (64 threads)
-            // shared with catalog/sync/rating IO during flings.
-            .decoderDispatcher(
-                kotlinx.coroutines.Dispatchers.IO
-                    .limitedParallelism(4)
-            )
-            .fetcherDispatcher(
-                kotlinx.coroutines.Dispatchers.IO
-                    .limitedParallelism(8)
-            )
+            // Coil 3 has no decoder/fetcher dispatcher knobs;
+            // OkHttp per-host caps below bound fetch parallelism.
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
