@@ -230,28 +230,37 @@ data class ProgressState(
      * change, so visible Home cards do not recompose behind
      * the player. Pure + unit-tested.
      */
-    fun sameForHome(other: ProgressState): Boolean {
-        if (history !== other.history) return false
-        if (continueWatching === other.continueWatching) return true
-        if (continueWatching.size != other.continueWatching.size) {
-            return false
-        }
-        return continueWatching.zip(other.continueWatching).all { (a, b) ->
-            a.key == b.key && a.profileId == b.profileId &&
-                a.viewerId == b.viewerId && a.type == b.type &&
-                a.itemId == b.itemId && a.episodeId == b.episodeId &&
-                a.title == b.title && a.icon == b.icon &&
-                a.durationMs == b.durationMs &&
-                progressBucket(a) == progressBucket(b)
-        }
-    }
+    fun sameForHome(other: ProgressState): Boolean =
+        history === other.history &&
+            (continueWatching === other.continueWatching ||
+                (continueWatching.size ==
+                    other.continueWatching.size &&
+                    continueWatching.zip(other.continueWatching)
+                        .all { (a, b) ->
+                            a.key == b.key &&
+                                a.profileId == b.profileId &&
+                                a.viewerId == b.viewerId &&
+                                a.type == b.type &&
+                                a.itemId == b.itemId &&
+                                a.episodeId == b.episodeId &&
+                                a.title == b.title &&
+                                a.icon == b.icon &&
+                                a.durationMs == b.durationMs &&
+                                progressBucket(a) ==
+                                progressBucket(b)
+                        }))
 
     private fun progressBucket(item: ContinueItem): Long =
         if (item.durationMs > 0) {
-            item.positionMs * 100L / item.durationMs
+            item.positionMs * PERCENT / item.durationMs
         } else {
-            item.positionMs / 30_000L
+            item.positionMs / UNKNOWN_DURATION_BUCKET_MS
         }
+
+    private companion object {
+        const val PERCENT = 100L
+        const val UNKNOWN_DURATION_BUCKET_MS = 30_000L
+    }
 }
 
 data class UiState(

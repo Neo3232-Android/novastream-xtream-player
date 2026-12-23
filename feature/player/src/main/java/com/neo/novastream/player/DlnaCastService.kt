@@ -183,6 +183,9 @@ class DlnaCastService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Stop (Chromecast/DLNA) vs start paths each return
+    // START_NOT_STICKY at their own exit.
+    @Suppress("ReturnCount")
     override fun onStartCommand(
         intent: Intent?,
         flags: Int,

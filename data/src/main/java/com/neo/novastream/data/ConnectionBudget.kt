@@ -20,6 +20,8 @@ package com.neo.novastream.data
  *  - Playback itself is never blocked (the user tapped play);
  *    it registers a lease so lower-priority work yields.
  */
+// One budget API surface: pure decisions + live registry.
+@Suppress("TooManyFunctions")
 object ConnectionBudget {
 
     enum class Use { PLAYBACK, CAST, DOWNLOAD, RECORDING, MULTIVIEW }
@@ -135,13 +137,11 @@ object ConnectionBudget {
      * hidden instead of opening an empty guide. A null catalog
      * (still loading) is "unknown", not "no EPG".
      */
-    fun hasEpgData(catalog: Catalog?): Boolean {
-        if (catalog == null) return true
-        if (catalog.epgUrl.isNotBlank()) return true
-        return catalog.live.any {
-            it.epgChannelId.isNotBlank() || it.tvArchive
-        }
-    }
+    fun hasEpgData(catalog: Catalog?): Boolean =
+        catalog == null || catalog.epgUrl.isNotBlank() ||
+            catalog.live.any {
+                it.epgChannelId.isNotBlank() || it.tvArchive
+            }
 
     // ---- Live registry (leases held by running work) ----
 

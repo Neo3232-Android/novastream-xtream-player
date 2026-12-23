@@ -66,6 +66,8 @@ import okhttp3.Request
  * next launch / Recordings open via [scheduleAll].
  */
 object RecordingEngine {
+    private const val CONNECTION_WAIT_MARGIN_MS = 5_000L
+
 
     const val ACTION_START = "com.neo.novastream.action.RECORD_START"
     const val ACTION_STOP = "com.neo.novastream.action.RECORD_STOP"
@@ -152,6 +154,9 @@ object RecordingEngine {
      * open, after a capture finishes so weekly rules roll to
      * their next occurrence). Due jobs start capturing now.
      */
+    // Re-arm pass over every job/rule state; branches are
+    // the state machine, kept in one ordered pass.
+    @Suppress("CyclomaticComplexMethod")
     suspend fun scheduleAll(context: Context) {
         val app = context.applicationContext
         val store = Store(app)
@@ -734,7 +739,7 @@ class RecordingCaptureService : Service() {
                 job.occurrence.captureEndEpochSec * 1000L
             while (ConnectionBudget.recordingBlockReasonNow() !=
                 null &&
-                System.currentTimeMillis() < deadlineMs - 5_000L
+                System.currentTimeMillis() < deadlineMs - CONNECTION_WAIT_MARGIN_MS
             ) {
                 delay(2_000L)
             }

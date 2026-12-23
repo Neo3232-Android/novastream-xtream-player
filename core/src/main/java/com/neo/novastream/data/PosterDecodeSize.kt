@@ -47,10 +47,17 @@ object TmdbImageUrl {
         """^(https?://image\.tmdb\.org/t/p/)(original|w(\d+))(/.*)$""",
     )
 
+    private const val GRID_WIDTH = 342
+
     fun gridUrl(url: String): String {
-        val m = sized.matchEntire(url.trim()) ?: return url
-        val width = m.groupValues[3].toIntOrNull()
-        if (width != null && width <= 342) return url
-        return m.groupValues[1] + "w342" + m.groupValues[4]
+        val m = sized.matchEntire(url.trim())
+        val width = m?.groupValues?.get(3)?.toIntOrNull()
+        return if (m == null ||
+            (width != null && width <= GRID_WIDTH)
+        ) {
+            url
+        } else {
+            m.groupValues[1] + "w$GRID_WIDTH" + m.groupValues[4]
+        }
     }
 }

@@ -54,6 +54,9 @@ import okhttp3.Request
  */
 object DlnaRelay {
 
+    private const val DEFAULT_CAPACITY = 4096
+
+
     data class Session(val url: String, val token: String)
 
     data class ByteRange(val start: Long, val endInclusive: Long) {
@@ -119,7 +122,7 @@ object DlnaRelay {
      * playlist refresh re-registers current segments.
      */
     class SegmentRegistry(
-        private val capacity: Int = 4096,
+        private val capacity: Int = DEFAULT_CAPACITY,
         private val idSupplier: () -> String = {
             ByteArray(16).also { SecureRandom().nextBytes(it) }
                 .joinToString("") { "%02x".format(it) }
@@ -443,14 +446,18 @@ object DlnaRelay {
             .replace("\r\n", "\n")
             .replace(
                 Regex(
-                    "(\\d{2}:\\d{2}:\\d{2}),(\\d{3})" +
-                        "\\s*-->\\s*" +
-                        "(\\d{2}:\\d{2}:\\d{2}),(\\d{3})",
+                    """(\d{2}:\d{2}:\d{2}),(\d{3})""" +
+                        """\s*-->\s*""" +
+                        """(\d{2}:\d{2}:\d{2}),(\d{3})""",
                 ),
                 "$1.$2 --> $3.$4",
             )
             .trim()
-        return if (body.isEmpty()) "" else "WEBVTT\n\n$body\n"
+        return if (body.isEmpty()) {
+            ""
+        } else {
+            "WEBVTT" + "\n\n" + body + "\n"
+        }
     }
 
     /**

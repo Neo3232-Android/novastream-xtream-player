@@ -214,6 +214,10 @@ object CastGate {
  */
 object CastCredentialGuard {
 
+    private const val PERCENT_ESCAPE_LENGTH = 3
+    private const val RELAY_SEGMENTS = 3
+
+
     enum class Route {
         /** Serve through the phone relay token URL. */
         RELAY,
@@ -252,7 +256,7 @@ object CastCredentialGuard {
                 val value = hex.toIntOrNull(16)
                 if (value != null) {
                     out.append(value.toChar())
-                    i += 3
+                    i += PERCENT_ESCAPE_LENGTH
                     continue
                 }
             }
@@ -278,6 +282,9 @@ object CastCredentialGuard {
      * are short-lived LAN-only tokens, not the account login,
      * and flagging them would block the safe route.
      */
+    // Fail-closed checklist; every branch is a distinct
+    // credential shape that must stay explicit.
+    @Suppress("CyclomaticComplexMethod")
     fun isCredentialBearing(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return true
@@ -298,7 +305,9 @@ object CastCredentialGuard {
         val path = percentDecode(rawPath)
         val segments = path.split('/').filter { it.isNotEmpty() }
         // Relay token URLs are the safe route.
-        if (segments.size >= 3 && segments[0] == "s") return false
+        if (segments.size >= RELAY_SEGMENTS &&
+            segments[0] == "s"
+        ) return false
         // Xtream shape anywhere: type/USER/PASS/file.
         for (i in segments.indices) {
             if (segments[i].lowercase() in xtreamTypes &&

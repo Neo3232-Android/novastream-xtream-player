@@ -416,8 +416,15 @@ class AuditSlice456Test {
 
     @Test fun srtSidecarConvertsToWebVtt() {
         val vtt = DlnaRelay.srtToVtt(
-            "1\n00:00:01,000 --> 00:00:03,500\nمرحبا\n\n" +
-                "2\n00:00:04,000 --> 00:00:05,000\nبالعالم\n",
+            """
+            1
+            00:00:01,000 --> 00:00:03,500
+            مرحبا
+
+            2
+            00:00:04,000 --> 00:00:05,000
+            بالعالم
+            """.trimIndent() + "\n",
         )
         assertTrue(vtt.startsWith("WEBVTT\n\n"))
         assertTrue(vtt.contains("00:00:01.000 --> 00:00:03.500"))

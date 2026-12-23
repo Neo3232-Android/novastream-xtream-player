@@ -66,11 +66,9 @@ object ContinuePersistPolicy {
         positionMs: Long,
         finished: Boolean,
         existingPositionsMs: Collection<Long>,
-    ): Boolean {
-        if (finished) return false
-        if (positionMs >= RESUME_FLOOR_MS) return false
-        return existingPositionsMs.any { it >= RESUME_FLOOR_MS }
-    }
+    ): Boolean = !finished &&
+        positionMs < RESUME_FLOOR_MS &&
+        existingPositionsMs.any { it >= RESUME_FLOOR_MS }
 
     fun isUnchangedTick(
         continueFrontKey: String?,

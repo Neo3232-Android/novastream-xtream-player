@@ -50,6 +50,12 @@ data class ReleaseInfo(
 object Updater {
 
     // Public download-only repo (no source); code repo is private.
+    private const val HTTP_FORBIDDEN = 403
+    private const val HTTP_TOO_MANY_REQUESTS = 429
+    private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+    private const val MILLIS_PER_SECOND = 1000L
+    private const val RATE_LIMIT_CAP_MS = 2 * 3600_000L
+    private const val PARALLEL_SEGMENTS = 8
     private const val RELEASES_URL =
         "https://api.github.com/repos/Neo3232-Android/" +
             "streamora-downloads/releases?per_page=30"
@@ -207,15 +213,21 @@ object Updater {
         retryAfterSec: String?,
         nowMs: Long,
     ): Long {
-        if (code != 403 && code != 429) return 0L
         val retryAfter = retryAfterSec?.toLongOrNull()
-        if (retryAfter != null && retryAfter > 0) {
-            return minOf(nowMs + retryAfter * 1000L, nowMs + 2 * 3600_000L)
+        val resetMs = resetEpochSec?.toLongOrNull()
+            ?.times(MILLIS_PER_SECOND)
+        val capMs = nowMs + RATE_LIMIT_CAP_MS
+        return when {
+            code != HTTP_FORBIDDEN &&
+                code != HTTP_TOO_MANY_REQUESTS -> 0L
+            retryAfter != null && retryAfter > 0 -> minOf(
+                nowMs + retryAfter * MILLIS_PER_SECOND,
+                capMs,
+            )
+            remaining?.trim() != "0" -> 0L
+            resetMs == null || resetMs <= nowMs -> 0L
+            else -> minOf(resetMs, capMs)
         }
-        if (remaining?.trim() != "0") return 0L
-        val resetMs = (resetEpochSec?.toLongOrNull() ?: return 0L) * 1000L
-        if (resetMs <= nowMs) return 0L
-        return minOf(resetMs, nowMs + 2 * 3600_000L)
     }
 
     /** Fetch releases; empty list on any failure (offline degrades silently). */
@@ -428,7 +440,7 @@ object Updater {
     }
 
     private fun segmentFiles(tmp: File): List<File> =
-        (0 until 8).map { File(tmp.parentFile, tmp.name + ".seg$it") }
+        (0 until PARALLEL_SEGMENTS).map { File(tmp.parentFile, tmp.name + ".seg$it") }
 
     private fun deleteSegments(tmp: File) {
         segmentFiles(tmp).forEach { it.delete() }
@@ -589,7 +601,7 @@ object Updater {
             }
             client.newCall(builder.build()).execute().use { response ->
                 when {
-                    response.code == 416 && existing > 0 -> {
+                    response.code == HTTP_RANGE_NOT_SATISFIABLE && existing > 0 -> {
                         // Server says we already hold it all;
                         // digest check by caller decides.
                         received.set(existing); report(); true

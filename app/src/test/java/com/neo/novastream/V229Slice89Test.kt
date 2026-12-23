@@ -179,61 +179,61 @@ class V229Slice89Test {
         assertTrue("raw labels: $offenders", offenders.isEmpty())
     }
 
+    private val dialogAllowlist = setOf(
+        "Streamora", "XXXX-XXXX-XXXX", "Exported ",
+        "Profiles: ", "• \$warning",
+        // Fragments joined with user content at runtime;
+        // the joined string localizes by template.
+        "Who's watching? • ", "\${channel.name} · ",
+    )
+
+    private fun untranslated(
+        fileName: String,
+        literals: List<String>,
+    ): List<String> = literals
+        .filter { it !in dialogAllowlist }
+        .filter { it.contains(Regex("[A-Za-z]{3,}")) }
+        .filter { !translates(it) }
+        .map { "$fileName: $it" }
+
+    private fun dialogHeadLiterals(source: String): List<String> =
+        Regex("""NovaDialog\(""").findAll(source).flatMap { call ->
+            val head = source.substring(
+                call.range.first,
+                minOf(source.length, call.range.first + 500),
+            )
+            Regex(
+                """(?:title|subtitle)\s*=\s*""" +
+                    """"((?:[^"\\\n]|\\.)*)"""",
+            ).findAll(head).map { unescape(it.groupValues[1]) }
+        }.toList()
+
+    private fun dialogBodyLiterals(source: String): List<String> =
+        Regex(
+            """(?:EmptyState|ErrorState|NovaDialogText)\(\s*""" +
+                """(?:L10n\.t\(\s*)?"((?:[^"\\\n]|\\.)*)""" +
+                "\"" +
+                """((?:\s*\+\s*"(?:[^"\\\n]|\\.)*")*)""",
+        ).findAll(source).map { match ->
+            val parts = Regex(
+                """"((?:[^"\\\n]|\\.)*)"""",
+            ).findAll(match.groupValues[2])
+                .map { unescape(it.groupValues[1]) }
+            unescape(match.groupValues[1]) + parts.joinToString("")
+        }.toList()
+
     @Test fun dialogAndEmptyLiteralsTranslate() {
         val root = repoRoot()
-        val missing = mutableListOf<String>()
-        // Brand / code / fragment literals, not phrases.
-        val allowlist = setOf(
-            "Streamora", "XXXX-XXXX-XXXX", "Exported ",
-            "Profiles: ", "• \$warning",
-            // Fragments joined with user content at runtime;
-            // the joined string localizes by template.
-            "Who's watching? • ", "\${channel.name} · ",
-        )
-        for (file in mainFiles(root, "app", "ui", "feature")) {
-            if (file.name == "L10n.kt") continue
-            val source = stripComments(file.readText())
-            // NovaDialog title/subtitle within the call head.
-            for (call in Regex("""NovaDialog\(""").findAll(source)) {
-                val head = source.substring(
-                    call.range.first,
-                    minOf(source.length, call.range.first + 500),
-                )
-                for (match in Regex(
-                    """(?:title|subtitle)\s*=\s*""" +
-                        """"((?:[^"\\\n]|\\.)*)"""",
-                ).findAll(head)) {
-                    val literal = unescape(match.groupValues[1])
-                    if (literal in allowlist) continue
-                    if (!literal.contains(Regex("[A-Za-z]{3,}"))) {
-                        continue
-                    }
-                    if (!translates(literal)) {
-                        missing += "${file.name}: $literal"
-                    }
-                }
+        val missing = mainFiles(root, "app", "ui", "feature")
+            .filter { it.name != "L10n.kt" }
+            .flatMap { file ->
+                val source = stripComments(file.readText())
+                untranslated(file.name, dialogHeadLiterals(source)) +
+                    untranslated(
+                        file.name,
+                        dialogBodyLiterals(source),
+                    )
             }
-            // Empty/error/dialog-body literals (incl. the
-            // concatenated form, joined before checking).
-            for (match in Regex(
-                """(?:EmptyState|ErrorState|NovaDialogText)\(\s*""" +
-                    """(?:L10n\.t\(\s*)?"((?:[^"\\\n]|\\.)*)""" +
-                    "\"" +
-                    """((?:\s*\+\s*"(?:[^"\\\n]|\\.)*")*)""",
-            ).findAll(source)) {
-                var literal = unescape(match.groupValues[1])
-                for (part in Regex(
-                    """"((?:[^"\\\n]|\\.)*)"""",
-                ).findAll(match.groupValues[2])) {
-                    literal += unescape(part.groupValues[1])
-                }
-                if (literal in allowlist) continue
-                if (!literal.contains(Regex("[A-Za-z]{3,}"))) continue
-                if (!translates(literal)) {
-                    missing += "${file.name}: $literal"
-                }
-            }
-        }
         assertTrue("untranslated: $missing", missing.isEmpty())
     }
 

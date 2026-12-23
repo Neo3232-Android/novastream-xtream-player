@@ -1799,6 +1799,8 @@ class MediaDownloadService : Service() {
         }
     }
 
+    // Notification state branches (done/ongoing/paused).
+    @Suppress("CyclomaticComplexMethod")
     private fun buildNotification(
         title: String,
         percent: Int,

@@ -134,6 +134,19 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
+/** Staged cold-start cache-load delays (audit item 2). */
+private object StartupStage {
+    const val CHANNEL_LOGOS_MS = 1_800L
+    const val BACKDROP_ART_MS = 2_400L
+    const val CAST_INDEX_MS = 3_000L
+    const val PERSON_PHOTOS_MS = 3_600L
+    const val TMDB_CAST_MS = 4_200L
+    const val FILMOGRAPHY_MS = 4_800L
+    const val TRAILER_CACHE_MS = 5_400L
+    const val SKIP_SEGMENTS_MS = 6_000L
+    const val WIKIDATA_MS = 6_600L
+}
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = com.neo.novastream.di.AppContainer(application)
@@ -1366,7 +1379,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // land one by one after Home/posters, not in one
             // delay(900) burst. Ratings + series episodes stay
             // immediate (visible chips / instant episode paint).
-            delay(3_000)
+            delay(StartupStage.CAST_INDEX_MS)
             // One-shot: recordCastIndex updates state itself;
             // collecting re-decoded the whole index after every
             // detail open that saved it.
@@ -1384,7 +1397,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            delay(3_600)
+            delay(StartupStage.PERSON_PHOTOS_MS)
             // One-shot: resolvePersonPhoto/loadTmdbCast own state
             // after this; collecting overwrote newer photos with
             // the just-saved map and recomposed the whole UI.
@@ -1438,7 +1451,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            delay(4_200)
+            delay(StartupStage.TMDB_CAST_MS)
             // One-shot + off-main decode: collecting re-decoded
             // every cached cast list on Main after each save.
             val map = metadataRepository.tmdbCast.first()
@@ -1454,12 +1467,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _metadataState.update { it.copy(tmdbCast = decoded + it.tmdbCast) }
         }
         viewModelScope.launch {
-            delay(4_800)
+            delay(StartupStage.FILMOGRAPHY_MS)
             val map = metadataRepository.filmography.first()
             filmographyCache = map + filmographyCache
         }
         viewModelScope.launch {
-            delay(5_400)
+            delay(StartupStage.TRAILER_CACHE_MS)
             val map = metadataRepository.trailerCache.first()
             trailerCache = map + trailerCache
         }
@@ -1512,7 +1525,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             metadataRepository.saveImdbRatings(ImdbRatings.resolved.toMap())
         }
         viewModelScope.launch {
-            delay(1_800)
+            delay(StartupStage.CHANNEL_LOGOS_MS)
             ChannelLogos.loadCached(metadataRepository.channelLogos.first())
         }
         // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
@@ -1531,7 +1544,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         com.neo.novastream.data.BackdropArt.persist =
             debouncedPersist { metadataRepository.saveBackdropArt(it) }
         viewModelScope.launch {
-            delay(2_400)
+            delay(StartupStage.BACKDROP_ART_MS)
             // One-shot: collecting forever re-decoded the whole map
             // on every DataStore emission (any pref change).
             com.neo.novastream.data.BackdropArt.loadCached(
@@ -1540,7 +1553,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         SkipSegments.persist = debouncedPersist { metadataRepository.saveSkipSegments(it) }
         viewModelScope.launch {
-            delay(6_000)
+            delay(StartupStage.SKIP_SEGMENTS_MS)
             SkipSegments.loadCached(metadataRepository.skipSegments.first())
         }
         com.neo.novastream.data.WikidataFranchise.persist =
@@ -1548,7 +1561,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // Last in the staged cache sequence (was immediate,
             // competing with first Home paint).
-            delay(6_600)
+            delay(StartupStage.WIKIDATA_MS)
             com.neo.novastream.data.WikidataFranchise.loadCached(
                 metadataRepository.franchiseMembers.first(),
             )
@@ -6767,6 +6780,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         sync.schedule()
     }
 
+    // Sequential compute+apply+persist; splitting risks
+    // reordering the synchronous save (see body comment).
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "ReturnCount")
     fun saveContinue(request: PlayRequest, episodeId: String, positionMs: Long, durationMs: Long) {
         if (request.type == ContentType.LIVE && !request.isCatchup) return
         if (positionMs < 0L) return
