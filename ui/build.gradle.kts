@@ -77,3 +77,8 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
 }
+
+// Screenshot goldens live in source, not build outputs.
+roborazzi {
+    outputDir.set(file("src/test/snapshots"))
+}
