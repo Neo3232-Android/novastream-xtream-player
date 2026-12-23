@@ -39,11 +39,13 @@ object InstallStatusPolicy {
             PackageManager.GET_SIGNATURES
         }
 
-    /** Silent self-update after the in-app tap (API 31+).
-     *  Null below 31: confirmation flow stays. */
+    /** Mohammed's flow (v1.2.237): Android system installer
+     *  pops up, he taps Install, Android shows its installing
+     *  screen, then Open/Done. Never silent. Null below 31:
+     *  confirmation is already the platform default there. */
     fun requireUserAction(sdkInt: Int): Int? =
         if (sdkInt >= Build.VERSION_CODES.S) {
-            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+            PackageInstaller.SessionParams.USER_ACTION_REQUIRED
         } else {
             null
         }

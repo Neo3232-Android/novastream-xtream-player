@@ -50,16 +50,16 @@ class V234InstallerFixTest {
     }
 
     @Test
-    fun silentSelfUpdateOnlyFromApi31() {
+    fun systemInstallerConfirmationRequiredFromApi31() {
         assertNull(InstallStatusPolicy.requireUserAction(30))
         assertEquals(
             PackageInstaller.SessionParams
-                .USER_ACTION_NOT_REQUIRED,
+                .USER_ACTION_REQUIRED,
             InstallStatusPolicy.requireUserAction(31),
         )
         assertEquals(
             PackageInstaller.SessionParams
-                .USER_ACTION_NOT_REQUIRED,
+                .USER_ACTION_REQUIRED,
             InstallStatusPolicy.requireUserAction(36),
         )
     }

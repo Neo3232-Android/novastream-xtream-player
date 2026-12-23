@@ -11,10 +11,12 @@ import android.widget.Toast
  * PackageInstaller session status (v1.2.230, hardened
  * v1.2.234). Every status is persisted first — self-update
  * kills this process, so the next launch reports the real
- * result from InstallStatusStore. Pending confirmation is
- * only a fallback now (silent-after-tap is requested in
- * Updater); if its launch fails the persisted record plus
- * the session-details recovery in Updater still finish it.
+ * result from InstallStatusStore. Pending-user-action IS
+ * the main flow (Mohammed: system installer pops up, tap
+ * Install, installing screen, Open/Done); the confirm
+ * intent is launched here while the app is foreground. If
+ * its launch fails the persisted record plus the
+ * session-details recovery in Updater still finish it.
  */
 class InstallStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

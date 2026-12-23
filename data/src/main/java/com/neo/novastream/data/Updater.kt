@@ -791,7 +791,7 @@ object Updater {
     }
 
     /** Retained so the system callback is not GC'd while the
-     *  silent session installs (v1.2.237: installing was
+     *  system-installer session installs (v1.2.237: installing was
      *  invisible — dialog closed, no progress anywhere). */
     @Volatile
     private var installCallback:
@@ -895,12 +895,14 @@ object Updater {
                 ).apply {
                     setAppPackageName(context.packageName)
                     setSize(file.length())
-                    // The user already consented by tapping
-                    // Update in-app; ask Android not to demand
-                    // a second confirmation screen (whose
-                    // receiver launch ColorOS can suppress).
-                    // Pending-user-action is still handled as
-                    // a fallback in InstallStatusReceiver.
+                    // Mohammed's exact flow: Android system
+                    // installer pops up (pending-user-action,
+                    // launched by InstallStatusReceiver while
+                    // this app is foreground), he taps
+                    // Install, Android shows installing, then
+                    // Open/Done. Session staging keeps bytes
+                    // in system storage, so no FileProvider
+                    // hang like the old ACTION_VIEW flow.
                     if (Build.VERSION.SDK_INT >=
                         Build.VERSION_CODES.S
                     ) {
@@ -908,7 +910,7 @@ object Updater {
                             InstallStatusPolicy.requireUserAction(
                                 Build.VERSION.SDK_INT,
                             ) ?: PackageInstaller.SessionParams
-                                .USER_ACTION_NOT_REQUIRED,
+                                .USER_ACTION_REQUIRED,
                         )
                     }
                 }

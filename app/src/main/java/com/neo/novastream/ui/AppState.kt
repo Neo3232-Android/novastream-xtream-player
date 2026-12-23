@@ -174,9 +174,9 @@ data class UpdateState(
     val updateChecking: Boolean = false,
     /** Download/install progress 0..100, -1 = idle / unknown. */
     val updateProgress: Int = -1,
-    /** True from staging through the silent session install:
-     *  the dialog stays open showing real install progress
-     *  (v1.2.237 — silent install showed nothing before). */
+    /** True from staging through the system-installer
+     *  session: dialog shows staging progress, then Android
+     *  installer pops up (v1.2.237, Mohammed's flow). */
     val updateInstalling: Boolean = false,
     val updateStatus: String = "",
 ) {

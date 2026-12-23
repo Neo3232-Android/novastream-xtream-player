@@ -290,8 +290,8 @@ fun AppViewModel.openUpdateDialog() {
  * cancels the download job and resets progress.
  */
 fun AppViewModel.dismissUpdate() {
-    // Installing: Later only hides the dialog; the silent
-    // session keeps installing and status stays in Settings.
+    // Installing: Later only hides the dialog; the system
+    // installer keeps installing and status stays in Settings.
     // Never cancel/reset mid-install (v1.2.237).
     if (_updateState.value.updateInstalling) {
         _updateState.update { it.copy(showUpdateDialog = false) }
@@ -368,16 +368,17 @@ fun AppViewModel.downloadAndInstallUpdate() {
             }
             return@launch
         }
-        // Installing phase (v1.2.237): the session install is
-        // silent by design (no Android installing screen), so
-        // the dialog STAYS OPEN with real staging/session
-        // progress instead of closing into invisibility.
+        // Installing phase (v1.2.237, Mohammed's flow):
+        // staging progress in-dialog, then the Android
+        // system installer pops up — tap Install, Android
+        // installing screen, Open/Done. No silent install,
+        // no app-will-close line.
         _updateState.update {
             it.copy(
                 updateInstalling = true,
                 updateProgress = 0,
-                updateStatus = "Installing update… " +
-                    "Android may close Streamora to finish",
+                updateStatus = "Opening Android installer… " +
+                    "tap Install",
             )
         }
         val result = Updater.installApk(
@@ -414,9 +415,13 @@ fun AppViewModel.downloadAndInstallUpdate() {
             },
         )
         when (result) {
-            is Updater.InstallResult.Launched,
-            is Updater.InstallResult.AlreadyInstalling,
-            -> Unit // dialog + progress above; callbacks finish it
+            is Updater.InstallResult.Launched -> Unit
+            // Dialog + progress above; system installer pops
+            // via the receiver, callbacks finish the state.
+            is Updater.InstallResult.AlreadyInstalling -> {
+                // Bring the system installer screen back.
+                Updater.openPendingInstall(app)
+            }
             Updater.InstallResult.NeedsPermission -> {
                 _updateState.update {
                     it.copy(

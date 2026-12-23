@@ -1071,7 +1071,8 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                 if (busy) {
                     Spacer(Modifier.height(14.dp))
                     // Stylish gradient progress bar (download,
-                    // then real silent-install progress).
+                    // then staging progress
+                    // before the Android installer pops up).
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

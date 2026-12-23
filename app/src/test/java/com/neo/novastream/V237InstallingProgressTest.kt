@@ -1,15 +1,16 @@
 package com.neo.novastream
 
+import android.content.pm.PackageInstaller
 import com.neo.novastream.data.InstallStatusPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v1.2.237: silent session install showed no installing
- * process at all (dialog closed on commit, status hidden in
- * Settings). Progress bands: staging copy 0..30, system
- * session 30..100, monotonic and clamped.
+ * v1.2.237: Mohammed's flow — download in-app, Android
+ * system installer pops up, tap Install, installing screen,
+ * Open/Done. No silent install. Staging progress bands:
+ * copy 0..30, system session 30..100, monotonic/clamped.
  */
 class V237InstallingProgressTest {
 
@@ -29,6 +30,14 @@ class V237InstallingProgressTest {
         assertEquals(100, InstallStatusPolicy.installPercent(1f))
         assertEquals(30, InstallStatusPolicy.installPercent(-1f))
         assertEquals(100, InstallStatusPolicy.installPercent(2f))
+    }
+
+    @Test
+    fun neverSilentSystemInstallerRequired() {
+        assertEquals(
+            PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+            InstallStatusPolicy.requireUserAction(36),
+        )
     }
 
     @Test
