@@ -1,5 +1,6 @@
 package com.neo.novastream.data
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
@@ -771,6 +772,7 @@ object Updater {
 
     /** Copy [file] to Downloads/Streamora via MediaStore
      *  (API 29+); returns the system-served content URI. */
+    @SuppressLint("NewApi") // caller gates API 29+
     private fun publishToDownloads(
         context: Context,
         file: File,
