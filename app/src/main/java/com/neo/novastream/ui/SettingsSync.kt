@@ -745,10 +745,13 @@ internal fun BridgeDivider() {
     )
 }
 
-internal fun bridgeLastSyncedText(bridge: BridgeUiState): String {
+internal fun bridgeLastSyncedText(
+    bridge: BridgeUiState,
+    nowMs: Long = System.currentTimeMillis(),
+): String {
     if (bridge.syncing || bridge.status == "syncing") return "Syncing…"
     if (bridge.lastSyncedAtMs <= 0L) return "Never"
-    val ageMs = System.currentTimeMillis() - bridge.lastSyncedAtMs
+    val ageMs = nowMs - bridge.lastSyncedAtMs
     val whenText = when {
         ageMs < 90_000L -> "Just now"
         ageMs < 3_600_000L -> "${ageMs / 60_000L}m ago"
