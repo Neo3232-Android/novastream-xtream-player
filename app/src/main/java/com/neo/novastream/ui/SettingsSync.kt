@@ -797,7 +797,9 @@ internal fun settingsGroupVisible(query: String, keywords: String): Boolean {
 }
 
 internal fun settingsAnyVisible(query: String, profileName: String): Boolean =
-    (SETTINGS_KEYWORDS.values + "Manage profiles profile server account connected $profileName")
+    (SETTINGS_KEYWORDS.values +
+        "manage profiles profile server account connected " +
+        profileName.lowercase())
         .any { settingsGroupVisible(query, it) }
 
 @Composable

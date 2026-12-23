@@ -555,8 +555,8 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         }
         if (settingsGroupVisible(
                 settingsQuery,
-                "Manage profiles profile server account connected viewer viewers who watching kids teen maturity avatar switch " +
-                    (slice.activeProfile?.name ?: ""),
+                "manage profiles profile server account connected viewer viewers who watching kids teen maturity avatar switch " +
+                    (slice.activeProfile?.name?.lowercase() ?: ""),
             )
         ) {
             // One smart Profiles entry (v1.2.139): viewers and
