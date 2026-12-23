@@ -101,6 +101,19 @@ jobs:
       - name: Unit tests (debug + release)
         run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :ui:testDebugUnitTest :ui:testReleaseUnitTest --stacktrace
 
+      - name: Upload unit test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/**
+            app/build/test-results/**
+            ui/build/reports/tests/**
+            ui/build/test-results/**
+          if-no-files-found: ignore
+          retention-days: 3
+
       # Lint every module, both variants (audit E): previously
       # only :app was linted, so library/feature lint errors were
       # invisible. baselineprofile/macrobenchmark are test modules

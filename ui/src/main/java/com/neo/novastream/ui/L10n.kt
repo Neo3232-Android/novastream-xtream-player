@@ -840,6 +840,7 @@ object L10n {
         "Streamora download" to "تنزيل Streamora",
         "Download complete" to "اكتمل التنزيل",
         "Download failed" to "فشل التنزيل",
+        "Open downloads" to "فتح التنزيلات",
         "Casting to TV" to "البث إلى التلفاز",
         "Streamora is relaying to your TV" to "Streamora يبث إلى تلفازك",
         "Stop casting" to "إيقاف البث",
