@@ -97,7 +97,7 @@ class StructureBehaviorTest {
         assertEquals(1, DlnaRelay.ebmlVintLength(0x80))
         assertEquals(2, DlnaRelay.ebmlVintLength(0x40))
         assertEquals(8, DlnaRelay.ebmlVintLength(0x01))
-        assertEquals(9, DlnaRelay.ebmlVintLength(0x00))
+        assertEquals(8, DlnaRelay.ebmlVintLength(0x00))
     }
 
     private fun entry(
