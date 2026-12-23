@@ -752,6 +752,38 @@ object Updater {
         return alreadyInstalling
     }
 
+    /** Archive must be this app, newer, same signing cert. */
+    @Suppress("DEPRECATION")
+    private fun verifyArchive(context: Context, file: File) {
+        val pm = context.packageManager
+        val flags = InstallStatusPolicy.archiveFlags(
+            Build.VERSION.SDK_INT,
+        )
+        val archive = pm.getPackageArchiveInfo(
+            file.absolutePath, flags,
+        ) ?: error("update file could not be read")
+        val installed = pm.getPackageInfo(
+            context.packageName, flags,
+        )
+        val archiveCode = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        ) archive.longVersionCode else archive.versionCode.toLong()
+        val installedCode = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        ) installed.longVersionCode else installed.versionCode.toLong()
+        check(
+            archiveInstallable(
+                archive.packageName, context.packageName,
+                archiveCode, installedCode,
+                certDigests(archive),
+                certDigests(installed),
+            ),
+        ) {
+            "update file does not match this app " +
+                "(package, version or signing)"
+        }
+    }
+
     suspend fun installApk(
         context: Context,
         file: File,
@@ -765,34 +797,7 @@ object Updater {
             }
             runCatching<InstallResult> {
                 val pm = context.packageManager
-                val flags = InstallStatusPolicy.archiveFlags(
-                    Build.VERSION.SDK_INT,
-                )
-                val archive = pm.getPackageArchiveInfo(
-                    file.absolutePath, flags,
-                ) ?: error("update file could not be read")
-                val installed = pm.getPackageInfo(
-                    context.packageName, flags,
-                )
-                @Suppress("DEPRECATION")
-                val archiveCode = if (
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ) archive.longVersionCode else archive.versionCode.toLong()
-                @Suppress("DEPRECATION")
-                val installedCode = if (
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ) installed.longVersionCode else installed.versionCode.toLong()
-                check(
-                    archiveInstallable(
-                        archive.packageName, context.packageName,
-                        archiveCode, installedCode,
-                        certDigests(archive),
-                        certDigests(installed),
-                    ),
-                ) {
-                    "update file does not match this app " +
-                        "(package, version or signing)"
-                }
+                verifyArchive(context, file)
                 // Installer needs room to stage + dexopt beside
                 // the installed copy.
                 check(
