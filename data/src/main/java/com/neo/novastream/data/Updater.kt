@@ -719,6 +719,39 @@ object Updater {
      * alive. Archive package/version/signing and free space
      * are verified first; stale sessions are abandoned.
      */
+    /**
+     * Abandon unsealed/stale sessions only. Never abandon a
+     * sealed/committed session: a re-tap while it installs used
+     * to abort it and toast a failure racing the real install.
+     * Returns true when such a session is already installing.
+     */
+    private fun pruneSessions(
+        installer: PackageInstaller,
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        var alreadyInstalling = false
+        installer.mySessions.forEach { session ->
+            val age = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            ) {
+                now - session.createdMillis
+            } else {
+                0L
+            }
+            if (InstallStatusPolicy.shouldAbandon(
+                    session.isSealed, age,
+                )
+            ) {
+                runCatching {
+                    installer.abandonSession(session.sessionId)
+                }
+            } else {
+                alreadyInstalling = true
+            }
+        }
+        return alreadyInstalling
+    }
+
     suspend fun installApk(
         context: Context,
         file: File,
@@ -767,34 +800,7 @@ object Updater {
                 ) { "not enough storage to install" }
 
                 val installer = pm.packageInstaller
-                // Never abandon a sealed/committed session: a
-                // re-tap while it installs used to abort it and
-                // toast a failure racing the real install.
-                val now = System.currentTimeMillis()
-                var alreadyInstalling = false
-                installer.mySessions.forEach { session ->
-                    val age = if (
-                        Build.VERSION.SDK_INT >=
-                        Build.VERSION_CODES.R
-                    ) {
-                        now - session.createdMillis
-                    } else {
-                        0L
-                    }
-                    if (InstallStatusPolicy.shouldAbandon(
-                            session.isSealed, age,
-                        )
-                    ) {
-                        runCatching {
-                            installer.abandonSession(
-                                session.sessionId,
-                            )
-                        }
-                    } else {
-                        alreadyInstalling = true
-                    }
-                }
-                if (alreadyInstalling) {
+                if (pruneSessions(installer)) {
                     return@runCatching InstallResult.AlreadyInstalling
                 }
                 val params = PackageInstaller.SessionParams(
