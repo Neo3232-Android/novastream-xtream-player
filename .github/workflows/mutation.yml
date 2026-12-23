@@ -1,0 +1,74 @@
+name: Mutation testing (K-Gene, manual)
+
+# Quality-tools batch: K-Gene breaks production logic on purpose
+# (mutants) and checks the unit tests notice. Slow by nature, so
+# manual-only: never per build, never scheduled (a schedule would
+# run while the repo is private and burn private minutes).
+# Run it occasionally, while the repo is public for CI, via
+# Actions -> Mutation testing -> Run workflow. Report-only:
+# surviving mutants are findings to triage, not a release gate.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    name: K-Gene mutation report (:app, report-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android platform 37
+        run: |
+          SDKMANAGER="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort | tail -1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;37.0.0" || "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle (wrapper)
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      # -Pkgene is what arms the compiler plugin; without it
+      # K-Gene is inert and normal builds are never mutated.
+      # JAVA_TOOL_OPTIONS=-ea: 0.2.0 runs tests with assertions
+      # off, which would hide assert()-based failures.
+      - name: Run K-Gene (report-only)
+        continue-on-error: true
+        env:
+          JAVA_TOOL_OPTIONS: -ea
+        run: ./gradlew :app:kgeneRun -Pkgene --stacktrace
+
+      - name: Mutation summary
+        if: always()
+        run: |
+          REPORT=build/kgene/combined/kgene-report.md
+          if [ -f "$REPORT" ]; then
+            head -60 "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f app/build/kgene/report/kgene-report.md ]; then
+            head -60 app/build/kgene/report/kgene-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "K-Gene produced no report; see the run log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kgene-report
+          path: |
+            build/kgene/**
+            app/build/kgene/**
+          if-no-files-found: ignore
+          retention-days: 3
