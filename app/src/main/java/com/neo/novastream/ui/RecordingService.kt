@@ -65,8 +65,9 @@ import okhttp3.Request
  * asks the user to open Streamora and the due job starts on
  * next launch / Recordings open via [scheduleAll].
  */
+private const val CONNECTION_WAIT_MARGIN_MS = 5_000L
+
 object RecordingEngine {
-    private const val CONNECTION_WAIT_MARGIN_MS = 5_000L
 
 
     const val ACTION_START = "com.neo.novastream.action.RECORD_START"
