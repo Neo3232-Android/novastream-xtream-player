@@ -51,13 +51,19 @@ object TmdbImageUrl {
 
     fun gridUrl(url: String): String {
         val m = sized.matchEntire(url.trim())
-        val width = m?.groupValues?.get(3)?.toIntOrNull()
+        val width = m?.groupValues?.get(WIDTH_GROUP)
+            ?.toIntOrNull()
         return if (m == null ||
             (width != null && width <= GRID_WIDTH)
         ) {
             url
         } else {
-            m.groupValues[1] + "w$GRID_WIDTH" + m.groupValues[4]
+            m.groupValues[PREFIX_GROUP] + "w$GRID_WIDTH" +
+                m.groupValues[SUFFIX_GROUP]
         }
     }
+
+    private const val PREFIX_GROUP = 1
+    private const val WIDTH_GROUP = 3
+    private const val SUFFIX_GROUP = 4
 }
