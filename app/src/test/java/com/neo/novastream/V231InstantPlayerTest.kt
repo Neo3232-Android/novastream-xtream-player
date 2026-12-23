@@ -18,7 +18,7 @@ class V231InstantPlayerTest {
         )
         assertTrue(s.contains("class GateYieldException"))
         assertTrue(s.contains("yieldSocket = true"))
-        assertTrue(s.contains("catch (e: GateYieldException)"))
+        assertTrue(s.contains("catch (_: GateYieldException)"))
     }
 
     @Test
