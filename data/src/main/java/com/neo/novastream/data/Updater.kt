@@ -854,6 +854,39 @@ object Updater {
         )
     }
 
+    /** Chunked staging copy into system storage, real
+     *  progress in the 0..30 band. Extracted for detekt
+     *  complexity (installApk). */
+    private fun stageApk(
+        session: PackageInstaller.Session,
+        file: File,
+        onProgress: (Int) -> Unit,
+    ) {
+        session.openWrite(
+            "Streamora.apk", 0, file.length(),
+        ).use { out ->
+            file.inputStream().buffered(BUFFER_BYTES)
+                .use { input ->
+                    val buf = ByteArray(BUFFER_BYTES)
+                    var copied = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        out.write(buf, 0, read)
+                        copied += read
+                        onProgress(
+                            InstallStatusPolicy.stagingPercent(
+                                copied, file.length(),
+                            ),
+                        )
+                    }
+                }
+            session.fsync(out)
+        }
+    }
+
+    private const val BUFFER_BYTES = 256 * 1024
+
     suspend fun installApk(
         context: Context,
         file: File,
@@ -917,31 +950,7 @@ object Updater {
                 val sessionId = installer.createSession(params)
                 try {
                     installer.openSession(sessionId).use { session ->
-                        session.openWrite(
-                            "Streamora.apk", 0, file.length(),
-                        ).use { out ->
-                            // Chunked copy so staging shows
-                            // real progress (0..30 band).
-                            file.inputStream().buffered(256 * 1024)
-                                .use { input ->
-                                    val buf = ByteArray(256 * 1024)
-                                    var copied = 0L
-                                    while (true) {
-                                        val read = input.read(buf)
-                                        if (read < 0) break
-                                        out.write(buf, 0, read)
-                                        copied += read
-                                        onProgress(
-                                            InstallStatusPolicy
-                                                .stagingPercent(
-                                                    copied,
-                                                    file.length(),
-                                                ),
-                                        )
-                                    }
-                                }
-                            session.fsync(out)
-                        }
+                        stageApk(session, file, onProgress)
                         val intent = Intent(
                             context, InstallStatusReceiver::class.java,
                         ).setAction(InstallStatusReceiver.ACTION)
