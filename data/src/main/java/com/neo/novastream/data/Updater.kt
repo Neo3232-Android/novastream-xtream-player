@@ -887,8 +887,8 @@ object Updater {
                             onProgress, onFinished,
                         )
                     }
-                    return@runCatching
-                        InstallResult.AlreadyInstalling(sealedId)
+                    return@runCatching InstallResult
+                        .AlreadyInstalling(sealedId)
                 }
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL,
