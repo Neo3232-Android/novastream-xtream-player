@@ -7,6 +7,8 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -655,12 +657,16 @@ object Updater {
     }
 
     sealed interface InstallResult {
-        data object Launched : InstallResult
+        /** Session committed; progress keeps arriving via the
+         *  callbacks passed to installApk until finished. */
+        data class Launched(val sessionId: Int) : InstallResult
         data object NeedsPermission : InstallResult
 
         /** A sealed session is already installing; never
          *  abandon it (that was the aborted-error race). */
-        data object AlreadyInstalling : InstallResult
+        data class AlreadyInstalling(
+            val sessionId: Int,
+        ) : InstallResult
 
         /** Real pre-commit reason, shown verbatim. */
         data class Failed(val reason: String) : InstallResult
@@ -784,10 +790,76 @@ object Updater {
         }
     }
 
+    /** Retained so the system callback is not GC'd while the
+     *  silent session installs (v1.2.237: installing was
+     *  invisible — dialog closed, no progress anywhere). */
+    @Volatile
+    private var installCallback:
+        PackageInstaller.SessionCallback? = null
+
+    /**
+     * Forward real PackageInstaller progress for [sessionId]
+     * as dialog percent (staging 0..30, install 30..100) and
+     * report completion once. Main-thread callbacks.
+     */
+    private fun observeInstall(
+        context: Context,
+        sessionId: Int,
+        onProgress: (Int) -> Unit,
+        onFinished: (Boolean) -> Unit,
+    ) {
+        val installer = context.packageManager.packageInstaller
+        installCallback?.let {
+            runCatching { installer.unregisterSessionCallback(it) }
+        }
+        val callback = object :
+            PackageInstaller.SessionCallback() {
+            override fun onCreated(id: Int) = Unit
+            override fun onBadgingChanged(id: Int) = Unit
+            override fun onActiveChanged(
+                id: Int,
+                active: Boolean,
+            ) = Unit
+
+            override fun onProgressChanged(
+                id: Int,
+                progress: Float,
+            ) {
+                if (id == sessionId) {
+                    onProgress(
+                        InstallStatusPolicy
+                            .installPercent(progress),
+                    )
+                }
+            }
+
+            override fun onFinished(
+                id: Int,
+                success: Boolean,
+            ) {
+                if (id != sessionId) return
+                runCatching {
+                    installer.unregisterSessionCallback(this)
+                }
+                if (installCallback === this) {
+                    installCallback = null
+                }
+                onProgress(if (success) 100 else 0)
+                onFinished(success)
+            }
+        }
+        installCallback = callback
+        installer.registerSessionCallback(
+            callback, Handler(Looper.getMainLooper()),
+        )
+    }
+
     suspend fun installApk(
         context: Context,
         file: File,
         targetVersion: String = "",
+        onProgress: (Int) -> Unit = {},
+        onFinished: (Boolean) -> Unit = {},
     ): InstallResult =
         withContext(Dispatchers.IO) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -806,7 +878,17 @@ object Updater {
 
                 val installer = pm.packageInstaller
                 if (pruneSessions(installer)) {
-                    return@runCatching InstallResult.AlreadyInstalling
+                    val sealedId = installer.mySessions
+                        .firstOrNull { it.isSealed }?.sessionId
+                        ?: -1
+                    if (sealedId >= 0) {
+                        observeInstall(
+                            context, sealedId,
+                            onProgress, onFinished,
+                        )
+                    }
+                    return@runCatching
+                        InstallResult.AlreadyInstalling(sealedId)
                 }
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL,
@@ -836,9 +918,25 @@ object Updater {
                         session.openWrite(
                             "Streamora.apk", 0, file.length(),
                         ).use { out ->
+                            // Chunked copy so staging shows
+                            // real progress (0..30 band).
                             file.inputStream().buffered(256 * 1024)
                                 .use { input ->
-                                    input.copyTo(out, 256 * 1024)
+                                    val buf = ByteArray(256 * 1024)
+                                    var copied = 0L
+                                    while (true) {
+                                        val read = input.read(buf)
+                                        if (read < 0) break
+                                        out.write(buf, 0, read)
+                                        copied += read
+                                        onProgress(
+                                            InstallStatusPolicy
+                                                .stagingPercent(
+                                                    copied,
+                                                    file.length(),
+                                                ),
+                                        )
+                                    }
                                 }
                             session.fsync(out)
                         }
@@ -856,13 +954,23 @@ object Updater {
                         InstallStatusStore.recordCommitted(
                             context, sessionId, targetVersion,
                         )
+                        // Observe BEFORE commit so no early
+                        // progress/finish event is missed.
+                        observeInstall(
+                            context, sessionId,
+                            onProgress, onFinished,
+                        )
+                        onProgress(
+                            InstallStatusPolicy
+                                .installPercent(0f),
+                        )
                         session.commit(pending.intentSender)
                     }
                 } catch (e: Exception) {
                     runCatching { installer.abandonSession(sessionId) }
                     throw e
                 }
-                InstallResult.Launched
+                InstallResult.Launched(sessionId)
             }.getOrElse { e ->
                 val reason = e.message?.takeIf {
                     it.isNotBlank()

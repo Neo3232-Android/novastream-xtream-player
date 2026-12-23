@@ -172,8 +172,12 @@ data class UpdateState(
     val availableUpdates: List<ReleaseInfo> = emptyList(),
     val showUpdateDialog: Boolean = false,
     val updateChecking: Boolean = false,
-    /** Download progress 0..100, -1 = not downloading / unknown. */
+    /** Download/install progress 0..100, -1 = idle / unknown. */
     val updateProgress: Int = -1,
+    /** True from staging through the silent session install:
+     *  the dialog stays open showing real install progress
+     *  (v1.2.237 — silent install showed nothing before). */
+    val updateInstalling: Boolean = false,
     val updateStatus: String = "",
 ) {
     val updateAvailable: Boolean get() = availableUpdates.isNotEmpty()

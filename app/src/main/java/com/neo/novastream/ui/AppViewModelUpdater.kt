@@ -290,6 +290,13 @@ fun AppViewModel.openUpdateDialog() {
  * cancels the download job and resets progress.
  */
 fun AppViewModel.dismissUpdate() {
+    // Installing: Later only hides the dialog; the silent
+    // session keeps installing and status stays in Settings.
+    // Never cancel/reset mid-install (v1.2.237).
+    if (_updateState.value.updateInstalling) {
+        _updateState.update { it.copy(showUpdateDialog = false) }
+        return
+    }
     val latest = _updateState.value.availableUpdates.firstOrNull()
     updateDownloadJob?.cancel()
     updateDownloadJob = null
@@ -323,7 +330,9 @@ fun AppViewModel.dismissUpdate() {
  */
 fun AppViewModel.downloadAndInstallUpdate() {
     val latest = _updateState.value.availableUpdates.firstOrNull() ?: return
-    if (_updateState.value.updateProgress >= 0) return
+    if (_updateState.value.updateProgress >= 0 ||
+        _updateState.value.updateInstalling
+    ) return
     val app = getApplication<Application>()
     // Batch D: the APK download waits on metered data while
     // Data saver is on — but installing an already-downloaded
@@ -359,27 +368,59 @@ fun AppViewModel.downloadAndInstallUpdate() {
             }
             return@launch
         }
-        when (val result = Updater.installApk(app, file, latest.versionName)) {
-            Updater.InstallResult.Launched -> _updateState.update {
-                it.copy(
-                    updateProgress = -1,
-                    showUpdateDialog = false,
-                    updateStatus = "Installing update… " +
-                        "Streamora will close when it finishes",
-                )
-            }
-            Updater.InstallResult.AlreadyInstalling -> {
-                Updater.openPendingInstall(app)
+        // Installing phase (v1.2.237): the session install is
+        // silent by design (no Android installing screen), so
+        // the dialog STAYS OPEN with real staging/session
+        // progress instead of closing into invisibility.
+        _updateState.update {
+            it.copy(
+                updateInstalling = true,
+                updateProgress = 0,
+                updateStatus = "Installing update… " +
+                    "Android may close Streamora to finish",
+            )
+        }
+        val result = Updater.installApk(
+            app, file, latest.versionName,
+            onProgress = { percent ->
+                _updateState.update {
+                    if (it.updateInstalling) {
+                        it.copy(
+                            updateProgress = maxOf(
+                                it.updateProgress, percent,
+                            ),
+                        )
+                    } else it
+                }
+            },
+            onFinished = { success ->
+                // Usually Android kills this process while
+                // replacing the app and the persisted result
+                // reports on next launch; if we survive, show
+                // the outcome in the still-open dialog.
                 _updateState.update {
                     it.copy(
+                        updateInstalling = false,
                         updateProgress = -1,
-                        updateStatus = "Installing update…",
+                        updateStatus = if (success) {
+                            "Update installed — " +
+                                "reopen Streamora"
+                        } else {
+                            "Update install failed — " +
+                                "tap Update to try again"
+                        },
                     )
                 }
-            }
+            },
+        )
+        when (result) {
+            is Updater.InstallResult.Launched,
+            is Updater.InstallResult.AlreadyInstalling,
+            -> Unit // dialog + progress above; callbacks finish it
             Updater.InstallResult.NeedsPermission -> {
                 _updateState.update {
                     it.copy(
+                        updateInstalling = false,
                         updateProgress = -1,
                         updateStatus = "Allow Streamora to install " +
                             "updates, then tap Update again",
@@ -390,6 +431,7 @@ fun AppViewModel.downloadAndInstallUpdate() {
             is Updater.InstallResult.Failed ->
                 _updateState.update {
                     it.copy(
+                        updateInstalling = false,
                         updateProgress = -1,
                         updateStatus = "Update failed: " +
                             result.reason,

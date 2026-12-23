@@ -933,7 +933,9 @@ internal fun LiveNowRow(
 @Composable
 fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
     val latest = state.availableUpdates.firstOrNull() ?: return
-    val downloading = state.updateProgress >= 0
+    val installing = state.updateInstalling
+    val downloading = state.updateProgress >= 0 && !installing
+    val busy = downloading || installing
     val shape = RoundedCornerShape(28.dp)
     Dialog(
         onDismissRequest = { vm.dismissUpdate() },
@@ -1066,9 +1068,10 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                         }
                     }
                 }
-                if (downloading) {
+                if (busy) {
                     Spacer(Modifier.height(14.dp))
-                    // Stylish gradient progress bar.
+                    // Stylish gradient progress bar (download,
+                    // then real silent-install progress).
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1089,13 +1092,29 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                     Spacer(Modifier.height(7.dp))
                     Text(
                         L10n.t(
-                            "Downloading update… " +
-                                state.updateProgress + "%",
+                            (if (installing) {
+                                "Installing update… "
+                            } else {
+                                "Downloading update… "
+                            }) + state.updateProgress
+                                .coerceIn(0, 100) + "%",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                     )
+                    if (installing &&
+                        state.updateStatus.isNotBlank()
+                    ) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            L10n.t(state.updateStatus),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = NovaColors.Gold,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 } else if (state.updateStatus.isNotBlank() &&
                     !state.updateStatus.startsWith("Update available")
                 ) {
@@ -1120,11 +1139,15 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                         compact = true,
                     )
                     GradientButton(
-                        text = if (downloading) "Downloading…" else "Update now",
+                        text = when {
+                            installing -> "Installing…"
+                            downloading -> "Downloading…"
+                            else -> "Update now"
+                        },
                         onClick = { vm.downloadAndInstallUpdate() },
                         modifier = Modifier.weight(1.35f),
                         compact = true,
-                        enabled = !downloading,
+                        enabled = !busy,
                     )
                 }
             }

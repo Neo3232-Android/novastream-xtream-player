@@ -53,6 +53,25 @@ object InstallStatusPolicy {
     fun shouldAbandon(sealed: Boolean, ageMs: Long): Boolean =
         !sealed || ageMs > STALE_SEALED_MS
 
+    /** Map raw session progress (0f..1f, after staging) into
+     *  the dialog percent: staging owns 0..30, the system
+     *  install owns 30..100. Monotonic, clamped. */
+    const val STAGING_BAND = 30
+    private const val INSTALL_BAND = 70
+    private const val FULL_PERCENT = 100
+
+    fun installPercent(sessionProgress: Float): Int =
+        (STAGING_BAND +
+            (sessionProgress.coerceIn(0f, 1f) * INSTALL_BAND)
+                .toInt())
+            .coerceIn(STAGING_BAND, FULL_PERCENT)
+
+    /** Staging-copy percent into the same 0..30 band. */
+    fun stagingPercent(copied: Long, total: Long): Int =
+        if (total <= 0L) 0
+        else ((copied.coerceIn(0L, total) * STAGING_BAND) /
+            total).toInt().coerceIn(0, STAGING_BAND)
+
     fun isFailure(status: Int): Boolean =
         status != PackageInstaller.STATUS_SUCCESS &&
             status != PackageInstaller.STATUS_PENDING_USER_ACTION
