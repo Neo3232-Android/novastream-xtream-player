@@ -24,7 +24,7 @@ class V218ScrollFrameTest {
     @Test fun motionStateIsolatedFromCardBody() {
         val c = read("ui/src/main/java/com/neo/novastream/ui/Components.kt")
         assertTrue(c.contains("fun CardMotionBox"))
-        assertTrue(c.contains("LaunchedEffect(motionKey)"))
+        assertTrue(c.contains("LaunchedEffect(motionKey, entranceGate)"))
         assertTrue(c.contains("dampingRatio = 0.42f"))
         assertTrue(c.contains("stiffness = 240f"))
     }

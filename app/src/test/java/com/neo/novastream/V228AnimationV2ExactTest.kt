@@ -18,7 +18,7 @@ class V228AnimationV2ExactTest {
         )
         assertFalse(c.contains("onFirstVisible"))
         assertFalse(c.contains("onGloballyPositioned"))
-        assertTrue(c.contains("LaunchedEffect(motionKey)"))
+        assertTrue(c.contains("LaunchedEffect(motionKey, entranceGate)"))
         assertTrue(c.contains("dampingRatio = 0.42f"))
         assertTrue(c.contains("stiffness = 240f"))
         assertTrue(c.contains("translationY = rest * 190f"))
