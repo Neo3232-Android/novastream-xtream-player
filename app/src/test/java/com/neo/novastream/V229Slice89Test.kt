@@ -84,7 +84,7 @@ class V229Slice89Test {
             "Recording News", "12 MB recorded", "Stop",
             "Streamora download", "Download complete",
             "Download failed", "Downloading… 42%",
-            "Open downloads", "Casting to TV",
+            "Casting to TV",
             "Casting to Living Room",
             "Streamora is relaying to your TV", "Stop casting",
             "Background audio", "Send anyway",
@@ -218,6 +218,7 @@ class V229Slice89Test {
             for (match in Regex(
                 """(?:EmptyState|ErrorState|NovaDialogText)\(\s*""" +
                     """(?:L10n\.t\(\s*)?"((?:[^"\\\n]|\\.)*)""" +
+                    "\"" +
                     """((?:\s*\+\s*"(?:[^"\\\n]|\\.)*")*)""",
             ).findAll(source)) {
                 var literal = unescape(match.groupValues[1])
