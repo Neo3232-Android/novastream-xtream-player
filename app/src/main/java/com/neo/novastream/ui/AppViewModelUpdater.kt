@@ -146,6 +146,28 @@ fun AppViewModel.installedVersion(): String = runCatching {
         .versionName.orEmpty()
 }.getOrDefault("")
 
+/**
+ * Self-update kills the process; the persisted install result
+ * is reported on next launch/foreground instead of dying as a
+ * generic error (v1.2.234). True when a failure message wins
+ * this round (consumed once); installing/confirmation returns
+ * false so the update dialog stays reachable for recovery.
+ */
+private fun AppViewModel.surfaceInstallResult(): Boolean {
+    val message = runCatching {
+        InstallStatusStore.consumeMessage(
+            getApplication<Application>(), installedVersion(),
+        )
+    }.getOrNull() ?: return false
+    _updateState.update {
+        it.copy(updateProgress = -1, updateStatus = message)
+    }
+    return !message.startsWith("Updated to") &&
+        message != "Update installed" &&
+        message != "Installing update…" &&
+        !message.startsWith("Confirm the update")
+}
+
 /** Last automatic check (in-memory only, brief de-dupe). */
 @Volatile private var lastAutoUpdateCheckMs = 0L
 
@@ -168,27 +190,7 @@ fun AppViewModel.installedVersion(): String = runCatching {
  */
 suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
     if (_updateState.value.updateChecking) return
-    // Self-update kills the process; the persisted install
-    // result is reported here on the next launch/foreground
-    // instead of dying as a generic error (v1.2.234).
-    val installMessage = runCatching {
-        InstallStatusStore.consumeMessage(
-            getApplication<Application>(), installedVersion(),
-        )
-    }.getOrNull()
-    if (installMessage != null) {
-        _updateState.update {
-            it.copy(updateProgress = -1, updateStatus = installMessage)
-        }
-        // A failure message wins this round (consumed once);
-        // installing/confirmation continues so the update
-        // dialog stays reachable for session recovery.
-        val isFailure = !installMessage.startsWith("Updated to") &&
-            installMessage != "Update installed" &&
-            installMessage != "Installing update…" &&
-            !installMessage.startsWith("Confirm the update")
-        if (isFailure) return
-    }
+    if (surfaceInstallResult()) return
     // Batch D: automatic checks wait on metered data while
     // Data saver is on; a manual tap always checks.
     if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
