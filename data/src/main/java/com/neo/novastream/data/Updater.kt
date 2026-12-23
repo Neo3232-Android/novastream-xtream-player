@@ -730,7 +730,7 @@ object Updater {
             ) {
                 return@withContext InstallResult.NeedsPermission
             }
-            runCatching {
+            runCatching<InstallResult> {
                 val pm = context.packageManager
                 val flags = InstallStatusPolicy.archiveFlags(
                     Build.VERSION.SDK_INT,
@@ -865,7 +865,8 @@ object Updater {
                 .mySessions.firstOrNull { it.isSealed }
                 ?: return@runCatching false
             val intent = session.createDetailsIntent()
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ?: return@runCatching false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             true
         }.getOrDefault(false)
