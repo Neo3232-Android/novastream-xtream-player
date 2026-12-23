@@ -795,8 +795,7 @@ object Updater {
                     }
                 }
                 if (alreadyInstalling) {
-                    return@runCatching
-                        InstallResult.AlreadyInstalling
+                    return@runCatching InstallResult.AlreadyInstalling
                 }
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL,
