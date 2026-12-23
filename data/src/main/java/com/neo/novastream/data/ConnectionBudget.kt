@@ -137,11 +137,22 @@ object ConnectionBudget {
      * hidden instead of opening an empty guide. A null catalog
      * (still loading) is "unknown", not "no EPG".
      */
-    fun hasEpgData(catalog: Catalog?): Boolean =
-        catalog == null || catalog.epgUrl.isNotBlank() ||
+    @Volatile private var epgMemoCatalog: Catalog? = null
+    @Volatile private var epgMemoResult: Boolean = false
+
+    fun hasEpgData(catalog: Catalog?): Boolean {
+        if (catalog == null) return true
+        // Memoized by identity: this runs in composition and
+        // must never rescan the live catalog per recomposition.
+        if (epgMemoCatalog === catalog) return epgMemoResult
+        val result = catalog.epgUrl.isNotBlank() ||
             catalog.live.any {
                 it.epgChannelId.isNotBlank() || it.tvArchive
             }
+        epgMemoCatalog = catalog
+        epgMemoResult = result
+        return result
+    }
 
     // ---- Live registry (leases held by running work) ----
 

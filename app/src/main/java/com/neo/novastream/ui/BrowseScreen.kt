@@ -120,6 +120,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -973,6 +974,19 @@ fun BrowseScreen(
                     }
                 }
             }
+            val staggeredVisibleKeys = remember {
+                mutableStateOf<Set<String>>(emptySet())
+            }
+            LaunchedEffect(staggeredState) {
+                snapshotFlow {
+                    staggeredState.layoutInfo.visibleItemsInfo
+                        .mapNotNull { it.key as? String }.toSet()
+                }.collect { staggeredVisibleKeys.value = it }
+            }
+            CompositionLocalProvider(
+                com.neo.novastream.ui.LocalEntranceVisibleKeys provides
+                    staggeredVisibleKeys,
+            ) {
             LazyVerticalStaggeredGrid(
                 state = staggeredState,
                 columns = StaggeredGridCells.Fixed(
@@ -1015,6 +1029,7 @@ fun BrowseScreen(
                     browseCard(item, -1, true)
                 }
             }
+            }
         } else if (grid) { // Live grid
             val gridState = scroll.gridState
             LaunchedEffect(gridState, sorted.size) {
@@ -1030,6 +1045,19 @@ fun BrowseScreen(
                     }
                 }
             }
+            val gridVisibleKeys = remember {
+                mutableStateOf<Set<String>>(emptySet())
+            }
+            LaunchedEffect(gridState) {
+                snapshotFlow {
+                    gridState.layoutInfo.visibleItemsInfo
+                        .mapNotNull { it.key as? String }.toSet()
+                }.collect { gridVisibleKeys.value = it }
+            }
+            CompositionLocalProvider(
+                com.neo.novastream.ui.LocalEntranceVisibleKeys provides
+                    gridVisibleKeys,
+            ) {
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(slice.settings.gridColumns.coerceIn(2, 6)),
@@ -1057,6 +1085,7 @@ fun BrowseScreen(
                     browseCard(windowed[index], index, false)
                 }
             }
+            }
         } else {
             val listState = scroll.listState
             LaunchedEffect(listState, sorted.size) {
@@ -1072,6 +1101,19 @@ fun BrowseScreen(
                     }
                 }
             }
+            val listVisibleKeys = remember {
+                mutableStateOf<Set<String>>(emptySet())
+            }
+            LaunchedEffect(listState) {
+                snapshotFlow {
+                    listState.layoutInfo.visibleItemsInfo
+                        .mapNotNull { it.key as? String }.toSet()
+                }.collect { listVisibleKeys.value = it }
+            }
+            CompositionLocalProvider(
+                com.neo.novastream.ui.LocalEntranceVisibleKeys provides
+                    listVisibleKeys,
+            ) {
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 20.dp),
@@ -1089,6 +1131,7 @@ fun BrowseScreen(
                 ) { index ->
                     browseRow(windowed[index], index)
                 }
+            }
             }
         }
     }

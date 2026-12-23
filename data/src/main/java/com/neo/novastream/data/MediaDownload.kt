@@ -298,6 +298,12 @@ object MediaDownloads {
  * logged (only a credential-redacted identity hash of it is,
  * in the .part sidecar; see [SegmentedDownloader.partIdentity]).
  */
+/** Download gate blocked mid-transfer: close the provider
+ *  socket and resume later instead of holding it open while
+ *  waiting (v1.2.231 — a held socket starved playback on a
+ *  max-1 account: player black spinner). */
+class GateYieldException : Exception("gate yield")
+
 object SegmentedDownloader {
 
     private val client = OkHttpClient.Builder()
@@ -984,6 +990,11 @@ object SegmentedDownloader {
                 throw e // retrying the same URL won't fix HTML
             } catch (e: GoneException) {
                 throw e
+            } catch (e: GateYieldException) {
+                // Socket already closed by use{}; wait outside
+                // the response, resume from written. Not a
+                // failed attempt.
+                delay(1_000L)
             } catch (e: Exception) {
                 attempt++
                 if (attempt > 8) throw e
@@ -1112,6 +1123,8 @@ object SegmentedDownloader {
                 throw e // handled by caller: part deleted, no retry
             } catch (e: GoneException) {
                 throw e
+            } catch (e: GateYieldException) {
+                delay(1_000L)
             } catch (e: Exception) {
                 attempt++
                 if (attempt > 6) return false
@@ -1457,7 +1470,7 @@ class MediaDownloadService : Service() {
                         headers = headers,
                         maxConnections = segmentCap,
                         fallbackUrl = fallbackUrl,
-                        gate = { gateSession.awaitAllowed() },
+                        gate = { gateSession.awaitAllowed(yieldSocket = true) },
                         limiter = gateSession.limiter,
                     ) { doneBytes, totalBytes ->
                         MediaDownloads.update(
@@ -1687,7 +1700,7 @@ class MediaDownloadService : Service() {
             }
         }
 
-        suspend fun awaitAllowed() {
+        suspend fun awaitAllowed(yieldSocket: Boolean = false) {
             refreshSettings()
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -1744,6 +1757,10 @@ class MediaDownloadService : Service() {
                         ),
                     )
                 }
+                // Mid-transfer: never wait holding the provider
+                // socket. Throw so the segment closes its
+                // response and resumes by Range when allowed.
+                if (yieldSocket) throw GateYieldException()
                 delay(1_000L)
                 refreshSettings()
             }

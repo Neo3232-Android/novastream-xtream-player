@@ -49,6 +49,9 @@ data class ReleaseInfo(
  * the GitHub API before the installer is launched. Nothing ever installs
  * without an explicit user tap.
  */
+// One updater API surface: fetch + resumable download +
+// session install; split is audit item 10, not this fix.
+@Suppress("LargeClass")
 object Updater {
 
     // Public download-only repo (no source); code repo is private.

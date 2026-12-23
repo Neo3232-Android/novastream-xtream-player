@@ -1193,7 +1193,13 @@ fun NovaApp(vm: AppViewModel) {
                         ConnectionBudget.Use.PLAYBACK,
                     )
                 }
-            onDispose { lease?.close() }
+            com.neo.novastream.data.BackgroundWorkGate
+                .onPlaybackActiveChanged(currentPlay != null)
+            onDispose {
+                lease?.close()
+                com.neo.novastream.data.BackgroundWorkGate
+                    .onPlaybackActiveChanged(false)
+            }
         }
         if (currentPlay != null) {
             // Channel drawer data (Batch B): visibility-filtered

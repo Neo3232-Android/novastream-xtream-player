@@ -20,7 +20,11 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +38,23 @@ import com.neo.novastream.data.StreamItem
 
 // Animation v2 + press/heart motion, extracted verbatim from
 // Components.kt (audit J). Same package; behaviour/design exact.
+
+/**
+ * Visible-entry gate (v1.2.231): a lazy container publishes the
+ * keys it currently shows (one snapshotFlow per grid, from
+ * layoutInfo.visibleItemsInfo). cardMotion starts the exact
+ * Animation v2 spring when its key first becomes visible
+ * instead of on compose. Lazy prefetch composes cards about a
+ * row ahead; on a SLOW scroll the ~0.7s spring finished
+ * offscreen and cards arrived barely animating (Mohammed GT 6
+ * verdict, v1.2.229), while fast scrolls caught it mid-bounce.
+ * This is NOT the v1.2.216/217 first-visible gate: no per-card
+ * layout callback, no waiting for full placement — partial
+ * visibility starts the same spring/transforms immediately.
+ * Null (Home rows, detail, dialogs) keeps start-on-compose.
+ */
+val LocalEntranceVisibleKeys =
+    compositionLocalOf<State<Set<String>>?> { null }
 // ------------------------------------------------------------ animation
 
 /**
@@ -200,10 +221,8 @@ fun Modifier.cardMotion(
     var entranceDone by remember(motionKey) {
         mutableStateOf(!animateEntrance)
     }
-    // v1.2.228: exact Animation v2 timing restored (see
-    // bouncyEntrance) — start on compose, no first-visible
-    // gate, no per-card layout callback while scrolling.
-    LaunchedEffect(motionKey) {
+    val entranceGate = LocalEntranceVisibleKeys.current
+    LaunchedEffect(motionKey, entranceGate) {
         // Dwell prefetch merged into this effect as a child
         // (per-card effect merge): same 500ms settled gate,
         // runs in parallel with the bounce below.
@@ -214,6 +233,15 @@ fun Modifier.cardMotion(
             }
         }
         if (animateEntrance && AnimationPrefs.bouncy) {
+            // Wait for first (partial) visibility when the
+            // container publishes it; safety timeout so a
+            // stale gate can never strand a card tilted.
+            if (entranceGate != null) {
+                kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                    snapshotFlow { motionKey in entranceGate.value }
+                        .first { it }
+                }
+            }
             if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
                 1f,

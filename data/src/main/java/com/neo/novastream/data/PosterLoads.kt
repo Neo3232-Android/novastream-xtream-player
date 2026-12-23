@@ -90,6 +90,14 @@ object BackgroundWorkGate {
     const val SETTLE_MS = 2_500L
 
     private val scrolling = AtomicBoolean(false)
+    private val playbackActive = AtomicBoolean(false)
+
+    /** Player open: background metadata/prefetch yields so
+     *  first-frame buffering gets full bandwidth/CPU. */
+    fun onPlaybackActiveChanged(active: Boolean) {
+        playbackActive.set(active)
+        activityVersion.value += 1
+    }
     private val lastScrollActivityMs = AtomicLong(0L)
     // Signal instead of 120ms polling per waiter (v1.2.217):
     // dozens of badge/fallback coroutines each polled during
@@ -133,7 +141,8 @@ object BackgroundWorkGate {
             nowMs - lastPosterActivityMs >= settleMs
     }
 
-    fun canRunNow(urgent: Boolean = false): Boolean = canRun(
+    fun canRunNow(urgent: Boolean = false): Boolean =
+        !playbackActive.get() && canRun(
         nowMs = System.currentTimeMillis(),
         scrollingNow = scrolling.get(),
         lastScrollActivityMs = lastScrollActivityMs.get(),
@@ -151,7 +160,8 @@ object BackgroundWorkGate {
                 SETTLE_MS - (now - lastScrollActivityMs.get()),
                 SETTLE_MS - (now - PosterLoads.lastActivityMs()),
             )
-            if (scrolling.get() || PosterLoads.pending.get() > 0) {
+            if (scrolling.get() || playbackActive.get() ||
+                PosterLoads.pending.get() > 0) {
                 activityVersion.first { it != seen }
             } else {
                 withTimeoutOrNull(remaining.coerceAtLeast(1L)) {
