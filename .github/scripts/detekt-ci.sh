@@ -21,6 +21,17 @@
 # the code or suppress at the site with a reason.
 set -euo pipefail
 
+# Reviewed regeneration (structure batch): set
+# DETEKT_REGENERATE=1 in the workflow for ONE run after
+# verbatim file moves change baseline IDs; download the
+# detekt-baselines artifact, review the diff + counts,
+# commit, then remove the env. Never leave it on.
+if [ "${DETEKT_REGENERATE:-}" = "1" ]; then
+  echo "::warning::regenerating detekt baselines for review"
+  ./gradlew detektBaseline --stacktrace
+  exit 0
+fi
+
 shopt -s nullglob
 baselines=(config/detekt/baseline-*.xml)
 if [ "${#baselines[@]}" -eq 0 ]; then
