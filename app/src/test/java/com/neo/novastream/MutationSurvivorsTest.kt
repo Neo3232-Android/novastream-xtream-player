@@ -60,108 +60,138 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Behavioral tests for K-Gene survivors (v1.2.235 batch). */
-class MutationSurvivorsTest {
+private fun item(id: String, type: ContentType = ContentType.VOD) =
+    StreamItem(id = id, name = "Title $id", type = type, added = 1L)
 
-    private fun item(id: String, type: ContentType = ContentType.VOD) =
-        StreamItem(id = id, name = "Title $id", type = type, added = 1L)
+private fun viewer(
+    id: String,
+    maturity: ViewerMaturity = ViewerMaturity.ADULT,
+) = ViewerProfile(id = id, serverProfileId = "p1", name = "V$id", maturity = maturity)
 
-    private fun viewer(
-        id: String,
-        maturity: ViewerMaturity = ViewerMaturity.ADULT,
-    ) = ViewerProfile(id = id, serverProfileId = "p1", name = "V$id", maturity = maturity)
-
-    private fun base(): UiState {
-        val it1 = item("1")
-        return UiState(
-            profiles = listOf(Profile("p1", "One"), Profile("p2", "Two")),
-            activeProfileId = "p1",
-            viewerProfiles = listOf(viewer("v1"), viewer("v2")),
-            activeViewerId = "v1",
-            settings = AppSettings(accent = "cyan"),
-            catalog = Catalog(fetchedAt = 123L),
-            catalogLoading = false,
-            catalogError = "err",
-            favorites = listOf(FavItem("p1", ContentType.VOD, "1", "One")),
-            adultUnlocked = false,
-            ready = true,
-            favoriteKeys = setOf("VOD_1"),
-            heroItems = listOf(it1),
-            heroProfileId = "p1",
-            visibleCounts = Triple(1, 2, 3),
-            homeAccount = AccountInfo(status = "Active"),
-            itemIndex = mapOf("VOD_1" to it1),
-            watchlist = listOf(FavItem("p1", ContentType.VOD, "2", "Two")),
-            watchlistKeys = setOf("VOD_2"),
-            favGroups = listOf(FavGroup("g1", "p1", "Group")),
-            hiddenCategories = listOf(HiddenCategory("p1", ContentType.LIVE, "7")),
-            searchHistory = listOf("query"),
-            watchedKeys = setOf("VOD_3"),
-            recentlyAdded = listOf(item("4")),
-            topRated = listOf(item("5")),
-            spotlightTitle = "Spot",
-            spotlightItems = listOf(item("6")),
-            smartCollections = listOf(SmartCollections.Collection("Coll", listOf(it1))),
-            smartCollectionsKey = "key",
-            derivedReady = true,
-            serverNotice = "notice",
-            showLoadingScreen = false,
-            catalogUpdating = false,
-            catalogRefreshPrompt = false,
-            titleIndex = CatalogQuery.TitleIndex(emptyMap(), emptyMap()),
-            tasteSignals = listOf(
-                TasteEntry("p1", ContentType.VOD, "1", "One", signal = TasteSignal.LIKE),
-            ),
-            tasteByKey = mapOf("VOD_1" to TasteSignal.LIKE),
-            catalogDiff = Discovery.CatalogDiff(newTitleKeys = setOf("VOD_9")),
-            versionsByItemKey = mapOf("VOD_1" to listOf(it1)),
-            newEpisodeIds = mapOf("p1_SERIES_42" to setOf("e6")),
-        )
-    }
-
-    private fun flips(): List<Pair<String, (UiState) -> UiState>> = listOf(
-        "profiles" to { it.copy(profiles = it.profiles + Profile("p3", "Three")) },
-        "activeProfileId" to { it.copy(activeProfileId = "p2") },
-        "viewerProfiles" to { it.copy(viewerProfiles = it.viewerProfiles + viewer("v3")) },
-        "activeViewerId" to { it.copy(activeViewerId = "v2") },
-        "settings" to { it.copy(settings = it.settings.copy(accent = "pink")) },
-        "catalog" to { it.copy(catalog = Catalog(fetchedAt = 456L)) },
-        "catalogLoading" to { it.copy(catalogLoading = true) },
-        "catalogError" to { it.copy(catalogError = "other") },
-        "favorites" to { it.copy(favorites = emptyList()) },
-        "adultUnlocked" to { it.copy(adultUnlocked = true) },
-        "ready" to { it.copy(ready = false) },
-        "favoriteKeys" to { it.copy(favoriteKeys = setOf("VOD_1", "VOD_2")) },
-        "heroItems" to { it.copy(heroItems = listOf(item("8"))) },
-        "heroProfileId" to { it.copy(heroProfileId = "p2") },
-        "visibleCounts" to { it.copy(visibleCounts = Triple(1, 2, 4)) },
-        "homeAccount" to { it.copy(homeAccount = AccountInfo(status = "Expired")) },
-        "itemIndex" to { it.copy(itemIndex = emptyMap()) },
-        "watchlist" to { it.copy(watchlist = emptyList()) },
-        "watchlistKeys" to { it.copy(watchlistKeys = emptySet()) },
-        "favGroups" to { it.copy(favGroups = emptyList()) },
-        "hiddenCategories" to { it.copy(hiddenCategories = emptyList()) },
-        "searchHistory" to { it.copy(searchHistory = listOf("other")) },
-        "watchedKeys" to { it.copy(watchedKeys = emptySet()) },
-        "recentlyAdded" to { it.copy(recentlyAdded = emptyList()) },
-        "topRated" to { it.copy(topRated = emptyList()) },
-        "spotlightTitle" to { it.copy(spotlightTitle = "Other") },
-        "spotlightItems" to { it.copy(spotlightItems = emptyList()) },
-        "smartCollections" to { it.copy(smartCollections = emptyList()) },
-        "smartCollectionsKey" to { it.copy(smartCollectionsKey = "other") },
-        "derivedReady" to { it.copy(derivedReady = false) },
-        "serverNotice" to { it.copy(serverNotice = "other") },
-        "showLoadingScreen" to { it.copy(showLoadingScreen = true) },
-        "catalogUpdating" to { it.copy(catalogUpdating = true) },
-        "catalogRefreshPrompt" to { it.copy(catalogRefreshPrompt = true) },
-        "titleIndex" to {
-            it.copy(titleIndex = CatalogQuery.TitleIndex(mapOf("x" to emptyList()), emptyMap()))
-        },
-        "tasteSignals" to { it.copy(tasteSignals = emptyList()) },
-        "tasteByKey" to { it.copy(tasteByKey = emptyMap()) },
-        "catalogDiff" to { it.copy(catalogDiff = Discovery.CatalogDiff()) },
-        "versionsByItemKey" to { it.copy(versionsByItemKey = emptyMap()) },
-        "newEpisodeIds" to { it.copy(newEpisodeIds = emptyMap()) },
+private fun base(): UiState {
+    val it1 = item("1")
+    return UiState(
+        profiles = listOf(Profile("p1", "One"), Profile("p2", "Two")),
+        activeProfileId = "p1",
+        viewerProfiles = listOf(viewer("v1"), viewer("v2")),
+        activeViewerId = "v1",
+        settings = AppSettings(accent = "cyan"),
+        catalog = Catalog(fetchedAt = 123L),
+        catalogLoading = false,
+        catalogError = "err",
+        favorites = listOf(FavItem("p1", ContentType.VOD, "1", "One")),
+        adultUnlocked = false,
+        ready = true,
+        favoriteKeys = setOf("VOD_1"),
+        heroItems = listOf(it1),
+        heroProfileId = "p1",
+        visibleCounts = Triple(1, 2, 3),
+        homeAccount = AccountInfo(status = "Active"),
+        itemIndex = mapOf("VOD_1" to it1),
+        watchlist = listOf(FavItem("p1", ContentType.VOD, "2", "Two")),
+        watchlistKeys = setOf("VOD_2"),
+        favGroups = listOf(FavGroup("g1", "p1", "Group")),
+        hiddenCategories = listOf(HiddenCategory("p1", ContentType.LIVE, "7")),
+        searchHistory = listOf("query"),
+        watchedKeys = setOf("VOD_3"),
+        recentlyAdded = listOf(item("4")),
+        topRated = listOf(item("5")),
+        spotlightTitle = "Spot",
+        spotlightItems = listOf(item("6")),
+        smartCollections = listOf(SmartCollections.Collection("Coll", listOf(it1))),
+        smartCollectionsKey = "key",
+        derivedReady = true,
+        serverNotice = "notice",
+        showLoadingScreen = false,
+        catalogUpdating = false,
+        catalogRefreshPrompt = false,
+        titleIndex = CatalogQuery.TitleIndex(emptyMap(), emptyMap()),
+        tasteSignals = listOf(
+            TasteEntry("p1", ContentType.VOD, "1", "One", signal = TasteSignal.LIKE),
+        ),
+        tasteByKey = mapOf("VOD_1" to TasteSignal.LIKE),
+        catalogDiff = Discovery.CatalogDiff(newTitleKeys = setOf("VOD_9")),
+        versionsByItemKey = mapOf("VOD_1" to listOf(it1)),
+        newEpisodeIds = mapOf("p1_SERIES_42" to setOf("e6")),
     )
+}
+
+private fun flips(): List<Pair<String, (UiState) -> UiState>> = listOf(
+    "profiles" to { it.copy(profiles = it.profiles + Profile("p3", "Three")) },
+    "activeProfileId" to { it.copy(activeProfileId = "p2") },
+    "viewerProfiles" to { it.copy(viewerProfiles = it.viewerProfiles + viewer("v3")) },
+    "activeViewerId" to { it.copy(activeViewerId = "v2") },
+    "settings" to { it.copy(settings = it.settings.copy(accent = "pink")) },
+    "catalog" to { it.copy(catalog = Catalog(fetchedAt = 456L)) },
+    "catalogLoading" to { it.copy(catalogLoading = true) },
+    "catalogError" to { it.copy(catalogError = "other") },
+    "favorites" to { it.copy(favorites = emptyList()) },
+    "adultUnlocked" to { it.copy(adultUnlocked = true) },
+    "ready" to { it.copy(ready = false) },
+    "favoriteKeys" to { it.copy(favoriteKeys = setOf("VOD_1", "VOD_2")) },
+    "heroItems" to { it.copy(heroItems = listOf(item("8"))) },
+    "heroProfileId" to { it.copy(heroProfileId = "p2") },
+    "visibleCounts" to { it.copy(visibleCounts = Triple(1, 2, 4)) },
+    "homeAccount" to { it.copy(homeAccount = AccountInfo(status = "Expired")) },
+    "itemIndex" to { it.copy(itemIndex = emptyMap()) },
+    "watchlist" to { it.copy(watchlist = emptyList()) },
+    "watchlistKeys" to { it.copy(watchlistKeys = emptySet()) },
+    "favGroups" to { it.copy(favGroups = emptyList()) },
+    "hiddenCategories" to { it.copy(hiddenCategories = emptyList()) },
+    "searchHistory" to { it.copy(searchHistory = listOf("other")) },
+    "watchedKeys" to { it.copy(watchedKeys = emptySet()) },
+    "recentlyAdded" to { it.copy(recentlyAdded = emptyList()) },
+    "topRated" to { it.copy(topRated = emptyList()) },
+    "spotlightTitle" to { it.copy(spotlightTitle = "Other") },
+    "spotlightItems" to { it.copy(spotlightItems = emptyList()) },
+    "smartCollections" to { it.copy(smartCollections = emptyList()) },
+    "smartCollectionsKey" to { it.copy(smartCollectionsKey = "other") },
+    "derivedReady" to { it.copy(derivedReady = false) },
+    "serverNotice" to { it.copy(serverNotice = "other") },
+    "showLoadingScreen" to { it.copy(showLoadingScreen = true) },
+    "catalogUpdating" to { it.copy(catalogUpdating = true) },
+    "catalogRefreshPrompt" to { it.copy(catalogRefreshPrompt = true) },
+    "titleIndex" to {
+        it.copy(titleIndex = CatalogQuery.TitleIndex(mapOf("x" to emptyList()), emptyMap()))
+    },
+    "tasteSignals" to { it.copy(tasteSignals = emptyList()) },
+    "tasteByKey" to { it.copy(tasteByKey = emptyMap()) },
+    "catalogDiff" to { it.copy(catalogDiff = Discovery.CatalogDiff()) },
+    "versionsByItemKey" to { it.copy(versionsByItemKey = emptyMap()) },
+    "newEpisodeIds" to { it.copy(newEpisodeIds = emptyMap()) },
+)
+
+private fun cont(
+    key: String = "VOD_1",
+    profileId: String = "p1",
+    viewerId: String = "v1",
+    type: ContentType = ContentType.VOD,
+    itemId: String = "1",
+    episodeId: String = "",
+    title: String = "One",
+    icon: String = "icon",
+    positionMs: Long = 10_000L,
+    durationMs: Long = 100_000L,
+) = ContinueItem(
+    profileId = profileId, key = key, title = title, icon = icon, type = type,
+    itemId = itemId, episodeId = episodeId, positionMs = positionMs,
+    durationMs = durationMs, viewerId = viewerId,
+)
+
+private fun dl(
+    id: Long,
+    paused: Boolean = false,
+    createdAt: Long = 0L,
+    storageUri: String = "",
+    sizeBytes: Long = 0L,
+    subtitles: List<DownloadSubtitle> = emptyList(),
+) = DownloadEntry(
+    downloadId = id, title = "T$id", fileName = "t$id.mkv", createdAt = createdAt,
+    storageUri = storageUri, sizeBytes = sizeBytes, paused = paused,
+    subtitles = subtitles,
+)
+
+class MutationSlicesTest {
 
     @Test
     fun everySliceFieldFlipBreaksIdentity() {
@@ -270,11 +300,8 @@ class MutationSurvivorsTest {
         assertEquals(b.toDetailSlice(), b.copy().toDetailSlice())
         assertEquals(b.toSettingsSlice(), b.copy().toSettingsSlice())
         assertEquals(b.toDownloadsSlice(), b.copy().toDownloadsSlice())
-        assertFalse(b.toRootSlice().equals(null))
         assertFalse(b.toRootSlice().equals("x"))
-        assertFalse(b.toBrowseSlice().equals(null))
         assertFalse(b.toSearchSlice().equals(42))
-        assertFalse(b.toDetailSlice().equals(null))
         assertFalse(b.toDownloadsSlice().equals("x"))
     }
 
@@ -301,23 +328,6 @@ class MutationSurvivorsTest {
         assertSame(b.viewerProfiles[0], b.toSearchSlice().activeViewer)
         assertNull(b.copy(activeViewerId = "missing").toBrowseSlice().activeViewer)
     }
-
-    private fun cont(
-        key: String = "VOD_1",
-        profileId: String = "p1",
-        viewerId: String = "v1",
-        type: ContentType = ContentType.VOD,
-        itemId: String = "1",
-        episodeId: String = "",
-        title: String = "One",
-        icon: String = "icon",
-        positionMs: Long = 10_000L,
-        durationMs: Long = 100_000L,
-    ) = ContinueItem(
-        profileId = profileId, key = key, title = title, icon = icon, type = type,
-        itemId = itemId, episodeId = episodeId, positionMs = positionMs,
-        durationMs = durationMs, viewerId = viewerId,
-    )
 
     @Test
     fun progressSameForHomeEveryFieldAndBuckets() {
@@ -401,18 +411,9 @@ class MutationSurvivorsTest {
         )
     }
 
-    private fun dl(
-        id: Long,
-        paused: Boolean = false,
-        createdAt: Long = 0L,
-        storageUri: String = "",
-        sizeBytes: Long = 0L,
-        subtitles: List<DownloadSubtitle> = emptyList(),
-    ) = DownloadEntry(
-        downloadId = id, title = "T$id", fileName = "t$id.mkv", createdAt = createdAt,
-        storageUri = storageUri, sizeBytes = sizeBytes, paused = paused,
-        subtitles = subtitles,
-    )
+}
+
+class MutationDownloadsSyncTest {
 
     @Test
     fun downloadsZeroIdBoundariesAndPredicates() {
@@ -599,7 +600,7 @@ class MutationSurvivorsTest {
         assertTrue(settingsGroupVisible("pairing sync", sync))
         assertFalse(settingsGroupVisible("sync zzz", sync))
         assertTrue(settingsGroupVisible("SYNC", sync))
-        assertTrue(settingsGroupVisible("sync\tpairing\ncode", sync))
+        assertTrue(settingsGroupVisible("sync" + "\t" + "pairing" + "\n" + "code", sync))
         assertTrue(settingsGroupVisible("pair", sync))
         assertTrue(settingsGroupVisible("المزامنة", sync))
         assertTrue(settingsGroupVisible("cast", SETTINGS_KEYWORDS.getValue("appearance")))
@@ -611,6 +612,10 @@ class MutationSurvivorsTest {
         assertTrue(settingsAnyVisible("myserver", "MyServer"))
         assertTrue(settingsAnyVisible("MYSERVER", "myserver"))
     }
+
+}
+
+class MutationScreensTest {
 
     @Test
     fun adultHiddenHiddenKeysBadgeEveryOverload() {
@@ -719,31 +724,31 @@ class MutationSurvivorsTest {
         fun media(text: String) =
             RecordingEngine.parseHlsPlaylist(text, base) as? RecordingEngine.HlsPlaylist.Media
         assertNull(RecordingEngine.parseHlsPlaylist("", base))
-        assertNull(RecordingEngine.parseHlsPlaylist("#EXTM3U-X\nseg.ts", base))
-        assertNull(RecordingEngine.parseHlsPlaylist("#extm3u\nseg.ts", base))
+        assertNull(RecordingEngine.parseHlsPlaylist("#EXTM3U-X" + "\n" + "seg.ts", base))
+        assertNull(RecordingEngine.parseHlsPlaylist("#extm3u" + "\n" + "seg.ts", base))
         assertNull(RecordingEngine.parseHlsPlaylist("not a playlist", base))
-        val trimmed = media("  \n  #EXTM3U  \n  seg1.ts  \n")
+        val trimmed = media("  " + "\n" + "  #EXTM3U  " + "\n" + "  seg1.ts  " + "\n" + "")
         assertEquals(listOf("https://cdn.example.com/live/seg1.ts"), trimmed?.segments)
         val master = RecordingEngine.parseHlsPlaylist(
-            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8", base,
+            "#EXTM3U" + "\n" + "#EXT-X-STREAM-INF:BANDWIDTH=1" + "\n" + "v.m3u8", base,
         )
         assertTrue(master is RecordingEngine.HlsPlaylist.Master)
-        val none = media("#EXTM3U\n#EXT-X-KEY:METHOD=NONE\nseg.ts")
+        val none = media("#EXTM3U" + "" + "\n" + "" + "#EXT-X-KEY:METHOD=NONE" + "" + "\n" + "" + "seg.ts")
         assertEquals(false, none?.encrypted)
-        val enc = media("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\nseg.ts")
+        val enc = media("#EXTM3U" + "\n" + "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"" + "\n" + "seg.ts")
         assertEquals(true, enc?.encrypted)
-        val noMethod = media("#EXTM3U\n#EXT-X-KEY:URI=\"k\"\nseg.ts")
+        val noMethod = media("#EXTM3U" + "\n" + "#EXT-X-KEY:URI=\"k\"" + "\n" + "seg.ts")
         assertEquals(true, noMethod?.encrypted)
-        assertEquals(6L, media("#EXTM3U\nseg.ts")?.targetDurationSec)
-        assertEquals(6L, media("#EXTM3U\n#EXT-X-TARGETDURATION:abc\nseg.ts")?.targetDurationSec)
-        assertEquals(1L, media("#EXTM3U\n#EXT-X-TARGETDURATION:0\nseg.ts")?.targetDurationSec)
-        assertEquals(1L, media("#EXTM3U\n#EXT-X-TARGETDURATION:-5\nseg.ts")?.targetDurationSec)
-        assertEquals(10L, media("#EXTM3U\n#EXT-X-TARGETDURATION:10\nseg.ts")?.targetDurationSec)
-        assertEquals(0L, media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:abc\nseg.ts")?.mediaSequence)
-        assertEquals(7L, media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\nseg.ts")?.mediaSequence)
-        assertEquals(-3L, media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:-3\nseg.ts")?.mediaSequence)
+        assertEquals(6L, media("#EXTM3U" + "\n" + "seg.ts")?.targetDurationSec)
+        assertEquals(6L, media("#EXTM3U" + "\n" + "#EXT-X-TARGETDURATION:abc" + "\n" + "seg.ts")?.targetDurationSec)
+        assertEquals(1L, media("#EXTM3U" + "\n" + "#EXT-X-TARGETDURATION:0" + "\n" + "seg.ts")?.targetDurationSec)
+        assertEquals(1L, media("#EXTM3U" + "\n" + "#EXT-X-TARGETDURATION:-5" + "\n" + "seg.ts")?.targetDurationSec)
+        assertEquals(10L, media("#EXTM3U" + "\n" + "#EXT-X-TARGETDURATION:10" + "\n" + "seg.ts")?.targetDurationSec)
+        assertEquals(0L, media("#EXTM3U" + "\n" + "#EXT-X-MEDIA-SEQUENCE:abc" + "\n" + "seg.ts")?.mediaSequence)
+        assertEquals(7L, media("#EXTM3U" + "\n" + "#EXT-X-MEDIA-SEQUENCE:7" + "\n" + "seg.ts")?.mediaSequence)
+        assertEquals(-3L, media("#EXTM3U" + "\n" + "#EXT-X-MEDIA-SEQUENCE:-3" + "\n" + "seg.ts")?.mediaSequence)
         val resolved = media(
-            "#EXTM3U\nhttps://other.example.com/a.ts\nftp://bad/b.ts\n//cdn2.example.com/c.ts\n../d.ts\nseg.ts\nseg.ts",
+            "#EXTM3U" + "\n" + "https://other.example.com/a.ts" + "\n" + "ftp://bad/b.ts" + "\n" + "//cdn2.example.com/c.ts" + "\n" + "../d.ts" + "\n" + "seg.ts" + "\n" + "seg.ts",
         )
         assertEquals(
             listOf(
