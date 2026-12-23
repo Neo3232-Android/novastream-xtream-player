@@ -284,7 +284,7 @@ object CastCredentialGuard {
      */
     // Fail-closed checklist; every branch is a distinct
     // credential shape that must stay explicit.
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
     fun isCredentialBearing(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return true

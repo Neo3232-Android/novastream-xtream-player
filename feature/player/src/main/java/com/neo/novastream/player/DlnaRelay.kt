@@ -55,6 +55,8 @@ import okhttp3.Request
 object DlnaRelay {
 
     private const val DEFAULT_CAPACITY = 4096
+    private const val ID_BYTES = 16
+    private const val REGISTRY_INITIAL_CAPACITY = 16
 
 
     data class Session(val url: String, val token: String)
@@ -124,12 +126,14 @@ object DlnaRelay {
     class SegmentRegistry(
         private val capacity: Int = DEFAULT_CAPACITY,
         private val idSupplier: () -> String = {
-            ByteArray(16).also { SecureRandom().nextBytes(it) }
+            ByteArray(ID_BYTES).also { SecureRandom().nextBytes(it) }
                 .joinToString("") { "%02x".format(it) }
         },
     ) {
         private val byId =
-            LinkedHashMap<String, String>(16, 0.75f, true)
+            LinkedHashMap<String, String>(
+                REGISTRY_INITIAL_CAPACITY, 0.75f, true,
+            )
         private val byUrl = HashMap<String, String>()
 
         @Synchronized
@@ -456,7 +460,11 @@ object DlnaRelay {
         return if (body.isEmpty()) {
             ""
         } else {
-            "WEBVTT" + "\n\n" + body + "\n"
+            buildString {
+                appendLine("WEBVTT")
+                appendLine()
+                appendLine(body)
+            }
         }
     }
 
