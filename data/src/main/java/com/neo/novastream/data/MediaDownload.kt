@@ -1140,6 +1140,34 @@ class MediaDownloadService : Service() {
     // is attached, and the first read happens in runDownload.
     private val store by lazy { Store(applicationContext) }
 
+    /** In-app language for notification text (v229 slice 8),
+     *  refreshed wherever settings are read; system locale
+     *  until the first read lands. */
+    @Volatile
+    private var notifArabic: Boolean =
+        java.util.Locale.getDefault().language == "ar"
+
+    private fun noteSettingsLanguage(settings: AppSettings?) {
+        if (settings != null) {
+            notifArabic = ReminderText.isArabic(
+                settings.appLanguage,
+                java.util.Locale.getDefault().language,
+            )
+        }
+    }
+
+    /** Locale-overridden context so download notification
+     *  strings resolve in the in-app language (:data cannot
+     *  depend on :ui's L10n dictionary). */
+    private fun localizedContext(): Context =
+        createConfigurationContext(
+            android.content.res.Configuration(
+                resources.configuration,
+            ).apply {
+                setLocale(ReminderText.locale(notifArabic))
+            },
+        )
+
     /**
      * Guards [activeCount], [latestStartId] and [destroyed].
      * Every onStartCommand reserves a slot (activeCount++) before
@@ -1178,7 +1206,30 @@ class MediaDownloadService : Service() {
                     when (intent.action) {
                         ACTION_PAUSE -> MediaDownloads.pause(actionId)
                         ACTION_RESUME -> MediaDownloads.resume(actionId)
-                        else -> MediaDownloads.stopAll(listOf(actionId))
+                        else -> {
+                            MediaDownloads.stopAll(listOf(actionId))
+                            // Persist the stop (audit slice 5):
+                            // without this the entry still looks
+                            // interrupted after process death and
+                            // auto-resumes against the user's tap.
+                            scope.launch {
+                                runCatching {
+                                    val entries =
+                                        store.downloads.first()
+                                    store.saveDownloads(
+                                        entries.map { entry ->
+                                            if (entry.downloadId ==
+                                                actionId
+                                            ) {
+                                                entry.copy(paused = true)
+                                            } else {
+                                                entry
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 synchronized(lifecycleLock) {
@@ -1362,6 +1413,10 @@ class MediaDownloadService : Service() {
         onFinished: (keepNotification: Boolean) -> Unit,
     ) {
         var keepNotification = false
+        // One connection budget (audit slice 4): the intent
+        // carries the account limit (unknown already folded to
+        // 1 by the caller).
+        ConnectionBudget.setProviderLimit(maxConnections)
         try {
             NetworkMonitor.ensureStarted(this)
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
@@ -1379,6 +1434,19 @@ class MediaDownloadService : Service() {
                 // ones behind it in a season queue.
                 gateSession.awaitAllowed()
                 MediaDownloads.gate.withPermit {
+                    // Re-check inside the serialize gate, then
+                    // cap segments to the budget playback/cast/
+                    // recording leave free, and hold that many
+                    // slots for the transfer.
+                    gateSession.awaitAllowed()
+                    val segmentCap = ConnectionBudget
+                        .remainingNow(ConnectionBudget.Use.DOWNLOAD)
+                        .coerceIn(1, maxConnections.coerceAtLeast(1))
+                    gateSession.segmentCount = segmentCap
+                    val lease = ConnectionBudget.acquire(
+                        ConnectionBudget.Use.DOWNLOAD, segmentCap,
+                    )
+                    try {
                     MediaDownloads.update(
                         id, MediaDownloadProgress(state = "running"),
                     )
@@ -1387,7 +1455,7 @@ class MediaDownloadService : Service() {
                         dest = dest,
                         userAgent = userAgent,
                         headers = headers,
-                        maxConnections = maxConnections,
+                        maxConnections = segmentCap,
                         fallbackUrl = fallbackUrl,
                         gate = { gateSession.awaitAllowed() },
                         limiter = gateSession.limiter,
@@ -1414,6 +1482,9 @@ class MediaDownloadService : Service() {
                             )
                         }
                     }
+                    } finally {
+                        lease.close()
+                    }
                 }
             }
             val ok = outcome == DownloadOutcome.SUCCESS
@@ -1428,6 +1499,7 @@ class MediaDownloadService : Service() {
                 val settings = runCatching {
                     store.settings.first()
                 }.getOrNull()
+                noteSettingsLanguage(settings)
                 val folder = settings?.downloadFolderUri.orEmpty()
                 if (folder.isNotBlank() &&
                     DownloadStorage.hasFolderGrant(this, folder)
@@ -1547,6 +1619,12 @@ class MediaDownloadService : Service() {
         private var settingsReadAtMs = 0L
         private var lastReason: String? = null
 
+        /** Parallel segments this download is using (set once
+         *  the transfer starts); the budget gate pauses it
+         *  when a higher-priority stream needs those slots. */
+        @Volatile
+        var segmentCount: Int = 1
+
         val limiter = RateLimiter(
             limitBytesPerSec = {
                 settings.downloadSpeedLimitKbps
@@ -1559,7 +1637,10 @@ class MediaDownloadService : Service() {
             if (!force && now - settingsReadAtMs < 2_000L) return
             settingsReadAtMs = now
             runCatching { store.settings.first() }
-                .getOrNull()?.let { settings = it }
+                .getOrNull()?.let {
+                    settings = it
+                    noteSettingsLanguage(it)
+                }
             if (settings.downloadStorageLimitMb > 0) {
                 runCatching { store.downloads.first() }
                     .getOrNull()?.let { entries ->
@@ -1616,6 +1697,8 @@ class MediaDownloadService : Service() {
                     NetworkMonitor.current(this@MediaDownloadService),
                     pausedByUser = paused,
                 ) ?: storageCapReason()
+                    ?: ConnectionBudget
+                        .downloadBlockReasonNow(segmentCount)
                 if (reason == null) {
                     if (lastReason != null) {
                         lastReason = null
@@ -1705,7 +1788,10 @@ class MediaDownloadService : Service() {
             if (manager.getNotificationChannel(CHANNEL) == null) {
                 manager.createNotificationChannel(
                     NotificationChannel(
-                        CHANNEL, "Downloads",
+                        CHANNEL,
+                        localizedContext().getString(
+                            R.string.download_channel_name,
+                        ),
                         NotificationManager.IMPORTANCE_LOW,
                     )
                 )
@@ -1751,13 +1837,51 @@ class MediaDownloadService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or
                     PendingIntent.FLAG_IMMUTABLE,
             )
+        val localized = localizedContext()
+        // Known English status frames map to resources;
+        // user content (folder names) passes through.
+        val localizedStatus = when (statusText) {
+            null -> null
+            "Download complete" -> localized.getString(
+                R.string.download_complete,
+            )
+            "Download failed" -> localized.getString(
+                R.string.download_failed,
+            )
+            "Not enough free space" -> localized.getString(
+                R.string.download_no_space,
+            )
+            "Paused — tap Resume to continue." ->
+                localized.getString(R.string.download_paused_reason)
+            "Waiting for Wi-Fi (Wi-Fi-only downloads)." ->
+                localized.getString(R.string.download_waiting_wifi)
+            "Waiting for an unmetered connection — " +
+                "Data saver is on and this network is metered." ->
+                localized.getString(
+                    R.string.download_waiting_unmetered,
+                )
+            else -> statusText
+        }
         return builder
-            .setContentTitle(title.ifBlank { "Streamora download" })
+            .setContentTitle(
+                title.ifBlank {
+                    localized.getString(
+                        R.string.download_default_title,
+                    )
+                },
+            )
             .setContentText(
-                statusText ?: when {
-                    done -> "Download complete"
-                    ongoing -> "Downloading… $percent%"
-                    else -> "Download failed"
+                localizedStatus ?: when {
+                    done -> localized.getString(
+                        R.string.download_complete,
+                    )
+                    ongoing -> localized.getString(
+                        R.string.download_downloading_percent,
+                        percent,
+                    )
+                    else -> localized.getString(
+                        R.string.download_failed,
+                    )
                 }
             )
             .setSmallIcon(
@@ -1780,25 +1904,33 @@ class MediaDownloadService : Service() {
                     if (paused || MediaDownloads.isPaused(id)) {
                         addAction(
                             android.R.drawable.ic_media_play,
-                            "Resume",
+                            localized.getString(
+                                R.string.download_resume,
+                            ),
                             actionPending(ACTION_RESUME, 11),
                         )
                     } else {
                         addAction(
                             android.R.drawable.ic_media_pause,
-                            "Pause",
+                            localized.getString(
+                                R.string.download_pause,
+                            ),
                             actionPending(ACTION_PAUSE, 12),
                         )
                     }
                     addAction(
                         android.R.drawable.ic_menu_close_clear_cancel,
-                        "Cancel",
+                        localized.getString(
+                            R.string.download_cancel,
+                        ),
                         actionPending(ACTION_CANCEL, 13),
                     )
                 } else {
                     addAction(
                         android.R.drawable.stat_sys_download_done,
-                        "Open downloads",
+                        localized.getString(
+                            R.string.download_open,
+                        ),
                         openPending,
                     )
                 }

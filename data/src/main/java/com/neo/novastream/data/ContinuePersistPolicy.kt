@@ -47,6 +47,31 @@ object ContinuePersistPolicy {
      * tickers and repeated cast polls then do no state or disk
      * work at all.
      */
+    /** Below this, a position never replaces a saved resume. */
+    const val RESUME_FLOOR_MS = 5_000L
+
+    /**
+     * Resume-zero guard (audit slice 5): a ticker/stop/error
+     * save at (or near) zero must never delete an existing
+     * Continue/history/download resume. Players report 0 when
+     * they error, reset, or are released before the exit save
+     * reads them; that is "unknown", not "user restarted".
+     * Only a finished title (>95%, handled by the caller) or a
+     * real position at/after [RESUME_FLOOR_MS] may replace the
+     * saved spot. [existingPositionsMs] are the saved spots
+     * (Continue, history, download resume); any real one
+     * preserves.
+     */
+    fun shouldPreserveResume(
+        positionMs: Long,
+        finished: Boolean,
+        existingPositionsMs: Collection<Long>,
+    ): Boolean {
+        if (finished) return false
+        if (positionMs >= RESUME_FLOOR_MS) return false
+        return existingPositionsMs.any { it >= RESUME_FLOOR_MS }
+    }
+
     fun isUnchangedTick(
         continueFrontKey: String?,
         continueFrontPositionMs: Long,

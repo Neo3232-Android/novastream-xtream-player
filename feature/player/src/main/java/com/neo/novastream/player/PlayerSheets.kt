@@ -545,9 +545,9 @@ fun CastControls(
                         Icons.Filled.PlayArrow
                     },
                     contentDescription = if (isPlaying) {
-                        "Pause on TV"
+                        L10n.t("Pause on TV")
                     } else {
-                        "Play on TV"
+                        L10n.t("Play on TV")
                     },
                     tint = Color.White,
                     modifier = Modifier.size(30.dp),
@@ -570,8 +570,7 @@ fun CastControls(
                     strokeWidth = 2.dp,
                     color = NovaColors.Cyan,
                 )
-                Text(
-                    "Seeking on TV…",
+                Text(L10n.t("Seeking on TV…"),
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
                     maxLines = 1,
@@ -704,8 +703,7 @@ fun CastControls(
                                 modifier = Modifier.weight(1f),
                             )
                             if (current) {
-                                Text(
-                                    "On TV",
+                                Text(L10n.t("On TV"),
                                     style = MaterialTheme.typography
                                         .bodySmall,
                                     fontWeight = FontWeight.ExtraBold,
@@ -726,7 +724,7 @@ fun CastControls(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Filled.VolumeUp,
-                contentDescription = "TV volume",
+                contentDescription = L10n.t("TV volume"),
                 tint = NovaColors.TextSecondary,
                 modifier = Modifier.size(18.dp),
             )
@@ -758,8 +756,7 @@ fun CastControls(
                 .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                "Stop · resume on phone",
+            Text(L10n.t("Stop · resume on phone"),
                 fontWeight = FontWeight.Bold,
                 color = NovaColors.TextPrimary,
                 maxLines = 1,

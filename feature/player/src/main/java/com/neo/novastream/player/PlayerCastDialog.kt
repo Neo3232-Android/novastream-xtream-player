@@ -413,8 +413,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                             contentAlignment =
                                                 Alignment.Center,
                                         ) {
-                                            Text(
-                                                "Allow",
+                                            Text(L10n.t("Allow"),
                                                 color = Color.White,
                                                 fontWeight =
                                                     FontWeight.ExtraBold,
@@ -433,8 +432,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                 verticalArrangement =
                                     Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    "Samsung TV · DLNA",
+                                Text(L10n.t("Samsung TV · DLNA"),
                                     style = MaterialTheme.typography
                                         .titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
@@ -443,7 +441,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                     refs.request.url, refs.request.ext,
                                 )?.let {
                                     Text(
-                                        it,
+                                        L10n.t(it),
                                         style = MaterialTheme.typography
                                             .bodySmall,
                                         color = NovaColors.Gold,
@@ -704,8 +702,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                             overflow =
                                                 TextOverflow.Ellipsis,
                                         )
-                                        Text(
-                                            "Tap to play",
+                                        Text(L10n.t("Tap to play"),
                                             style = MaterialTheme
                                                 .typography.bodySmall,
                                             color = NovaColors.Cyan,
@@ -795,15 +792,13 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         Arrangement.spacedBy(10.dp),
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(
-                                            "Chromecast",
+                                        Text(L10n.t("Chromecast"),
                                             style = MaterialTheme
                                                 .typography.titleMedium,
                                             fontWeight =
                                                 FontWeight.ExtraBold,
                                         )
-                                        Text(
-                                            "For Chromecast and Google TV.",
+                                        Text(L10n.t("For Chromecast and Google TV."),
                                             style = MaterialTheme
                                                 .typography.bodySmall,
                                             color =
@@ -822,6 +817,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 "Tap the Cast icon and " +
                                                     "choose a device first."
                                         } else {
+                                          refs.playerScope.launch {
                                             // Audit C: route through
                                             // the phone relay (token
                                             // URL, LAN-only) so the
@@ -836,6 +832,19 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                         refs
                                                             .activePlaybackUrl,
                                                     )
+                                            // Arabic sidecar first
+                                            // (subtitle APIs are not
+                                            // the stream connection),
+                                            // served as WebVTT via
+                                            // the relay like DLNA's
+                                            // SRT (audit slice 6).
+                                            val arabicSrt =
+                                                if (directConsent) {
+                                                    null
+                                                } else {
+                                                    refs
+                                                        .dlnaArabicSrtBytes()
+                                                }
                                             val relay = if (
                                                 directConsent
                                             ) {
@@ -853,6 +862,13 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                     headers = refs.request
                                                         .httpHeaders,
                                                     isLive = refs.isLive,
+                                                )
+                                            }
+                                            if (relay != null &&
+                                                arabicSrt != null
+                                            ) {
+                                                DlnaRelay.setSubtitle(
+                                                    arabicSrt,
                                                 )
                                             }
                                             val route =
@@ -930,6 +946,26 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                         .resumePositionMs
                                                 refs.player.pause()
                                                 refs.player.stop()
+                                                // Foreground service
+                                                // keeps the relay
+                                                // alive when the app
+                                                // is minimized (audit
+                                                // slice 6), exactly
+                                                // like DLNA.
+                                                if (relay != null) {
+                                                    DlnaCastService
+                                                        .start(
+                                                            refs.context,
+                                                            CastSupport
+                                                                .deviceName(
+                                                                    session,
+                                                                ),
+                                                            refs.request
+                                                                .title,
+                                                        )
+                                                }
+                                                val vttUrl = DlnaRelay
+                                                    .subtitleVttUrl()
                                                 CastSupport.load(
                                                     session = session,
                                                     url = relay?.url
@@ -943,10 +979,19 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                     isLive = refs.isLive,
                                                     startMs = castStartMs,
                                                     subtitleUrl =
-                                                        refs.lastSubtitleUrl,
+                                                        vttUrl.ifBlank {
+                                                            refs
+                                                                .lastSubtitleUrl
+                                                        },
                                                     subtitleLanguage =
-                                                        refs
-                                                            .lastSubtitleLanguage,
+                                                        if (vttUrl
+                                                                .isNotBlank()
+                                                        ) {
+                                                            "ar"
+                                                        } else {
+                                                            refs
+                                                                .lastSubtitleLanguage
+                                                        },
                                                     allowCredentialDirect =
                                                         directConsent &&
                                                             credential,
@@ -969,6 +1014,11 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                             castClaim,
                                                         )
                                                         DlnaRelay.stop()
+                                                        DlnaCastService
+                                                            .stop(
+                                                                refs
+                                                                    .context,
+                                                            )
                                                         refs.player
                                                             .prepare()
                                                         if (!refs.isLive &&
@@ -1011,11 +1061,12 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                                 "TV"
                                                             } + "…"
                                             }
+                                          }
                                         }
                                     }) {
                                         Text(
                                             if (directConsent) {
-                                                "Send anyway"
+                                                L10n.t("Send anyway")
                                             } else {
                                                 L10n.t("Send")
                                             },
@@ -1030,7 +1081,9 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         ) && !refs.castActive
                                 ) {
                                     Text(
-                                        CastCredentialGuard.RELAY_NOTE,
+                                        L10n.t(
+                                            CastCredentialGuard.RELAY_NOTE,
+                                        ),
                                         style = MaterialTheme.typography
                                             .bodySmall,
                                         color = NovaColors.TextSecondary,
@@ -1040,7 +1093,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                     refs.request.url, refs.request.ext,
                                 )?.let {
                                     Text(
-                                        it,
+                                        L10n.t(it),
                                         style = MaterialTheme.typography
                                             .bodySmall,
                                         color = NovaColors.Gold,
@@ -1048,7 +1101,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                 }
                                 if (refs.castStatus.isNotBlank()) {
                                     Text(
-                                        refs.castStatus,
+                                        L10n.t(refs.castStatus),
                                         style = MaterialTheme.typography
                                             .bodySmall,
                                         color = NovaColors.TextSecondary,

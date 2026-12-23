@@ -45,6 +45,7 @@ import com.neo.novastream.data.ViewerProfile
  * own hosts, only while shown. Favorites project as keys:
  * root only membership-tests them.
  */
+@androidx.compose.runtime.Immutable
 class RootSlice(
     val ready: Boolean = false,
     val showLoadingScreen: Boolean = false,
@@ -84,6 +85,7 @@ class RootSlice(
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
 
+@androidx.compose.runtime.Immutable
 class HomeSlice(
     val activeProfileId: String = "",
     val activeViewerId: String = "",
@@ -131,6 +133,7 @@ class HomeSlice(
         get() = viewerProfiles.firstOrNull { it.id == activeViewerId }
 }
 
+@androidx.compose.runtime.Immutable
 class BrowseSlice(
     val catalog: Catalog? = null,
     val settings: AppSettings = AppSettings(),

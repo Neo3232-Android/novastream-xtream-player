@@ -346,8 +346,7 @@ internal fun DownloadedEpisodeCard(
                                 )
                             }
                             if (hasArabic) {
-                                Text(
-                                    "AR",
+                                Text(L10n.t("AR"),
                                     color = Color.White,
                                     style = MaterialTheme.typography
                                         .labelSmall,
@@ -490,7 +489,7 @@ internal fun DownloadedEpisodeCard(
                             )
                             .clickable { onRetry() }
                             .semantics {
-                                contentDescription = "Retry download"
+                                contentDescription = L10n.t("Retry download")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1289,9 +1288,9 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                                         Icons.Filled.Pause
                                     },
                                     contentDescription = if (paused) {
-                                        "Resume download"
+                                        L10n.t("Resume download")
                                     } else {
-                                        "Pause download"
+                                        L10n.t("Pause download")
                                     },
                                 )
                             }
@@ -1335,7 +1334,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             }) {
                                 Icon(
                                     Icons.Filled.Folder,
-                                    contentDescription = "Export download",
+                                    contentDescription = L10n.t("Export download"),
                                 )
                             }
                             Icon(

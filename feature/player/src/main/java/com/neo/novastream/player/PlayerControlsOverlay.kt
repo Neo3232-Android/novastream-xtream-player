@@ -263,7 +263,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                 Spacer(Modifier.width(8.dp))
                 GlassIconButton(
                     icon = Icons.Filled.PictureInPictureAlt,
-                    contentDescription = "Picture in picture",
+                    contentDescription = L10n.t("Picture in picture"),
                     onClick = {
                         // Manual PiP: always available while player is open.
                         if (CatalogQuery.shouldManualPip(PlayerHolder.playerActive)) {
@@ -288,7 +288,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                 Spacer(Modifier.width(8.dp))
                 GlassIconButton(
                     icon = Icons.Filled.LockOpen,
-                    contentDescription = "Lock controls",
+                    contentDescription = L10n.t("Lock controls"),
                     onClick = { refs.locked = true; refs.showControls = false },
                     size = 46.dp,
                     iconSize = 22.dp,
@@ -320,7 +320,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
             if (!refs.isLive) {
                 GlassIconButton(
                     icon = Icons.Filled.Replay10,
-                    contentDescription = "Back 10 seconds",
+                    contentDescription = L10n.t("Back 10 seconds"),
                     onClick = {
                         if (refs.transportClickAllowed()) {
                             refs.transportSeekBy(-10_000L)
@@ -378,7 +378,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                 )
                 Icon(
                     if (refs.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (refs.isPlaying) "Pause" else "Play",
+                    contentDescription = if (refs.isPlaying) L10n.t("Pause") else L10n.t("Play"),
                     tint = Color.White,
                     modifier = Modifier
                         .size(if (landscape) 40.dp else 48.dp)
@@ -393,7 +393,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
             if (!refs.isLive) {
                 GlassIconButton(
                     icon = Icons.Filled.Forward10,
-                    contentDescription = "Forward 10 seconds",
+                    contentDescription = L10n.t("Forward 10 seconds"),
                     onClick = {
                         if (refs.transportClickAllowed()) {
                             refs.transportSeekBy(10_000L)
@@ -433,7 +433,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
             ) {
                 GlassIconButton(
                     icon = Icons.Filled.KeyboardArrowUp,
-                    contentDescription = "Next channel",
+                    contentDescription = L10n.t("Next channel"),
                     onClick = { refs.navZap(1) },
                     size = 48.dp,
                     iconSize = 26.dp,
@@ -451,7 +451,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                 Spacer(Modifier.height(12.dp))
                 GlassIconButton(
                     icon = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "Previous channel",
+                    contentDescription = L10n.t("Previous channel"),
                     onClick = { refs.navZap(-1) },
                     size = 48.dp,
                     iconSize = 26.dp,
@@ -492,8 +492,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                         RoundedCornerShape(50),
                     ),
             ) {
-                Text(
-                    "Skip intro +${refs.settings.skipIntroSeconds}s",
+                Text(L10n.t("Skip intro +${refs.settings.skipIntroSeconds}s"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                 )
@@ -539,8 +538,7 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                     LiveEdgeBar(nowProgram = nowProgram, nowSec = nowSec)
                 } else if (refs.durationMs > 0) {
                     if (refs.request.isCatchup) {
-                        Text(
-                            "Catch-up · behind live",
+                        Text(L10n.t("Catch-up · behind live"),
                             color = NovaColors.LiveRed,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.ExtraBold,

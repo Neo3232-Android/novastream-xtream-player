@@ -149,8 +149,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                 }
             }
             Spacer(Modifier.height(26.dp))
-            Text(
-                "STREAMORA",
+            Text(L10n.t("STREAMORA"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
@@ -208,8 +207,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             }
             Spacer(Modifier.height(30.dp))
             GlassButton(text = L10n.t("Cancel"), onClick = { vm.cancelRefresh() })
-            Text(
-                "Cancelling keeps your current catalog.",
+            Text(L10n.t("Cancelling keeps your current catalog."),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 10.dp),

@@ -1,5 +1,7 @@
 package com.neo.novastream.player
 
+import com.neo.novastream.ui.L10n
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -24,7 +26,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service that owns a DLNA cast session (v1.2.96).
+ * Foreground service that owns a cast session (v1.2.96 DLNA;
+ * audit slice 6: Chromecast relay casts too, so minimizing
+ * the app cannot kill the phone relay the receiver fetches
+ * from).
  *
  * The phone relay streams the title to the TV, so the process
  * must survive the user minimizing the app — before this, Android
@@ -43,6 +48,13 @@ class DlnaCastService : Service() {
     private fun currentDlnaToken(): CastGate.Token? =
         CastGate.currentToken()?.takeIf {
             it.owner == CastOwnership.Owner.DLNA
+        }
+
+    /** Current relay-cast generation (DLNA or Chromecast). */
+    private fun currentRelayToken(): CastGate.Token? =
+        CastGate.currentToken()?.takeIf {
+            it.owner == CastOwnership.Owner.DLNA ||
+                it.owner == CastOwnership.Owner.CHROMECAST
         }
 
     // Auto-reconnect bookkeeping (bounded: max 3 attempts,
@@ -181,6 +193,22 @@ class DlnaCastService : Service() {
             // startForeground first — a startForegroundService that
             // stops without it crashes the app on Android 12+.
             startForegroundCompat(buildNotification("", ""))
+            val relayToken = currentRelayToken()
+            if (relayToken?.owner ==
+                CastOwnership.Owner.CHROMECAST
+            ) {
+                scope.launch {
+                    if (!CastGate.isCurrent(relayToken)) {
+                        return@launch
+                    }
+                    CastSupport.disconnect(this@DlnaCastService)
+                    CastGate.release(relayToken)
+                    DlnaRelay.stop(preserveEnded = true)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
             val token = currentDlnaToken()
             if (token != null) DlnaRelay.markCastStopping()
             val device = DlnaRelay.castDevice
@@ -234,8 +262,36 @@ class DlnaCastService : Service() {
         pollStarted = true
         scope.launch {
             var terminalPolls = 0
+            var chromecastDeadPolls = 0
             while (isActive) {
                 delay(5_000L)
+                val relayToken = currentRelayToken()
+                if (relayToken?.owner ==
+                    CastOwnership.Owner.CHROMECAST
+                ) {
+                    // Keep-alive only: the receiver drives
+                    // transport. If the session is gone for
+                    // ~15s (disconnected on the TV / Cast
+                    // button) or the relay died, clean up so
+                    // the foreground service cannot linger.
+                    val sessionAlive = CastSupport
+                        .currentSession(this@DlnaCastService) !=
+                        null
+                    if (sessionAlive && DlnaRelay.isRunning) {
+                        chromecastDeadPolls = 0
+                        continue
+                    }
+                    if (++chromecastDeadPolls < 3) continue
+                    if (!CastGate.isCurrent(relayToken)) continue
+                    DlnaRelay.noteEvent(
+                        "Chromecast session ended; stopping relay",
+                    )
+                    CastGate.release(relayToken)
+                    DlnaRelay.stop(preserveEnded = true)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    break
+                }
                 val token = currentDlnaToken() ?: continue
                 val device = DlnaRelay.castDevice ?: continue
                 if (DlnaRelay.isStuckStarting()) {
@@ -345,11 +401,12 @@ class DlnaCastService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager?.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID, "Casting to TV",
+                    CHANNEL_ID, L10n.t("Casting to TV"),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description =
-                        "Keeps the stream to your TV alive in the background"
+                    description = L10n.t(
+                        "Keeps the stream to your TV alive in the background",
+                    )
                     setShowBadge(false)
                 },
             )
@@ -378,15 +435,15 @@ class DlnaCastService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(heading)
+            .setContentTitle(L10n.t(heading))
             .setContentText(
-                title.ifBlank { "Streamora is relaying to your TV" },
+                title.ifBlank { L10n.t("Streamora is relaying to your TV") },
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
             .addAction(
-                android.R.drawable.ic_media_pause, "Stop casting",
+                android.R.drawable.ic_media_pause, L10n.t("Stop casting"),
                 stopIntent,
             )
             .setPriority(NotificationCompat.PRIORITY_LOW)

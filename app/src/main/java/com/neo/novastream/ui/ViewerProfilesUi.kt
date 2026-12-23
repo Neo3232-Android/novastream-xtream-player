@@ -284,9 +284,11 @@ fun ViewerSwitcherDialog(
                                 role = Role.Button
                                 selected = isActive
                                 contentDescription =
-                                    "${viewer.name}, " +
+                                    viewer.name + ", " +
                                     maturityLabel(viewer.maturity) +
-                                    if (isActive) ", current viewer" else ""
+                                    if (isActive) {
+                                        ", " + L10n.t("current viewer")
+                                    } else ""
                             },
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
@@ -596,8 +598,7 @@ private fun ViewerEditorDialog(
                 )
             } else if (name.isNotBlank() && !nameValid) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "That name is already used on this server.",
+                Text(L10n.t("That name is already used on this server."),
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.HeartPink,
                 )
@@ -622,7 +623,7 @@ private fun ViewerEditorDialog(
                             .semantics {
                                 role = Role.RadioButton
                                 selected = avatar == id
-                                contentDescription = "Avatar $id"
+                                contentDescription = L10n.t("Avatar $id")
                             },
                     ) {
                         ViewerAvatar(

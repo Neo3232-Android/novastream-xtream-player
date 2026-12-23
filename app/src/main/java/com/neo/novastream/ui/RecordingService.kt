@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.StatFs
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.RecordingJob
@@ -102,6 +103,7 @@ object RecordingEngine {
         rule: RecordingRule,
         maxConcurrent: Int = 1,
     ): String? {
+        ConnectionBudget.setProviderLimit(maxConcurrent)
         val store = Store(context.applicationContext)
         val nowSec = System.currentTimeMillis() / 1000
         val occurrence = RecordingPlanner.nextOccurrences(
@@ -154,19 +156,29 @@ object RecordingEngine {
         val app = context.applicationContext
         val store = Store(app)
         val nowSec = System.currentTimeMillis() / 1000
-        // A job left RECORDING by a killed process is failed
-        // honestly instead of pretending it still captures;
-        // its partial file stays playable.
+        // A job left RECORDING by a killed process: past its
+        // window it is failed honestly (partial file stays
+        // playable); still inside its window it is requeued
+        // and capture resumes into the same file (audit
+        // slice 5). A job actually capturing in this process
+        // is never touched.
         val jobs = store.recordingJobs.first()
+        val activeIds = RecordingCaptureService.activeJobIds
         val stale = jobs.filter {
             it.state == RecordingJobState.RECORDING &&
+                it.id !in activeIds &&
                 it.occurrence.captureEndEpochSec <= nowSec
         }
-        if (stale.isNotEmpty()) {
+        val resumable = jobs.filter {
+            it.state == RecordingJobState.RECORDING &&
+                it.id !in activeIds &&
+                it.occurrence.captureEndEpochSec > nowSec
+        }
+        if (stale.isNotEmpty() || resumable.isNotEmpty()) {
             store.saveRecordingJobs(
                 jobs.map { job ->
-                    if (job in stale) {
-                        job.copy(
+                    when {
+                        job in stale -> job.copy(
                             state = RecordingJobState.FAILED,
                             failureReason =
                                 "Recording was interrupted.",
@@ -175,8 +187,10 @@ object RecordingEngine {
                             updatedAtMs =
                                 System.currentTimeMillis(),
                         )
-                    } else {
-                        job
+                        job in resumable -> job.requeueAfterKill(
+                            System.currentTimeMillis(),
+                        )
+                        else -> job
                     }
                 },
             )
@@ -468,7 +482,7 @@ object RecordingNotifications {
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL, "Recordings",
+                    CHANNEL, L10n.t("Recordings"),
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )
@@ -492,14 +506,14 @@ object RecordingNotifications {
         )
         return NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Recording ${job.occurrence.title}")
+            .setContentTitle(L10n.t("Recording ${job.occurrence.title}"))
             .setContentText(
-                "${sizeBytes / (1024 * 1024)} MB recorded",
+                L10n.t("${sizeBytes / (1024 * 1024)} MB recorded"),
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(
-                android.R.drawable.ic_media_pause, "Stop", stop,
+                android.R.drawable.ic_media_pause, L10n.t("Stop"), stop,
             )
             .build()
     }
@@ -523,9 +537,9 @@ object RecordingNotifications {
             context, CHANNEL,
         )
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Recording ready to start")
+            .setContentTitle(L10n.t("Recording ready to start"))
             .setContentText(
-                "Open Streamora to start the scheduled recording.",
+                L10n.t("Open Streamora to start the scheduled recording."),
             )
             .setAutoCancel(true)
             .setContentIntent(open)
@@ -609,6 +623,7 @@ class RecordingCaptureService : Service() {
             } finally {
                 val last = synchronized(lock) {
                     active.remove(jobId)
+                    registerActive(active.keys.toSet())
                     active.isEmpty()
                 }
                 if (last) {
@@ -619,9 +634,15 @@ class RecordingCaptureService : Service() {
                 }
             }
         }
-        synchronized(lock) { active[jobId] = job }
+        synchronized(lock) {
+            active[jobId] = job
+            registerActive(active.keys.toSet())
+        }
         if (!job.start()) {
-            synchronized(lock) { active.remove(jobId) }
+            synchronized(lock) {
+                active.remove(jobId)
+                registerActive(active.keys.toSet())
+            }
         }
         return START_NOT_STICKY
     }
@@ -695,9 +716,42 @@ class RecordingCaptureService : Service() {
         }
         var failure: String? = null
         var cancelled = false
+        // One connection budget (audit slices 4-5): register
+        // intent first so downloads yield, then wait inside
+        // the capture window for playback/cast/multi-view to
+        // free the slot instead of stealing it. If the window
+        // passes, the job fails with the conflict reason
+        // visible instead of silently double-connecting.
+        ConnectionBudget.setProviderLimit(
+            store.loadCatalogCache(rule.profileId)
+                ?.account?.maxConnections,
+        )
+        val lease = ConnectionBudget.acquire(
+            ConnectionBudget.Use.RECORDING,
+        )
         try {
+            val deadlineMs =
+                job.occurrence.captureEndEpochSec * 1000L
+            while (ConnectionBudget.recordingBlockReasonNow() !=
+                null &&
+                System.currentTimeMillis() < deadlineMs - 5_000L
+            ) {
+                delay(2_000L)
+            }
+            if (ConnectionBudget.recordingBlockReasonNow() !=
+                null
+            ) {
+                throw RecordingFailure(
+                    "Another stream used your connection " +
+                        "for this recording's whole window.",
+                )
+            }
             val (url, headers) = resolveStream(store, rule)
-            captureStream(url, headers, file, job)
+            val capBytes = RecordingPlanner.captureByteCap(
+                RecordingEngine.usableBytes(this),
+                if (file.exists()) file.length() else 0L,
+            )
+            captureStream(url, headers, file, job, capBytes)
         } catch (e: CancellationException) {
             cancelled = true
         } catch (e: RecordingFailure) {
@@ -708,6 +762,7 @@ class RecordingCaptureService : Service() {
             failure = "Recording failed. Check the connection " +
                 "and try again."
         }
+        lease.close()
         val size = if (file.exists()) file.length() else 0L
         updateJob(store, jobId) { current ->
             val now = System.currentTimeMillis()
@@ -813,8 +868,11 @@ class RecordingCaptureService : Service() {
         headers: Map<String, String>,
         file: File,
         job: RecordingJob,
+        capBytes: Long = Long.MAX_VALUE,
     ) = withContext(Dispatchers.IO) {
         val deadlineMs = job.occurrence.captureEndEpochSec * 1000L
+        val initialBytes =
+            if (file.exists()) file.length() else 0L
         FileOutputStream(file, true).use { out ->
             // Probe once: HLS playlist or raw TS?
             val probe = http.newCall(request(url, headers))
@@ -834,9 +892,15 @@ class RecordingCaptureService : Service() {
             if (looksHls) {
                 val text = probe.body?.string().orEmpty()
                 probe.close()
-                captureHls(url, text, headers, out, deadlineMs, job)
+                captureHls(
+                    url, text, headers, out, deadlineMs, job,
+                    capBytes, initialBytes,
+                )
             } else {
-                copyTs(probe, out, deadlineMs, job)
+                var baseBytes = initialBytes + copyTs(
+                    probe, out, deadlineMs, job,
+                    capBytes, initialBytes,
+                )
                 // Reconnect a dropped TS stream until the
                 // capture window ends (bounded).
                 var retries = 0
@@ -853,7 +917,10 @@ class RecordingCaptureService : Service() {
                         again.close()
                         continue
                     }
-                    copyTs(again, out, deadlineMs, job)
+                    baseBytes += copyTs(
+                        again, out, deadlineMs, job,
+                        capBytes, baseBytes,
+                    )
                 }
             }
             out.flush()
@@ -865,7 +932,10 @@ class RecordingCaptureService : Service() {
         out: FileOutputStream,
         deadlineMs: Long,
         job: RecordingJob,
-    ) {
+        capBytes: Long = Long.MAX_VALUE,
+        initialBytes: Long = 0L,
+    ): Long {
+        var writtenTotal = 0L
         response.use { reply ->
             val input = reply.body?.byteStream()
                 ?: throw RecordingFailure(
@@ -879,6 +949,17 @@ class RecordingCaptureService : Service() {
                 if (read < 0) break
                 out.write(buffer, 0, read)
                 written += read
+                writtenTotal = written
+                if (RecordingPlanner.diskCapReached(
+                        initialBytes + written, capBytes,
+                    )
+                ) {
+                    throw RecordingFailure(
+                        "Recording stopped — storage limit " +
+                            "reached. The part recorded so " +
+                            "far is saved.",
+                    )
+                }
                 val now = System.currentTimeMillis()
                 if (now - lastNotify > 10_000) {
                     lastNotify = now
@@ -886,6 +967,7 @@ class RecordingCaptureService : Service() {
                 }
             }
         }
+        return writtenTotal
     }
 
     private suspend fun captureHls(
@@ -895,6 +977,8 @@ class RecordingCaptureService : Service() {
         out: FileOutputStream,
         deadlineMs: Long,
         job: RecordingJob,
+        capBytes: Long = Long.MAX_VALUE,
+        initialBytes: Long = 0L,
     ) {
         var text = firstText
         val seen = HashSet<String>()
@@ -942,6 +1026,20 @@ class RecordingCaptureService : Service() {
                                     ?: ByteArray(0)
                                 out.write(bytes)
                                 written += bytes.size
+                                if (RecordingPlanner
+                                        .diskCapReached(
+                                            initialBytes + written,
+                                            capBytes,
+                                        )
+                                ) {
+                                    throw RecordingFailure(
+                                        "Recording stopped — " +
+                                            "storage limit " +
+                                            "reached. The part " +
+                                            "recorded so far is " +
+                                            "saved.",
+                                    )
+                                }
                             }
                     }
                     out.flush()
@@ -977,7 +1075,17 @@ class RecordingCaptureService : Service() {
         }
     }
 
-    private companion object {
-        const val NOTIF_ID = 7100
+    companion object {
+        private const val NOTIF_ID = 7100
+
+        /** Jobs capturing in THIS process; scheduleAll uses it
+         *  to tell a live capture from a kill leftover. */
+        @Volatile
+        var activeJobIds: Set<String> = emptySet()
+            private set
+
+        internal fun registerActive(ids: Set<String>) {
+            activeJobIds = ids
+        }
     }
 }

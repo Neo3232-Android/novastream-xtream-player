@@ -32,3 +32,25 @@ object PosterDecodeSize {
     fun castPhoto(density: Float, sizeDp: Float): Int =
         (sizeDp * density.coerceIn(1f, 4f)).toInt().coerceIn(160, 320)
 }
+
+/**
+ * Grid/Home card art size (audit item 3): TMDB posters fetched
+ * for small cards were w500 (fetched art) or w1280/original
+ * (server backdrop fallback) while the decode cap is ~300px —
+ * bytes + decode the card can never show. Rewrite ONLY the
+ * TMDB size segment down to w342 for grid cards; hero/detail
+ * (WideArtImage) never calls this and keeps large art.
+ * Non-TMDB URLs, smaller sizes and face crops pass through.
+ */
+object TmdbImageUrl {
+    private val sized = Regex(
+        """^(https?://image\.tmdb\.org/t/p/)(original|w(\d+))(/.*)$""",
+    )
+
+    fun gridUrl(url: String): String {
+        val m = sized.matchEntire(url.trim()) ?: return url
+        val width = m.groupValues[3].toIntOrNull()
+        if (width != null && width <= 342) return url
+        return m.groupValues[1] + "w342" + m.groupValues[4]
+    }
+}

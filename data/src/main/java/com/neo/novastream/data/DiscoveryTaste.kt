@@ -16,6 +16,7 @@ enum class TasteSignal { LIKE, NOT_FOR_ME, HIDDEN }
  * or credential is ever stored here.
  */
 @Serializable
+@androidx.compose.runtime.Immutable
 data class TasteEntry(
     val profileId: String,
     val type: ContentType,

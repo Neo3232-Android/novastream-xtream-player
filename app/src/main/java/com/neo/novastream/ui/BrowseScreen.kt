@@ -262,7 +262,7 @@ fun BrowseScreen(
                 }) {
                     Icon(
                         if (slice.adultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                        contentDescription = "Parental lock", tint = MaterialTheme.colorScheme.onSurface,
+                        contentDescription = L10n.t("Parental lock"), tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -306,14 +306,14 @@ fun BrowseScreen(
                 IconButton(onClick = { grid = !grid }) {
                     Icon(
                         if (grid) Icons.Filled.ViewList else Icons.Filled.GridView,
-                        contentDescription = "Toggle layout", tint = MaterialTheme.colorScheme.onSurface,
+                        contentDescription = L10n.t("Toggle layout"), tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
             IconButton(onClick = { showCategoryManager = true }) {
                 Icon(
                     Icons.Filled.VisibilityOff,
-                    contentDescription = "Hide/show categories",
+                    contentDescription = L10n.t("Hide/show categories"),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -342,9 +342,9 @@ fun BrowseScreen(
                     Icon(
                         Icons.Filled.Download,
                         contentDescription = if (type == ContentType.VOD) {
-                            "Movie downloads"
+                            L10n.t("Movie downloads")
                         } else {
-                            "Series downloads"
+                            L10n.t("Series downloads")
                         },
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1150,7 +1150,7 @@ fun BrowseScreen(
                                 Icon(
                                     if (hidden) Icons.Filled.VisibilityOff
                                     else Icons.Filled.Visibility,
-                                    contentDescription = if (hidden) "Hidden" else "Shown",
+                                    contentDescription = if (hidden) L10n.t("Hidden") else L10n.t("Shown"),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(Modifier.width(12.dp))

@@ -9,6 +9,7 @@ package com.neo.novastream.data
  */
 object SmartCollections {
 
+    @androidx.compose.runtime.Immutable
     data class Collection(val title: String, val items: List<StreamItem>)
 
     private const val MAX_ROWS = 8

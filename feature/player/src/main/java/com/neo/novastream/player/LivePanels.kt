@@ -203,8 +203,7 @@ fun ChannelDrawerPanel(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Channels",
+                    Text(L10n.t("Channels"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = NovaColors.TextPrimary,
@@ -219,7 +218,7 @@ fun ChannelDrawerPanel(
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Close,
-                    contentDescription = "Close channel list",
+                    contentDescription = L10n.t("Close channel list"),
                     onClick = onDismiss,
                     size = 42.dp,
                     iconSize = 20.dp,
@@ -470,7 +469,7 @@ private fun ChannelDrawerRow(
             IconButton(onClick = onCatchup, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Filled.History,
-                    contentDescription = "Catch-up for ${channel.name}",
+                    contentDescription = L10n.t("Catch-up for ${channel.name}"),
                     tint = NovaColors.Cyan,
                 )
             }
@@ -486,9 +485,9 @@ private fun ChannelDrawerRow(
                     Icons.Filled.FavoriteBorder
                 },
                 contentDescription = if (isFavorite) {
-                    "Remove ${channel.name} from favorites"
+                    L10n.t("Remove ${channel.name} from favorites")
                 } else {
-                    "Add ${channel.name} to favorites"
+                    L10n.t("Add ${channel.name} to favorites")
                 },
                 tint = if (isFavorite) {
                     NovaColors.Magenta
@@ -654,8 +653,7 @@ fun CatchupSheet(
                                 color = NovaColors.Magenta,
                             )
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                "Loading programme guide…",
+                            Text(L10n.t("Loading programme guide…"),
                                 color = NovaColors.TextSecondary,
                             )
                         }
@@ -857,7 +855,7 @@ private fun CatchupProgrammeRow(
             ) {
                 Icon(
                     Icons.Filled.PlayArrow,
-                    contentDescription = "Play ${program.title}",
+                    contentDescription = L10n.t("Play ${program.title}"),
                     tint = Color.White,
                     modifier = Modifier.size(22.dp),
                 )

@@ -53,9 +53,21 @@ object Updater {
     private const val RELEASES_URL =
         "https://api.github.com/repos/Neo3232-Android/" +
             "streamora-downloads/releases?per_page=30"
-    private const val UA =
-        "Streamora/1.2.61 (Android IPTV player; " +
+    // Current UA (audit item 9): was hardcoded 1.2.61 forever.
+    // The ViewModel notes the installed version at init; until
+    // then a version-less descriptive UA (never a stale one).
+    @Volatile private var notedVersion: String = ""
+
+    fun noteInstalledVersion(version: String) {
+        if (version.isNotBlank()) notedVersion = version.trim()
+    }
+
+    fun userAgent(version: String = notedVersion): String {
+        val v = version.trim().removePrefix("v").removePrefix("V")
+        val name = if (v.isBlank()) "Streamora" else "Streamora/$v"
+        return "$name (Android IPTV player; " +
             "https://github.com/Neo3232-Android/streamora-downloads)"
+    }
 
     // Dedicated dispatcher: OkHttp's default caps 5 concurrent
     // requests per host, which would serialise segment downloads.
@@ -172,16 +184,65 @@ object Updater {
 
     // ---- Network ----
 
+    /** Outcome of a releases fetch, rate-limit aware. */
+    data class FetchOutcome(
+        val releases: List<ReleaseInfo> = emptyList(),
+        /** Epoch ms until which GitHub asked us to stop, 0 = not limited. */
+        val rateLimitedUntilMs: Long = 0L,
+        val failed: Boolean = false,
+    )
+
+    /**
+     * Pure rate-limit decision (unit-tested): GitHub signals
+     * exhaustion as 403/429 with X-RateLimit-Remaining: 0 and
+     * X-RateLimit-Reset (epoch seconds), or Retry-After on
+     * secondary limits. Returns epoch ms to wait until, capped
+     * at +2h so a bogus header cannot mute updates for days;
+     * 0 when not rate-limited.
+     */
+    fun rateLimitedUntilMs(
+        code: Int,
+        remaining: String?,
+        resetEpochSec: String?,
+        retryAfterSec: String?,
+        nowMs: Long,
+    ): Long {
+        if (code != 403 && code != 429) return 0L
+        val retryAfter = retryAfterSec?.toLongOrNull()
+        if (retryAfter != null && retryAfter > 0) {
+            return minOf(nowMs + retryAfter * 1000L, nowMs + 2 * 3600_000L)
+        }
+        if (remaining?.trim() != "0") return 0L
+        val resetMs = (resetEpochSec?.toLongOrNull() ?: return 0L) * 1000L
+        if (resetMs <= nowMs) return 0L
+        return minOf(resetMs, nowMs + 2 * 3600_000L)
+    }
+
     /** Fetch releases; empty list on any failure (offline degrades silently). */
-    suspend fun fetchReleases(): List<ReleaseInfo> = withContext(Dispatchers.IO) {
+    suspend fun fetchReleases(): List<ReleaseInfo> =
+        fetchReleasesOutcome().releases
+
+    suspend fun fetchReleasesOutcome(): FetchOutcome =
+        withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
                 .url(RELEASES_URL)
-                .header("User-Agent", UA)
+                .header("User-Agent", userAgent())
                 .header("Accept", "application/vnd.github+json")
                 .build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use emptyList<ReleaseInfo>()
+                if (!response.isSuccessful) {
+                    val until = rateLimitedUntilMs(
+                        code = response.code,
+                        remaining = response.header("X-RateLimit-Remaining"),
+                        resetEpochSec = response.header("X-RateLimit-Reset"),
+                        retryAfterSec = response.header("Retry-After"),
+                        nowMs = System.currentTimeMillis(),
+                    )
+                    return@use FetchOutcome(
+                        rateLimitedUntilMs = until, failed = true,
+                    )
+                }
                 val bytes = response.body?.byteStream()?.use { input ->
                     val out = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(64 * 1024)
@@ -194,14 +255,16 @@ object Updater {
                         out.write(buffer, 0, read)
                     }
                     out.toByteArray()
-                } ?: return@use emptyList<ReleaseInfo>()
-                if (bytes.isEmpty()) return@use emptyList<ReleaseInfo>()
-                parseReleases(bytes.toString(Charsets.UTF_8))
+                } ?: return@use FetchOutcome(failed = true)
+                if (bytes.isEmpty()) return@use FetchOutcome(failed = true)
+                FetchOutcome(
+                    releases = parseReleases(bytes.toString(Charsets.UTF_8)),
+                )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emptyList()
+            FetchOutcome(failed = true)
         }
     }
 
@@ -266,6 +329,30 @@ object Updater {
         }
     }
 
+    /**
+     * Remaining byte range for one segment given [existing]
+     * bytes already on disk from an interrupted attempt; null
+     * when the segment is already complete. Pure + tested.
+     * An oversized segment (corrupt/foreign) restarts whole.
+     */
+    fun resumeRange(range: LongRange, existing: Long): LongRange? {
+        val len = range.last - range.first + 1
+        return when {
+            existing <= 0L -> range
+            existing >= len -> if (existing == len) null else range
+            else -> (range.first + existing)..range.last
+        }
+    }
+
+    /**
+     * Download [release]'s APK, RESUMING an interrupted attempt
+     * (audit item 9): parallel segment files and the single-
+     * stream .part survive process death / cancel / network
+     * failure and continue by HTTP Range instead of restarting
+     * from zero. Size + sha256 verified before install; a
+     * complete-but-corrupt file is deleted so resume cannot
+     * loop on bad bytes. Progress 0..100, seeded from disk.
+     */
     suspend fun downloadApk(
         context: Context,
         release: ReleaseInfo,
@@ -278,8 +365,26 @@ object Updater {
                 onProgress(100)
                 return@withContext target
             }
+            // Drop other versions' partials; keep this version's.
+            dir.listFiles()?.forEach { f ->
+                if (!f.name.startsWith(target.name)) f.delete()
+            }
             val tmp = File(dir, target.name + ".part")
-            tmp.delete()
+            if (tmp.exists() && release.apkSize > 0 &&
+                tmp.length() == release.apkSize
+            ) {
+                if (digestMatches(tmp, release)) {
+                    if (target.exists()) target.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true); tmp.delete()
+                    }
+                    deleteSegments(tmp)
+                    onProgress(100)
+                    return@withContext target
+                }
+                // Complete but corrupt: never resume bad bytes.
+                tmp.delete(); deleteSegments(tmp)
+            }
             val received = java.util.concurrent.atomic.AtomicLong(0)
             val lastPercent = java.util.concurrent.atomic.AtomicInteger(-1)
             fun report() {
@@ -292,21 +397,18 @@ object Updater {
                     onProgress(percent)
                 }
             }
-            // v1.2.51 root cause of slow updates: the old >8MB gate
-            // meant the ~5.5MB APK ALWAYS used one single stream.
-            // Parallel ranges now engage for anything over 1MB.
             val parallelOk = release.apkSize > 1024L * 1024 &&
                 downloadParallel(release, tmp, received) { report() }
             if (!parallelOk) {
-                received.set(0)
-                lastPercent.set(-1)
+                // Single-stream resumes from the .part length;
+                // received re-seeds inside from disk.
                 if (!downloadSingle(release, tmp, received) { report() }) {
-                    tmp.delete()
+                    // Keep .part: next tap resumes, not restarts.
                     return@withContext null
                 }
             }
             if (!digestMatches(tmp, release)) {
-                tmp.delete()
+                tmp.delete(); deleteSegments(tmp)
                 return@withContext null
             }
             if (target.exists()) target.delete()
@@ -314,16 +416,25 @@ object Updater {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
+            deleteSegments(tmp)
             onProgress(100)
             target
         } catch (e: CancellationException) {
+            // "Later" / process death: partials stay for resume.
             throw e
         } catch (e: Exception) {
             null
         }
     }
 
-    /** 8 range segments in parallel; false => caller falls back. */
+    private fun segmentFiles(tmp: File): List<File> =
+        (0 until 8).map { File(tmp.parentFile, tmp.name + ".seg$it") }
+
+    private fun deleteSegments(tmp: File) {
+        segmentFiles(tmp).forEach { it.delete() }
+    }
+
+    /** 8 range segments in parallel, each resumable; false => fallback. */
     private suspend fun downloadParallel(
         release: ReleaseInfo,
         tmp: File,
@@ -334,149 +445,191 @@ object Updater {
         val parts = ranges.mapIndexed { i, _ ->
             File(tmp.parentFile, tmp.name + ".seg$i")
         }
-        try {
-            coroutineScope {
-                ranges.mapIndexed { i, range ->
-                    async(Dispatchers.IO) {
-                        // Retry a flaky segment instead of discarding
-                        // all progress into the slow single-stream
-                        // fallback; accounting stays exact by
-                        // subtracting this segment's bytes on retry.
-                        var attempt = 0
-                        while (true) {
-                            val segReceived =
-                                java.util.concurrent.atomic.AtomicLong(0)
-                            try {
-                                val request = Request.Builder()
-                                    .url(release.apkUrl)
-                                    .header("User-Agent", UA)
-                                    .header(
-                                        "Range",
-                                        "bytes=${range.first}-${range.last}",
-                                    )
-                                    .build()
-                                client.newCall(request).execute()
-                                    .use { response ->
-                                        if (response.code != 206) {
-                                            error(
-                                                "range refused: " +
-                                                    response.code
-                                            )
-                                        }
-                                        val body = response.body
-                                            ?: error("no body")
-                                        body.byteStream().use { input ->
-                                            parts[i].outputStream()
-                                                .buffered(256 * 1024)
-                                                .use { output ->
-                                                    val buffer =
-                                                        ByteArray(256 * 1024)
-                                                    while (true) {
-                                                        currentCoroutineContext()
-                                                            .ensureActive()
-                                                        val read =
-                                                            input.read(buffer)
-                                                        if (read < 0) break
-                                                        val segLen = range.last -
-                                                            range.first + 1
-                                                        val allowed = (
-                                                            segLen -
-                                                                segReceived.get()
-                                                            ).coerceAtLeast(0L)
-                                                        val toWrite = minOf(
-                                                            read.toLong(), allowed,
-                                                        ).toInt()
-                                                        if (toWrite > 0) {
-                                                            output.write(
-                                                                buffer, 0, toWrite,
-                                                            )
-                                                        }
-                                                        segReceived
-                                                            .addAndGet(
-                                                                toWrite.toLong()
-                                                            )
-                                                        received.addAndGet(
-                                                            toWrite.toLong()
+        // Seed progress from bytes already on disk.
+        received.set(
+            ranges.indices.sumOf { i ->
+                val len = ranges[i].last - ranges[i].first + 1
+                parts[i].length().let { if (it > len) 0L else it }
+            },
+        )
+        report()
+        coroutineScope {
+            ranges.mapIndexed { i, range ->
+                async(Dispatchers.IO) {
+                    val segLen = range.last - range.first + 1
+                    var attempt = 0
+                    while (true) {
+                        val existing = parts[i].length()
+                        val remaining = resumeRange(range, existing)
+                        if (remaining == null) break
+                        if (existing > segLen) parts[i].delete()
+                        try {
+                            val request = Request.Builder()
+                                .url(release.apkUrl)
+                                .header("User-Agent", userAgent())
+                                .header(
+                                    "Range",
+                                    "bytes=${remaining.first}-${remaining.last}",
+                                )
+                                .build()
+                            client.newCall(request).execute()
+                                .use { response ->
+                                    if (response.code != 206) {
+                                        error("range refused: " + response.code)
+                                    }
+                                    // Never append bytes that do not
+                                    // start exactly where we asked.
+                                    val contentRange =
+                                        response.header("Content-Range")
+                                    val servedStart = contentRange
+                                        ?.substringAfter("bytes ", "")
+                                        ?.substringBefore('-')
+                                        ?.toLongOrNull()
+                                    if (servedStart != null &&
+                                        servedStart != remaining.first
+                                    ) {
+                                        parts[i].delete()
+                                        received.addAndGet(
+                                            -existing.coerceAtMost(segLen),
+                                        )
+                                        error("range mismatch")
+                                    }
+                                    val body = response.body
+                                        ?: error("no body")
+                                    body.byteStream().use { input ->
+                                        java.io.FileOutputStream(
+                                            parts[i], existing in 1 until segLen,
+                                        ).buffered(256 * 1024)
+                                            .use { output ->
+                                                val buffer =
+                                                    ByteArray(256 * 1024)
+                                                var have =
+                                                    if (existing in 1 until segLen) {
+                                                        existing
+                                                    } else 0L
+                                                while (have < segLen) {
+                                                    currentCoroutineContext()
+                                                        .ensureActive()
+                                                    val read =
+                                                        input.read(buffer)
+                                                    if (read < 0) break
+                                                    val toWrite = minOf(
+                                                        read.toLong(),
+                                                        segLen - have,
+                                                    ).toInt()
+                                                    if (toWrite > 0) {
+                                                        output.write(
+                                                            buffer, 0, toWrite,
                                                         )
-                                                        if (segReceived.get() >=
-                                                            segLen
-                                                        ) break
+                                                        have += toWrite
+                                                        received.addAndGet(
+                                                            toWrite.toLong(),
+                                                        )
                                                         report()
                                                     }
                                                 }
-                                        }
+                                            }
                                     }
-                                check(parts[i].length() ==
-                                    range.last - range.first + 1) {
-                                    "segment size mismatch"
                                 }
-                                break
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                received.addAndGet(-segReceived.get())
-                                report()
-                                if (++attempt >= 3) throw e
+                            check(parts[i].length() == segLen) {
+                                "segment size mismatch"
                             }
+                            break
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Bytes written stay on disk and stay
+                            // counted: the retry resumes from them.
+                            if (++attempt >= 3) throw e
                         }
                     }
-                }.awaitAll()
-            }
-            // Assemble in order (local copy, fast).
-            tmp.outputStream().buffered(256 * 1024).use { output ->
-                for (part in parts) {
-                    part.inputStream().buffered(256 * 1024).use { input ->
-                        input.copyTo(output, 256 * 1024)
-                    }
+                }
+            }.awaitAll()
+        }
+        // Assemble in order (local copy, fast).
+        tmp.outputStream().buffered(256 * 1024).use { output ->
+            for (part in parts) {
+                part.inputStream().buffered(256 * 1024).use { input ->
+                    input.copyTo(output, 256 * 1024)
                 }
             }
-            tmp.length() == release.apkSize
-        } finally {
-            parts.forEach { it.delete() }
         }
+        tmp.length() == release.apkSize
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         false
     }
 
-    /** Single-stream fallback, 256KB buffers, no throttling. */
+    /** Single-stream fallback, resumable from the .part length. */
     private suspend fun downloadSingle(
         release: ReleaseInfo,
         tmp: File,
         received: java.util.concurrent.atomic.AtomicLong,
         report: () -> Unit,
     ): Boolean = try {
-        val request = Request.Builder()
-            .url(release.apkUrl)
-            .header("User-Agent", UA)
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use false
-            val body = response.body ?: return@use false
-            body.byteStream().use { input ->
-                tmp.outputStream().buffered(256 * 1024).use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        val ceiling = if (release.apkSize > 0) {
-                            release.apkSize
-                        } else {
-                            256L * 1024 * 1024
+        val ceiling = if (release.apkSize > 0) {
+            release.apkSize
+        } else {
+            256L * 1024 * 1024
+        }
+        var existing = tmp.length()
+        if (existing > ceiling) {
+            tmp.delete(); existing = 0L
+        }
+        if (existing == ceiling && release.apkSize > 0) {
+            received.set(existing); report(); true
+        } else {
+            received.set(existing); report()
+            val builder = Request.Builder()
+                .url(release.apkUrl)
+                .header("User-Agent", userAgent())
+            if (existing > 0) {
+                builder.header("Range", "bytes=$existing-")
+            }
+            client.newCall(builder.build()).execute().use { response ->
+                when {
+                    response.code == 416 && existing > 0 -> {
+                        // Server says we already hold it all;
+                        // digest check by caller decides.
+                        received.set(existing); report(); true
+                    }
+                    !response.isSuccessful -> false
+                    else -> {
+                        // 206 = append; 200 = server ignored the
+                        // range, restart the file from zero.
+                        val append = existing > 0 && response.code == 206
+                        if (!append) received.set(0)
+                        val body = response.body ?: return@use false
+                        body.byteStream().use { input ->
+                            java.io.FileOutputStream(tmp, append)
+                                .buffered(256 * 1024).use { output ->
+                                    val buffer = ByteArray(256 * 1024)
+                                    while (true) {
+                                        currentCoroutineContext()
+                                            .ensureActive()
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        val allowed = (
+                                            ceiling - received.get()
+                                            ).coerceAtLeast(0L)
+                                        val toWrite = minOf(
+                                            read.toLong(), allowed,
+                                        ).toInt()
+                                        if (toWrite > 0) {
+                                            output.write(buffer, 0, toWrite)
+                                        }
+                                        received.addAndGet(toWrite.toLong())
+                                        report()
+                                        if (received.get() >= ceiling) break
+                                    }
+                                }
                         }
-                        val allowed = (ceiling - received.get())
-                            .coerceAtLeast(0L)
-                        val toWrite = minOf(read.toLong(), allowed).toInt()
-                        if (toWrite > 0) output.write(buffer, 0, toWrite)
-                        received.addAndGet(toWrite.toLong())
-                        report()
-                        if (received.get() >= ceiling) break
+                        release.apkSize <= 0 ||
+                            tmp.length() == release.apkSize
                     }
                 }
             }
-            true
         }
     } catch (e: CancellationException) {
         throw e

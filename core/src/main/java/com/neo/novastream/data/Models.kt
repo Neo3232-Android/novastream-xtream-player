@@ -10,6 +10,7 @@ enum class BufferProfile { LOW, DEFAULT, HIGH }
 enum class SortMode { NAME, RECENT, RATING }
 enum class StartSection { HOME, LIVE, VOD, SERIES }
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class Profile(
     val id: String,
@@ -35,6 +36,7 @@ data class Profile(
     val stalkerMacEnc: String = "",
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class AccountInfo(
     val status: String = "",
@@ -93,6 +95,7 @@ data class FilmographyCacheEntry(
     val entries: List<FilmographyEntry> = emptyList(),
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class Category(
     val id: String,
@@ -254,6 +257,7 @@ data class HomeSnapshot(
     val accountIsTrial: Boolean = false,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class FavItem(
     val profileId: String,
@@ -275,6 +279,7 @@ data class FavItem(
     val releaseYear: Int = 0,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class HistoryItem(
     val profileId: String,
@@ -305,6 +310,7 @@ data class HistoryItem(
     val releaseYear: Int = 0,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class ContinueItem(
     val profileId: String,

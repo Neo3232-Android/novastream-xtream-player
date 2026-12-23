@@ -130,6 +130,24 @@ data class RecordingJob(
         } else {
             this
         }
+
+    /**
+     * Kill-resume (audit slice 5): a job left RECORDING by a
+     * killed process whose capture window is still open goes
+     * back to SCHEDULED so the scheduler restarts capture into
+     * the same file (append). Only from RECORDING; terminal
+     * jobs never resurrect.
+     */
+    fun requeueAfterKill(nowMs: Long): RecordingJob =
+        if (state == RecordingJobState.RECORDING) {
+            copy(
+                state = RecordingJobState.SCHEDULED,
+                failureReason = "",
+                updatedAtMs = nowMs,
+            )
+        } else {
+            this
+        }
 }
 
 object RecordingPlanner {
@@ -271,15 +289,56 @@ object RecordingPlanner {
     ): Long = occurrence.captureDurationSec *
         bytesPerSec.coerceAtLeast(0)
 
-    /** Deterministic, filesystem-safe capture file name. */
+    /**
+     * Deterministic, filesystem-safe, UNIQUE capture file name
+     * (audit slice 5): title + start alone collided for two
+     * channels/profiles recording same-titled programmes at the
+     * same time, and append-mode capture then merged them into
+     * one corrupt file. The suffix hashes rule+channel+start,
+     * so distinct occurrences never share a file while the
+     * same occurrence (kill-resume) always finds its own.
+     */
     fun fileNameFor(occurrence: RecordingOccurrence): String {
         val safeTitle = occurrence.title
             .replace(Regex("[^\\p{L}\\p{N}]+"), "-")
             .trim('-')
             .take(60)
             .ifBlank { "recording" }
-        return "$safeTitle-${occurrence.programStartEpochSec}.ts"
+        val unique = "%08x".format(
+            (occurrence.ruleId + "|" + occurrence.channelId +
+                "|" + occurrence.programStartEpochSec)
+                .hashCode(),
+        )
+        return "$safeTitle-${occurrence.programStartEpochSec}" +
+            "-$unique.ts"
     }
+
+    /** Free-space reserve a capture must never eat into. */
+    const val DISK_RESERVE_BYTES = 100L * 1024 * 1024
+
+    /**
+     * Hard byte cap for one capture file (audit slice 5): the
+     * schedule-time estimate can be far below a high-bitrate
+     * channel's real rate, so capture stops cleanly before it
+     * fills the disk. Cap = bytes already in the file plus
+     * usable space minus [DISK_RESERVE_BYTES]. Unknown usable
+     * space (< 0) = no cap (Long.MAX_VALUE), same contract as
+     * the planner. Never below the existing file size.
+     */
+    fun captureByteCap(
+        usableBytes: Long,
+        existingFileBytes: Long,
+    ): Long {
+        val existing = existingFileBytes.coerceAtLeast(0L)
+        if (usableBytes < 0L) return Long.MAX_VALUE
+        val room = (usableBytes - DISK_RESERVE_BYTES)
+            .coerceAtLeast(0L)
+        return existing + room
+    }
+
+    /** True when the capture file has reached its disk cap. */
+    fun diskCapReached(fileBytes: Long, capBytes: Long): Boolean =
+        capBytes != Long.MAX_VALUE && fileBytes >= capBytes
 
     /**
      * Retention: which finished jobs to delete so completed

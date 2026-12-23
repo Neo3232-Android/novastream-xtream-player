@@ -114,6 +114,7 @@ fun DismissXButton(
                 this.contentDescription = contentDescription
                 role = Role.Button
             }
+            .novaFocusRing(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
@@ -185,21 +186,24 @@ fun ItemGridCard(
     }
     val cardDescription = remember(
         item.name, item.type, badgeLabel, watched, isFavorite,
+        L10n.arabic,
     ) {
         buildString {
             append(item.name); append(", ")
             append(
-                when (item.type) {
-                    ContentType.LIVE -> "Live channel"
-                    ContentType.VOD -> "Movie"
-                    ContentType.SERIES -> "Series"
-                },
+                L10n.t(
+                    when (item.type) {
+                        ContentType.LIVE -> "Live channel"
+                        ContentType.VOD -> "Movie"
+                        ContentType.SERIES -> "Series"
+                    },
+                ),
             )
             if (badgeLabel != null) {
-                append(", "); append(badgeLabel)
+                append(", "); append(L10n.t(badgeLabel))
             }
-            if (watched) append(", Watched")
-            if (isFavorite) append(", Favorite")
+            if (watched) append(", " + L10n.t("Watched"))
+            if (isFavorite) append(", " + L10n.t("Favorite"))
         }
     }
     CardMotionBox(
@@ -231,6 +235,7 @@ fun ItemGridCard(
                     )
                 }
             )
+            .novaFocusRing(shape)
             .semantics {
                 contentDescription = cardDescription
                 role = Role.Button
@@ -310,9 +315,10 @@ fun ItemGridCard(
                             .heightIn(min = 48.dp)
                             .semantics {
                                 contentDescription =
-                                    "$versionsCount versions of ${item.name}"
+                                    L10n.t("$versionsCount versions of ${item.name}")
                                 role = Role.Button
                             }
+                            .novaFocusRing(PillShape)
                             .then(
                                 if (onVersionsClick != null) {
                                     Modifier.clickable { onVersionsClick() }
@@ -333,7 +339,7 @@ fun ItemGridCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "$versionsCount versions",
+                                L10n.t("$versionsCount versions"),
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
@@ -359,6 +365,7 @@ fun ItemGridCard(
                             role = Role.Button
                             selected = isFavorite
                         }
+                        .novaFocusRing(CircleShape)
                         .clickable { onToggleFavorite() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -426,7 +433,7 @@ fun ItemGridCard(
                                 )
                                 .semantics {
                                     contentDescription =
-                                        "Rank $rank in Top 10 today"
+                                        L10n.t("Rank $rank in Top 10 today")
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -553,9 +560,10 @@ fun ItemListRow(
                                 .heightIn(min = 48.dp)
                                 .semantics {
                                     contentDescription =
-                                        "$versionsCount versions of ${item.name}"
+                                        L10n.t("$versionsCount versions of ${item.name}")
                                     role = Role.Button
                                 }
+                                .novaFocusRing(PillShape)
                                 .then(
                                     if (onVersionsClick != null) {
                                         Modifier.clickable {
@@ -577,7 +585,7 @@ fun ItemListRow(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    "$versionsCount versions",
+                                    L10n.t("$versionsCount versions"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
@@ -614,6 +622,7 @@ fun ItemListRow(
                         role = Role.Button
                         selected = isFavorite
                     }
+                    .novaFocusRing(CircleShape)
                     .clickable { onToggleFavorite() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -691,7 +700,7 @@ fun StartupSplash() {
                 NovaLogo(size = 128.dp, modifier = Modifier.graphicsLayer { scaleX = pulse; scaleY = pulse })
             }
             Spacer(Modifier.height(26.dp))
-            Text("Streamora", style = MaterialTheme.typography.headlineLarge,
+            Text(L10n.t("Streamora"), style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(8.dp))
             Text(L10n.t("Your cinema, instantly"), style = MaterialTheme.typography.bodyMedium,
@@ -775,7 +784,9 @@ fun EmptyState(message: String, icon: ImageVector = Icons.Filled.Movie) {
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                message,
+                // Central localization (v229 slice 8): empty
+                // and error states share one look + language.
+                L10n.t(message),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -794,7 +805,7 @@ fun ErrorState(message: String, onRetry: () -> Unit) {
             NovaLogo(size = 64.dp)
             Spacer(Modifier.height(18.dp))
             Text(
-                message,
+                L10n.t(message),
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )

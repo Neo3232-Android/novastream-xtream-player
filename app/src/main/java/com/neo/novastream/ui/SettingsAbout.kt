@@ -44,8 +44,7 @@ internal fun SettingsAboutGroup(vm: AppViewModel, refs: SettingsRefs) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                "Streamora",
+            Text(L10n.t("Streamora"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.ExtraBold,
             )

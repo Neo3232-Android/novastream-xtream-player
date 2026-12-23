@@ -143,6 +143,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.data.BrowseSnapshotLogic
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.CatalogReconcile
@@ -1174,6 +1175,26 @@ fun NovaApp(vm: AppViewModel) {
             return@NovaStreamTheme
         }
         val currentPlay = playRequest
+        // Connection budget (audit slice 4): a streamed title
+        // holds one provider slot while the player is open, so
+        // downloads/recording yield instead of double-connecting
+        // a max-1 account. Local files hold nothing. Playback
+        // itself is never blocked.
+        androidx.compose.runtime.DisposableEffect(
+            currentPlay?.url,
+        ) {
+            val lease = currentPlay?.url
+                ?.takeIf {
+                    it.startsWith("http://", true) ||
+                        it.startsWith("https://", true)
+                }
+                ?.let {
+                    ConnectionBudget.acquire(
+                        ConnectionBudget.Use.PLAYBACK,
+                    )
+                }
+            onDispose { lease?.close() }
+        }
         if (currentPlay != null) {
             // Channel drawer data (Batch B): visibility-filtered
             // and cached in the ViewModel, live requests only.

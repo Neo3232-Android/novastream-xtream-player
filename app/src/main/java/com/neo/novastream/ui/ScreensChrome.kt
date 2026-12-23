@@ -862,7 +862,7 @@ internal fun LiveNowRow(
                         // visual starts ~82dp in.
                         DismissXButton(
                             contentDescription =
-                                "Remove from Live Now",
+                                L10n.t("Remove from Live Now"),
                             onClick = {
                                 vm.dismissLiveNow(channel)
                                 undoSnackbar(
@@ -1088,7 +1088,10 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                     }
                     Spacer(Modifier.height(7.dp))
                     Text(
-                        "Downloading update… " + state.updateProgress + "%",
+                        L10n.t(
+                            "Downloading update… " +
+                                state.updateProgress + "%",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -1098,7 +1101,7 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                 ) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        state.updateStatus,
+                        L10n.t(state.updateStatus),
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.Gold,
                         fontWeight = FontWeight.SemiBold,

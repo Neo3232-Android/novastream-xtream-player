@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.RecordingJob
@@ -70,6 +71,7 @@ fun RecordingsScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val jobs by store.recordingJobs
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val hasEpg = ConnectionBudget.hasEpgData(state.catalog)
     val profileRules = rules.filter {
         it.profileId == state.activeProfileId
     }
@@ -136,18 +138,27 @@ fun RecordingsScreen(
                 ) {
                     EmptyState(
                         L10n.t(
-                            "No recordings yet. Open the TV " +
-                                "Guide and tap Record on a " +
-                                "programme.",
+                            if (hasEpg) {
+                                "No recordings yet. Open the TV " +
+                                    "Guide and tap Record on a " +
+                                    "programme."
+                            } else {
+                                "No recordings yet. This " +
+                                    "provider has no programme " +
+                                    "guide, so recordings " +
+                                    "can't be scheduled."
+                            },
                         ),
                         icon = Icons.Filled.FiberManualRecord,
                     )
                 }
-                GradientButton(
-                    text = "TV Guide",
-                    onClick = onOpenGuide,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (hasEpg) {
+                    GradientButton(
+                        text = "TV Guide",
+                        onClick = onOpenGuide,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             return@Column
         }
@@ -218,12 +229,14 @@ fun RecordingsScreen(
                                     }
                                 },
                             )
-                            GlassButton(
-                                text = "TV Guide",
-                                small = true,
-                                modifier = Modifier.weight(0.7f),
-                                onClick = onOpenGuide,
-                            )
+                            if (hasEpg) {
+                                GlassButton(
+                                    text = "TV Guide",
+                                    small = true,
+                                    modifier = Modifier.weight(0.7f),
+                                    onClick = onOpenGuide,
+                                )
+                            }
                         }
                     }
                 }

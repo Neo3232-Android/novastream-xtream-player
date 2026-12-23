@@ -248,8 +248,7 @@ fun PlayerTrackDialog(refs: PlayerRefs) {
                         // the real subtitle (overlay + embedded)
                         // at the same time. Persisted per viewer.
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Subtitle look",
+                        Text(L10n.t("Subtitle look"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                         )
@@ -266,8 +265,7 @@ fun PlayerTrackDialog(refs: PlayerRefs) {
                             horizontalArrangement =
                                 Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                "Size ${refs.subtitleSizeSp}sp",
+                            Text(L10n.t("Size ${refs.subtitleSizeSp}sp"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                             )

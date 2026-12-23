@@ -104,8 +104,7 @@ fun BoxScope.PlayerSkipSegmentsOverlay(refs: PlayerRefs) {
                         RoundedCornerShape(50),
                     ),
             ) {
-                Text(
-                    "Next Episode",
+                Text(L10n.t("Next Episode"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                 )
@@ -184,7 +183,7 @@ fun BoxScope.PlayerLockedOverlay(refs: PlayerRefs) {
     if (refs.locked && !refs.inPip) {
         GlassIconButton(
             icon = Icons.Filled.Lock,
-            contentDescription = "Unlock controls",
+            contentDescription = L10n.t("Unlock controls"),
             onClick = { refs.locked = false; refs.showControls = true },
             modifier = Modifier
                 .align(Alignment.CenterStart)

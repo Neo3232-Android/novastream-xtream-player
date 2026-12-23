@@ -229,7 +229,9 @@ object MultiViewPolicy {
      * the usual failure point on low-RAM boxes, and providers
      * also cap concurrent connections (account max_connections),
      * so the smaller of the two budgets wins. [providerMaxConnections]
-     * <= 0 means unknown/unlimited. Never returns less than 1.
+     * <= 0 means unknown and is treated as 1 (one connection
+     * budget, audit slice 4) — never unlimited. Never returns
+     * less than 1.
      */
     fun maxSlots(
         totalRamMb: Long,
@@ -244,11 +246,8 @@ object MultiViewPolicy {
             isTv && totalRamMb >= 1_500 -> MultiViewLayout.SPLIT_2.slots
             else -> 1
         }
-        val byProvider = if (providerMaxConnections > 0) {
-            providerMaxConnections
-        } else {
-            Int.MAX_VALUE
-        }
+        val byProvider =
+            ConnectionBudget.effectiveLimit(providerMaxConnections)
         return minOf(byRam, byProvider).coerceAtLeast(1)
     }
 }

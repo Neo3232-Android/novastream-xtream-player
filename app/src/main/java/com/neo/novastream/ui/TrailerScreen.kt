@@ -288,15 +288,13 @@ fun TrailerScreen(
                     modifier = Modifier.padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(
-                        "No official trailer found for ${item.name}.",
+                    Text(L10n.t("No official trailer found for ${item.name}."),
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        "It stays in the app — no YouTube app needed.",
+                    Text(L10n.t("It stays in the app — no YouTube app needed."),
                         color = Color.White.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.bodyMedium,
                     )

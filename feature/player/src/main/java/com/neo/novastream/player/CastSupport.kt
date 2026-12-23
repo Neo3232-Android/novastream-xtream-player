@@ -231,50 +231,108 @@ object CastCredentialGuard {
     private val sensitiveKeys = setOf(
         "username", "user", "password", "pass", "pwd", "token",
         "access_token", "auth", "api_key", "apikey", "session",
-        "signature", "sig", "key",
+        "signature", "sig", "key", "secret", "credential",
+        "credentials", "login", "account", "uid", "hash",
     )
 
     private val xtreamTypes = setOf(
         "live", "movie", "series", "timeshift",
     )
 
+    /** Percent-decode one component; malformed escapes stay
+     *  literal (and then fail closed via the shape checks). */
+    private fun percentDecode(raw: String): String {
+        if ('%' !in raw) return raw
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '%' && i + 2 < raw.length) {
+                val hex = raw.substring(i + 1, i + 3)
+                val value = hex.toIntOrNull(16)
+                if (value != null) {
+                    out.append(value.toChar())
+                    i += 3
+                    continue
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
+    }
+
     /**
-     * True when [url] embeds a login/secret: URL userinfo, a
-     * sensitive query parameter, or the Xtream
-     * /live|movie|series/USER/PASS/… path shape. The relay's
-     * own /s/TOKEN/video.ext URL is deliberately NOT flagged:
-     * it is a short-lived LAN-only token, not the account
-     * login, and flagging it would block the safe route.
+     * True when [url] embeds a login/secret — FAIL-CLOSED
+     * (audit slice 6): anything we cannot positively clear is
+     * treated as credential-bearing and routed through the
+     * relay or explicit consent. Detected: URL userinfo, a
+     * sensitive query/fragment/path parameter (percent-decoded,
+     * so %75sername= counts), the Xtream
+     * /live|movie|series/USER/PASS/… shape anywhere in the
+     * path (prefix segments and %2F separators included), a
+     * sensitive path segment followed by a value
+     * (/token/…), non-http(s) schemes, and malformed URLs.
+     * The relay's own /s/TOKEN/video.ext and
+     * /s/TOKEN/seg/ID URLs are deliberately NOT flagged: they
+     * are short-lived LAN-only tokens, not the account login,
+     * and flagging them would block the safe route.
      */
     fun isCredentialBearing(url: String): Boolean {
         val trimmed = url.trim()
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty()) return true
         val schemeEnd = trimmed.indexOf("://")
-        if (schemeEnd < 0) return false
+        if (schemeEnd < 0) return true
+        val scheme = trimmed.substring(0, schemeEnd).lowercase()
+        if (scheme != "http" && scheme != "https") return true
         val rest = trimmed.substring(schemeEnd + 3)
         val authority = rest.substringBefore('/')
             .substringBefore('?').substringBefore('#')
+        if (authority.isBlank()) return true
         if ('@' in authority) return true
         val pathAndQuery = rest.substring(authority.length)
-        val path = pathAndQuery.substringBefore('?')
+        val rawPath = pathAndQuery.substringBefore('?')
             .substringBefore('#')
+        // Decode %2F etc. before segmenting so encoded
+        // separators cannot hide the Xtream shape.
+        val path = percentDecode(rawPath)
         val segments = path.split('/').filter { it.isNotEmpty() }
-        if (segments.size >= 4 &&
-            segments[0].lowercase() in xtreamTypes
-        ) {
-            return true
+        // Relay token URLs are the safe route.
+        if (segments.size >= 3 && segments[0] == "s") return false
+        // Xtream shape anywhere: type/USER/PASS/file.
+        for (i in segments.indices) {
+            if (segments[i].lowercase() in xtreamTypes &&
+                segments.size - i >= 4
+            ) {
+                return true
+            }
+            // /token/<value>, /password/<value>, …
+            if (segments[i].lowercase() in sensitiveKeys &&
+                i + 1 < segments.size
+            ) {
+                return true
+            }
         }
-        val query = pathAndQuery.substringAfter('?', "")
-            .substringBefore('#')
-        if (query.isNotEmpty()) {
-            for (pair in query.split('&', ';')) {
-                val key = pair.substringBefore('=')
-                    .trim().lowercase()
+        // Query + fragment parameters, percent-decoded keys.
+        val params = listOf(
+            pathAndQuery.substringAfter('?', "")
+                .substringBefore('#'),
+            pathAndQuery.substringAfter('#', ""),
+            // ;key=value path parameters.
+            path.substringAfter(';', ""),
+        )
+        for (paramString in params) {
+            if (paramString.isEmpty()) continue
+            for (pair in paramString.split('&', ';')) {
+                val key = percentDecode(
+                    pair.substringBefore('='),
+                ).trim().lowercase()
                 if (key in sensitiveKeys) return true
             }
         }
-        val lower = trimmed.lowercase()
-        return "username=" in lower || "password=" in lower
+        val lower = percentDecode(trimmed).lowercase()
+        return "username=" in lower || "password=" in lower ||
+            "token=" in lower
     }
 
     /**

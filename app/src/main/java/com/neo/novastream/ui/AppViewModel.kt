@@ -299,6 +299,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _progressState = MutableStateFlow(ProgressState())
     val progressState: StateFlow<ProgressState> =
         _progressState.asStateFlow()
+
+    /** Home-only progress: 5s playback ticks inside the same
+     *  1% Continue bucket never recompose Home (see
+     *  [ProgressState.sameForHome]). Detail/LiveNow keep the
+     *  exact [progressState]. */
+    val homeProgressState: StateFlow<ProgressState> =
+        _progressState
+            .distinctUntilChanged { a, b -> a.sameForHome(b) }
+            .stateIn(
+                viewModelScope, SharingStarted.Eagerly, ProgressState(),
+            )
     // ---- Private Bridge (opt-in encrypted sync) ----
     // Extracted to SyncViewModel (audit batch); this host supplies
     // snapshots/readiness/persistence, behaviour unchanged.
@@ -1040,6 +1051,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // Current updater UA from the real installed version.
+        Updater.noteInstalledVersion(installedVersion())
         watchTogetherPersistence()
         // FIRST: persisted Home/Featured snapshot, so Featured paints
         // instantly on open before any other collector/catalog work
@@ -1052,8 +1065,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             lastHomeSnapshot = snapshot
             tryApplyHomeSnapshot()
         }
-        // In-app updater: check on launch, throttled to once per 6h.
-        viewModelScope.launch { delay(1500); checkForUpdates(manual = false) }
+        // In-app updater: NO init check here (audit item 2).
+        // MainActivity.onResume forwards the single auto-check
+        // (idle-staged + coalesced) and fires on cold launch
+        // too; the old init delay(1500) duplicate raced it and
+        // only the 60s de-dupe hid the double GitHub request.
         // Batch D network gate: one cached snapshot for every
         // background-work decision; deferred auto-refresh resumes
         // when the network becomes unmetered. Rating prefetch
@@ -1346,7 +1362,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.lastLiveKey.collect { key -> _state.update { it.copy(lastLiveKey = key) } }
         }
         viewModelScope.launch {
-            delay(900)
+            // Staged cold start (audit item 2): metadata caches
+            // land one by one after Home/posters, not in one
+            // delay(900) burst. Ratings + series episodes stay
+            // immediate (visible chips / instant episode paint).
+            delay(3_000)
             // One-shot: recordCastIndex updates state itself;
             // collecting re-decoded the whole index after every
             // detail open that saved it.
@@ -1364,7 +1384,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            delay(900)
+            delay(3_600)
             // One-shot: resolvePersonPhoto/loadTmdbCast own state
             // after this; collecting overwrote newer photos with
             // the just-saved map and recomposed the whole UI.
@@ -1418,7 +1438,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            delay(900)
+            delay(4_200)
             // One-shot + off-main decode: collecting re-decoded
             // every cached cast list on Main after each save.
             val map = metadataRepository.tmdbCast.first()
@@ -1434,12 +1454,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _metadataState.update { it.copy(tmdbCast = decoded + it.tmdbCast) }
         }
         viewModelScope.launch {
-            delay(900)
+            delay(4_800)
             val map = metadataRepository.filmography.first()
             filmographyCache = map + filmographyCache
         }
         viewModelScope.launch {
-            delay(900)
+            delay(5_400)
             val map = metadataRepository.trailerCache.first()
             trailerCache = map + trailerCache
         }
@@ -1492,7 +1512,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             metadataRepository.saveImdbRatings(ImdbRatings.resolved.toMap())
         }
         viewModelScope.launch {
-            delay(900)
+            delay(1_800)
             ChannelLogos.loadCached(metadataRepository.channelLogos.first())
         }
         // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
@@ -1511,7 +1531,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         com.neo.novastream.data.BackdropArt.persist =
             debouncedPersist { metadataRepository.saveBackdropArt(it) }
         viewModelScope.launch {
-            delay(900)
+            delay(2_400)
             // One-shot: collecting forever re-decoded the whole map
             // on every DataStore emission (any pref change).
             com.neo.novastream.data.BackdropArt.loadCached(
@@ -1520,12 +1540,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         SkipSegments.persist = debouncedPersist { metadataRepository.saveSkipSegments(it) }
         viewModelScope.launch {
-            delay(900)
+            delay(6_000)
             SkipSegments.loadCached(metadataRepository.skipSegments.first())
         }
         com.neo.novastream.data.WikidataFranchise.persist =
             debouncedPersist { metadataRepository.saveFranchiseMembers(it) }
         viewModelScope.launch {
+            // Last in the staged cache sequence (was immediate,
+            // competing with first Home paint).
+            delay(6_600)
             com.neo.novastream.data.WikidataFranchise.loadCached(
                 metadataRepository.franchiseMembers.first(),
             )
@@ -3286,6 +3309,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Last automatic check (in-memory only, brief de-dupe). */
     @Volatile private var lastAutoUpdateCheckMs = 0L
 
+    /** GitHub rate-limit horizon: no checks (auto or manual
+     *  network) until this passes; dialog/badge state kept. */
+    @Volatile private var updateRateLimitedUntilMs = 0L
+
     /**
      * Check GitHub Releases for a newer version. BOTH paths exist
      * (Mohammed: "Both auto and manual update so we get both"):
@@ -3305,11 +3332,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Data saver is on; a manual tap always checks.
         if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
         val now = System.currentTimeMillis()
-        if (!manual && now - lastAutoUpdateCheckMs < 60_000L) return
+        if (now < updateRateLimitedUntilMs) {
+            if (manual) {
+                val mins = ((updateRateLimitedUntilMs - now) / 60_000L)
+                    .coerceAtLeast(1L)
+                _updateState.update {
+                    it.copy(
+                        updateStatus = "GitHub rate limit — " +
+                            "try again in ~" + mins + " min",
+                    )
+                }
+            }
+            return
+        }
+        if (!UpdaterFlow.autoCheckDue(
+                manual, now, lastAutoUpdateCheckMs,
+            )
+        ) return
         if (!manual) lastAutoUpdateCheckMs = now
         _updateState.update { it.copy(updateChecking = true) }
         try {
-            val releases = Updater.fetchReleases()
+            val outcome = Updater.fetchReleasesOutcome()
+            if (outcome.rateLimitedUntilMs > now) {
+                updateRateLimitedUntilMs = outcome.rateLimitedUntilMs
+            }
+            val releases = outcome.releases
             store.setUpdateLastCheck(now)
             val newer = Updater.newerReleases(releases, installedVersion())
             if (newer.isEmpty()) {
@@ -3317,7 +3364,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         availableUpdates = emptyList(),
                         updateStatus = if (manual) {
-                            if (releases.isEmpty()) {
+                            if (outcome.rateLimitedUntilMs > now) {
+                                val mins = (
+                                    (outcome.rateLimitedUntilMs - now) /
+                                        60_000L
+                                    ).coerceAtLeast(1L)
+                                "GitHub rate limit — try again in ~" +
+                                    mins + " min"
+                            } else if (releases.isEmpty()) {
                                 "Couldn't check for updates (offline?)"
                             } else {
                                 "You're on the latest version"
@@ -3331,18 +3385,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // unless the user asked manually. Badge stays either way.
             val dismissed = runCatching { store.updateDismissed.first() }
                 .getOrDefault("")
-            val dismissedVersion = dismissed.substringBefore('|')
-            val dismissedAt = dismissed.substringAfter('|', "")
-                .toLongOrNull() ?: 0L
-            val suppressed = !manual &&
-                dismissedVersion == newer.first().versionName &&
-                now - dismissedAt < 24 * 60 * 60 * 1000L
+            val suppressed = UpdaterFlow.laterSuppressesPop(
+                manual, dismissed, newer.first().versionName, now,
+            )
             _updateState.update {
                 it.copy(
                     availableUpdates = newer,
                     showUpdateDialog = !suppressed,
-                    updateStatus = "Update available: " +
-                        "v" + newer.first().versionName,
+                    updateStatus = UpdaterFlow.availableStatus(
+                        newer.first().versionName,
+                    ),
                 )
             }
         } finally {
@@ -3385,14 +3437,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 showUpdateDialog = false,
                 updateProgress = -1,
                 updateStatus = if (latest != null) {
-                    "Update available: v" + latest.versionName
+                    UpdaterFlow.availableStatus(latest.versionName)
                 } else it.updateStatus,
             )
         }
         if (latest != null) {
             viewModelScope.launch {
                 store.setUpdateDismissed(
-                    latest.versionName + "|" + System.currentTimeMillis()
+                    UpdaterFlow.dismissedRecord(
+                        latest.versionName,
+                        System.currentTimeMillis(),
+                    )
                 )
             }
         }
@@ -6731,6 +6786,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 it.profileId == pid && it.type == request.type &&
                     it.itemId == request.itemId && it.name == request.title
             }
+            // Resume-zero guard (audit slice 5): a ticker /
+            // stop / error save near zero must not delete the
+            // saved Continue/history/download resume. The
+            // entry removal below only runs for a real
+            // position or a finished title.
+            val existingContinue = _progressState.value
+                .continueWatching.firstOrNull {
+                    it.profileId == pid && it.key == key
+                }
+            val existingDownloadResume = _downloadsState.value
+                .downloads.firstOrNull { entry ->
+                    (request.downloadId != 0L &&
+                        entry.downloadId == request.downloadId) ||
+                        (entry.profileId == pid &&
+                            entry.itemId == request.itemId &&
+                            (episodeId.isBlank() ||
+                                entry.episodeId == episodeId))
+                }?.resumePositionMs ?: 0L
+            if (ContinuePersistPolicy.shouldPreserveResume(
+                    positionMs = positionMs,
+                    finished = finished0,
+                    existingPositionsMs = listOf(
+                        existingContinue?.positionMs ?: 0L,
+                        historyEntry?.positionMs ?: 0L,
+                        existingDownloadResume,
+                    ),
+                )
+            ) {
+                return
+            }
             if (ContinuePersistPolicy.isUnchangedTick(
                     continueFrontKey = front?.key,
                     continueFrontPositionMs = front?.positionMs ?: -1L,
@@ -6988,10 +7073,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * (0) means 1: a max-1 account must never see parallel
      * segment connections, and downloads are serialized anyway.
      */
-    private fun downloadMaxConnections(): Int =
-        (_state.value.catalog?.account?.maxConnections
-            ?: _state.value.homeAccount?.maxConnections ?: 0)
-            .coerceAtLeast(1)
+    private fun downloadMaxConnections(): Int {
+        val limit = _state.value.catalog?.account?.maxConnections
+            ?: _state.value.homeAccount?.maxConnections
+        // Feed the shared connection budget (audit slice 4).
+        com.neo.novastream.data.ConnectionBudget
+            .setProviderLimit(limit)
+        return com.neo.novastream.data.ConnectionBudget
+            .effectiveLimit(limit)
+    }
 
     fun download(request: PlayRequest): Boolean =
         startDownload(request, reuseEntry = null)
@@ -7229,6 +7319,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 maxConnections = downloadMaxConnections(),
             )
         ) {
+            if (reuseEntry != null) {
+                // A manual retry/resume clears the persisted
+                // paused/stopped marker for this entry.
+                updateDownloads { downloads ->
+                    DownloadsViewModel.markPaused(
+                        downloads, reuseEntry.downloadId, false,
+                    )
+                }
+            }
             if (reuseEntry != null &&
                 reuseEntry.downloadId != ownId
             ) {
@@ -7725,9 +7824,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun stopDownloads(entries: List<DownloadEntry>): Int {
         val distinct = entries.distinctBy { it.downloadId }
-        var stopped = downloadsRepository.stopAll(
-            distinct.filter { it.downloadId < 0 }.map { it.downloadId },
-        )
+        val inAppIds = distinct.filter { it.downloadId < 0 }
+            .map { it.downloadId }
+        var stopped = downloadsRepository.stopAll(inAppIds)
+        if (inAppIds.isNotEmpty()) {
+            // Persist the stop (audit slice 5): a stopped
+            // download must not auto-resume after process
+            // death. Paused is the persisted "user said no"
+            // marker auto-resume already honours; Retry/Resume
+            // clears it.
+            val stoppedIds = inAppIds.toSet()
+            updateDownloads { downloads ->
+                downloads.map { entry ->
+                    if (entry.downloadId in stoppedIds &&
+                        entry.storageUri.isBlank() &&
+                        entry.sizeBytes <= 0L
+                    ) {
+                        entry.copy(paused = true)
+                    } else {
+                        entry
+                    }
+                }
+            }
+        }
         // Legacy system-DownloadManager downloads: remove only
         // pending/running/paused ones. dm.remove deletes the
         // partial file, so its entry goes too; a successful

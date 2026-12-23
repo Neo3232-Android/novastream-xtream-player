@@ -762,6 +762,177 @@ object L10n {
         "Expanded" to "موسّع",
         "Collapsed" to "مطوي",
         "FFmpeg • LGPL-2.1-or-later" to "FFmpeg • LGPL-2.1 أو أحدث",
+        // ---- v229 slice 8: dialog/empty/snackbar/
+        // notification/TalkBack leaks ----
+        "Delete all downloads?" to "حذف كل التنزيلات؟",
+        "Delete download?" to "حذف التنزيل؟",
+        "Delete profile?" to "حذف الملف؟",
+        "Downloads · frees space" to "التنزيلات · تحرير مساحة",
+        "Enter app PIN" to "أدخل رقم قفل التطبيق",
+        "Enter parental PIN to exit kids mode" to "أدخل رقم الرقابة الأبوية للخروج من وضع الأطفال",
+        "Hide / show categories" to "إخفاء / إظهار الفئات",
+        "Hide rows, reorder discovery rows" to "إخفاء الصفوف وإعادة ترتيب صفوف الاكتشاف",
+        "Home row" to "صف الرئيسية",
+        "Order titles" to "ترتيب العناوين",
+        "Protected" to "محمي",
+        "Random pick, your rules" to "اختيار عشوائي، بقواعدك",
+        "Stop all downloads?" to "إيقاف كل التنزيلات؟",
+        "Tap a category to toggle it" to "اضغط فئة لتبديلها",
+        "Viewer profile" to "ملف المشاهد",
+        "Profile" to "الملف",
+        "Versions" to "الإصدارات",
+        "Copies" to "النسخ",
+        "Decade" to "العقد",
+        "Rating" to "التقييم",
+        "Year" to "السنة",
+        "Choose channel" to "اختر قناة",
+        "Catalog not loaded yet" to "لم يتم تحميل الكتالوج بعد",
+        "Load your catalog, then find anything instantly" to "حمّل الكتالوج، ثم ابحث عن أي شيء فورًا",
+        "Typo-proof · Arabic & English · people too" to "يتحمل الأخطاء · عربي وإنجليزي · والأشخاص أيضًا",
+        "Continue watching and My List keep their place; discovery rows (including Recently watched) move with the arrows. Order and hidden rows are saved." to "تبقى متابعة المشاهدة وقائمتي في مكانهما؛ تتحرك صفوف الاكتشاف (بما فيها شوهد مؤخرًا) بالأسهم. يُحفظ الترتيب والصفوف المخفية.",
+        "One card per title — pick the exact copy to open. FHD is recommended; 4K is heaviest." to "بطاقة واحدة لكل عنوان — اختر النسخة الدقيقة لفتحها. يُنصح بـ FHD؛ و4K هو الأثقل.",
+        "Their My List, history, continue watching, groups and taste on this server are deleted. Other viewers and downloads are not touched." to "تُحذف قائمته وسجله ومتابعته ومجموعاته وذوقه على هذا الخادم. لا تتأثر المشاهدين الآخرين ولا التنزيلات.",
+        "This removes the whole row. You can undo right after." to "يزيل هذا الصف كاملًا. يمكنك التراجع مباشرة بعد ذلك.",
+        "No downloads yet. Use the download button on a movie or episode." to "لا تنزيلات بعد. استخدم زر التنزيل على فيلم أو حلقة.",
+        "No favorites yet. A grown-up can add favorites, then they will show here." to "لا مفضلة بعد. يمكن لشخص بالغ إضافة المفضلة، ثم ستظهر هنا.",
+        "No items match." to "لا توجد عناصر مطابقة.",
+        "No live channels are available for multi-view on this profile." to "لا توجد قنوات مباشرة متاحة للعرض المتعدد على هذا الملف.",
+        "No recordings yet. Open the TV Guide and tap Record on a programme." to "لا تسجيلات بعد. افتح دليل القنوات واضغط تسجيل على برنامج.",
+        "Nothing loaded yet. Tap refresh." to "لم يُحمّل شيء بعد. اضغط تحديث.",
+        "No titles match your search/filter." to "لا توجد عناوين مطابقة لبحثك/الفلتر.",
+        "Nothing matches this filter in your list." to "لا شيء يطابق هذا الفلتر في قائمتك.",
+        "Your list is empty. Tap the heart on any title to add it." to "قائمتك فارغة. اضغط القلب على أي عنوان لإضافته.",
+        "Channels you watch will appear here with their programme guide." to "ستظهر هنا القنوات التي تشاهدها مع دليل برامجها.",
+        "No live channels are available on this profile." to "لا توجد قنوات مباشرة متاحة على هذا الملف.",
+        "Favorite some live channels and their programme guide will appear here." to "أضف قنوات مباشرة إلى المفضلة وسيظهر دليل برامجها هنا.",
+        "Removed from Continue Watching" to "أُزيل من متابعة المشاهدة",
+        "Removed from Recently Watched" to "أُزيل من شوهد مؤخرًا",
+        "Removed from Live Now" to "أُزيل من مباشر الآن",
+        "Continue Watching cleared" to "تم مسح متابعة المشاهدة",
+        "Recently Watched cleared" to "تم مسح شوهد مؤخرًا",
+        "Collapse seasons" to "طي المواسم",
+        "Expand seasons" to "توسيع المواسم",
+        "Hide password" to "إخفاء كلمة المرور",
+        "Show password" to "إظهار كلمة المرور",
+        "Hidden" to "مخفي",
+        "Shown" to "ظاهر",
+        "Close categories" to "إغلاق الفئات",
+        "Open categories" to "فتح الفئات",
+        "Collapse facts" to "طي الحقائق",
+        "Expand facts" to "توسيع الحقائق",
+        "Watched. Tap to mark unwatched" to "تمت مشاهدته. اضغط لتحديد كغير مشاهد",
+        "Mark episode watched" to "تحديد الحلقة كمشاهدة",
+        "Pause download" to "إيقاف التنزيل مؤقتًا",
+        "Add to My List" to "إضافة إلى قائمتي",
+        "Remove from My List" to "إزالة من قائمتي",
+        "Pause on TV" to "إيقاف مؤقت على التلفاز",
+        "Play on TV" to "تشغيل على التلفاز",
+        "Collapse room options" to "طي خيارات الغرفة",
+        "Expand room options" to "توسيع خيارات الغرفة",
+        "Sound on" to "الصوت مفعّل",
+        "Sound off" to "الصوت متوقف",
+        "Channels" to "القنوات",
+        "Room options" to "خيارات الغرفة",
+        "Scheduled pause" to "إيقاف مجدول",
+        "Recording ready to start" to "التسجيل جاهز للبدء",
+        "Open Streamora to start the scheduled recording." to "افتح Streamora لبدء التسجيل المجدول.",
+        "Stop" to "إيقاف",
+        "Streamora download" to "تنزيل Streamora",
+        "Download complete" to "اكتمل التنزيل",
+        "Download failed" to "فشل التنزيل",
+        "Casting to TV" to "البث إلى التلفاز",
+        "Streamora is relaying to your TV" to "Streamora يبث إلى تلفازك",
+        "Stop casting" to "إيقاف البث",
+        "Send anyway" to "إرسال على أي حال",
+        "Couldn't play through your phone, and this stream's address contains your server login. Sending it directly gives that login to the TV. Tap \"Send anyway\" only if you trust this TV." to "تعذّر التشغيل عبر هاتفك، وعنوان هذا البث يحتوي على بيانات دخول خادمك. إرساله مباشرة يعطي تلك البيانات للتلفاز. اضغط «إرسال على أي حال» فقط إذا كنت تثق بهذا التلفاز.",
+        "Plays through your phone so your server login never reaches the TV. Keep Streamora open while casting." to "يُشغّل عبر هاتفك حتى لا تصل بيانات دخول خادمك إلى التلفاز أبدًا. أبقِ Streamora مفتوحًا أثناء البث.",
+        "Couldn't check for updates (offline?)" to "تعذّر التحقق من التحديثات (غير متصل؟)",
+        "You're on the latest version" to "أنت على أحدث إصدار",
+        "Downloading…" to "جارٍ التنزيل…",
+        "Download failed — check connection and try again" to "فشل التنزيل — تحقق من الاتصال وحاول مجددًا",
+        "Installer opened" to "تم فتح المثبّت",
+        "Allow Streamora to install updates, then tap Update again" to "اسمح لـ Streamora بتثبيت التحديثات، ثم اضغط تحديث مجددًا",
+        "Couldn't open the installer" to "تعذّر فتح المثبّت",
+        "Allow" to "سماح",
+        "Cancel scheduled pause" to "إلغاء الإيقاف المجدول",
+        "Cancelling keeps your current catalog." to "الإلغاء يُبقي الكتالوج الحالي.",
+        "Catch-up · behind live" to "إعادة · خلف المباشر",
+        "Chat & reactions" to "المحادثة والتفاعلات",
+        "Checking full filmography…" to "جارٍ فحص الأعمال الكاملة…",
+        "Enter room code" to "أدخل رمز الغرفة",
+        "Enter the full room code from the host." to "أدخل رمز الغرفة الكامل من المضيف.",
+        "Finding similar titles…" to "جارٍ البحث عن عناوين مشابهة…",
+        "Following" to "تتابعه",
+        "For Chromecast and Google TV." to "لـ Chromecast وGoogle TV.",
+        "Incorrect PIN" to "رقم سري غير صحيح",
+        "It stays in the app — no YouTube app needed." to "يبقى داخل التطبيق — لا حاجة لتطبيق YouTube.",
+        "Loading programme guide…" to "جارٍ تحميل دليل البرامج…",
+        "Message…" to "رسالة…",
+        "Next Episode" to "الحلقة التالية",
+        "No equalizer presets on this device." to "لا توجد إعدادات معادل جاهزة على هذا الجهاز.",
+        "No exact title? We show closest — never a dead end." to "لا عنوان مطابق؟ نعرض الأقرب — بلا طريق مسدود أبدًا.",
+        "No messages yet — say hi" to "لا رسائل بعد — قل مرحبًا",
+        "No programme guide available for this channel." to "لا يوجد دليل برامج لهذه القناة.",
+        "No similar titles found on your server." to "لم يتم العثور على عناوين مشابهة على خادمك.",
+        "On TV" to "على التلفاز",
+        "PINs do not match" to "الرقمان السريان غير متطابقين",
+        "Paused — a member is buffering…" to "متوقف مؤقتًا — أحد الأعضاء يحمّل…",
+        "ROOM CODE" to "رمز الغرفة",
+        "Random pick from your catalog" to "اختيار عشوائي من الكتالوج",
+        "Seeking on TV…" to "جارٍ التنقل على التلفاز…",
+        "Stop · resume on phone" to "إيقاف · استئناف على الهاتف",
+        "Streamora is locked" to "Streamora مقفل",
+        "Subtitle look" to "مظهر الترجمة",
+        "Tap to play" to "اضغط للتشغيل",
+        "That name is already used on this server." to "هذا الاسم مستخدم بالفعل على هذا الخادم.",
+        "The full guide is empty for this channel." to "الدليل الكامل فارغ لهذه القناة.",
+        "Tune recommendations" to "توصيات Tune",
+        "Best quality the stream offers" to "أفضل جودة يقدمها البث",
+        "Louder, clearer voices (remembered)" to "أصوات أعلى وأوضح (يُحفظ)",
+        "Original sound" to "الصوت الأصلي",
+        "Pause when it finishes; no auto-next" to "إيقاف عند الانتهاء؛ بلا تالٍ تلقائي",
+        "Keep downloading" to "متابعة التنزيل",
+        "Add & switch" to "إضافة وتبديل",
+        "Edit viewer" to "تعديل المشاهد",
+        "Save" to "حفظ",
+        "Save changes" to "حفظ التغييرات",
+        "Set PIN" to "تعيين الرقم السري",
+        "Favorite groups" to "مجموعات المفضلة",
+        "Exit kids mode" to "الخروج من وضع الأطفال",
+        "Connecting…" to "جارٍ الاتصال…",
+        "Showing everything" to "عرض كل شيء",
+        "Picking…" to "جارٍ الاختيار…",
+        "Surprise me" to "فاجئني",
+        "Paused — tap Resume to continue." to "متوقف مؤقتًا — اضغط استئناف للمتابعة.",
+        "Waiting for Wi-Fi (Wi-Fi-only downloads)." to "بانتظار Wi-Fi (التنزيل عبر Wi-Fi فقط).",
+        "Waiting for an unmetered connection — Data saver is on and this network is metered." to "بانتظار اتصال غير محدود — توفير البيانات مفعّل وهذه الشبكة محدودة.",
+        "Not enough free space" to "لا توجد مساحة حرة كافية",
+        "Tap Retry to resume this download." to "اضغط إعادة المحاولة لاستئناف هذا التنزيل.",
+        "Keeps the stream to your TV alive in the background" to "يُبقي البث إلى تلفازك يعمل في الخلفية",
+        "Playback controls while Streamora is minimized" to "عناصر تحكم التشغيل أثناء تصغير Streamora",
+        "Downloaded files can't be cast — Chromecast can't reach phone storage." to "لا يمكن بث الملفات المنزّلة — لا يستطيع Chromecast الوصول إلى تخزين الهاتف.",
+        "MKV usually won't play on Chromecast's default receiver. Try an FHD/MP4 or HLS copy if your server has one." to "عادةً لا يعمل MKV على مستقبل Chromecast الافتراضي. جرّب نسخة FHD/MP4 أو HLS إن وجدت على خادمك.",
+        "Raw TS casting is unreliable. If it fails, switch Live format to HLS in Settings and cast again." to "بث TS الخام غير موثوق. إن فشل، بدّل صيغة البث المباشر إلى HLS في الإعدادات وابث مجددًا.",
+        "This stream can't be cast." to "لا يمكن بث هذا البث.",
+        "Live channel" to "قناة مباشرة",
+        "Movie" to "فيلم",
+        // Brand/code labels: identity in Arabic, listed so
+        // the missing-key guard stays total.
+        "Streamora" to "Streamora",
+        "STREAMORA" to "STREAMORA",
+        "AR" to "AR",
+        "IMDb" to "IMDb",
+        "TMDB" to "TMDB",
+        "Chromecast" to "Chromecast",
+        "Samsung TV · DLNA" to "Samsung TV · DLNA",
+        "XXXX-XXXX-XXXX" to "XXXX-XXXX-XXXX",
+        "LIVE" to "مباشر",
+        "WATCHED" to "تمت مشاهدته",
+        "LIVE PREVIEW" to "معاينة مباشرة",
+        "Did you mean: " to "هل تقصد: ",
+        "current viewer" to "المشاهد الحالي",
+        "this download" to "هذا التنزيل",
+        "this downloaded movie" to "هذا الفيلم المنزّل",
         // Genre chips (dynamic catalog values, central chip t()).
         "Action" to "أكشن",
         "Animation" to "رسوم متحركة",
@@ -1075,6 +1246,128 @@ object L10n {
         }
         Regex("""^Episode (\d+)$""").matchEntire(text)?.let {
             return "الحلقة ${digits(it.groupValues[1])}"
+        }
+        // ---- v229 slice 8: interpolated dialog/empty/
+        // notification/TalkBack frames (user content kept) ----
+        Regex("""^Clear (.+)\?$""").matchEntire(text)?.let {
+            return "مسح ${t(it.groupValues[1])}؟"
+        }
+        Regex("""^Delete (.+)\?$""").matchEntire(text)?.let {
+            return "حذف ${it.groupValues[1]}؟"
+        }
+        Regex("""^Who's watching\? • (.+)$""").matchEntire(text)?.let {
+            return "من يشاهد؟ • ${it.groupValues[1]}"
+        }
+        Regex("""^No programmes match "(.+)" in the loaded guide\.$""")
+            .matchEntire(text)?.let {
+                return "لا توجد برامج مطابقة لـ «${it.groupValues[1]}» " +
+                    "في الدليل المحمّل."
+            }
+        Regex("""^No titles found for (.+) yet\.$""")
+            .matchEntire(text)?.let {
+                return "لا توجد عناوين لـ ${it.groupValues[1]} بعد."
+            }
+        Regex("""^Nothing in "(.+)" yet\.$""").matchEntire(text)?.let {
+            return "لا شيء في «${it.groupValues[1]}» بعد."
+        }
+        Regex("""^"(.+)" will be deleted from this device and its space freed\.$""")
+            .matchEntire(text)?.let {
+                return "سيُحذف «${it.groupValues[1]}» من هذا الجهاز " +
+                    "وتُحرّر مساحته."
+            }
+        Regex("""^"(.+)" and its saved login will be removed\.$""")
+            .matchEntire(text)?.let {
+                return "ستُزال «${it.groupValues[1]}» وبيانات دخوله المحفوظة."
+            }
+        Regex(
+            """^This permanently deletes (.+) from this device and """ +
+                """frees the space\. Active downloads are stopped """ +
+                """first\. This can't be undone\.$""",
+        ).matchEntire(text)?.let {
+            return "يحذف هذا ${t(it.groupValues[1])} نهائيًا من هذا " +
+                "الجهاز ويحرّر المساحة. تُوقف التنزيلات النشطة أولًا. " +
+                "لا يمكن التراجع عن هذا."
+        }
+        Regex(
+            """^This stops (.+), including episodes still waiting """ +
+                """in the queue\. Completed downloads stay, and """ +
+                """stopped ones keep their progress — tap Retry to """ +
+                """resume\.$""",
+        ).matchEntire(text)?.let {
+            return "يوقف هذا ${t(it.groupValues[1])}، بما فيها الحلقات " +
+                "المنتظرة في القائمة. تبقى التنزيلات المكتملة، " +
+                "والموقوفة تحتفظ بتقدمها — اضغط إعادة المحاولة " +
+                "للاستئناف."
+        }
+        Regex("""^Recording (.+)$""").matchEntire(text)?.let {
+            return "تسجيل ${it.groupValues[1]}"
+        }
+        Regex("""^(\d+) MB recorded$""").matchEntire(text)?.let {
+            return "${digits(it.groupValues[1])} MB تم تسجيلها"
+        }
+        Regex("""^Downloading… (\d+)%$""").matchEntire(text)?.let {
+            return "جارٍ التنزيل… ${digits(it.groupValues[1])}٪"
+        }
+        Regex("""^Casting to (.+)$""").matchEntire(text)?.let {
+            return "البث إلى ${it.groupValues[1]}"
+        }
+        Regex("""^Remove (.+) from favorites$""").matchEntire(text)?.let {
+            return "إزالة ${it.groupValues[1]} من المفضلة"
+        }
+        Regex("""^Add (.+) to favorites$""").matchEntire(text)?.let {
+            return "إضافة ${it.groupValues[1]} إلى المفضلة"
+        }
+        Regex("""^(Collapse|Expand) (.+)$""").matchEntire(text)?.let {
+            val verb = if (it.groupValues[1] == "Collapse") "طي" else "توسيع"
+            return "$verb ${t(it.groupValues[2])}"
+        }
+        Regex("""^Members: (.+)$""").matchEntire(text)?.let {
+            return "الأعضاء: ${it.groupValues[1]}"
+        }
+
+        Regex("""^all (\d+) downloads?$""").matchEntire(text)?.let {
+            return "كل ${downloads(it.groupValues[1].toInt())}"
+        }
+        Regex("""^all (\d+) downloaded episodes?$""")
+            .matchEntire(text)?.let {
+                return "كل ${episodes(it.groupValues[1].toInt())} المنزّلة"
+            }
+        Regex("""^(\d+) episode downloads?$""").matchEntire(text)?.let {
+            return "تنزيلات ${episodes(it.groupValues[1].toInt())}"
+        }
+
+        Regex("""^Waiting for the download schedule \((.+)\)\.$""")
+            .matchEntire(text)?.let {
+                return "بانتظار جدولة التنزيلات (${it.groupValues[1]})."
+            }
+        Regex("""^Saved to (.+)\.$""").matchEntire(text)?.let {
+            val where = if (it.groupValues[1] == "your download folder") {
+                "مجلد التنزيلات"
+            } else {
+                it.groupValues[1]
+            }
+            return "تم الحفظ في $where."
+        }
+
+        Regex("""^Sending to (.+)…$""").matchEntire(text)?.let {
+            return "جارٍ الإرسال إلى ${it.groupValues[1]}…"
+        }
+
+        Regex("""^GitHub rate limit — try again in ~(\d+) min$""")
+            .matchEntire(text)?.let {
+                return "حد GitHub — حاول مجددًا خلال ~" +
+                    minutes(it.groupValues[1].toInt())
+            }
+
+        Regex("""^Connections: (\d+) / (\d+)$""").matchEntire(text)?.let {
+            return "الاتصالات: ${digits(it.groupValues[1])} / " +
+                digits(it.groupValues[2])
+        }
+        Regex("""^Skip intro \+(\d+)s$""").matchEntire(text)?.let {
+            return "تخطي المقدمة +${seconds(it.groupValues[1].toInt())}"
+        }
+        Regex("""^Size (\d+)sp$""").matchEntire(text)?.let {
+            return "الحجم ${it.groupValues[1]}sp"
         }
         return null
     }

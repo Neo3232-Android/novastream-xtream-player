@@ -1,6 +1,7 @@
 package com.neo.novastream.ui
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -203,6 +204,15 @@ fun Modifier.cardMotion(
     // bouncyEntrance) — start on compose, no first-visible
     // gate, no per-card layout callback while scrolling.
     LaunchedEffect(motionKey) {
+        // Dwell prefetch merged into this effect as a child
+        // (per-card effect merge): same 500ms settled gate,
+        // runs in parallel with the bounce below.
+        if (item.type == com.neo.novastream.data.ContentType.SERIES) {
+            launch {
+                ScrollGate.awaitSettled(500L)
+                DetailPrefetcher.handler?.invoke(item, false)
+            }
+        }
         if (animateEntrance && AnimationPrefs.bouncy) {
             if (index in 1..8) kotlinx.coroutines.delay(index * 22L)
             progress.animateTo(
@@ -218,23 +228,8 @@ fun Modifier.cardMotion(
         entranceDone = true
     }
     val pressed by interaction.collectIsPressedAsState()
-    // Episode prefetch on dwell (v1.2.134): press-only gave the
-    // panel ~100ms head start, so episodes still took seconds on
-    // first open. A series card that stays composed for 500ms is
-    // really on screen (fast-scroll cards dispose before this
-    // fires); warm its episodes in the background queue so the
-    // tap opens from cache. Animation untouched.
-    LaunchedEffect(item.id, item.type) {
-        if (item.type == com.neo.novastream.data.ContentType.SERIES) {
-            // Dwell means ON SCREEN AND NOT SCROLLING (v1.2.135):
-            // 500ms composed during a slow scroll fired episode
-            // fetches for cards merely passing by, competing with
-            // poster decode mid-fling. Wait for a still screen;
-            // fast-scroll cards dispose before this ever fires.
-            ScrollGate.awaitSettled(500L)
-            DetailPrefetcher.handler?.invoke(item, false)
-        }
-    }
+    // Episode dwell prefetch (v1.2.134/135) lives in the
+    // entrance effect above as a child coroutine.
     val press = remember(motionKey) { Animatable(1f) }
     var pressSettled by remember(motionKey) { mutableStateOf(true) }
     var pressFirst by remember(motionKey) { mutableStateOf(true) }
@@ -421,7 +416,7 @@ fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Bo
     }
     Icon(
         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-        contentDescription = if (isFavorite) "Remove from My List" else "Add to My List",
+        contentDescription = if (isFavorite) L10n.t("Remove from My List") else L10n.t("Add to My List"),
         tint = when {
             isFavorite -> NovaColors.HeartPink
             onDark -> Color.White

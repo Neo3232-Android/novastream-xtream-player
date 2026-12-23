@@ -45,22 +45,28 @@ class DlnaRelayTest {
             #EXTINF:6.0,
             https://cdn.example.com/live/seg2.ts?tok=1
         """.trimIndent()
+        val registry = DlnaRelay.SegmentRegistry()
         val out = DlnaRelay.rewritePlaylist(
             playlist,
             "https://server.example.com/live/index.m3u8",
             "http://192.168.1.9:8080/s/abc/seg/",
+            registry,
         )
         val lines = out.lines()
         assertTrue(lines[1].contains("/s/abc/seg/"))
         assertTrue(lines[3].startsWith("http://192.168.1.9:8080/s/abc/seg/"))
         assertTrue(lines[5].startsWith("http://192.168.1.9:8080/s/abc/seg/"))
-        // Round-trip: segment decodes back to the absolute URL.
-        val encoded = lines[3].substringAfterLast('/')
+        // Opaque IDs (audit slice 6): no absolute or decodable
+        // upstream URL reaches the TV; only the phone registry
+        // resolves the ID back.
+        assertTrue(!out.contains("server.example.com"))
+        assertTrue(!out.contains("cdn.example.com"))
+        val id = lines[3].substringAfterLast('/')
         assertEquals(
             "https://server.example.com/live/seg1.ts",
-            DlnaRelay.decodeSegmentUrl(encoded),
+            registry.resolve(id),
         )
-        assertNull(DlnaRelay.decodeSegmentUrl("!!!not-base64!!!"))
+        assertNull(registry.resolve("deadbeef"))
     }
 
     @Test fun lanAddressPicking() {

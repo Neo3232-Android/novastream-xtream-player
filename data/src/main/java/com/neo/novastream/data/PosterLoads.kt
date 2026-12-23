@@ -202,7 +202,9 @@ object PosterPrewarm {
         val seen = HashSet<String>()
         val out = ArrayList<String>(minOf(cap, browseOrdered.size))
         for (item in browseOrdered) {
-            val icon = item.icon
+            // Same w342 grid URL visible cards request, so
+            // the prewarmed memory-cache entry actually hits.
+            val icon = TmdbImageUrl.gridUrl(item.icon)
             if (icon.isBlank() || !seen.add(icon)) continue
             out += icon
             if (out.size >= cap) break

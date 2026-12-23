@@ -65,6 +65,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.MultiViewLayout
 import com.neo.novastream.data.MultiViewPolicy
 import com.neo.novastream.data.MultiViewState
@@ -167,13 +168,24 @@ fun MultiViewScreen(
         val uiMode = context.getSystemService(
             Context.UI_MODE_SERVICE,
         ) as UiModeManager
-        MultiViewPolicy.maxSlots(
-            totalRamMb = memory.totalMem / (1024 * 1024),
-            providerMaxConnections =
-                state.catalog?.account?.maxConnections
-                    ?: state.homeAccount?.maxConnections ?: 0,
-            isTv = uiMode.currentModeType ==
-                Configuration.UI_MODE_TYPE_TELEVISION,
+        ConnectionBudget.setProviderLimit(
+            state.catalog?.account?.maxConnections
+                ?: state.homeAccount?.maxConnections,
+        )
+        // One connection budget: slots also capped by what
+        // playback/downloads/recording leave free right now.
+        minOf(
+            MultiViewPolicy.maxSlots(
+                totalRamMb = memory.totalMem / (1024 * 1024),
+                providerMaxConnections =
+                    state.catalog?.account?.maxConnections
+                        ?: state.homeAccount?.maxConnections ?: 0,
+                isTv = uiMode.currentModeType ==
+                    Configuration.UI_MODE_TYPE_TELEVISION,
+            ),
+            ConnectionBudget.remainingNow(
+                ConnectionBudget.Use.MULTIVIEW,
+            ).coerceAtLeast(1),
         )
     }
 
@@ -199,6 +211,21 @@ fun MultiViewScreen(
             }
     }
     val current = multiState
+    // Register occupied slots in the connection budget so
+    // downloads/recording yield while multi-view is open.
+    androidx.compose.runtime.DisposableEffect(
+        current?.occupiedCount,
+    ) {
+        ConnectionBudget.setCount(
+            ConnectionBudget.Use.MULTIVIEW,
+            current?.occupiedCount ?: 0,
+        )
+        onDispose {
+            ConnectionBudget.setCount(
+                ConnectionBudget.Use.MULTIVIEW, 0,
+            )
+        }
+    }
     fun update(next: MultiViewState) {
         multiState = next.normalized()
         scope.launch {

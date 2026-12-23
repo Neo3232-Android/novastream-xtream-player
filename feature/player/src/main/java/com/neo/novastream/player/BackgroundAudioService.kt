@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.neo.novastream.ui.L10n
 import com.neo.novastream.ui.R
 
 /**
@@ -219,11 +220,12 @@ class BackgroundAudioService : MediaSessionService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager?.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID, "Background audio",
+                    CHANNEL_ID, L10n.t("Background audio"),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description =
-                        "Playback controls while Streamora is minimized"
+                    description = L10n.t(
+                        "Playback controls while Streamora is minimized",
+                    )
                     setShowBadge(false)
                 },
             )
@@ -243,7 +245,7 @@ class BackgroundAudioService : MediaSessionService() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("Streamora")
-            .setContentText("Background audio")
+            .setContentText(L10n.t("Background audio"))
             .setContentIntent(openApp)
             .setOngoing(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

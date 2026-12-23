@@ -11,4 +11,19 @@
         <item quantity="one">%1$s starts in %2$d minute</item>
         <item quantity="other">%1$s starts in %2$d minutes</item>
     </plurals>
+    <!-- Download notification (v229 slice 8): resolved with a
+         locale-overridden context like reminders above. -->
+    <string name="download_channel_name">Downloads</string>
+    <string name="download_default_title">Streamora download</string>
+    <string name="download_complete">Download complete</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_downloading_percent">Downloading… %1$d%%</string>
+    <string name="download_resume">Resume</string>
+    <string name="download_pause">Pause</string>
+    <string name="download_cancel">Cancel</string>
+    <string name="download_open">Open downloads</string>
+    <string name="download_no_space">Not enough free space</string>
+    <string name="download_paused_reason">Paused — tap Resume to continue.</string>
+    <string name="download_waiting_wifi">Waiting for Wi-Fi (Wi-Fi-only downloads).</string>
+    <string name="download_waiting_unmetered">Waiting for an unmetered connection — Data saver is on and this network is metered.</string>
 </resources>

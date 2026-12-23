@@ -144,6 +144,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Catalog
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.CatalogReconcile
 import com.neo.novastream.data.ComputeOutcome
@@ -224,7 +225,7 @@ fun HomeScreen(
 ) {
     val profile = state.activeProfile
     // Hot progress slice collected at Home/LiveNow leaves only.
-    val progress by vm.progressState.collectAsStateWithLifecycle()
+    val progress by vm.homeProgressState.collectAsStateWithLifecycle()
     var selectedGroupId by remember(
         state.activeProfileId, state.activeViewerId,
     ) {
@@ -238,8 +239,9 @@ fun HomeScreen(
     fun undoSnackbar(message: String, undo: () -> Unit) {
         homeScope.launch {
             val result = snackbarHostState.showSnackbar(
-                message = message,
-                actionLabel = "Undo",
+                // Central snackbar localization (v229 slice 8).
+                message = L10n.t(message),
+                actionLabel = L10n.t("Undo"),
                 duration = androidx.compose.material3.SnackbarDuration.Short,
             )
             if (result == SnackbarResult.ActionPerformed) undo()
@@ -255,10 +257,20 @@ fun HomeScreen(
     // poster idle (bounded, so rows still appear) and computes
     // off-main. Liked titles are the strongest seeds, recent
     // history next; Not for me / Hide never appear.
+    // Identity keys, not list hashCode(): hashCode walked
+    // every history/taste entry on each Home recomposition
+    // and a collision silently reused stale discovery rows.
+    // These lists are replaced, never mutated in place.
     val discoveryKey = remember(
         catalog, state.activeProfileId, state.activeViewerId,
-        progress.history, state.tasteSignals, state.watchedKeys,
-        state.hiddenCategories, hideAdultRecs, state.itemIndex,
+        System.identityHashCode(progress.history), progress.history.size,
+        progress.history.firstOrNull()?.watchedAt,
+        System.identityHashCode(state.tasteSignals),
+        state.tasteSignals.size,
+        System.identityHashCode(state.watchedKeys), state.watchedKeys.size,
+        System.identityHashCode(state.hiddenCategories),
+        state.hiddenCategories.size,
+        hideAdultRecs, state.itemIndex,
     ) {
         if (catalog == null) "" else listOf(
             System.identityHashCode(catalog).toString(),
@@ -266,10 +278,11 @@ fun HomeScreen(
             catalog.vod.size.toString(),
             catalog.series.size.toString(),
             state.activeProfileId, state.activeViewerId,
-            progress.history.hashCode().toString(),
-            state.tasteSignals.hashCode().toString(),
-            state.watchedKeys.hashCode().toString(),
-            state.hiddenCategories.hashCode().toString(),
+            System.identityHashCode(progress.history).toString(),
+            progress.history.size.toString(),
+            System.identityHashCode(state.tasteSignals).toString(),
+            System.identityHashCode(state.watchedKeys).toString(),
+            System.identityHashCode(state.hiddenCategories).toString(),
             hideAdultRecs.toString(),
             System.identityHashCode(state.itemIndex).toString(),
         ).joinToString("|")
@@ -644,11 +657,24 @@ fun HomeScreen(
                 item {
                     GlassButton(text = stringResource(R.string.nav_my_list), icon = Icons.Filled.Bookmark, small = true, onClick = onMyList)
                 }
-                item {
-                    GlassButton(text = L10n.t("TV Guide"), icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
+                // Audit slice 4: no EPG data from this
+                // provider -> no guide entry; one (or unknown)
+                // connection -> no multi-view entry. Exact
+                // design otherwise; the row just has fewer
+                // buttons.
+                if (ConnectionBudget.hasEpgData(catalog)) {
+                    item {
+                        GlassButton(text = L10n.t("TV Guide"), icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
+                    }
                 }
-                item {
-                    GlassButton(text = L10n.t("Multi-view"), icon = Icons.Filled.GridView, small = true, onClick = onMultiView)
+                if (ConnectionBudget.showMultiView(
+                        catalog?.account?.maxConnections
+                            ?: state.homeAccount?.maxConnections,
+                    )
+                ) {
+                    item {
+                        GlassButton(text = L10n.t("Multi-view"), icon = Icons.Filled.GridView, small = true, onClick = onMultiView)
+                    }
                 }
                 item {
                     GlassButton(text = L10n.t("Recordings"), icon = Icons.Filled.FiberManualRecord, small = true, onClick = onRecordings)
@@ -844,8 +870,7 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         if (account.maxConnections > 0) {
-                            Text(
-                                "Connections: ${account.activeConnections} / ${account.maxConnections}",
+                            Text(L10n.t("Connections: ${account.activeConnections} / ${account.maxConnections}"),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.bodyLarge,
                             )
@@ -1057,7 +1082,7 @@ fun HomeScreen(
                                         Icon(
                                             Icons.Filled.PlayArrow,
                                             contentDescription =
-                                                "Resume $mainTitle",
+                                                L10n.t("Resume $mainTitle"),
                                             tint = Color.White,
                                             modifier = Modifier.size(22.dp),
                                         )
@@ -1645,8 +1670,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
                             )
-                            Text(
-                                "Random pick from your catalog",
+                            Text(L10n.t("Random pick from your catalog"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -1728,7 +1752,7 @@ fun HomeScreen(
                     IconButton(onClick = { seeAll = null }) {
                         Icon(
                             Icons.Filled.Close,
-                            contentDescription = "Close see all",
+                            contentDescription = L10n.t("Close see all"),
                         )
                     }
                     Text(
@@ -2170,8 +2194,7 @@ internal fun WatchTogetherJoinDialog(
                     if (code.isNotBlank() &&
                         !WatchTogether.isJoinableRoomCode(code)
                     ) {
-                        Text(
-                            "Enter the full room code from the host.",
+                        Text(L10n.t("Enter the full room code from the host."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -2372,7 +2395,7 @@ internal fun CategoryDropdown(
                 )
                 Icon(
                     Icons.Filled.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Close categories" else "Open categories",
+                    contentDescription = if (expanded) L10n.t("Close categories") else L10n.t("Open categories"),
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.graphicsLayer { rotationZ = chevron.value },
                 )

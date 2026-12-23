@@ -219,8 +219,7 @@ fun WatchTogetherSheet(
                     value = joinCode,
                     onValueChange = { joinCode = it.uppercase() },
                     placeholder = {
-                        Text(
-                            "Enter room code",
+                        Text(L10n.t("Enter room code"),
                             modifier = Modifier.fillMaxWidth(),
                             textAlign = TextAlign.Center,
                             color = NovaColors.TextTertiary,
@@ -246,8 +245,7 @@ fun WatchTogetherSheet(
                     !WatchTogether.isJoinableRoomCode(joinCode)
                 ) {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Enter the full room code from the host.",
+                    Text(L10n.t("Enter the full room code from the host."),
                         fontSize = 13.sp,
                         color = Color(0xFFF87171),
                         textAlign = TextAlign.Center,
@@ -350,8 +348,7 @@ fun WatchTogetherSheet(
                         .padding(horizontal = 20.dp, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(
-                        "ROOM CODE",
+                    Text(L10n.t("ROOM CODE"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 4.sp,
@@ -426,8 +423,7 @@ fun WatchTogetherSheet(
                 }
                 if (session.roomPausedForBuffering) {
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Paused — a member is buffering…",
+                    Text(L10n.t("Paused — a member is buffering…"),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFBBF24),
@@ -489,8 +485,7 @@ fun WatchTogetherSheet(
                         )
                         .padding(18.dp),
                 ) {
-                    Text(
-                        "Chat & reactions",
+                    Text(L10n.t("Chat & reactions"),
                         modifier = Modifier.fillMaxWidth(),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
@@ -500,8 +495,7 @@ fun WatchTogetherSheet(
                     Spacer(Modifier.height(14.dp))
                     val lines = session.chat.takeLast(12)
                     if (lines.isEmpty()) {
-                        Text(
-                            "No messages yet — say hi",
+                        Text(L10n.t("No messages yet — say hi"),
                             modifier = Modifier.fillMaxWidth(),
                             fontSize = 14.sp,
                             color = NovaColors.TextTertiary,
@@ -556,8 +550,7 @@ fun WatchTogetherSheet(
                         value = chatText,
                         onValueChange = { chatText = it },
                         placeholder = {
-                            Text(
-                                "Message…",
+                            Text(L10n.t("Message…"),
                                 color = NovaColors.TextTertiary,
                                 fontSize = 16.sp,
                             )
@@ -959,8 +952,7 @@ private fun WtRoomOptions(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Room options",
+                Text(L10n.t("Room options"),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = NovaColors.TextPrimary,
@@ -983,9 +975,9 @@ private fun WtRoomOptions(
             Icon(
                 Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (expanded) {
-                    "Collapse room options"
+                    L10n.t("Collapse room options")
                 } else {
-                    "Expand room options"
+                    L10n.t("Expand room options")
                 },
                 tint = NovaColors.TextSecondary,
                 modifier = Modifier
@@ -1024,8 +1016,7 @@ private fun WtRoomOptions(
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Scheduled pause",
+                    Text(L10n.t("Scheduled pause"),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = NovaColors.TextPrimary,
@@ -1103,8 +1094,7 @@ private fun WtRoomOptions(
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                "Cancel scheduled pause",
+                            Text(L10n.t("Cancel scheduled pause"),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFFB7185),

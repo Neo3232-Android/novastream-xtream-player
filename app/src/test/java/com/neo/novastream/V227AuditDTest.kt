@@ -304,6 +304,24 @@ class V227AuditDTest {
         // 2026-12-22; anything else unused must be deleted or
         // justified here.
         val dynamicAllowlist = setOf(
+            // v229 slice 8: multi-fragment concatenations /
+            // constants the literal scan cannot join.
+            "Continue watching and My List keep their place; " +
+                "discovery rows (including Recently watched) " +
+                "move with the arrows. Order and hidden rows " +
+                "are saved.",
+            "Couldn't play through your phone, and this " +
+                "stream's address contains your server login. " +
+                "Sending it directly gives that login to the " +
+                "TV. Tap \"Send anyway\" only if you trust " +
+                "this TV.",
+            "Hide password", "Show password",
+            "No recordings yet. Open the TV Guide and tap " +
+                "Record on a programme.",
+            "Their My List, history, continue watching, " +
+                "groups and taste on this server are deleted. " +
+                "Other viewers and downloads are not touched.",
+            "This stream can't be cast.",
             "Home", "Settings", "Appearance", "Username",
             "Password", "Account", "Expires", "Connections",
             "Status", "Room code", "Audio track", "Aspect ratio",

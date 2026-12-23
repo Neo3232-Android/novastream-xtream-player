@@ -108,8 +108,7 @@ fun TasteSignalRow(
                     .background(NovaColors.accentGradientVertical),
             )
             Spacer(Modifier.width(10.dp))
-            Text(
-                "Tune recommendations",
+            Text(L10n.t("Tune recommendations"),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -431,9 +430,9 @@ private fun FilterSection(
             Icon(
                 Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (expanded) {
-                    "Collapse $title"
+                    L10n.t("Collapse $title")
                 } else {
-                    "Expand $title"
+                    L10n.t("Expand $title")
                 },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier

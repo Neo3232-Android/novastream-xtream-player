@@ -3,6 +3,7 @@ package com.neo.novastream.player
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.PlaybackNet
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -14,7 +15,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.security.SecureRandom
-import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
@@ -107,23 +107,83 @@ object DlnaRelay {
     }
 
     /**
+     * Opaque segment registry (audit slice 6): playlist entries
+     * are rewritten to random IDs and the absolute upstream URL
+     * (which can carry the account login) never leaves the
+     * phone — previously it was base64url in the playlist, i.e.
+     * trivially decodable by the TV. IDs are random per cast
+     * session, deduplicated per URL, and bounded: the eldest
+     * entries are evicted past [capacity] so a long live cast
+     * cannot grow the map without limit. An evicted/unknown ID
+     * resolves to null and the relay answers 404; the TV's next
+     * playlist refresh re-registers current segments.
+     */
+    class SegmentRegistry(
+        private val capacity: Int = 4096,
+        private val idSupplier: () -> String = {
+            ByteArray(16).also { SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it) }
+        },
+    ) {
+        private val byId =
+            LinkedHashMap<String, String>(16, 0.75f, true)
+        private val byUrl = HashMap<String, String>()
+
+        @Synchronized
+        fun register(url: String): String {
+            byUrl[url]?.let { existing ->
+                if (byId[existing] == url) return existing
+                byUrl.remove(url)
+            }
+            var id = idSupplier()
+            while (byId.containsKey(id)) id = idSupplier()
+            byId[id] = url
+            byUrl[url] = id
+            while (byId.size > capacity.coerceAtLeast(1)) {
+                val eldest = byId.entries.first()
+                byId.remove(eldest.key)
+                if (byUrl[eldest.value] == eldest.key) {
+                    byUrl.remove(eldest.value)
+                }
+            }
+            return id
+        }
+
+        @Synchronized
+        fun resolve(id: String): String? = byId[id]
+
+        @Synchronized
+        fun clear() {
+            byId.clear()
+            byUrl.clear()
+        }
+
+        val size: Int
+            @Synchronized get() = byId.size
+    }
+
+    /** Live registry for the current cast session. */
+    val segmentRegistry = SegmentRegistry()
+
+    /**
      * Rewrite an HLS playlist so segments/keys/sub-playlists are
      * fetched through the relay. [relayBase] is
-     * "http://phone:port/s/TOKEN/seg/" and each absolute upstream
-     * URL is base64url-appended; the token gates access.
+     * "http://phone:port/s/TOKEN/seg/" and each upstream URL is
+     * registered under an opaque random ID (see
+     * [SegmentRegistry]); no absolute or decodable upstream URL
+     * is ever handed to the TV.
      */
     fun rewritePlaylist(
         playlist: String,
         playlistUrl: String,
         relayBase: String,
+        registry: SegmentRegistry = segmentRegistry,
     ): String {
         fun proxied(raw: String): String {
             val absolute = runCatching {
                 URL(URL(playlistUrl), raw.trim()).toString()
             }.getOrDefault(raw.trim())
-            val encoded = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(absolute.toByteArray(Charsets.UTF_8))
-            return relayBase + encoded
+            return relayBase + registry.register(absolute)
         }
         return playlist.lineSequence().joinToString("\n") { line ->
             val trimmed = line.trim()
@@ -167,14 +227,11 @@ object DlnaRelay {
         return !Dlna.isPrivateLanUrl(segmentUrl)
     }
 
-    fun decodeSegmentUrl(encoded: String): String? = runCatching {
-        val decoded = String(
-            Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8,
-        )
-        decoded.takeIf {
+    /** Resolve an opaque segment ID; null = unknown/evicted. */
+    fun resolveSegmentId(id: String): String? =
+        segmentRegistry.resolve(id)?.takeIf {
             it.startsWith("http://") || it.startsWith("https://")
         }
-    }.getOrNull()
 
     /**
      * Pick the LAN IPv4 the TV should dial: private, non-loopback,
@@ -315,6 +372,10 @@ object DlnaRelay {
     private var upstream: Upstream? = null
     private var token: String = ""
     private var advertisedHostPort: String = ""
+    /** Connection-budget slot held while the relay serves a
+     *  cast (audit slice 4); released on stop. */
+    private var castLease: ConnectionBudget.Lease? = null
+
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -328,11 +389,23 @@ object DlnaRelay {
     @Volatile
     private var subtitleBytes: ByteArray = ByteArray(0)
 
+    /** WebVTT form of the same sidecar (Chromecast receivers
+     *  take text/vtt, not SRT). Derived in [setSubtitle]. */
+    @Volatile
+    private var subtitleVttBytes: ByteArray = ByteArray(0)
+
     /** Attach (or clear, with null/empty) the SRT sidecar. */
     fun setSubtitle(srtBytes: ByteArray?) {
         subtitleBytes = srtBytes
             ?.takeIf { it.isNotEmpty() && it.size <= 5_000_000 }
             ?: ByteArray(0)
+        subtitleVttBytes = if (subtitleBytes.isEmpty()) {
+            ByteArray(0)
+        } else {
+            srtToVtt(
+                String(subtitleBytes, Charsets.UTF_8),
+            ).toByteArray(Charsets.UTF_8)
+        }
         if (subtitleBytes.isNotEmpty()) {
             log("Arabic subtitle sidecar ready (${humanBytes(subtitleBytes.size.toLong())})")
         }
@@ -348,6 +421,36 @@ object DlnaRelay {
             return ""
         }
         return "http://$advertisedHostPort/s/$token/subtitle.srt"
+    }
+
+    /** LAN WebVTT sidecar URL for Chromecast, or "". */
+    fun subtitleVttUrl(): String {
+        if (subtitleVttBytes.isEmpty() ||
+            advertisedHostPort.isBlank() || token.isBlank()
+        ) {
+            return ""
+        }
+        return "http://$advertisedHostPort/s/$token/subtitle.vtt"
+    }
+
+    /**
+     * SRT -> WebVTT: header plus comma decimal separators in
+     * cue timestamps become dots. Cue index lines stay as VTT
+     * cue identifiers, which receivers accept. Pure.
+     */
+    fun srtToVtt(srt: String): String {
+        val body = srt.trimStart('\uFEFF')
+            .replace("\r\n", "\n")
+            .replace(
+                Regex(
+                    "(\\d{2}:\\d{2}:\\d{2}),(\\d{3})" +
+                        "\\s*-->\\s*" +
+                        "(\\d{2}:\\d{2}:\\d{2}),(\\d{3})",
+                ),
+                "$1.$2 --> $3.$4",
+            )
+            .trim()
+        return if (body.isEmpty()) "" else "WEBVTT\n\n$body\n"
     }
 
     /**
@@ -734,6 +837,8 @@ object DlnaRelay {
             cachedHeader = null
             cachedHeaderForUrl = ""
             subtitleBytes = ByteArray(0)
+            subtitleVttBytes = ByteArray(0)
+            segmentRegistry.clear()
             castDurationMs = 0L
             progressSaver = null
             lastPositionMs = 0L
@@ -747,6 +852,10 @@ object DlnaRelay {
                 "format .$cleanExt${if (isLive) ", live" else ""}")
             submitAcceptLoop(socket)
             acquireLocks(context)
+            castLease?.close()
+            castLease = ConnectionBudget.acquire(
+                ConnectionBudget.Use.CAST,
+            )
             return Session(
                 "http://$lanIp:$port/s/$token/video.$cleanExt", token,
             )
@@ -782,6 +891,10 @@ object DlnaRelay {
             cachedHeader = null
             cachedHeaderForUrl = ""
             subtitleBytes = ByteArray(0)
+            subtitleVttBytes = ByteArray(0)
+            segmentRegistry.clear()
+            castLease?.close()
+            castLease = null
             token = ""
             advertisedHostPort = ""
             releaseLocks()
@@ -1049,11 +1162,19 @@ object DlnaRelay {
         )
         val rest = path.removePrefix(expectedPrefix)
         return if (rest == "subtitle.srt") {
-            serveSubtitle(output, method, rangeHeader)
+            serveSubtitle(
+                output, method, rangeHeader,
+                subtitleBytes, "text/srt; charset=utf-8",
+            )
+        } else if (rest == "subtitle.vtt") {
+            serveSubtitle(
+                output, method, rangeHeader,
+                subtitleVttBytes, "text/vtt; charset=utf-8",
+            )
         } else if (rest.startsWith("clip")) {
             serveClip(output, method, rangeHeader, up)
         } else if (rest.startsWith("seg/")) {
-            val segmentUrl = decodeSegmentUrl(rest.removePrefix("seg/"))
+            val segmentUrl = resolveSegmentId(rest.removePrefix("seg/"))
             if (segmentUrl == null ||
                 !isAllowedSegmentUrl(segmentUrl, up.url)
             ) {
@@ -1083,8 +1204,9 @@ object DlnaRelay {
         output: BufferedOutputStream,
         method: String,
         rangeHeader: String?,
+        bytes: ByteArray,
+        contentType: String,
     ): Boolean {
-        val bytes = subtitleBytes
         if (bytes.isEmpty()) {
             writeSimple(output, 404, "Not Found")
             return false
@@ -1103,7 +1225,7 @@ object DlnaRelay {
                 "HTTP/1.1 ${if (wanted != null) 206 else 200} " +
                     "${if (wanted != null) "Partial Content" else "OK"}\r\n",
             )
-            append("Content-Type: text/srt; charset=utf-8\r\n")
+            append("Content-Type: $contentType\r\n")
             append("Content-Length: $length\r\n")
             append("Accept-Ranges: bytes\r\n")
             if (wanted != null) {

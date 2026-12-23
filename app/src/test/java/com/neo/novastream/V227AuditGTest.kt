@@ -222,10 +222,15 @@ class V227AuditGTest {
 
     @Test
     fun multiViewPolicyRespectsRamAndProviderCap() {
-        assertEquals(4, MultiViewPolicy.maxSlots(8_000, 0))
-        assertEquals(2, MultiViewPolicy.maxSlots(4_000, 0))
+        // Audit slice 4: unknown provider limit (0) is treated
+        // as ONE connection, never unlimited.
+        assertEquals(1, MultiViewPolicy.maxSlots(8_000, 0))
+        assertEquals(1, MultiViewPolicy.maxSlots(4_000, 0))
         assertEquals(1, MultiViewPolicy.maxSlots(2_000, 0))
-        assertEquals(2, MultiViewPolicy.maxSlots(2_000, 0, isTv = true))
+        assertEquals(1, MultiViewPolicy.maxSlots(2_000, 0, isTv = true))
+        assertEquals(4, MultiViewPolicy.maxSlots(8_000, 4))
+        assertEquals(2, MultiViewPolicy.maxSlots(4_000, 4))
+        assertEquals(2, MultiViewPolicy.maxSlots(2_000, 4, isTv = true))
         // Provider connection cap wins over device budget.
         assertEquals(1, MultiViewPolicy.maxSlots(8_000, 1))
         assertEquals(2, MultiViewPolicy.maxSlots(8_000, 2))
@@ -326,10 +331,11 @@ class V227AuditGTest {
             RecordingPlanner.ConflictReason.NOT_ENOUGH_STORAGE,
             noSpace.rejected.single().second,
         )
-        assertEquals(
-            "T-a-$base.ts",
-            RecordingPlanner.fileNameFor(first.copy(title = "T/a: *?")),
+        val fileName = RecordingPlanner.fileNameFor(
+            first.copy(title = "T/a: *?"),
         )
+        assertTrue(fileName.startsWith("T-a-$base-"))
+        assertTrue(fileName.endsWith(".ts"))
     }
 
     @Test

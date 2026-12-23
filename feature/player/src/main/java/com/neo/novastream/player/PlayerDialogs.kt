@@ -581,8 +581,7 @@ fun PlayerEqDialog(refs: PlayerRefs) {
                         refs.onPersistAudio(refs.eqPreset, refs.dialogueBoost)
                     }
                     if (presets.isEmpty()) {
-                        Text(
-                            "No equalizer presets on this device.",
+                        Text(L10n.t("No equalizer presets on this device."),
                             color = NovaColors.TextSecondary,
                         )
                     }

@@ -546,7 +546,7 @@ internal fun SyncBridgeCard(
                     joinError = ""
                 },
                 label = { Text(stringResource(R.string.pairing_code)) },
-                placeholder = { Text("XXXX-XXXX-XXXX") },
+                placeholder = { Text(L10n.t("XXXX-XXXX-XXXX")) },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
                 colors = novaFieldColors(),

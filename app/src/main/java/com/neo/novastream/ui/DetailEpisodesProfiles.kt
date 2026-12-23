@@ -321,7 +321,7 @@ internal fun SeasonPicker(
                 }
                 Icon(
                     Icons.Filled.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse seasons" else "Expand seasons",
+                    contentDescription = if (expanded) L10n.t("Collapse seasons") else L10n.t("Expand seasons"),
                     modifier = Modifier.graphicsLayer { rotationZ = chevron },
                 )
             }
@@ -353,8 +353,7 @@ internal fun SeasonPicker(
                             // header: no circle badge, gradient label
                             // like cast names (white on the selected
                             // gradient row for contrast).
-                            Text(
-                                "Season $season",
+                            Text(L10n.t("Season $season"),
                                 style = if (selected) {
                                     MaterialTheme.typography.bodyLarge.copy(
                                         fontWeight = FontWeight.Bold,
@@ -377,7 +376,7 @@ internal fun SeasonPicker(
                             if (selected) {
                                 Icon(
                                     Icons.Filled.Check,
-                                    contentDescription = "Selected season",
+                                    contentDescription = L10n.t("Selected season"),
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -634,9 +633,9 @@ internal fun EpisodeRow(
                         .clickable { onToggleWatched() }
                         .semantics {
                             contentDescription = if (watched) {
-                                "Watched. Tap to mark unwatched"
+                                L10n.t("Watched. Tap to mark unwatched")
                             } else {
-                                "Mark episode watched"
+                                L10n.t("Mark episode watched")
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -790,7 +789,7 @@ internal fun EpisodeRow(
                                 ) { showFullPlot = true }
                                 .semantics {
                                     contentDescription =
-                                        "Read full episode description"
+                                        L10n.t("Read full episode description")
                                 }
                         } else {
                             Modifier
@@ -888,8 +887,7 @@ fun ProfilesScreen(
             NovaLogo(size = 52.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Streamora",
+                Text(L10n.t("Streamora"),
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -1336,7 +1334,7 @@ internal fun ProfileEditorDialog(
                                 Icon(
                                     if (showPassword) Icons.Filled.VisibilityOff
                                     else Icons.Filled.Visibility,
-                                    contentDescription = if (showPassword) "Hide password" else "Show password",
+                                    contentDescription = if (showPassword) L10n.t("Hide password") else L10n.t("Show password"),
                                 )
                             }
                         },

@@ -11,4 +11,17 @@
         <item quantity="many">%1$s يبدأ خلال %2$d دقيقةً</item>
         <item quantity="other">%1$s يبدأ خلال %2$d دقيقة</item>
     </plurals>
+    <string name="download_channel_name">التنزيلات</string>
+    <string name="download_default_title">تنزيل Streamora</string>
+    <string name="download_complete">اكتمل التنزيل</string>
+    <string name="download_failed">فشل التنزيل</string>
+    <string name="download_downloading_percent">جارٍ التنزيل… %1$d٪</string>
+    <string name="download_resume">استئناف</string>
+    <string name="download_pause">إيقاف مؤقت</string>
+    <string name="download_cancel">إلغاء</string>
+    <string name="download_open">فتح التنزيلات</string>
+    <string name="download_no_space">لا توجد مساحة حرة كافية</string>
+    <string name="download_paused_reason">متوقف مؤقتًا — اضغط استئناف للمتابعة.</string>
+    <string name="download_waiting_wifi">بانتظار Wi-Fi (التنزيل عبر Wi-Fi فقط).</string>
+    <string name="download_waiting_unmetered">بانتظار اتصال غير محدود — توفير البيانات مفعّل وهذه الشبكة محدودة.</string>
 </resources>

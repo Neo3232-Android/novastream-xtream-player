@@ -252,8 +252,14 @@ fun PosterImage(
             posterDensity, thumb, fitLogo, DataSaverPrefs.enabled,
         )
     }
-    val posterCacheKey = remember(effectiveUrl, posterDecode) {
-        "$effectiveUrl|${posterDecode.first}x${posterDecode.second}"
+    // Grid cards fetch TMDB art at w342 (audit item 3);
+    // effectiveUrl stays the identity for error/fallback
+    // logic and aspect memory. Hero/detail unchanged.
+    val displayUrl = remember(effectiveUrl) {
+        com.neo.novastream.data.TmdbImageUrl.gridUrl(effectiveUrl)
+    }
+    val posterCacheKey = remember(displayUrl, posterDecode) {
+        "$displayUrl|${posterDecode.first}x${posterDecode.second}"
     }
     Box(
         modifier = modifier
@@ -275,7 +281,7 @@ fun PosterImage(
             val context = LocalContext.current
             val request = remember(posterCacheKey) {
                 ImageRequest.Builder(context)
-                    .data(effectiveUrl)
+                    .data(displayUrl)
                     .size(posterDecode.first, posterDecode.second)
                     .crossfade(false)
                     .memoryCacheKey(posterCacheKey)

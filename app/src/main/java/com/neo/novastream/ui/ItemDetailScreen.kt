@@ -167,6 +167,7 @@ import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SeriesPlay
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.StreamFormat
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.LoginDiagnostic
@@ -319,7 +320,11 @@ fun ItemDetailScreen(
                 loadingDetail = false
             }
             ContentType.LIVE -> {
-                shortEpg = vm.fetchShortEpg(item.id)
+                // No EPG signal in the catalog: don't spend a
+                // request proving the guide is empty.
+                if (ConnectionBudget.hasEpgData(slice.catalog)) {
+                    shortEpg = vm.fetchShortEpg(item.id)
+                }
             }
         }
     }
@@ -1063,9 +1068,9 @@ fun ItemDetailScreen(
                                     Icon(
                                         Icons.Filled.KeyboardArrowDown,
                                         contentDescription = if (factsExpanded) {
-                                            "Collapse facts"
+                                            L10n.t("Collapse facts")
                                         } else {
-                                            "Expand facts"
+                                            L10n.t("Expand facts")
                                         },
                                         tint = MaterialTheme.colorScheme
                                             .onSurfaceVariant,
@@ -1338,8 +1343,12 @@ fun ItemDetailScreen(
             }
         }
 
-        // Live EPG
-        if (detail.type == ContentType.LIVE) {
+        // Live EPG (hidden entirely when the provider has
+        // no EPG data and nothing came back for this channel)
+        if (detail.type == ContentType.LIVE &&
+            (shortEpg.isNotEmpty() ||
+                ConnectionBudget.hasEpgData(slice.catalog))
+        ) {
             if (shortEpg.isNotEmpty()) {
                 item(key = "epgHeader", contentType = "header") { SectionHeader(L10n.t("Now & next")) }
                 items(shortEpg.take(4), key = { "epg_${it.start}_${it.title}" }, contentType = { "epg" }) { program ->
@@ -1383,8 +1392,7 @@ fun ItemDetailScreen(
                 }
             } else {
                 item {
-                    Text(
-                        "No programme guide available for this channel.",
+                    Text(L10n.t("No programme guide available for this channel."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -1423,8 +1431,7 @@ fun ItemDetailScreen(
             fullEpg?.let { guide ->
                 if (guide.isEmpty()) {
                     item {
-                        Text(
-                            "The full guide is empty for this channel.",
+                        Text(L10n.t("The full guide is empty for this channel."),
                             modifier = Modifier.padding(16.dp),
                         )
                     }
@@ -1589,16 +1596,14 @@ fun ItemDetailScreen(
                 val similarList = similar
                 if (similarList == null) {
                     Box(Modifier.heightIn(min = 240.dp)) {
-                        Text(
-                            "Finding similar titles…",
+                        Text(L10n.t("Finding similar titles…"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                 } else if (similarList.isEmpty()) {
                     Box(Modifier.heightIn(min = 240.dp)) {
-                        Text(
-                            "No similar titles found on your server.",
+                        Text(L10n.t("No similar titles found on your server."),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )

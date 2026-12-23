@@ -158,8 +158,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 .padding(horizontal = 5.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "IMDb",
+            Text(L10n.t("IMDb"),
                 color = Color.Black,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
@@ -188,8 +187,7 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
                 .padding(horizontal = 5.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "TMDB",
+            Text(L10n.t("TMDB"),
                 color = Color(0xFF01B4E4),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
@@ -225,8 +223,7 @@ fun LiveBadge(modifier: Modifier = Modifier) {
                 .background(Color.White)
         )
         Spacer(Modifier.width(4.dp))
-        Text(
-            "LIVE",
+        Text(L10n.t("LIVE"),
             color = Color.White,
             // One line always (v1.2.215): on 3-column Live
             // cards the heart reserve left too little width
@@ -301,8 +298,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            "WATCHED",
+        Text(L10n.t("WATCHED"),
             color = Color.White,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.ExtraBold,

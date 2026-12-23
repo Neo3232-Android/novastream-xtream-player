@@ -104,8 +104,7 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
                 chain.request().newBuilder()
                     .header(
                         "User-Agent",
-                        "Streamora/1.2.10 (Android IPTV player; " +
-                            "https://github.com/Neo3232-Android/streamora-downloads)",
+                        com.neo.novastream.data.Updater.userAgent(),
                     )
                     .build()
             } else {

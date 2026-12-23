@@ -109,9 +109,17 @@ fun GlassCard(
             )
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(interactionSource = interaction, indication = null) {
-                        onClick()
-                    }
+                    // D-pad focus visible + Button role (v229
+                    // slice 8); ring only while focused, resting
+                    // design unchanged. No mergeDescendants:
+                    // inner buttons stay separate TalkBack stops.
+                    Modifier
+                        .novaFocusRing(shape)
+                        .semantics { role = Role.Button }
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                        ) { onClick() }
                 } else Modifier
             )
             .padding(contentPadding)
@@ -309,19 +317,28 @@ fun NovaDialog(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            title,
+                            // Central localization (v229 slice 8):
+                            // every dialog title/subtitle localizes
+                            // here, call sites keep English keys.
+                            L10n.t(title),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
+                            // 160% font: extra line instead of
+                            // cutting the title off.
+                            maxLines = if (
+                                LocalDensity.current.fontScale >= 1.3f
+                            ) 3 else 2,
                         )
                         if (subtitle.isNotBlank()) {
                             Text(
-                                subtitle,
+                                L10n.t(subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = NovaColors.Magenta,
-                                maxLines = 1,
+                                maxLines = if (
+                                    LocalDensity.current.fontScale >= 1.3f
+                                ) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -352,7 +369,7 @@ fun NovaDialog(
 @Composable
 fun NovaDialogText(text: String) {
     Text(
-        text,
+        L10n.t(text),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         lineHeight = MaterialTheme.typography.bodyMedium.lineHeight * 1.15f,

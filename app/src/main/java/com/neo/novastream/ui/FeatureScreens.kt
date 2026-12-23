@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
@@ -338,8 +339,7 @@ fun ActorScreen(
                                 strokeWidth = 2.dp,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Checking full filmography…",
+                            Text(L10n.t("Checking full filmography…"),
                                 style = MaterialTheme.typography
                                     .bodySmall,
                                 color = MaterialTheme.colorScheme
@@ -606,8 +606,7 @@ fun MyListScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("My List", onBack)
         if (followedActors.isNotEmpty()) {
-            Text(
-                "Following",
+            Text(L10n.t("Following"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -911,13 +910,19 @@ fun TvGuideScreen(
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            GlassButton(
-                text = "Multi-view",
-                icon = Icons.Filled.GridView,
-                small = true,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenMultiView,
-            )
+            if (ConnectionBudget.showMultiView(
+                    state.catalog?.account?.maxConnections
+                        ?: state.homeAccount?.maxConnections,
+                )
+            ) {
+                GlassButton(
+                    text = "Multi-view",
+                    icon = Icons.Filled.GridView,
+                    small = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenMultiView,
+                )
+            }
             GlassButton(
                 text = "Recordings",
                 icon = Icons.Filled.FiberManualRecord,
@@ -1507,8 +1512,7 @@ fun AppLockScreen(vm: AppViewModel, onUnlocked: () -> Unit) {
                 tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(30.dp),
             )
             Spacer(Modifier.height(10.dp))
-            Text(
-                "Streamora is locked",
+            Text(L10n.t("Streamora is locked"),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
@@ -1601,7 +1605,7 @@ fun FavGroupsDialog(
                             )
                             GlassIconButton(
                                 icon = Icons.Filled.Check,
-                                contentDescription = "Save group name",
+                                contentDescription = L10n.t("Save group name"),
                                 onClick = {
                                     vm.renameFavGroup(group.id, renameText)
                                     renamingId = null
@@ -1626,10 +1630,10 @@ fun FavGroupsDialog(
                                 renamingId = group.id
                                 renameText = group.name
                             }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Rename group")
+                                Icon(Icons.Filled.Edit, contentDescription = L10n.t("Rename group"))
                             }
                             IconButton(onClick = { vm.deleteFavGroup(group.id) }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete group")
+                                Icon(Icons.Filled.Delete, contentDescription = L10n.t("Delete group"))
                             }
                         }
                     }
@@ -1687,8 +1691,7 @@ fun KidsScreen(
             ) {
                 NovaLogo(size = 44.dp)
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    "Kids",
+                Text(L10n.t("Kids"),
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,

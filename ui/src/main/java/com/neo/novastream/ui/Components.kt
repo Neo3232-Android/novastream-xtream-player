@@ -315,8 +315,7 @@ fun SubtitleStylePreview(
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Text(
-            "LIVE PREVIEW",
+        Text(L10n.t("LIVE PREVIEW"),
             color = Color.White.copy(alpha = 0.55f),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.ExtraBold,

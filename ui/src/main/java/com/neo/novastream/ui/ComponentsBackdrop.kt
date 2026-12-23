@@ -296,7 +296,11 @@ fun NovaToastHost(modifier: Modifier = Modifier) {
                     msg.orEmpty(),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    // 160% font: third line instead of cutoff.
+                    maxLines = if (
+                        androidx.compose.ui.platform.LocalDensity
+                            .current.fontScale >= 1.3f
+                    ) 3 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -492,7 +496,7 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
 fun NovaLogo(size: Dp = 40.dp, modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(R.drawable.aurora_orb),
-        contentDescription = "Streamora",
+        contentDescription = L10n.t("Streamora"),
         // Transparent-corner orb (circle-masked artwork): blends
         // with the app background, no black square (v1.2.10).
         contentScale = ContentScale.Fit,

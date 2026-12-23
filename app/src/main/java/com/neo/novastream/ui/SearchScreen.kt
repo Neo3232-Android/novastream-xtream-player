@@ -940,8 +940,7 @@ fun SearchScreen(
             if (suggestion != null) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "suggestion") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Did you mean: ",
+                        Text(L10n.t("Did you mean: "),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -1124,8 +1123,7 @@ fun SearchScreen(
             }
             if (closest) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
-                    Text(
-                        "No exact title? We show closest — never a dead end.",
+                    Text(L10n.t("No exact title? We show closest — never a dead end."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -1247,7 +1245,7 @@ internal fun SearchRecentRow(
             modifier = Modifier
                 .size(48.dp)
                 .semantics {
-                    contentDescription = "Remove $label from recent searches"
+                    contentDescription = L10n.t("Remove $label from recent searches")
                     role = Role.Button
                 }
                 .clickable { onRemove() },
@@ -1710,14 +1708,12 @@ fun PinDialog(
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 } else if (mismatch) {
-                    Text(
-                        "PINs do not match",
+                    Text(L10n.t("PINs do not match"),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 } else if (error) {
-                    Text(
-                        "Incorrect PIN",
+                    Text(L10n.t("Incorrect PIN"),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(top = 8.dp),
                     )
