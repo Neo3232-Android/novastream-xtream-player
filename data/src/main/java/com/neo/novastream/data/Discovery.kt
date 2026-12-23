@@ -1615,7 +1615,7 @@ object Discovery {
      * and each series' `added` stamp. Built once off-main; the full
      * old catalog is never retained.
      */
-    class CatalogBaseline constructor(
+    class CatalogBaseline(
         val catalogFetchedAt: Long,
         private val yearsByIdentity: Map<String, Set<Int?>>,
         private val addedByItemKey: Map<String, Long>,

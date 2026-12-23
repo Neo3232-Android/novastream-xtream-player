@@ -102,7 +102,7 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
     val highlight = if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(NovaTokens.PosterShape)
             // Read phase in draw, not composition: no per-frame
             // recomposition of every placeholder.
             .drawBehind {

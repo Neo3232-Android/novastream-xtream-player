@@ -157,7 +157,7 @@ object Updater {
             val tag = str("tag_name")
             // Android releases only: vX.Y.Z (Windows/iOS tags rejected
             // even if not marked prerelease).
-            if (!Regex("^v\\d+\\.\\d+\\.\\d+$").matches(tag)) continue
+            if (!Regex("""^v\d+\.\d+\.\d+$""").matches(tag)) continue
             val assets = obj["assets"] as? JsonArray ?: continue
             var apk: JsonObject? = null
             for (assetEl in assets) {

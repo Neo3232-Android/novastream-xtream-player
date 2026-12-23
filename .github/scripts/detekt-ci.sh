@@ -46,4 +46,23 @@ if [ "$empty" -eq 1 ]; then
   exit 0
 fi
 
+# Forbid-growth (structure batch): baseline counts may only
+# shrink. Regenerating a baseline to absorb new findings fails
+# here unless the recorded ceiling in baseline-counts.txt is
+# deliberately lowered in the same reviewed change.
+counts_file=config/detekt/baseline-counts.txt
+if [ ! -f "$counts_file" ]; then
+  echo "::error::missing $counts_file (detekt baseline ceilings)"
+  exit 1
+fi
+while read -r name ceiling; do
+  [ -n "$name" ] || continue
+  actual=$(grep -c '<ID>' "config/detekt/$name" || true)
+  if [ "$actual" -gt "$ceiling" ]; then
+    echo "::error::detekt baseline grew: $name $actual > ceiling $ceiling"
+    exit 1
+  fi
+  echo "detekt baseline $name: $actual (ceiling $ceiling)"
+done < "$counts_file"
+
 ./gradlew detekt --stacktrace

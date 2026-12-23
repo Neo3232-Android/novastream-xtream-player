@@ -603,7 +603,7 @@ object CatalogQuery {
      * the scan, only faster. Built off-main per catalog; callers
      * fall back to [searchFiltered] until it is ready.
      */
-    class SearchIndex constructor(
+    class SearchIndex(
         private val sections: Map<ContentType, Section>,
     ) {
         class Entry(
@@ -1567,7 +1567,7 @@ object CatalogQuery {
      * names live in the catalog cache, so the index rebuilds from cache
      * on launch without network.
      */
-    class PeopleIndex constructor(
+    class PeopleIndex(
         val byKey: Map<String, List<StreamItem>>,
         private val byTokenKey: Map<String, List<String>>,
     ) {
@@ -2324,7 +2324,7 @@ object CatalogQuery {
     private val possessiveRegex = Regex("""(?i)'s\b""")
     // Marks included so a harakat-spelled token stays one token
     // for the dictionary lookup in foldArabicTitle.
-    private val titleTokenRegex = Regex("[\\p{L}\\p{N}\\p{M}]+")
+    private val titleTokenRegex = Regex("""[\p{L}\p{N}\p{M}]+""")
     private val bracketRegex = Regex("""[\[\(][^\]\)]*[\]\)]""")
     // Same thrash fix as searchTokenCache: 65,536 insertion-order
     // entries cover a whole ~48-60k catalog scan (title index,
@@ -2418,7 +2418,7 @@ object CatalogQuery {
      * normalized key -> items, plus token -> keys for fuzzy candidates.
      * Built once per catalog load off-main (movies+series only).
      */
-    class TitleIndex constructor(
+    class TitleIndex(
         private val byKey: Map<String, List<StreamItem>>,
         private val byToken: Map<String, List<String>>,
     ) {

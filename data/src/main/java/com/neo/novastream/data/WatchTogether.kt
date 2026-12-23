@@ -146,7 +146,7 @@ object WatchTogether {
     }
     const val MAX_ALIASES = 8
 
-    private val codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    private const val codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
     /** Normalized length of codes minted now (12 chars, ~59 bits). */
     const val ROOM_CODE_LENGTH = 12

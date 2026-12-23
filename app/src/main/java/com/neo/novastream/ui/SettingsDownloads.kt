@@ -204,7 +204,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                 style = MaterialTheme.typography.bodyLarge,
             )
             FadeEdgeChipRow {
-                (0..23).forEach { hour ->
+                for (hour in 0..23) {
                     NovaChip(
                         NetworkGate.hourLabel(hour),
                         settings.downloadScheduleStartHour == hour,
@@ -222,7 +222,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                 style = MaterialTheme.typography.bodyLarge,
             )
             FadeEdgeChipRow {
-                (0..23).forEach { hour ->
+                for (hour in 0..23) {
                     NovaChip(
                         NetworkGate.hourLabel(hour),
                         settings.downloadScheduleEndHour == hour,

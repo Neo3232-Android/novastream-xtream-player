@@ -115,12 +115,20 @@ object NovaTokens {
     val TouchTarget = 48.dp
     val ButtonMinHeight = 50.dp
     val ChipVisualHeight = 42.dp
-    val PillRadiusPercent = 50
+    const val PillRadiusPercent = 50
     val OptionRowRadius = 18.dp
+    // Card/poster slice (structure batch): identical values to
+    // the literals they replace in ComponentsCards/Poster.
+    val CardRadius = 20.dp
+    val PosterRadius = 18.dp
+    val CardInnerRadius = 12.dp
+    val CardShape = RoundedCornerShape(CardRadius)
+    val PosterShape = RoundedCornerShape(PosterRadius)
+    val PillShape = RoundedCornerShape(PillRadiusPercent)
     val FocusRingWidth = 2.dp
     /** Section/quality pill surface (was 0xFF1C1E3E inline). */
     val PillSurface = Color(0xFF1C1E3E)
-    val PillSurfaceAlpha = 0.72f
+    const val PillSurfaceAlpha = 0.72f
     /** Destructive gradient (was inline in DangerButton). */
     val DangerStart = Color(0xFF8E2DE2)
     val DangerEnd = Color(0xFFFF416C)

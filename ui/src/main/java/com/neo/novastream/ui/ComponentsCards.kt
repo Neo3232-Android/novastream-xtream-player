@@ -86,8 +86,8 @@ object DetailPrefetcher {
 
 // ------------------------------------------------------------ item cards
 
-private val CardShape20 = RoundedCornerShape(20.dp)
-private val PillShape = RoundedCornerShape(50)
+private val CardShape20 = NovaTokens.CardShape
+private val PillShape = NovaTokens.PillShape
 // internal: shared with ComponentsAnimation (audit J split).
 internal val CardTransformOrigin =
     androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
@@ -393,7 +393,7 @@ fun ItemGridCard(
                         modifier = Modifier.align(Alignment.TopStart),
                     )
                     DropdownMenu(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = NovaTokens.CardShape,
                         containerColor = NovaColors.InkCard,
                         shadowElevation = 14.dp,
                         expanded = showRemoveMenu,
@@ -533,7 +533,7 @@ fun ItemListRow(
                 fallbackItem = item,
                 modifier = Modifier
                     .size(width = 84.dp, height = 56.dp)
-                    .clip(RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(NovaTokens.CardInnerRadius)),
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {

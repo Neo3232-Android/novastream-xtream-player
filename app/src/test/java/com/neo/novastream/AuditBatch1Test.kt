@@ -4,7 +4,9 @@ import com.neo.novastream.data.Diagnostics
 import com.neo.novastream.data.MemoryScaling
 import com.neo.novastream.data.ProviderBackoff
 import com.neo.novastream.data.SettingsRegistry
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AuditBatch1Test {

@@ -1,0 +1,10 @@
+baseline-app.xml 636
+baseline-baselineprofile.xml 17
+baseline-core.xml 53
+baseline-data.xml 983
+baseline-feature-catalog.xml 42
+baseline-feature-detail.xml 19
+baseline-feature-player.xml 382
+baseline-feature-sync.xml 8
+baseline-macrobenchmark.xml 5
+baseline-ui.xml 357

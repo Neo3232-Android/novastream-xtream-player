@@ -905,7 +905,7 @@ fun ProfilesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {
-            itemsIndexed(state.profiles, key = { _, it -> it.id }, contentType = { _, _ -> "profile" }) { profileIndex, profile ->
+            itemsIndexed(state.profiles, key = { _, item -> item.id }, contentType = { _, _ -> "profile" }) { profileIndex, profile ->
                 val isActive = profile.id == state.activeProfileId
                 GlassCard(
                     onClick = {

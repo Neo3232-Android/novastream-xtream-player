@@ -225,7 +225,7 @@ object MediumLater {
                 RegexOption.IGNORE_CASE,
             ), " ",
         )
-        .replace(Regex("\\(\\d{4}\\)"), " ")
+        .replace(Regex("""\(\d{4}\)"""), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
         .trim('-', ':', '|')
@@ -320,7 +320,7 @@ object MediumLater {
     )
 
     private val franchiseSplit = Regex("[^\\p{L}\\p{N}]+")
-    private val franchiseYear = Regex("\\b(19|20)\\d{2}\\b")
+    private val franchiseYear = Regex("""\b(19|20)\d{2}\b""")
 
     /**
      * Franchise core tokens: the title before any subtitle, with

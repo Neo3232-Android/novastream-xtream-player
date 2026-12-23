@@ -65,7 +65,7 @@ object AppLog {
     )
     private val credentialsAtRegex =
         Regex("""[^\s:@/]+:[^\s@/]+@""")
-    private val sensitiveKeys =
+    private const val sensitiveKeys =
         "password|passwd|pwd|pass|access[_-]?token|refresh[_-]?token|" +
             "token|auth|api[_-]?key|client[_-]?secret|secret|username|user|" +
             "pairing[_-]?code|room[_-]?code|code|pin|cookie|session|" +

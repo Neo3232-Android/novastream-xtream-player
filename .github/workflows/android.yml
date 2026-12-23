@@ -101,6 +101,26 @@ jobs:
       - name: Unit tests (debug + release)
         run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :ui:testDebugUnitTest :ui:testReleaseUnitTest --stacktrace
 
+      # Screenshot diff (structure batch): Roborazzi JVM renders
+      # of the button/chip states (EN, Arabic RTL, 160% font)
+      # compared against committed goldens in
+      # ui/src/test/snapshots. A pixel diff = unapproved design
+      # change. Re-record deliberately with
+      # :ui:recordRoborazziDebug and review the image diff.
+      - name: Screenshot diff (Roborazzi verify)
+        run: ./gradlew :ui:verifyRoborazziDebug --stacktrace
+
+      - name: Upload screenshot diffs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: roborazzi-diffs
+          path: |
+            ui/build/outputs/roborazzi/**
+            ui/build/reports/roborazzi/**
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: Upload unit test reports
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
