@@ -100,7 +100,7 @@ class V229Slice89Test {
             "Paused — tap Resume to continue.",
             "Waiting for Wi-Fi (Wi-Fi-only downloads).",
             "Couldn't check for updates (offline?)",
-            "You're on the latest version", "Installer opened",
+            "You're on the latest version", "Installing update…",
             "GitHub rate limit — try again in ~5 min",
         )
         for (phrase in phrases) {
