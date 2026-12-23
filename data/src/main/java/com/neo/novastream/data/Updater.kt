@@ -801,25 +801,9 @@ object Updater {
         val uri = resolver.insert(collection, values)
             ?: error("could not create Downloads entry")
         try {
-            resolver.openOutputStream(uri, "w")?.use { out ->
-                file.inputStream().buffered(BUFFER_BYTES)
-                    .use { input ->
-                        val buf = ByteArray(BUFFER_BYTES)
-                        var copied = 0L
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read < 0) break
-                            out.write(buf, 0, read)
-                            copied += read
-                            onProgress(
-                                InstallStatusPolicy
-                                    .stagingPercent(
-                                        copied, file.length(),
-                                    ),
-                            )
-                        }
-                    }
-            } ?: error("could not write Downloads entry")
+            val out = resolver.openOutputStream(uri, "w")
+                ?: error("could not write Downloads entry")
+            out.use { copyWithProgress(file, it, onProgress) }
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -828,6 +812,28 @@ object Updater {
             throw e
         }
         return uri
+    }
+
+    private fun copyWithProgress(
+        file: File,
+        out: java.io.OutputStream,
+        onProgress: (Int) -> Unit,
+    ) {
+        file.inputStream().buffered(BUFFER_BYTES).use { input ->
+            val buf = ByteArray(BUFFER_BYTES)
+            var copied = 0L
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                out.write(buf, 0, read)
+                copied += read
+                onProgress(
+                    InstallStatusPolicy.stagingPercent(
+                        copied, file.length(),
+                    ),
+                )
+            }
+        }
     }
 
     suspend fun installApk(
