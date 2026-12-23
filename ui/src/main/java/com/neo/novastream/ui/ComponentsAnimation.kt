@@ -53,6 +53,8 @@ import com.neo.novastream.data.StreamItem
  * visibility starts the same spring/transforms immediately.
  * Null (Home rows, detail, dialogs) keeps start-on-compose.
  */
+private const val ENTRANCE_GATE_TIMEOUT_MS = 3_000L
+
 val LocalEntranceVisibleKeys =
     compositionLocalOf<State<Set<String>>?> { null }
 // ------------------------------------------------------------ animation
@@ -237,7 +239,7 @@ fun Modifier.cardMotion(
             // container publishes it; safety timeout so a
             // stale gate can never strand a card tilted.
             if (entranceGate != null) {
-                kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                kotlinx.coroutines.withTimeoutOrNull(ENTRANCE_GATE_TIMEOUT_MS) {
                     snapshotFlow { motionKey in entranceGate.value }
                         .first { it }
                 }
