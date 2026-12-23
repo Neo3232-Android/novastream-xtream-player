@@ -51,6 +51,33 @@ jobs:
       - name: Set up Gradle (wrapper)
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
+      # Dependency Guard (quality-tools batch): production
+      # releaseRuntimeClasspath baseline in app/dependencies/.
+      # Bootstrap-safe like detekt/lockfiles: first run generates
+      # the baseline and uploads it for review/commit; once
+      # committed, unexpected dependency/version changes FAIL
+      # until re-baselined deliberately. Runs before lockfile
+      # verification so the baseline is generated even on the
+      # run where adding the plugin drifts the lockfiles.
+      - name: Dependency Guard (bootstrap baseline, then enforce)
+        run: |
+          if [ -f app/dependencies/releaseRuntimeClasspath.txt ]; then
+            ./gradlew :app:dependencyGuard --stacktrace
+          else
+            echo "::warning::No Dependency Guard baseline committed yet (bootstrap). Generating app/dependencies/ for review/commit; enforcement starts once committed."
+            ./gradlew :app:dependencyGuardBaseline --stacktrace
+            ls -la app/dependencies/
+          fi
+
+      - name: Upload Dependency Guard baseline
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dependency-guard-baseline
+          path: app/dependencies/**
+          if-no-files-found: ignore
+          retention-days: 3
+
       # Track E: dependency-lock drift check. Bootstrap-safe: warns
       # and uploads generated lockfiles until they are committed,
       # then fails on any drift. See .github/scripts/verify-locks.sh.
@@ -336,6 +363,31 @@ jobs:
             exit 1
           fi
           echo "FFmpeg audio fallback bundled: libffmpegJNI.so (arm64-v8a, armeabi-v7a, x86_64) + LGPL notices" >> "$GITHUB_STEP_SUMMARY"
+
+      # APK size analyzer (quality-tools batch): category +
+      # top-file breakdown vs the committed baseline
+      # (config/apk-size-baseline.json), written to the job
+      # summary. Report-only first: growth warns, never blocks,
+      # until the numbers prove stable. The hard 64 MiB ceiling
+      # in the size guard above still fails gross bloat.
+      - name: APK size report (analyzer, report-only)
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        run: >-
+          python3 .github/scripts/apk-size-report.py
+          app/build/outputs/apk/release/app-release.apk
+          --baseline config/apk-size-baseline.json
+          --json-out apk-size-report.json
+          --summary-md "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK size report
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apk-size-report
+          path: apk-size-report.json
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Upload APK
         if: github.event_name != 'pull_request'

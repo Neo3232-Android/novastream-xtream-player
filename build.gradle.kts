@@ -9,6 +9,8 @@ plugins {
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.roborazzi) apply false
+    alias(libs.plugins.dependency.guard) apply false
+    alias(libs.plugins.kgene) apply false
 }
 
 // Track E: pin every resolved dependency version (transitives included)

@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.androidx.baselineprofile)
+    alias(libs.plugins.dependency.guard)
+    alias(libs.plugins.kgene)
 }
 
 // ONE stable signing key for every shipped APK. CI decodes it from
@@ -32,8 +34,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 236
-        versionName = "1.2.232"
+        versionCode = 237
+        versionName = "1.2.233"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
@@ -300,3 +302,19 @@ androidComponents {
         )
     }
 }
+
+// Dependency Guard (quality-tools batch): baseline of everything in
+// the production release runtime classpath, committed under
+// app/dependencies/. CI bootstraps the baseline, then enforces it; until
+// the first baseline is committed, then enforces it: an unexpected
+// dependency/version change fails until a human re-baselines with
+// :app:dependencyGuardBaseline and reviews the diff. Test-only and
+// build-classpath changes stay covered by the Gradle lockfiles.
+dependencyGuard {
+    configuration("releaseRuntimeClasspath")
+}
+
+// K-Gene mutation testing (quality-tools batch): inert unless run
+// with -Pkgene, so normal builds/releases are never mutated. Run
+// occasionally via the manual mutation workflow, never per build:
+//   ./gradlew :app:kgeneRun -Pkgene
