@@ -42,13 +42,19 @@ jobs:
 
       # -Pkgene is what arms the compiler plugin; without it
       # K-Gene is inert and normal builds are never mutated.
+      # --write-locks: the kgene runtime configurations only
+      # exist when armed, so they are deliberately not in the
+      # committed lock state (main CI verify-locks regenerates
+      # without -Pkgene and would drop them as drift). This
+      # manual report-only run regenerates locks in the runner
+      # only; nothing is committed back.
       # JAVA_TOOL_OPTIONS=-ea: 0.2.0 runs tests with assertions
       # off, which would hide assert()-based failures.
       - name: Run K-Gene (report-only)
         continue-on-error: true
         env:
           JAVA_TOOL_OPTIONS: -ea
-        run: ./gradlew :app:kgeneRun -Pkgene --stacktrace
+        run: ./gradlew :app:kgeneRun -Pkgene --write-locks --stacktrace
 
       - name: Mutation summary
         if: always()
