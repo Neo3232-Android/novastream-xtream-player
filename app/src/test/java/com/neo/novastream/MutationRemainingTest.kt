@@ -100,7 +100,8 @@ class MutationRemainingTest {
         assertFalse(
             base.toDownloadsSlice() == changed.toDownloadsSlice(),
         )
-        assertFalse(base.toBrowseSlice().equals(null))
+        val nothing: Any? = null
+        assertFalse(base.toBrowseSlice() == nothing)
         assertFalse(base.toBrowseSlice().equals("not a slice"))
     }
 
