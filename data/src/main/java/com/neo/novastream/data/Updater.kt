@@ -775,7 +775,7 @@ object Updater {
                 installer.mySessions.forEach { session ->
                     val age = if (
                         Build.VERSION.SDK_INT >=
-                        Build.VERSION_CODES.Q
+                        Build.VERSION_CODES.R
                     ) {
                         now - session.createdMillis
                     } else {
