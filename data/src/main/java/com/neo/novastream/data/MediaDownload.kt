@@ -990,7 +990,7 @@ object SegmentedDownloader {
                 throw e // retrying the same URL won't fix HTML
             } catch (e: GoneException) {
                 throw e
-            } catch (e: GateYieldException) {
+            } catch (_: GateYieldException) {
                 // Socket already closed by use{}; wait outside
                 // the response, resume from written. Not a
                 // failed attempt.
@@ -1123,7 +1123,7 @@ object SegmentedDownloader {
                 throw e // handled by caller: part deleted, no retry
             } catch (e: GoneException) {
                 throw e
-            } catch (e: GateYieldException) {
+            } catch (_: GateYieldException) {
                 delay(1_000L)
             } catch (e: Exception) {
                 attempt++

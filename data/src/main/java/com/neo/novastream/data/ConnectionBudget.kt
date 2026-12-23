@@ -141,16 +141,19 @@ object ConnectionBudget {
     @Volatile private var epgMemoResult: Boolean = false
 
     fun hasEpgData(catalog: Catalog?): Boolean {
-        if (catalog == null) return true
         // Memoized by identity: this runs in composition and
         // must never rescan the live catalog per recomposition.
-        if (epgMemoCatalog === catalog) return epgMemoResult
-        val result = catalog.epgUrl.isNotBlank() ||
-            catalog.live.any {
-                it.epgChannelId.isNotBlank() || it.tvArchive
+        val result = when {
+            catalog == null -> true
+            epgMemoCatalog === catalog -> epgMemoResult
+            else -> (catalog.epgUrl.isNotBlank() ||
+                catalog.live.any {
+                    it.epgChannelId.isNotBlank() || it.tvArchive
+                }).also {
+                epgMemoCatalog = catalog
+                epgMemoResult = it
             }
-        epgMemoCatalog = catalog
-        epgMemoResult = result
+        }
         return result
     }
 
