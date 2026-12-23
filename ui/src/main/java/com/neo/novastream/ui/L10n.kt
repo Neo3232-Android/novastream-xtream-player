@@ -852,7 +852,9 @@ object L10n {
         "Download failed — check connection and try again" to "فشل التنزيل — تحقق من الاتصال وحاول مجددًا",
         "Allow Streamora to install updates, then tap Update again" to "اسمح لـ Streamora بتثبيت التحديثات، ثم اضغط تحديث مجددًا",
         "Installing update…" to "جارٍ تثبيت التحديث…",
-        "Installing update… Streamora will close when it finishes" to "جارٍ تثبيت التحديث… سيُغلق Streamora عند الانتهاء",
+        "Opening Android installer… tap Install" to "جارٍ فتح مثبّت Android… اضغط تثبيت",
+        "Update installed — reopen Streamora" to "تم تثبيت التحديث — أعد فتح Streamora",
+        "Update install failed — tap Update to try again" to "فشل تثبيت التحديث — اضغط تحديث للمحاولة مجددًا",
         "Confirm the update to finish installing" to "أكّد التحديث لإنهاء التثبيت",
         "Update installed" to "تم تثبيت التحديث",
         "Allow" to "سماح",
@@ -1228,6 +1230,9 @@ object L10n {
         }
         Regex("""^Downloading update… (\d+)%$""").matchEntire(text)?.let {
             return "جارٍ تنزيل التحديث… ${digits(it.groupValues[1])}٪"
+        }
+        Regex("""^Installing update… (\d+)%$""").matchEntire(text)?.let {
+            return "جارٍ تثبيت التحديث… ${digits(it.groupValues[1])}٪"
         }
         Regex("""^No official trailer found for (.+)\.$""")
             .matchEntire(text)?.let {
