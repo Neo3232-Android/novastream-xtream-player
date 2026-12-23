@@ -4,7 +4,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DownloadEntry
 import com.neo.novastream.data.FavItem
 import com.neo.novastream.data.HistoryItem
-import com.neo.novastream.data.MediaDownloads
+import com.neo.novastream.data.SegmentedDownloader
 import com.neo.novastream.data.ProfileCleanup
 import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.player.CastCredentialGuard
@@ -479,17 +479,17 @@ class V229Slice89Test {
     @Test fun downloadConnectionBudgetNeverExceedsAccount() {
         val huge = 4L * 1024 * 1024 * 1024
         // Max-1 account: always serialized, however big.
-        assertEquals(1, MediaDownloads.effectiveSegments(huge, 1))
+        assertEquals(1, SegmentedDownloader.effectiveSegments(huge, 1))
         // Unknown limit: serialize, never guess parallel.
-        assertEquals(1, MediaDownloads.effectiveSegments(huge, 0))
-        assertEquals(1, MediaDownloads.effectiveSegments(huge, -3))
+        assertEquals(1, SegmentedDownloader.effectiveSegments(huge, 0))
+        assertEquals(1, SegmentedDownloader.effectiveSegments(huge, -3))
         // Larger accounts cap at the size-based segment count.
-        assertEquals(2, MediaDownloads.effectiveSegments(huge, 2))
-        assertEquals(4, MediaDownloads.effectiveSegments(huge, 10))
+        assertEquals(2, SegmentedDownloader.effectiveSegments(huge, 2))
+        assertEquals(4, SegmentedDownloader.effectiveSegments(huge, 10))
         // Small files stay single-connection even uncapped.
         assertEquals(
             1,
-            MediaDownloads.effectiveSegments(1024L * 1024, 10),
+            SegmentedDownloader.effectiveSegments(1024L * 1024, 10),
         )
     }
 
