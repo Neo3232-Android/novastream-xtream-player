@@ -265,7 +265,7 @@ suspend fun AppViewModel.cacheBreakdown(): com.neo.novastream.data.CacheBudget.B
  * downloads, settings and profiles are untouched. Returns
  * the fresh breakdown so the UI shows real remaining sizes.
  */
-    suspend fun clearMediaCaches(): com.neo.novastream.data.CacheBudget.Breakdown {
+suspend fun AppViewModel.clearMediaCaches(): com.neo.novastream.data.CacheBudget.Breakdown {
     val context = getApplication<Application>()
     withContext(Dispatchers.IO) {
         runCatching {

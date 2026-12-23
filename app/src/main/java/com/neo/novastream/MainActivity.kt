@@ -18,6 +18,7 @@ import com.neo.novastream.data.DeepLink
 import com.neo.novastream.player.CastSupport
 import com.neo.novastream.player.PlayerHolder
 import com.neo.novastream.ui.AppViewModel
+import com.neo.novastream.ui.checkForUpdatesOnForeground
 import com.neo.novastream.ui.NovaApp
 import com.neo.novastream.ui.NovaToastHost
 import androidx.compose.foundation.layout.Box

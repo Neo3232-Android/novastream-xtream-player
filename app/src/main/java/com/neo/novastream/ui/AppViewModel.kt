@@ -3864,13 +3864,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         HashMap<String, Pair<SeriesDetail, String>>()
 
     internal var lastCatalogBrowsedMarkMs = 0L
-    @Volatile private var lastCatalogBrowsedScope: String? = null
-    @Volatile private var lastCatalogBrowsedSecs: Long = 0L
-    @Volatile private var lastCatalogBrowsedCatalogFetchedAt: Long = 0L
+    @Volatile internal var lastCatalogBrowsedScope: String? = null
+    @Volatile internal var lastCatalogBrowsedSecs: Long = 0L
+    @Volatile internal var lastCatalogBrowsedCatalogFetchedAt: Long = 0L
     internal val browsedSinceRefreshScopes =
         java.util.Collections.synchronizedSet(HashSet<String>())
-    @Volatile private var cachedStampBaselineScope: String? = null
-    @Volatile private var cachedStampBaseline:
+    @Volatile internal var cachedStampBaselineScope: String? = null
+    @Volatile internal var cachedStampBaseline:
         Discovery.SeriesStampBaseline? = null
     /** Refresh-tap NEW acknowledgement (v1.2.178): key -> stamp
      *  at tap. Session suppression survives derivedJob

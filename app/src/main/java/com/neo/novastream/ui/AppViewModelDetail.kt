@@ -1612,7 +1612,7 @@ internal fun AppViewModel.recordCastIndex(item: StreamItem) {
 // cache 5 minutes per channel, the M3U guide is fetched once
 // and shared for 30 minutes, and Xtream EPG concurrency is
 // capped at 3 so rows filling in never storm the panel.
-private data class EpgCacheEntry(
+internal data class EpgCacheEntry(
     val atMs: Long,
     val programs: List<EpgProgram>,
 )
