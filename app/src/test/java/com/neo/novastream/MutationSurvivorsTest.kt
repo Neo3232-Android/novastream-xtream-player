@@ -727,7 +727,7 @@ class MutationScreensTest {
         assertNull(RecordingEngine.parseHlsPlaylist("#EXTM3U-X" + "\n" + "seg.ts", base))
         assertNull(RecordingEngine.parseHlsPlaylist("#extm3u" + "\n" + "seg.ts", base))
         assertNull(RecordingEngine.parseHlsPlaylist("not a playlist", base))
-        val trimmed = media("  " + "\n" + "  #EXTM3U  " + "\n" + "  seg1.ts  " + "\n" + "")
+        val trimmed = media(listOf("  ", "  #EXTM3U  ", "  seg1.ts  ", "").joinToString("\n"))
         assertEquals(listOf("https://cdn.example.com/live/seg1.ts"), trimmed?.segments)
         val master = RecordingEngine.parseHlsPlaylist(
             "#EXTM3U" + "\n" + "#EXT-X-STREAM-INF:BANDWIDTH=1" + "\n" + "v.m3u8", base,
@@ -748,7 +748,7 @@ class MutationScreensTest {
         assertEquals(7L, media("#EXTM3U" + "\n" + "#EXT-X-MEDIA-SEQUENCE:7" + "\n" + "seg.ts")?.mediaSequence)
         assertEquals(-3L, media("#EXTM3U" + "\n" + "#EXT-X-MEDIA-SEQUENCE:-3" + "\n" + "seg.ts")?.mediaSequence)
         val resolved = media(
-            "#EXTM3U" + "\n" + "https://other.example.com/a.ts" + "\n" + "ftp://bad/b.ts" + "\n" + "//cdn2.example.com/c.ts" + "\n" + "../d.ts" + "\n" + "seg.ts" + "\n" + "seg.ts",
+            listOf("#EXTM3U", "https://other.example.com/a.ts", "ftp://bad/b.ts", "//cdn2.example.com/c.ts", "../d.ts", "seg.ts", "seg.ts").joinToString("\n"),
         )
         assertEquals(
             listOf(
