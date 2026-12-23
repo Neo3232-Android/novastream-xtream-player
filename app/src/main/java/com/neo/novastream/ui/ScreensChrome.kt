@@ -921,6 +921,73 @@ internal fun LiveNowRow(
     }
 }
 
+/** Download/staging progress + status, exact dialog design;
+ *  extracted so UpdateDialog stays under detekt complexity. */
+@Composable
+private fun UpdateProgressSection(state: UpdateState) {
+    val installing = state.updateInstalling
+    val busy = installing || state.updateProgress >= 0
+        if (busy) {
+        Spacer(Modifier.height(14.dp))
+        // Stylish gradient progress bar (download,
+        // then staging progress
+        // before the Android installer pops up).
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.12f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(
+                        (state.updateProgress.coerceIn(0, 100)) / 100f
+                    )
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient)
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            L10n.t(
+                (if (installing) {
+                    "Installing update… "
+                } else {
+                    "Downloading update… "
+                }) + state.updateProgress
+                    .coerceIn(0, 100) + "%",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+        )
+        if (installing &&
+            state.updateStatus.isNotBlank()
+        ) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                L10n.t(state.updateStatus),
+                style = MaterialTheme.typography
+                    .bodySmall,
+                color = NovaColors.Gold,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else if (state.updateStatus.isNotBlank() &&
+        !state.updateStatus.startsWith("Update available")
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            L10n.t(state.updateStatus),
+            style = MaterialTheme.typography.bodySmall,
+            color = NovaColors.Gold,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
 /**
  * Premium in-app update dialog with smart patch notes: every version
  * newer than installed (skipped ones included), grouped newest-first.
@@ -933,9 +1000,13 @@ internal fun LiveNowRow(
 @Composable
 fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
     val latest = state.availableUpdates.firstOrNull() ?: return
-    val installing = state.updateInstalling
-    val downloading = state.updateProgress >= 0 && !installing
-    val busy = downloading || installing
+    val busy = state.updateInstalling ||
+        state.updateProgress >= 0
+    val actionText = when {
+        state.updateInstalling -> "Installing…"
+        busy -> "Downloading…"
+        else -> "Update now"
+    }
     val shape = RoundedCornerShape(28.dp)
     Dialog(
         onDismissRequest = { vm.dismissUpdate() },
@@ -1068,65 +1139,7 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                         }
                     }
                 }
-                if (busy) {
-                    Spacer(Modifier.height(14.dp))
-                    // Stylish gradient progress bar (download,
-                    // then staging progress
-                    // before the Android installer pops up).
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(9.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.12f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(
-                                    (state.updateProgress.coerceIn(0, 100)) / 100f
-                                )
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(50))
-                                .background(NovaColors.accentGradient)
-                        )
-                    }
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        L10n.t(
-                            (if (installing) {
-                                "Installing update… "
-                            } else {
-                                "Downloading update… "
-                            }) + state.updateProgress
-                                .coerceIn(0, 100) + "%",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (installing &&
-                        state.updateStatus.isNotBlank()
-                    ) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            L10n.t(state.updateStatus),
-                            style = MaterialTheme.typography
-                                .bodySmall,
-                            color = NovaColors.Gold,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                } else if (state.updateStatus.isNotBlank() &&
-                    !state.updateStatus.startsWith("Update available")
-                ) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        L10n.t(state.updateStatus),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.Gold,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                UpdateProgressSection(state)
                 Spacer(Modifier.height(16.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1140,11 +1153,7 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                         compact = true,
                     )
                     GradientButton(
-                        text = when {
-                            installing -> "Installing…"
-                            downloading -> "Downloading…"
-                            else -> "Update now"
-                        },
+                        text = actionText,
                         onClick = { vm.downloadAndInstallUpdate() },
                         modifier = Modifier.weight(1.35f),
                         compact = true,
