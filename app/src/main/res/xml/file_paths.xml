@@ -5,4 +5,5 @@
     <!-- Finished downloads in the app folder, for Share (Batch D).
          SAF-folder downloads share by their document URI instead. -->
     <external-files-path name="download_movies" path="Movies/" />
+    <external-files-path name="download_updates" path="Download/updates/" />
 </paths>

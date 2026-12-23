@@ -1,14 +1,14 @@
 package com.neo.novastream.data
 
-import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -711,181 +711,90 @@ object Updater {
     }
 
     /**
-     * Install via a PackageInstaller SESSION (v1.2.230).
+     * Classic system-installer flow (v1.2.239, Mohammed's
+     * verdict): download in-app, Android installer pops up,
+     * tap Install, Android "Installing..." screen, Open/Done
+     * — exactly his v1.2.229 screenshot.
      *
-     * Root cause of the v1.2.229 "Installing..." hang: the old
-     * ACTION_VIEW flow handed the system installer a content://
-     * URI served by Streamora's OWN FileProvider, so the
-     * installer copied the APK by reading through this app's
-     * process. ColorOS freezes/kills background apps during
-     * install, the provider read stalls, and the system dialog
-     * sits on "Installing..." forever with no error. A session
-     * stages the bytes into system-owned storage BEFORE commit,
-     * so install no longer depends on this process staying
-     * alive. Archive package/version/signing and free space
-     * are verified first; stale sessions are abandoned.
+     * Why sessions were silent on his GT 6 / ColorOS even in
+     * v1.2.237/238: v1.2.234 added the
+     * UPDATE_PACKAGES_WITHOUT_USER_ACTION permission and made
+     * Streamora its own installer-of-record; the session then
+     * completed with no pending-user-action ever delivered,
+     * despite USER_ACTION_REQUIRED. That permission is now
+     * REMOVED from the manifest and sessions are gone.
+     *
+     * Why this does not reintroduce the v1.2.229 hang: that
+     * flow handed the installer a content:// URI served by
+     * Streamora's OWN FileProvider, so it copied the APK by
+     * reading through this process (ColorOS freezes it ->
+     * endless "Installing..."). Here the verified APK is
+     * first copied into MediaStore Downloads, served by the
+     * system MediaProvider, and ACTION_VIEW opens that URI.
+     * The installer never reads through Streamora.
      */
-    /**
-     * Abandon unsealed/stale sessions only. Never abandon a
-     * sealed/committed session: a re-tap while it installs used
-     * to abort it and toast a failure racing the real install.
-     * Returns true when such a session is already installing.
-     */
-    private fun pruneSessions(
-        installer: PackageInstaller,
-    ): Boolean {
-        val now = System.currentTimeMillis()
-        var alreadyInstalling = false
-        installer.mySessions.forEach { session ->
-            val age = if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-            ) {
-                now - session.createdMillis
-            } else {
-                0L
-            }
-            if (InstallStatusPolicy.shouldAbandon(
-                    session.isSealed, age,
-                )
-            ) {
-                runCatching {
-                    installer.abandonSession(session.sessionId)
-                }
-            } else {
-                alreadyInstalling = true
-            }
-        }
-        return alreadyInstalling
-    }
-
-    /** Archive must be this app, newer, same signing cert. */
-    @Suppress("DEPRECATION")
-    private fun verifyArchive(context: Context, file: File) {
-        val pm = context.packageManager
-        val flags = InstallStatusPolicy.archiveFlags(
-            Build.VERSION.SDK_INT,
-        )
-        val archive = pm.getPackageArchiveInfo(
-            file.absolutePath, flags,
-        ) ?: error("update file could not be read")
-        val installed = pm.getPackageInfo(
-            context.packageName, flags,
-        )
-        val archiveCode = if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-        ) archive.longVersionCode else archive.versionCode.toLong()
-        val installedCode = if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-        ) installed.longVersionCode else installed.versionCode.toLong()
-        check(
-            archiveInstallable(
-                archive.packageName, context.packageName,
-                archiveCode, installedCode,
-                certDigests(archive),
-                certDigests(installed),
-            ),
-        ) {
-            "update file does not match this app " +
-                "(package, version or signing)"
-        }
-    }
-
-    /** Retained so the system callback is not GC'd while the
-     *  system-installer session installs (v1.2.237: installing was
-     *  invisible — dialog closed, no progress anywhere). */
-    @Volatile
-    private var installCallback:
-        PackageInstaller.SessionCallback? = null
-
-    /**
-     * Forward real PackageInstaller progress for [sessionId]
-     * as dialog percent (staging 0..30, install 30..100) and
-     * report completion once. Main-thread callbacks.
-     */
-    private fun observeInstall(
-        context: Context,
-        sessionId: Int,
-        onProgress: (Int) -> Unit,
-        onFinished: (Boolean) -> Unit,
-    ) {
-        val installer = context.packageManager.packageInstaller
-        installCallback?.let {
-            runCatching { installer.unregisterSessionCallback(it) }
-        }
-        val callback = object :
-            PackageInstaller.SessionCallback() {
-            override fun onCreated(id: Int) = Unit
-            override fun onBadgingChanged(id: Int) = Unit
-            override fun onActiveChanged(
-                id: Int,
-                active: Boolean,
-            ) = Unit
-
-            override fun onProgressChanged(
-                id: Int,
-                progress: Float,
-            ) {
-                if (id == sessionId) {
-                    onProgress(
-                        InstallStatusPolicy
-                            .installPercent(progress),
-                    )
-                }
-            }
-
-            override fun onFinished(
-                id: Int,
-                success: Boolean,
-            ) {
-                if (id != sessionId) return
-                runCatching {
-                    installer.unregisterSessionCallback(this)
-                }
-                if (installCallback === this) {
-                    installCallback = null
-                }
-                onProgress(if (success) 100 else 0)
-                onFinished(success)
-            }
-        }
-        installCallback = callback
-        installer.registerSessionCallback(
-            callback, Handler(Looper.getMainLooper()),
-        )
-    }
-
-    /** Chunked staging copy into system storage, real
-     *  progress in the 0..30 band. Extracted for detekt
-     *  complexity (installApk). */
-    private fun stageApk(
-        session: PackageInstaller.Session,
-        file: File,
-        onProgress: (Int) -> Unit,
-    ) {
-        session.openWrite(
-            "Streamora.apk", 0, file.length(),
-        ).use { out ->
-            file.inputStream().buffered(BUFFER_BYTES)
-                .use { input ->
-                    val buf = ByteArray(BUFFER_BYTES)
-                    var copied = 0L
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read < 0) break
-                        out.write(buf, 0, read)
-                        copied += read
-                        onProgress(
-                            InstallStatusPolicy.stagingPercent(
-                                copied, file.length(),
-                            ),
-                        )
-                    }
-                }
-            session.fsync(out)
-        }
-    }
-
     private const val BUFFER_BYTES = 256 * 1024
+    private const val APK_MIME =
+        "application/vnd.android.package-archive"
+
+    /** Copy [file] to Downloads/Streamora via MediaStore
+     *  (API 29+); returns the system-served content URI. */
+    private fun publishToDownloads(
+        context: Context,
+        file: File,
+        displayName: String,
+        onProgress: (Int) -> Unit,
+    ): Uri {
+        val resolver = context.contentResolver
+        val collection =
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        // Remove our previous copy of the same name.
+        resolver.delete(
+            collection,
+            "${MediaStore.Downloads.DISPLAY_NAME}=? AND " +
+                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+            arrayOf(displayName, "%Streamora%"),
+        )
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+            put(MediaStore.Downloads.MIME_TYPE, APK_MIME)
+            put(
+                MediaStore.Downloads.RELATIVE_PATH,
+                Environment.DIRECTORY_DOWNLOADS + "/Streamora",
+            )
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: error("could not create Downloads entry")
+        try {
+            resolver.openOutputStream(uri, "w")?.use { out ->
+                file.inputStream().buffered(BUFFER_BYTES)
+                    .use { input ->
+                        val buf = ByteArray(BUFFER_BYTES)
+                        var copied = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            out.write(buf, 0, read)
+                            copied += read
+                            onProgress(
+                                InstallStatusPolicy
+                                    .stagingPercent(
+                                        copied, file.length(),
+                                    ),
+                            )
+                        }
+                    }
+            } ?: error("could not write Downloads entry")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+        return uri
+    }
 
     suspend fun installApk(
         context: Context,
@@ -901,100 +810,69 @@ object Updater {
                 return@withContext InstallResult.NeedsPermission
             }
             runCatching<InstallResult> {
-                val pm = context.packageManager
                 verifyArchive(context, file)
-                // Installer needs room to stage + dexopt beside
-                // the installed copy.
                 check(
-                    context.cacheDir.usableSpace > file.length() * 3,
+                    context.cacheDir.usableSpace > file.length() * 2,
                 ) { "not enough storage to install" }
-
-                val installer = pm.packageInstaller
-                if (pruneSessions(installer)) {
-                    val sealedId = installer.mySessions
-                        .firstOrNull { it.isSealed }?.sessionId
-                        ?: -1
-                    if (sealedId >= 0) {
-                        observeInstall(
-                            context, sealedId,
-                            onProgress, onFinished,
-                        )
-                    }
-                    return@runCatching InstallResult
-                        .AlreadyInstalling(sealedId)
+                val name = if (targetVersion.isBlank()) {
+                    "Streamora.apk"
+                } else {
+                    "Streamora-$targetVersion.apk"
                 }
-                val params = PackageInstaller.SessionParams(
-                    PackageInstaller.SessionParams.MODE_FULL_INSTALL,
-                ).apply {
-                    setAppPackageName(context.packageName)
-                    setSize(file.length())
-                    // Mohammed's exact flow: Android system
-                    // installer pops up (pending-user-action,
-                    // launched by InstallStatusReceiver while
-                    // this app is foreground), he taps
-                    // Install, Android shows installing, then
-                    // Open/Done. Session staging keeps bytes
-                    // in system storage, so no FileProvider
-                    // hang like the old ACTION_VIEW flow.
-                    if (Build.VERSION.SDK_INT >=
-                        Build.VERSION_CODES.S
-                    ) {
-                        setRequireUserAction(
-                            InstallStatusPolicy.requireUserAction(
-                                Build.VERSION.SDK_INT,
-                            ) ?: PackageInstaller.SessionParams
-                                .USER_ACTION_REQUIRED,
+                val uri = if (
+                    Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.Q
+                ) {
+                    publishToDownloads(
+                        context, file, name, onProgress,
+                    )
+                } else {
+                    // Pre-29 fallback: app external files +
+                    // FileProvider (classic pre-230 path).
+                    val dir = File(
+                        context.getExternalFilesDir(
+                            Environment.DIRECTORY_DOWNLOADS,
+                        ),
+                        "updates",
+                    ).apply { mkdirs() }
+                    val dest = File(dir, name)
+                    file.copyTo(dest, overwrite = true)
+                    onProgress(InstallStatusPolicy.STAGING_BAND)
+                    androidx.core.content.FileProvider
+                        .getUriForFile(
+                            context,
+                            context.packageName + ".fileprovider",
+                            dest,
                         )
-                    }
                 }
-                val sessionId = installer.createSession(params)
-                try {
-                    installer.openSession(sessionId).use { session ->
-                        stageApk(session, file, onProgress)
-                        val intent = Intent(
-                            context, InstallStatusReceiver::class.java,
-                        ).setAction(InstallStatusReceiver.ACTION)
-                        val pending = PendingIntent.getBroadcast(
-                            context, sessionId, intent,
-                            PendingIntent.FLAG_UPDATE_CURRENT or
-                                PendingIntent.FLAG_MUTABLE,
-                        )
-                        // Persist BEFORE commit: Android kills
-                        // this process to replace the app, and
-                        // the next launch reports the result.
-                        InstallStatusStore.recordCommitted(
-                            context, sessionId, targetVersion,
-                        )
-                        // Observe BEFORE commit so no early
-                        // progress/finish event is missed.
-                        observeInstall(
-                            context, sessionId,
-                            onProgress, onFinished,
-                        )
-                        onProgress(
-                            InstallStatusPolicy
-                                .installPercent(0f),
-                        )
-                        session.commit(pending.intentSender)
-                    }
-                } catch (e: Exception) {
-                    runCatching { installer.abandonSession(sessionId) }
-                    throw e
+                InstallStatusStore.recordCommitted(
+                    context, -1, targetVersion,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, APK_MIME)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK,
+                    )
+                    clipData = ClipData.newRawUri("", uri)
                 }
-                InstallResult.Launched(sessionId)
+                withContext(Dispatchers.Main) {
+                    context.startActivity(intent)
+                }
+                onProgress(InstallStatusPolicy.STAGING_BAND)
+                InstallResult.Launched(-1)
             }.getOrElse { e ->
                 val reason = e.message?.takeIf {
                     it.isNotBlank()
                 } ?: e.javaClass.simpleName
                 AppLog.w("updater-install") {
-                    "pre-commit failed: $reason"
+                    "classic install failed: $reason"
                 }
                 InstallResult.Failed(reason)
             }
         }
 
-    /** Recovery when a sealed session still awaits the user:
-     *  reopen the system session-details screen for it. */
+    /** Legacy sealed-session recovery (pre-239 sessions). */
     fun openPendingInstall(context: Context): Boolean =
         runCatching {
             val session = context.packageManager.packageInstaller
