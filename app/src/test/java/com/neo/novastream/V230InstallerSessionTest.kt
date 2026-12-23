@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** v1.2.230: session installer archive gate + no FileProvider. */
+/** Archive gate; installer flow superseded v1.2.239 classic. */
 class V230InstallerSessionTest {
     private val cert = setOf("18b189fe")
 
@@ -49,15 +49,19 @@ class V230InstallerSessionTest {
     }
 
     @Test
-    fun installerUsesSessionNotOwnFileProvider() {
+    fun installerUsesClassicMediaStoreNotSession() {
         val src = File(
             "../data/src/main/java/com/neo/novastream/data/Updater.kt",
         ).takeIf { it.exists() } ?: File(
             "data/src/main/java/com/neo/novastream/data/Updater.kt",
         )
         val text = src.readText()
-        assertTrue(text.contains("PackageInstaller.SessionParams"))
-        assertTrue(text.contains("session.fsync(out)"))
-        assertFalse(text.contains("FileProvider.getUriForFile"))
+        assertTrue(text.contains("Intent.ACTION_VIEW"))
+        assertTrue(
+            text.contains(
+                "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
+            ),
+        )
+        assertFalse(text.contains("session.commit"))
     }
 }
