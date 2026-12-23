@@ -1,11 +1,13 @@
 package com.neo.novastream.data
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -655,32 +657,138 @@ object Updater {
         data object Failed : InstallResult
     }
 
-    /**
-     * Launch the system installer for a downloaded APK. Returns
-     * [InstallResult.NeedsPermission] when "install unknown apps" is not
-     * granted yet; call [openInstallPermissionSettings] then retry.
-     */
-    fun installApk(context: Context, file: File): InstallResult {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            return InstallResult.NeedsPermission
-        }
-        return runCatching {
-            val uri: Uri = FileProvider.getUriForFile(
-                context,
-                context.packageName + ".fileprovider",
-                file,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            InstallResult.Launched
-        }.getOrDefault(InstallResult.Failed)
+    /** Pure archive gate (unit-tested): only a newer build of
+     *  this exact package, signed by the same key, may install. */
+    fun archiveInstallable(
+        archivePackage: String?,
+        ownPackage: String,
+        archiveVersionCode: Long,
+        installedVersionCode: Long,
+        archiveCerts: Set<String>,
+        installedCerts: Set<String>,
+    ): Boolean =
+        archivePackage == ownPackage &&
+            archiveVersionCode > installedVersionCode &&
+            archiveCerts.isNotEmpty() &&
+            archiveCerts == installedCerts
+
+    private fun certDigests(
+        pm: PackageManager,
+        info: android.content.pm.PackageInfo,
+    ): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION") info.signatures
+        } ?: return emptySet()
+        return sigs.map { sig ->
+            MessageDigest.getInstance("SHA-256")
+                .digest(sig.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
+
+    /**
+     * Install via a PackageInstaller SESSION (v1.2.230).
+     *
+     * Root cause of the v1.2.229 "Installing..." hang: the old
+     * ACTION_VIEW flow handed the system installer a content://
+     * URI served by Streamora's OWN FileProvider, so the
+     * installer copied the APK by reading through this app's
+     * process. ColorOS freezes/kills background apps during
+     * install, the provider read stalls, and the system dialog
+     * sits on "Installing..." forever with no error. A session
+     * stages the bytes into system-owned storage BEFORE commit,
+     * so install no longer depends on this process staying
+     * alive. Archive package/version/signing and free space
+     * are verified first; stale sessions are abandoned.
+     */
+    suspend fun installApk(context: Context, file: File): InstallResult =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                return@withContext InstallResult.NeedsPermission
+            }
+            runCatching {
+                val pm = context.packageManager
+                val flags = if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ) {
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                } else {
+                    @Suppress("DEPRECATION")
+                    PackageManager.GET_SIGNATURES
+                }
+                val archive = pm.getPackageArchiveInfo(
+                    file.absolutePath, flags,
+                ) ?: error("unreadable archive")
+                val installed = pm.getPackageInfo(
+                    context.packageName, flags,
+                )
+                @Suppress("DEPRECATION")
+                val archiveCode = if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ) archive.longVersionCode else archive.versionCode.toLong()
+                @Suppress("DEPRECATION")
+                val installedCode = if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ) installed.longVersionCode else installed.versionCode.toLong()
+                check(
+                    archiveInstallable(
+                        archive.packageName, context.packageName,
+                        archiveCode, installedCode,
+                        certDigests(pm, archive),
+                        certDigests(pm, installed),
+                    ),
+                ) { "archive mismatch" }
+                // Installer needs room to stage + dexopt beside
+                // the installed copy.
+                check(
+                    context.cacheDir.usableSpace > file.length() * 3,
+                ) { "low storage" }
+
+                val installer = pm.packageInstaller
+                installer.mySessions.forEach { session ->
+                    runCatching {
+                        installer.abandonSession(session.sessionId)
+                    }
+                }
+                val params = PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+                ).apply {
+                    setAppPackageName(context.packageName)
+                    setSize(file.length())
+                }
+                val sessionId = installer.createSession(params)
+                try {
+                    installer.openSession(sessionId).use { session ->
+                        session.openWrite(
+                            "Streamora.apk", 0, file.length(),
+                        ).use { out ->
+                            file.inputStream().buffered(256 * 1024)
+                                .use { input ->
+                                    input.copyTo(out, 256 * 1024)
+                                }
+                            session.fsync(out)
+                        }
+                        val intent = Intent(
+                            context, InstallStatusReceiver::class.java,
+                        ).setAction(InstallStatusReceiver.ACTION)
+                        val pending = PendingIntent.getBroadcast(
+                            context, sessionId, intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or
+                                PendingIntent.FLAG_MUTABLE,
+                        )
+                        session.commit(pending.intentSender)
+                    }
+                } catch (e: Exception) {
+                    runCatching { installer.abandonSession(sessionId) }
+                    throw e
+                }
+                InstallResult.Launched
+            }.getOrDefault(InstallResult.Failed)
+        }
 
     fun openInstallPermissionSettings(context: Context) {
         runCatching {
