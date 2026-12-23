@@ -927,7 +927,7 @@ internal fun LiveNowRow(
 private fun UpdateProgressSection(state: UpdateState) {
     val installing = state.updateInstalling
     val busy = installing || state.updateProgress >= 0
-        if (busy) {
+    if (busy) {
         Spacer(Modifier.height(14.dp))
         // Stylish gradient progress bar (download,
         // then staging progress
