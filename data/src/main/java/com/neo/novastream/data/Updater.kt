@@ -733,6 +733,38 @@ object Updater {
      * system MediaProvider, and ACTION_VIEW opens that URI.
      * The installer never reads through Streamora.
      */
+    /** Archive must be this app, newer, same signing cert. */
+    @Suppress("DEPRECATION")
+    private fun verifyArchive(context: Context, file: File) {
+        val pm = context.packageManager
+        val flags = InstallStatusPolicy.archiveFlags(
+            Build.VERSION.SDK_INT,
+        )
+        val archive = pm.getPackageArchiveInfo(
+            file.absolutePath, flags,
+        ) ?: error("update file could not be read")
+        val installed = pm.getPackageInfo(
+            context.packageName, flags,
+        )
+        val archiveCode = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        ) archive.longVersionCode else archive.versionCode.toLong()
+        val installedCode = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        ) installed.longVersionCode else installed.versionCode.toLong()
+        check(
+            archiveInstallable(
+                archive.packageName, context.packageName,
+                archiveCode, installedCode,
+                certDigests(archive),
+                certDigests(installed),
+            ),
+        ) {
+            "update file does not match this app " +
+                "(package, version or signing)"
+        }
+    }
+
     private const val BUFFER_BYTES = 256 * 1024
     private const val APK_MIME =
         "application/vnd.android.package-archive"
