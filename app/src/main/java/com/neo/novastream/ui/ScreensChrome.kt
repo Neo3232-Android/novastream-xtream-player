@@ -923,6 +923,7 @@ internal fun LiveNowRow(
 
 /** Download/staging progress + status, exact dialog design;
  *  extracted so UpdateDialog stays under detekt complexity. */
+@Suppress("FunctionNaming") // Compose PascalCase, as elsewhere
 @Composable
 private fun UpdateProgressSection(state: UpdateState) {
     val installing = state.updateInstalling
