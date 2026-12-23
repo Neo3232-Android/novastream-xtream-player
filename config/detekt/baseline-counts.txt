@@ -1,10 +1,16 @@
-baseline-app.xml 636
+# Detekt baseline ceilings (structure batch v1.2.232).
+# Total may only shrink: verbatim file moves shift IDs
+# between modules, so the gate is the TOTAL below.
+# Per-module counts are recorded for review; lowering
+# the total is the burn-down. Never raise it.
+TOTAL 2491
+baseline-app.xml 643
 baseline-baselineprofile.xml 17
 baseline-core.xml 53
-baseline-data.xml 983
+baseline-data.xml 972
 baseline-feature-catalog.xml 42
 baseline-feature-detail.xml 19
 baseline-feature-player.xml 382
 baseline-feature-sync.xml 8
 baseline-macrobenchmark.xml 5
-baseline-ui.xml 357
+baseline-ui.xml 350

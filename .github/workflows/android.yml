@@ -173,8 +173,6 @@ jobs:
       # once committed, ./gradlew detekt fails on new findings.
       # See .github/scripts/detekt-ci.sh and docs/detekt.md.
       - name: Detekt (bootstrap baselines, then enforce)
-        env:
-          DETEKT_REGENERATE: "1"
         run: bash .github/scripts/detekt-ci.sh
 
       - name: Upload detekt baselines/reports
@@ -198,6 +196,7 @@ jobs:
       # debug unit tests.
       - name: Unit-test coverage report (JaCoCo, report-only)
         if: github.event_name != 'pull_request'
+        continue-on-error: true
         run: ./gradlew :app:createDebugUnitTestCoverageReport -Pstreamora.coverage=true --stacktrace
 
       - name: Upload coverage report

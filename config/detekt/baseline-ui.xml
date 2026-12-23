@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>ComplexCondition:ComponentsAnimation.kt:pos.y + coords.size.height &gt; 0 &amp;&amp; pos.y &lt; viewportHeightPx &amp;&amp; pos.x + coords.size.width &gt; 0 &amp;&amp; pos.x &lt; viewportWidthPx</ID>
     <ID>ComplexCondition:ComponentsBadges.kt:imdbRaw == null || (imdb != null &amp;&amp; imdbRaw.count { it == '|' } &lt; 2) || (imdb == null &amp;&amp; (tmdbRaw == null || (!tmdbRaw.startsWith("!") &amp;&amp; '|' !in tmdbRaw)))</ID>
     <ID>ComplexCondition:ComponentsPoster.kt:isLive &amp;&amp; title.isNotBlank() &amp;&amp; (url.isBlank() || serverFailed)</ID>
     <ID>ComplexCondition:ComponentsPoster.kt:size.width &gt; 0 &amp;&amp; size.height &gt; 0 &amp;&amp; size.width.isFinite() &amp;&amp; size.height.isFinite()</ID>
@@ -21,9 +20,6 @@
     <ID>CyclomaticComplexMethod:Theme.kt:@Composable fun NovaStreamTheme</ID>
     <ID>FunctionNaming:Components.kt:@Composable fun SubtitleStylePreview</ID>
     <ID>FunctionNaming:Components.kt:@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable fun NovaSlider</ID>
-    <ID>FunctionNaming:Components.kt:@Preview(name = "Buttons 160% font", showBackground = true, backgroundColor = 0xFF0B0B16) @Composable private fun NovaButtonsLargeFontPreview</ID>
-    <ID>FunctionNaming:Components.kt:@Preview(name = "Buttons Arabic RTL", showBackground = true, backgroundColor = 0xFF0B0B16) @Composable private fun NovaButtonsArabicPreview</ID>
-    <ID>FunctionNaming:Components.kt:@Preview(name = "Buttons EN", showBackground = true, backgroundColor = 0xFF0B0B16) @Composable private fun NovaButtonsPreview</ID>
     <ID>FunctionNaming:ComponentsAnimation.kt:@Composable fun CardMotionBox</ID>
     <ID>FunctionNaming:ComponentsAnimation.kt:@Composable fun ClippedExpand</ID>
     <ID>FunctionNaming:ComponentsAnimation.kt:@Composable fun FavoriteHeart</ID>
@@ -346,8 +342,6 @@
     <ID>MagicNumber:Theme.kt:NovaColors$0xFFF6F6FB</ID>
     <ID>MagicNumber:Theme.kt:NovaColors$0xFFF97316</ID>
     <ID>MatchingDeclarationName:ComponentsCards.kt:DetailPrefetcher</ID>
-    <ID>MayBeConstant:Theme.kt:NovaTokens$val PillRadiusPercent = 50</ID>
-    <ID>MayBeConstant:Theme.kt:NovaTokens$val PillSurfaceAlpha = 0.72f</ID>
     <ID>ReturnCount:Components.kt:fun formatDuration: String</ID>
     <ID>ReturnCount:ComponentsPoster.kt:fun detailHeroPredictedWideBanner: Boolean</ID>
     <ID>ReturnCount:L10n.kt:L10n$fun durationText: String</ID>
@@ -355,7 +349,6 @@
     <ID>ReturnCount:L10n.kt:L10n$private fun template: String?</ID>
     <ID>ReturnCount:RefreshRate.kt:RefreshRate$fun applyForFps</ID>
     <ID>ReturnCount:Theme.kt:fun String.isRtlText: Boolean</ID>
-    <ID>TooManyFunctions:Components.kt:com.neo.novastream.ui.Components.kt</ID>
     <ID>TooManyFunctions:ComponentsSurfaces.kt:com.neo.novastream.ui.ComponentsSurfaces.kt</ID>
     <ID>TooManyFunctions:L10n.kt:L10n</ID>
     <ID>TooManyFunctions:Theme.kt:NovaColors</ID>

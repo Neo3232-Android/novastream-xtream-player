@@ -695,8 +695,6 @@
     <ID>MatchingDeclarationName:FranchiseMetadata.kt:WikidataFranchise</ID>
     <ID>MatchingDeclarationName:ImdbRating.kt:ImdbRatings</ID>
     <ID>MatchingDeclarationName:TmdbRating.kt:TmdbRatings</ID>
-    <ID>MayBeConstant:AppLog.kt:AppLog$private val sensitiveKeys = "password|passwd|pwd|pass|access[_-]?token|refresh[_-]?token|" + "token|auth|api[_-]?key|client[_-]?secret|secret|username|user|" + "pairing[_-]?code|room[_-]?code|code|pin|cookie|session|" + "host|server|email|phone|title|query|search|channel|profile"</ID>
-    <ID>MayBeConstant:WatchTogether.kt:WatchTogether$private val codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"</ID>
     <ID>NestedBlockDepth:CatalogQuery.kt:CatalogQuery$fun closestSearch: List&lt;StreamItem&gt;</ID>
     <ID>NestedBlockDepth:CatalogQuery.kt:CatalogQuery$fun searchIndexed: List&lt;StreamItem&gt;?</ID>
     <ID>NestedBlockDepth:Discovery.kt:Discovery$fun updateSeriesStampBaseline: SeriesStampUpdate</ID>
@@ -704,14 +702,9 @@
     <ID>NestedBlockDepth:M3uEpg.kt:M3uEpg$fun parseProgrammes: List&lt;EpgProgram&gt;</ID>
     <ID>NestedBlockDepth:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSegment</ID>
     <ID>NestedBlockDepth:MediaDownload.kt:SegmentedDownloader$private suspend fun downloadSingle: Boolean</ID>
-    <ID>NestedBlockDepth:Updater.kt:Updater$private suspend fun downloadParallel: Boolean</ID>
     <ID>NestedBlockDepth:Updater.kt:Updater$private suspend fun downloadSingle: Boolean</ID>
     <ID>NestedBlockDepth:WatchTogetherClient.kt:WatchTogetherClient$private fun handlePacket</ID>
     <ID>NestedBlockDepth:XtreamApi.kt:XtreamApi$fun parseCast: List&lt;CastMember&gt;</ID>
-    <ID>RedundantConstructorKeyword:CatalogQuery.kt:CatalogQuery.PeopleIndex</ID>
-    <ID>RedundantConstructorKeyword:CatalogQuery.kt:CatalogQuery.SearchIndex</ID>
-    <ID>RedundantConstructorKeyword:CatalogQuery.kt:CatalogQuery.TitleIndex</ID>
-    <ID>RedundantConstructorKeyword:Discovery.kt:Discovery.CatalogBaseline</ID>
     <ID>ReturnCount:BackdropArt.kt:BackdropArt$fun matchArt: Art?</ID>
     <ID>ReturnCount:BackdropArt.kt:BackdropArt$fun needsResolve: Boolean</ID>
     <ID>ReturnCount:BackdropArt.kt:BackdropArt$fun selectCachedArt: Art</ID>
@@ -908,10 +901,6 @@
     <ID>ReturnCount:XtreamApi.kt:XtreamApi.Companion$fun backupProfile: Profile?</ID>
     <ID>ReturnCount:XtreamApi.kt:XtreamApi.Companion$fun cleartextLoginRisk: CleartextLoginRisk</ID>
     <ID>ReturnCount:XtreamApi.kt:XtreamApi.Companion$fun normalizeServer: String</ID>
-    <ID>StringShouldBeRawString:CatalogQuery.kt:CatalogQuery$"[\\p{L}\\p{N}\\p{M}]+"</ID>
-    <ID>StringShouldBeRawString:MediumLater.kt:MediumLater$"\\(\\d{4}\\)"</ID>
-    <ID>StringShouldBeRawString:MediumLater.kt:MediumLater$"\\b(19|20)\\d{2}\\b"</ID>
-    <ID>StringShouldBeRawString:Updater.kt:Updater$"^v\\d+\\.\\d+\\.\\d+$"</ID>
     <ID>SwallowedException:BrowseSnapshot.kt:SharedCompute$e: CancellationException</ID>
     <ID>SwallowedException:Crypto.kt:Crypto$e: Exception</ID>
     <ID>SwallowedException:JsonUtil.kt:JsonUtil$e: Exception</ID>

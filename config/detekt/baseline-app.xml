@@ -3,10 +3,10 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>ComplexCondition:AppViewModel.kt:AppViewModel$(viewerChanged || maturityChanged) &amp;&amp; st.catalog != null &amp;&amp; catalogProfileId == serverId</ID>
-    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$(willInsert || finished0) &amp;&amp; request.type == ContentType.SERIES &amp;&amp; request.itemId.isNotBlank()</ID>
-    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$current.none { it.profileId == item.profileId &amp;&amp; it.type == item.type &amp;&amp; it.itemId == item.itemId &amp;&amp; it.watchedAt == item.watchedAt }</ID>
-    <ID>ComplexCondition:AppViewModel.kt:AppViewModel$settings.downloadWifiOnly || settings.downloadScheduleEnabled || settings.downloadSpeedLimitKbps &gt; 0 || settings.downloadFolderUri.isNotBlank() || !gateAllowed(GateAction.DOWNLOAD)</ID>
     <ID>ComplexCondition:AppViewModel.kt:AppViewModel$st.viewerProfiles == siblings &amp;&amp; st.activeViewerId == (viewer?.id ?: "") &amp;&amp; st.favorites == favorites &amp;&amp; progress.history == history &amp;&amp; progress.continueWatching == continueWatching &amp;&amp; st.watched == watched &amp;&amp; st.favGroups == groups &amp;&amp; st.tasteSignals == taste &amp;&amp; st.settings == effective &amp;&amp; st.ready == ready</ID>
+    <ID>ComplexCondition:AppViewModelDownloads.kt:settings.downloadWifiOnly || settings.downloadScheduleEnabled || settings.downloadSpeedLimitKbps &gt; 0 || settings.downloadFolderUri.isNotBlank() || !gateAllowed(GateAction.DOWNLOAD)</ID>
+    <ID>ComplexCondition:AppViewModelPlayback.kt:(willInsert || finished0) &amp;&amp; request.type == ContentType.SERIES &amp;&amp; request.itemId.isNotBlank()</ID>
+    <ID>ComplexCondition:AppViewModelPlayback.kt:current.none { it.profileId == item.profileId &amp;&amp; it.type == item.type &amp;&amp; it.itemId == item.itemId &amp;&amp; it.watchedAt == item.watchedAt }</ID>
     <ID>ComplexCondition:DownloadsScreen.kt:entry.downloadId &lt; 0 &amp;&amp; (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_PAUSED)</ID>
     <ID>ComplexCondition:HomeScreen.kt:(visibleFavorites.isNotEmpty() || groups.isNotEmpty()) &amp;&amp; catalog != null &amp;&amp; "mylist" !in hiddenRows</ID>
     <ID>ComplexCondition:HomeScreen.kt:catalog != null &amp;&amp; !state.derivedReady &amp;&amp; state.heroItems.isEmpty() &amp;&amp; state.recentlyAdded.isEmpty() &amp;&amp; state.topRated.isEmpty()</ID>
@@ -21,23 +21,22 @@
     <ID>ComplexCondition:SearchScreen.kt:found.first.isEmpty() &amp;&amp; found.second.isEmpty() &amp;&amp; found.third.isEmpty() &amp;&amp; shouldContinue()</ID>
     <ID>ComplexCondition:SearchScreen.kt:query.isNotBlank() &amp;&amp; found.first.isEmpty() &amp;&amp; found.second.isEmpty() &amp;&amp; found.third.isEmpty() &amp;&amp; shouldContinue()</ID>
     <ID>ComplexCondition:TrailerScreen.kt:!ramped &amp;&amp; canRamp &amp;&amp; ready &amp;&amp; state == Player.STATE_READY &amp;&amp; player.isPlaying &amp;&amp; player.currentPosition &gt; 6_000L &amp;&amp; player.bufferedPosition - player.currentPosition &gt; 25_000L</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$@androidx.media3.common.util.UnstableApi fun preloadTrailer</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun downloadFile: java.io.File?</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun downloadPlayRequest: PlayRequest?</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun episodeNavRequest: PlayRequest?</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun playContinue</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun playRequestForContinue: PlayRequest?</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun recordHistory</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun saveContinue</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$fun warmVersions</ID>
+    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$internal fun loadCatalog</ID>
     <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$internal fun publishViewerState</ID>
     <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun applyPublishReconcile</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun loadCatalog</ID>
     <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun publishCatalog</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun startDownload: Boolean</ID>
     <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private fun tryApplyHomeSnapshot</ID>
-    <ID>CyclomaticComplexMethod:AppViewModel.kt:AppViewModel$private suspend fun fetchSeriesDetailNetwork: Result&lt;SeriesDetail&gt;</ID>
     <ID>CyclomaticComplexMethod:AppViewModelBackup.kt:suspend fun AppViewModel.importBackup: Result&lt;Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelDetail.kt:@androidx.media3.common.util.UnstableApi fun AppViewModel.preloadTrailer</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelDetail.kt:fun AppViewModel.warmVersions</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelDetail.kt:internal suspend fun AppViewModel.fetchSeriesDetailNetwork: Result&lt;SeriesDetail&gt;</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelDownloads.kt:fun AppViewModel.downloadFile: java.io.File?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelDownloads.kt:fun AppViewModel.downloadPlayRequest: PlayRequest?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelDownloads.kt:internal fun AppViewModel.startDownload: Boolean</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelPlayback.kt:fun AppViewModel.episodeNavRequest: PlayRequest?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelPlayback.kt:fun AppViewModel.playContinue</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelPlayback.kt:fun AppViewModel.playRequestForContinue: PlayRequest?</ID>
+    <ID>CyclomaticComplexMethod:AppViewModelPlayback.kt:fun AppViewModel.recordHistory</ID>
     <ID>CyclomaticComplexMethod:BrowseScreen.kt:@Composable fun BrowseScreen</ID>
     <ID>CyclomaticComplexMethod:CatalogLoadingScreen.kt:@Composable private fun LoadingStepRow</ID>
     <ID>CyclomaticComplexMethod:DetailEpisodesProfiles.kt:@Composable internal fun DownloadBulkActions</ID>
@@ -77,8 +76,6 @@
     <ID>CyclomaticComplexMethod:ViewerProfilesUi.kt:@Composable private fun ViewerEditorDialog</ID>
     <ID>ExplicitItLambdaMultipleParameters:BrowseSnapshotTest.kt:BrowseSnapshotTest${ i, it -&gt; if (i == 0) it.copy(added = it.added + 1) else it }</ID>
     <ID>ExplicitItLambdaMultipleParameters:BrowseSnapshotTest.kt:BrowseSnapshotTest${ i, it -&gt; if (i == 0) it.copy(name = "Renamed 2024") else it }</ID>
-    <ID>ExplicitItLambdaMultipleParameters:DetailEpisodesProfiles.kt:{ _, it -&gt; it.id }</ID>
-    <ID>ForEachOnRange:SettingsDownloads.kt:0..23</ID>
     <ID>FunctionNaming:BrowseScreen.kt:@Composable fun BrowseScreen</ID>
     <ID>FunctionNaming:BrowseScreen.kt:@Composable fun SkeletonGrid</ID>
     <ID>FunctionNaming:CatalogLoadingScreen.kt:@Composable fun CatalogLoadingScreen</ID>
@@ -113,7 +110,6 @@
     <ID>FunctionNaming:MultiViewScreen.kt:@UnstableApi @Composable fun MultiViewScreen</ID>
     <ID>FunctionNaming:MultiViewScreen.kt:@UnstableApi @Composable private fun MultiViewPlayer</ID>
     <ID>FunctionNaming:MultiViewScreen.kt:@UnstableApi @Composable private fun MultiViewSlot</ID>
-    <ID>FunctionNaming:RecordingUi.kt:@Composable fun RecordingsScreen</ID>
     <ID>FunctionNaming:RecordingUi.kt:@Composable private fun RecordingJobCard</ID>
     <ID>FunctionNaming:RecordingUi.kt:@Composable private fun RecordingRuleCard</ID>
     <ID>FunctionNaming:Screens.kt:@Composable internal fun DownloadsCountText</ID>
@@ -181,18 +177,17 @@
     <ID>LargeClass:DiscoveryTest.kt:DiscoveryTest</ID>
     <ID>LargeClass:WatchTogetherSecurityTest.kt:WatchTogetherSecurityTest</ID>
     <ID>LongMethod:AppViewModel.kt:AppViewModel$fun deleteProfile</ID>
-    <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun loadCatalog</ID>
+    <ID>LongMethod:AppViewModel.kt:AppViewModel$internal fun loadCatalog</ID>
     <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun publishCatalog</ID>
-    <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun startDownload: Boolean</ID>
     <ID>LongMethod:AppViewModel.kt:AppViewModel$private fun tryApplyHomeSnapshot</ID>
     <ID>LongMethod:AppViewModelBackup.kt:suspend fun AppViewModel.importBackup: Result&lt;Int&gt;</ID>
+    <ID>LongMethod:AppViewModelDownloads.kt:internal fun AppViewModel.startDownload: Boolean</ID>
     <ID>LongMethod:BrowseScreen.kt:@Composable fun BrowseScreen</ID>
     <ID>LongMethod:CatalogLoadingScreen.kt:@Composable fun CatalogLoadingScreen</ID>
     <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable fun ProfilesScreen</ID>
     <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun DownloadBulkActions</ID>
     <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun EpisodeRow</ID>
     <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun ProfileEditorDialog</ID>
-    <ID>LongMethod:DetailEpisodesProfiles.kt:@Composable internal fun SeasonPicker</ID>
     <ID>LongMethod:DownloadsScreen.kt:@Composable fun DownloadsScreen</ID>
     <ID>LongMethod:DownloadsScreen.kt:@Composable internal fun DownloadedEpisodeCard</ID>
     <ID>LongMethod:FeatureScreens.kt:@Composable fun MyListScreen</ID>
@@ -205,7 +200,6 @@
     <ID>LongMethod:MediumLaterTest.kt:MediumLaterTest$@Test fun franchiseAndFacts</ID>
     <ID>LongMethod:MultiViewScreen.kt:@UnstableApi @Composable fun MultiViewScreen</ID>
     <ID>LongMethod:MultiViewScreen.kt:@UnstableApi @Composable private fun MultiViewSlot</ID>
-    <ID>LongMethod:RecordingUi.kt:@Composable fun RecordingsScreen</ID>
     <ID>LongMethod:Screens.kt:@androidx.media3.common.util.UnstableApi @Composable fun NovaApp</ID>
     <ID>LongMethod:ScreensChrome.kt:@Composable fun FloatingGlassNav</ID>
     <ID>LongMethod:ScreensChrome.kt:@Composable fun HeroCarousel</ID>
@@ -228,36 +222,41 @@
     <ID>LongMethod:ViewerProfilesUi.kt:@Composable fun ViewerSwitcherDialog</ID>
     <ID>LongMethod:ViewerProfilesUi.kt:@Composable private fun ViewerEditorDialog</ID>
     <ID>LoopWithTooManyJumpStatements:AppViewModel.kt:AppViewModel$for</ID>
-    <ID>LoopWithTooManyJumpStatements:AppViewModel.kt:AppViewModel$while</ID>
     <ID>LoopWithTooManyJumpStatements:AppViewModelBackup.kt:for</ID>
+    <ID>LoopWithTooManyJumpStatements:AppViewModelDetail.kt:while</ID>
     <ID>LoopWithTooManyJumpStatements:DetailEpisodesProfiles.kt:while</ID>
     <ID>LoopWithTooManyJumpStatements:RecordingService.kt:RecordingCaptureService$while</ID>
     <ID>LoopWithTooManyJumpStatements:RecordingService.kt:RecordingEngine$for</ID>
     <ID>LoopWithTooManyJumpStatements:TrailerScreen.kt:while</ID>
     <ID>LoopWithTooManyJumpStatements:V227AuditDTest.kt:V227AuditDTest$for</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1000</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1024L</ID>
     <ID>MagicNumber:AppViewModel.kt:AppViewModel$12</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$150</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$1500</ID>
     <ID>MagicNumber:AppViewModel.kt:AppViewModel$1_000_000</ID>
     <ID>MagicNumber:AppViewModel.kt:AppViewModel$250</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$25_000</ID>
     <ID>MagicNumber:AppViewModel.kt:AppViewModel$2_000</ID>
     <ID>MagicNumber:AppViewModel.kt:AppViewModel$3</ID>
     <ID>MagicNumber:AppViewModel.kt:AppViewModel$30</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$300</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$3_600_000L</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$4</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$5</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$512</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$5_000L</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$60</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$60L</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$60_000L</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$700</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$8</ID>
-    <ID>MagicNumber:AppViewModel.kt:AppViewModel$900</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:1000</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:150</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:25_000</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:2_000</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:3</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:300</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:3_600_000L</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:5</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:512</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:60_000L</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:700</ID>
+    <ID>MagicNumber:AppViewModelDetail.kt:8</ID>
+    <ID>MagicNumber:AppViewModelDownloads.kt:1024L</ID>
+    <ID>MagicNumber:AppViewModelDownloads.kt:250</ID>
+    <ID>MagicNumber:AppViewModelPlayback.kt:4</ID>
+    <ID>MagicNumber:AppViewModelPlayback.kt:5_000L</ID>
+    <ID>MagicNumber:AppViewModelPlayback.kt:60</ID>
+    <ID>MagicNumber:AppViewModelSettings.kt:1000</ID>
+    <ID>MagicNumber:AppViewModelUpdater.kt:1000</ID>
+    <ID>MagicNumber:AppViewModelUpdater.kt:1500</ID>
+    <ID>MagicNumber:AppViewModelUpdater.kt:60</ID>
+    <ID>MagicNumber:AppViewModelUpdater.kt:60L</ID>
     <ID>MagicNumber:BrowseScreen.kt:0.8f</ID>
     <ID>MagicNumber:BrowseScreen.kt:14</ID>
     <ID>MagicNumber:BrowseScreen.kt:150</ID>
@@ -532,58 +531,57 @@
     <ID>MagicNumber:ViewerProfilesUi.kt:0xFFFBBF24</ID>
     <ID>MagicNumber:ViewerProfilesUi.kt:1.15f</ID>
     <ID>MagicNumber:ViewerProfilesUi.kt:3</ID>
-    <ID>RethrowCaughtException:AppViewModel.kt:AppViewModel$throw e</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$@androidx.media3.common.util.UnstableApi fun preloadTrailer</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun acknowledgeNewEpisodePoster</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun catchupRequest: PlayRequest?</ID>
+    <ID>RethrowCaughtException:AppViewModelUpdater.kt:throw e</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun checkAutoRefresh</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun createViewer: Boolean</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun deleteViewer: Boolean</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadAndInstallUpdate</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadFile: java.io.File?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadPlayRequest: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadPlayableUri: Uri?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun downloadSizeBytes: Long</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun episodeNavRequest: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun fallbackStreamUrlFor: String</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun goLiveRequest: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun loadTmdbCast</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun markCatalogBrowsed</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun playContinue</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun playRequestForContinue: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun prefetchDetail</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun prefetchEpisodes</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun resolvePersonPhoto</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun saveContinue</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun shareDownload: Boolean</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun streamUrlFor: String</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun updateViewer: Boolean</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$fun visibleLiveChannels: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$internal fun queueContinueHistoryPersist</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$internal suspend fun resolveCurrentContinue: ContinueItem?</ID>
+    <ID>ReturnCount:AppViewModel.kt:AppViewModel$internal suspend fun resolveCurrentItem: StreamItem?</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun acknowledgeNewAtRefreshStart</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun alternateVersionUrls: List&lt;String&gt;</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun ensureVisitBaseline: Job?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun maybeAutoResumeDownloads</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun maybeRetryMissingDownloadSubtitles</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun queueContinueHistoryPersist</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun startDownload: Boolean</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$private fun tryApplyHomeSnapshot</ID>
     <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun drainContinueHistoryPersist</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun resolveCurrentContinue: ContinueItem?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun resolveCurrentItem: StreamItem?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun seriesEpisodeFallback: SeriesDetail?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$private suspend fun seriesInfoFast: Result&lt;SeriesDetail&gt;</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun checkForUpdates</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchFullEpg: List&lt;EpgProgram&gt;</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchShortEpg: List&lt;EpgProgram&gt;</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchTrailers: List&lt;TrailerCandidate&gt;</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun fetchVodDetail: StreamItem</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun franchiseFor: List&lt;StreamItem&gt;</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun playRequestForWatchTogether: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun resolvePlayRequest: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun resolveWatchTogetherSwitch: PlayRequest?</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun searchPeople: List&lt;CatalogQuery.PersonHit&gt;</ID>
-    <ID>ReturnCount:AppViewModel.kt:AppViewModel$suspend fun similarFor: List&lt;ExplainedItem&gt;</ID>
     <ID>ReturnCount:AppViewModelBridge.kt:fun AppViewModel.lastLiveItem: StreamItem?</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:@androidx.media3.common.util.UnstableApi fun AppViewModel.preloadTrailer</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:fun AppViewModel.acknowledgeNewEpisodePoster</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:fun AppViewModel.loadTmdbCast</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:fun AppViewModel.markCatalogBrowsed</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:fun AppViewModel.prefetchDetail</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:fun AppViewModel.prefetchEpisodes</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:fun AppViewModel.resolvePersonPhoto</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:internal suspend fun AppViewModel.seriesEpisodeFallback: SeriesDetail?</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:internal suspend fun AppViewModel.seriesInfoFast: Result&lt;SeriesDetail&gt;</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.fetchFullEpg: List&lt;EpgProgram&gt;</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.fetchShortEpg: List&lt;EpgProgram&gt;</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.fetchTrailers: List&lt;TrailerCandidate&gt;</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.fetchVodDetail: StreamItem</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.franchiseFor: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.searchPeople: List&lt;CatalogQuery.PersonHit&gt;</ID>
+    <ID>ReturnCount:AppViewModelDetail.kt:suspend fun AppViewModel.similarFor: List&lt;ExplainedItem&gt;</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:fun AppViewModel.downloadFile: java.io.File?</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:fun AppViewModel.downloadPlayRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:fun AppViewModel.downloadPlayableUri: Uri?</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:fun AppViewModel.downloadSizeBytes: Long</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:fun AppViewModel.shareDownload: Boolean</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:internal fun AppViewModel.maybeAutoResumeDownloads</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:internal fun AppViewModel.maybeRetryMissingDownloadSubtitles</ID>
+    <ID>ReturnCount:AppViewModelDownloads.kt:internal fun AppViewModel.startDownload: Boolean</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.catchupRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.episodeNavRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.fallbackStreamUrlFor: String</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.goLiveRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.playContinue</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.playRequestForContinue: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.streamUrlFor: String</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:fun AppViewModel.visibleLiveChannels: List&lt;StreamItem&gt;</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:internal fun AppViewModel.alternateVersionUrls: List&lt;String&gt;</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:suspend fun AppViewModel.playRequestForWatchTogether: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:suspend fun AppViewModel.resolvePlayRequest: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelPlayback.kt:suspend fun AppViewModel.resolveWatchTogetherSwitch: PlayRequest?</ID>
+    <ID>ReturnCount:AppViewModelUpdater.kt:fun AppViewModel.downloadAndInstallUpdate</ID>
+    <ID>ReturnCount:AppViewModelUpdater.kt:suspend fun AppViewModel.checkForUpdates</ID>
     <ID>ReturnCount:BacklogBTest.kt:BacklogBTest.&lt;no name provided&gt;$override fun dispatch: MockResponse</ID>
     <ID>ReturnCount:DownloadsScreen.kt:internal fun downloadResumeLabel: String</ID>
     <ID>ReturnCount:MultiViewScreen.kt:internal fun multiViewAssignSlot: MultiViewState</ID>
@@ -610,15 +608,15 @@
     <ID>StringShouldBeRawString:V227AuditITest.kt:V227AuditITest$"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128," + "URI=\"key.bin\"\n#EXTINF:6,\na.ts\n"</ID>
     <ID>StringShouldBeRawString:V227AuditITest.kt:V227AuditITest$"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n" + "low.m3u8\n"</ID>
     <ID>StringShouldBeRawString:XtreamParsingTest.kt:XtreamParsingTest$"#EXTM3U\n#EXTINF:-1 group-title=\"News, World\",Channel, One\nhttp://example.com/a.m3u8\n"</ID>
-    <ID>SwallowedException:AppViewModel.kt:AppViewModel$e: Exception</ID>
     <ID>SwallowedException:AppViewModelBackup.kt:e: Exception</ID>
+    <ID>SwallowedException:AppViewModelDetail.kt:e: Exception</ID>
     <ID>SwallowedException:BrowseScreen.kt:e: kotlinx.coroutines.CancellationException</ID>
     <ID>SwallowedException:LoginDiagnosticsTest.kt:LoginDiagnosticsTest$e: LoginHtmlException</ID>
     <ID>SwallowedException:RecordingService.kt:RecordingCaptureService$e: CancellationException</ID>
     <ID>SwallowedException:Screens.kt:e: Exception</ID>
     <ID>SwallowedException:WatchTogetherSecurityTest.kt:WatchTogetherSecurityTest$e: IllegalArgumentException</ID>
     <ID>SwallowedException:XtreamParsingTest.kt:XtreamParsingTest$e: com.neo.novastream.data.ApiException</ID>
-    <ID>ThrowsCount:AppViewModel.kt:AppViewModel$private fun loadCatalog</ID>
+    <ID>ThrowsCount:AppViewModel.kt:AppViewModel$internal fun loadCatalog</ID>
     <ID>ThrowsCount:RecordingService.kt:RecordingCaptureService$private suspend fun captureHls</ID>
     <ID>ThrowsCount:RecordingService.kt:RecordingCaptureService$private suspend fun resolveStream: Pair&lt;String, Map&lt;String, String&gt;&gt;</ID>
     <ID>ThrowsCount:StalkerUi.kt:StalkerClient$private suspend fun call: kotlinx.serialization.json.JsonObject?</ID>
@@ -626,17 +624,26 @@
     <ID>TooGenericExceptionCaught:AppViewModel.kt:AppViewModel$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppViewModel.kt:AppViewModel$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:AppViewModelBackup.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:AppViewModelDetail.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:AppViewModelSettings.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:Screens.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:StalkerUi.kt:e: Exception</ID>
     <ID>TooManyFunctions:AppViewModel.kt:AppViewModel : AndroidViewModel</ID>
+    <ID>TooManyFunctions:AppViewModelDetail.kt:com.neo.novastream.ui.AppViewModelDetail.kt</ID>
+    <ID>TooManyFunctions:AppViewModelDownloads.kt:com.neo.novastream.ui.AppViewModelDownloads.kt</ID>
+    <ID>TooManyFunctions:AppViewModelPlayback.kt:com.neo.novastream.ui.AppViewModelPlayback.kt</ID>
+    <ID>TooManyFunctions:AppViewModelSettings.kt:com.neo.novastream.ui.AppViewModelSettings.kt</ID>
     <ID>TooManyFunctions:RecordingService.kt:RecordingCaptureService : Service</ID>
     <ID>TooManyFunctions:RecordingService.kt:RecordingEngine</ID>
     <ID>TooManyFunctions:Screens.kt:com.neo.novastream.ui.Screens.kt</ID>
     <ID>TooManyFunctions:SettingsSync.kt:com.neo.novastream.ui.SettingsSync.kt</ID>
     <ID>TooManyFunctions:StateSlices.kt:com.neo.novastream.ui.StateSlices.kt</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val SERIES_DETAIL_TTL_MS = 6L * 60 * 60 * 1000</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _catalogLoadState = MutableStateFlow(CatalogLoadState())</ID>
     <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _downloadsState = MutableStateFlow(DownloadsState())</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _metadataState = MutableStateFlow(MetadataState())</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _progressState = MutableStateFlow(ProgressState())</ID>
     <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _state = MutableStateFlow(UiState())</ID>
-    <ID>VariableNaming:AppViewModel.kt:AppViewModel$private val SERIES_DETAIL_TTL_MS = 6L * 60 * 60 * 1000</ID>
-    <ID>WildcardImport:AuditBatch1Test.kt:import org.junit.Assert.*</ID>
+    <ID>VariableNaming:AppViewModel.kt:AppViewModel$internal val _updateState = MutableStateFlow(UpdateState())</ID>
   </CurrentIssues>
 </SmellBaseline>
