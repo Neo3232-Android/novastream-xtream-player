@@ -808,9 +808,16 @@ object Updater {
                     // receiver launch ColorOS can suppress).
                     // Pending-user-action is still handled as
                     // a fallback in InstallStatusReceiver.
-                    InstallStatusPolicy.requireUserAction(
-                        Build.VERSION.SDK_INT,
-                    )?.let { setRequireUserAction(it) }
+                    if (Build.VERSION.SDK_INT >=
+                        Build.VERSION_CODES.S
+                    ) {
+                        setRequireUserAction(
+                            InstallStatusPolicy.requireUserAction(
+                                Build.VERSION.SDK_INT,
+                            ) ?: PackageInstaller.SessionParams
+                                .USER_ACTION_NOT_REQUIRED,
+                        )
+                    }
                 }
                 val sessionId = installer.createSession(params)
                 try {
