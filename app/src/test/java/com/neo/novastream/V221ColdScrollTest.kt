@@ -40,7 +40,7 @@ class V221ColdScrollTest {
             "ui/src/main/java/com/neo/novastream/ui/Components.kt",
         )
         assertFalse(s.contains("findRootCoordinates"))
-        assertTrue(s.contains("rememberViewportPx"))
+        assertFalse(s.contains("rememberViewportPx")) // v228 gate removed
         // Animation v2 exact.
         assertTrue(s.contains("dampingRatio = 0.42f"))
         assertTrue(s.contains("stiffness = 240f"))
