@@ -42,6 +42,7 @@ import com.neo.novastream.data.CastIndexDb
 import com.neo.novastream.data.CatalogProgress
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.Diagnostics
+import com.neo.novastream.data.InstallStatusStore
 import com.neo.novastream.data.SubtitleSearch
 import com.neo.novastream.data.DownloadSubtitle
 import com.neo.novastream.data.DownloadPacks
@@ -167,6 +168,27 @@ fun AppViewModel.installedVersion(): String = runCatching {
  */
 suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
     if (_updateState.value.updateChecking) return
+    // Self-update kills the process; the persisted install
+    // result is reported here on the next launch/foreground
+    // instead of dying as a generic error (v1.2.234).
+    val installMessage = runCatching {
+        InstallStatusStore.consumeMessage(
+            getApplication<Application>(), installedVersion(),
+        )
+    }.getOrNull()
+    if (installMessage != null) {
+        _updateState.update {
+            it.copy(updateProgress = -1, updateStatus = installMessage)
+        }
+        // A failure message wins this round (consumed once);
+        // installing/confirmation continues so the update
+        // dialog stays reachable for session recovery.
+        val isFailure = !installMessage.startsWith("Updated to") &&
+            installMessage != "Update installed" &&
+            installMessage != "Installing update…" &&
+            !installMessage.startsWith("Confirm the update")
+        if (isFailure) return
+    }
     // Batch D: automatic checks wait on metered data while
     // Data saver is on; a manual tap always checks.
     if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
@@ -335,13 +357,23 @@ fun AppViewModel.downloadAndInstallUpdate() {
             }
             return@launch
         }
-        when (Updater.installApk(app, file)) {
+        when (val result = Updater.installApk(app, file, latest.versionName)) {
             Updater.InstallResult.Launched -> _updateState.update {
                 it.copy(
                     updateProgress = -1,
                     showUpdateDialog = false,
-                    updateStatus = "Installer opened",
+                    updateStatus = "Installing update… " +
+                        "Streamora will close when it finishes",
                 )
+            }
+            Updater.InstallResult.AlreadyInstalling -> {
+                Updater.openPendingInstall(app)
+                _updateState.update {
+                    it.copy(
+                        updateProgress = -1,
+                        updateStatus = "Installing update…",
+                    )
+                }
             }
             Updater.InstallResult.NeedsPermission -> {
                 _updateState.update {
@@ -353,12 +385,14 @@ fun AppViewModel.downloadAndInstallUpdate() {
                 }
                 Updater.openInstallPermissionSettings(app)
             }
-            Updater.InstallResult.Failed -> _updateState.update {
-                it.copy(
-                    updateProgress = -1,
-                    updateStatus = "Couldn't open the installer",
-                )
-            }
+            is Updater.InstallResult.Failed ->
+                _updateState.update {
+                    it.copy(
+                        updateProgress = -1,
+                        updateStatus = "Update failed: " +
+                            result.reason,
+                    )
+                }
         }
     }
 }

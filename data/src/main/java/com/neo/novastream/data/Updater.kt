@@ -657,7 +657,13 @@ object Updater {
     sealed interface InstallResult {
         data object Launched : InstallResult
         data object NeedsPermission : InstallResult
-        data object Failed : InstallResult
+
+        /** A sealed session is already installing; never
+         *  abandon it (that was the aborted-error race). */
+        data object AlreadyInstalling : InstallResult
+
+        /** Real pre-commit reason, shown verbatim. */
+        data class Failed(val reason: String) : InstallResult
     }
 
     /** Pure archive gate (unit-tested): only a newer build of
@@ -675,15 +681,22 @@ object Updater {
             archiveCerts.isNotEmpty() &&
             archiveCerts == installedCerts
 
+    @Suppress("DEPRECATION")
     private fun certDigests(
-        pm: PackageManager,
         info: android.content.pm.PackageInfo,
     ): Set<String> {
-        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
-        } else {
-            @Suppress("DEPRECATION") info.signatures
-        } ?: return emptySet()
+        // signingInfo can be null for archive files even with
+        // both flags on some OEM builds; fall back to the
+        // legacy signatures array (same cert, still compared
+        // exactly — verification is not weakened).
+        val sigs = (
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                null
+            }
+            ) ?: info.signatures
+            ?: return emptySet()
         return sigs.map { sig ->
             MessageDigest.getInstance("SHA-256")
                 .digest(sig.toByteArray())
@@ -706,7 +719,11 @@ object Updater {
      * alive. Archive package/version/signing and free space
      * are verified first; stale sessions are abandoned.
      */
-    suspend fun installApk(context: Context, file: File): InstallResult =
+    suspend fun installApk(
+        context: Context,
+        file: File,
+        targetVersion: String = "",
+    ): InstallResult =
         withContext(Dispatchers.IO) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 !context.packageManager.canRequestPackageInstalls()
@@ -715,17 +732,12 @@ object Updater {
             }
             runCatching {
                 val pm = context.packageManager
-                val flags = if (
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ) {
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                } else {
-                    @Suppress("DEPRECATION")
-                    PackageManager.GET_SIGNATURES
-                }
+                val flags = InstallStatusPolicy.archiveFlags(
+                    Build.VERSION.SDK_INT,
+                )
                 val archive = pm.getPackageArchiveInfo(
                     file.absolutePath, flags,
-                ) ?: error("unreadable archive")
+                ) ?: error("update file could not be read")
                 val installed = pm.getPackageInfo(
                     context.packageName, flags,
                 )
@@ -741,27 +753,65 @@ object Updater {
                     archiveInstallable(
                         archive.packageName, context.packageName,
                         archiveCode, installedCode,
-                        certDigests(pm, archive),
-                        certDigests(pm, installed),
+                        certDigests(archive),
+                        certDigests(installed),
                     ),
-                ) { "archive mismatch" }
+                ) {
+                    "update file does not match this app " +
+                        "(package, version or signing)"
+                }
                 // Installer needs room to stage + dexopt beside
                 // the installed copy.
                 check(
                     context.cacheDir.usableSpace > file.length() * 3,
-                ) { "low storage" }
+                ) { "not enough storage to install" }
 
                 val installer = pm.packageInstaller
+                // Never abandon a sealed/committed session: a
+                // re-tap while it installs used to abort it and
+                // toast a failure racing the real install.
+                val now = System.currentTimeMillis()
+                var alreadyInstalling = false
                 installer.mySessions.forEach { session ->
-                    runCatching {
-                        installer.abandonSession(session.sessionId)
+                    val age = if (
+                        Build.VERSION.SDK_INT >=
+                        Build.VERSION_CODES.Q
+                    ) {
+                        now - session.createdMillis
+                    } else {
+                        0L
                     }
+                    if (InstallStatusPolicy.shouldAbandon(
+                            session.isSealed, age,
+                        )
+                    ) {
+                        runCatching {
+                            installer.abandonSession(
+                                session.sessionId,
+                            )
+                        }
+                    } else {
+                        alreadyInstalling = true
+                    }
+                }
+                if (alreadyInstalling) {
+                    return@runCatching
+                        InstallResult.AlreadyInstalling
                 }
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL,
                 ).apply {
                     setAppPackageName(context.packageName)
                     setSize(file.length())
+                    // The user already consented by tapping
+                    // Update in-app; ask Android not to demand
+                    // a second confirmation screen (whose
+                    // receiver launch ColorOS can suppress).
+                    // Pending-user-action is still handled as
+                    // a fallback in InstallStatusReceiver.
+                    InstallStatusPolicy.requireUserAction(
+                        Build.VERSION.SDK_INT,
+                    )?.let { setRequireUserAction(it) }
                 }
                 val sessionId = installer.createSession(params)
                 try {
@@ -783,6 +833,12 @@ object Updater {
                             PendingIntent.FLAG_UPDATE_CURRENT or
                                 PendingIntent.FLAG_MUTABLE,
                         )
+                        // Persist BEFORE commit: Android kills
+                        // this process to replace the app, and
+                        // the next launch reports the result.
+                        InstallStatusStore.recordCommitted(
+                            context, sessionId, targetVersion,
+                        )
                         session.commit(pending.intentSender)
                     }
                 } catch (e: Exception) {
@@ -790,8 +846,29 @@ object Updater {
                     throw e
                 }
                 InstallResult.Launched
-            }.getOrDefault(InstallResult.Failed)
+            }.getOrElse { e ->
+                val reason = e.message?.takeIf {
+                    it.isNotBlank()
+                } ?: e.javaClass.simpleName
+                AppLog.w("updater-install") {
+                    "pre-commit failed: $reason"
+                }
+                InstallResult.Failed(reason)
+            }
         }
+
+    /** Recovery when a sealed session still awaits the user:
+     *  reopen the system session-details screen for it. */
+    fun openPendingInstall(context: Context): Boolean =
+        runCatching {
+            val session = context.packageManager.packageInstaller
+                .mySessions.firstOrNull { it.isSealed }
+                ?: return@runCatching false
+            val intent = session.createDetailsIntent()
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
 
     fun openInstallPermissionSettings(context: Context) {
         runCatching {

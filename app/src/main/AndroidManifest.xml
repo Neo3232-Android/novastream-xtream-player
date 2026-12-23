@@ -17,6 +17,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- In-app updater: install the update APK the user explicitly downloads. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Silent self-update only after the user taps Update in-app
+         (USER_ACTION_NOT_REQUIRED, API 31+); confirmation fallback
+         stays handled in InstallStatusReceiver. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- Re-arm EPG reminders after reboot / app update (Batch D). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
