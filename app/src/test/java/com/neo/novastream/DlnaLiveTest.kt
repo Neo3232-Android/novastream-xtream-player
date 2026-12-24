@@ -101,4 +101,18 @@ class DlnaLiveTest {
             ).contains("apple.mpegurl"),
         )
     }
+
+    @Test fun learnedLiveDialectTriedFirst() {
+        val variants = listOf("a", "b", "c")
+        assertEquals(
+            listOf("b", "a", "c"),
+            Dlna.orderLiveVariants(variants, "b"),
+        )
+        assertEquals(
+            variants, Dlna.orderLiveVariants(variants, null),
+        )
+        assertEquals(
+            variants, Dlna.orderLiveVariants(variants, "x"),
+        )
+    }
 }

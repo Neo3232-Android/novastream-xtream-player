@@ -45,6 +45,12 @@ object Dlna {
     private const val SINK_LOG_CHARS = 90
     private const val LIVE_FLOW_BYTES = 65_536L
 
+    /** Protocol dialect that last worked per TV (control URL),
+     *  tried first next cast: no variant guessing, no error
+     *  dialog flash, faster start (v1.2.244). */
+    private val learnedLiveProtocol =
+        mutableMapOf<String, String>()
+
     data class Device(
         val name: String,
         val location: String,
@@ -626,20 +632,57 @@ object Dlna {
         // the DLNA mpeg-tts profile, then empty metadata.
         val protocolVariants =
             liveProtocolVariants(advertised, relayUrl, ext, isLive)
+                .let { variants ->
+                    orderLiveVariants(
+                        variants,
+                        learnedLiveProtocol[device.avTransportUrl],
+                    )
+                }
+        // Pre-warm the live upstream BEFORE telling the TV to
+        // play: first bytes buffered on the phone, TV GET
+        // answered instantly (first-try reliability).
+        if (isLive) {
+            withContext(Dispatchers.IO) {
+                runCatching { DlnaRelay.warmLive() }
+            }
+        }
         val attempts = fetchUrls.flatMap { fetchUrl ->
             val caption = if (fetchUrl == relayUrl) subtitleUrl else ""
             protocolVariants.mapIndexed { index, protocol ->
-                fetchUrl to didlMetadata(
-                    fetchUrl, ext, title, posterUrl, isLive,
-                    durationMs, protocol,
-                    sizeBytes = DlnaRelay.probedTotalBytes,
-                    subtitleUrl = if (index == 0) caption else "",
+                Triple(
+                    fetchUrl,
+                    didlMetadata(
+                        fetchUrl, ext, title, posterUrl, isLive,
+                        durationMs, protocol,
+                        sizeBytes = DlnaRelay.probedTotalBytes,
+                        subtitleUrl = if (index == 0) caption else "",
+                    ),
+                    protocol,
                 )
-            } + (fetchUrl to "")
+            } + Triple(fetchUrl, "", "")
         }.distinct()
         var lastError: Exception? = null
-        for ((attemptIndex, attempt) in attempts.withIndex()) {
-            val (fetchUrl, metadata) = attempt
+        // Live gets an automatic second pass (best dialect +
+        // empty metadata, re-warmed): the manual "try again"
+        // that worked for Mohammed now happens inside the
+        // first tap, before any error reaches him.
+        val passes = if (isLive) 2 else 1
+        for (pass in 0 until passes) {
+        val passAttempts = if (pass == 0) {
+            attempts
+        } else {
+            DlnaRelay.noteEvent(
+                "Live auto-retry: second pass",
+            )
+            delay(1_200L)
+            withContext(Dispatchers.IO) {
+                runCatching { DlnaRelay.warmLive() }
+            }
+            attempts.take(1) + attempts.takeLast(1)
+        }
+        for ((attemptIndex, attempt) in
+            passAttempts.withIndex()) {
+            val (fetchUrl, metadata, protocol) = attempt
             DlnaRelay.noteEvent(
                 "Cast attempt ${attemptIndex + 1}/${attempts.size}" +
                     if (metadata.isBlank()) " (empty metadata)" else "",
@@ -653,10 +696,10 @@ object Dlna {
                 // pulls the relay opens two upstream connections
                 // and breaks the max-1 rule (structural phase).
                 runCatching { stop(device) }
-                if (attemptIndex > 0) {
+                if (attemptIndex > 0 || pass > 0) {
                     awaitTerminal(device)
                 } else {
-                    delay(250L)
+                    delay(150L)
                 }
                 soap(
                     device.avTransportUrl, AV_TRANSPORT,
@@ -672,6 +715,11 @@ object Dlna {
                     "<InstanceID>0</InstanceID><Speed>1</Speed>",
                 )
                 if (awaitPlaying(device, isLive)) {
+                    if (isLive && protocol.isNotBlank()) {
+                        learnedLiveProtocol[
+                            device.avTransportUrl
+                        ] = protocol
+                    }
                     if (isLive || startMs <= 5_000L) return true
                     // Resume exactly where he left it: SOAP seek
                     // first, relay clip restart when the TV
@@ -703,6 +751,7 @@ object Dlna {
                 lastError = e
             }
         }
+        }
         throw IllegalStateException(
             rejectionMessage(isLive, lastError),
         )
@@ -727,6 +776,15 @@ object Dlna {
             "then stopped, this copy's codec/container " +
             "doesn't suit the TV; try an MP4/FHD copy. (" +
             (lastError?.message ?: "unknown") + ")"
+    }
+
+    /** Learned dialect first, rest unchanged. */
+    fun orderLiveVariants(
+        variants: List<String>, learned: String?,
+    ): List<String> = if (learned != null && learned in variants) {
+        listOf(learned) + variants.filter { it != learned }
+    } else {
+        variants
     }
 
     private fun liveProtocolVariants(
@@ -772,8 +830,8 @@ object Dlna {
     ): Boolean {
         var sawTransition = false
         var lastState = ""
-        repeat(14) {
-            delay(500L)
+        repeat(24) {
+            delay(300L)
             val xml = runCatching {
                 soap(
                     device.avTransportUrl, AV_TRANSPORT,

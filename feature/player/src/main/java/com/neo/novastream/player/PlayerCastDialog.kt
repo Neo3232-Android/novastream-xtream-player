@@ -203,6 +203,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         refs.showCastDialog = false
                                         refs.navEpisode(1)
                                     },
+                                    isLive = refs.isLive,
                                     channelNames = if (refs.isLive) {
                                         refs.request.liveSiblings
                                             .map { it.name }
@@ -1128,6 +1129,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         volume = refs.castVolume,
                                         isPlaying = refs.castPlaying,
                                         seekBusy = false,
+                                        isLive = refs.isLive,
                                         onVolume = { value ->
                                             refs.castVolume = value
                                             CastSupport

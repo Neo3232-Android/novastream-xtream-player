@@ -55,6 +55,10 @@ import okhttp3.Request
 object DlnaRelay {
 
     private const val DEFAULT_CAPACITY = 4096
+    private const val LIVE_WARM_TRIES = 3
+    private const val LIVE_WARM_RETRY_MS = 800L
+    private const val LIVE_WARM_BYTES = 256 * 1024
+    private const val LIVE_WARM_FRESH_MS = 25_000L
     private const val ID_BYTES = 16
     private const val REGISTRY_INITIAL_CAPACITY = 16
     private const val DIAGNOSTIC_LINES = 14
@@ -518,6 +522,80 @@ object DlnaRelay {
      *  second connection, and the TV's newest request (seek,
      *  probe-then-play) is always the one that matters. */
     private val activeCall = AtomicReference<Call?>(null)
+
+    /** Pre-warmed live upstream (v1.2.244): opened BEFORE the
+     *  TV is told to play, first bytes already buffered, so the
+     *  TV's GET is answered instantly instead of racing a cold
+     *  fetch against the max-1 slot the phone player just freed
+     *  (Mohammed: first try TV error, second try worked). */
+    private class WarmedLive(
+        val response: okhttp3.Response,
+        val prefix: ByteArray,
+        val atMs: Long,
+    )
+    @Volatile
+    private var warmedLive: WarmedLive? = null
+
+    private fun discardWarmedLive() {
+        warmedLive?.let { runCatching { it.response.close() } }
+        warmedLive = null
+    }
+
+    /**
+     * Open the live upstream now and buffer its first bytes.
+     * Blocking (retries while the max-1 slot frees); call off
+     * the main thread before SetAVTransportURI. Returns true
+     * when bytes are flowing and held ready for the TV.
+     */
+    fun warmLive(): Boolean {
+        val up = upstream ?: return false
+        if (!up.isLive) return false
+        discardWarmedLive()
+        repeat(LIVE_WARM_TRIES) { attempt ->
+            val response = runCatching {
+                liveUpstreamCall(up).execute()
+            }.getOrNull()
+            val body = response?.body
+            if (response != null && response.isSuccessful &&
+                body != null
+            ) {
+                val prefix = runCatching {
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(64 * 1024)
+                    val input = body.byteStream()
+                    while (out.size() < LIVE_WARM_BYTES) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }.getOrDefault(ByteArray(0))
+                if (prefix.isNotEmpty()) {
+                    warmedLive = WarmedLive(
+                        response, prefix,
+                        System.currentTimeMillis(),
+                    )
+                    log(
+                        "Live pre-warmed " +
+                            humanBytes(prefix.size.toLong()) +
+                            " ready for TV",
+                    )
+                    return true
+                }
+                runCatching { response.close() }
+            } else {
+                log(
+                    "Live warm attempt ${attempt + 1} " +
+                        "answered ${response?.code ?: "no reply"}",
+                )
+                runCatching { response?.close() }
+            }
+            if (attempt < LIVE_WARM_TRIES - 1) {
+                Thread.sleep(LIVE_WARM_RETRY_MS)
+            }
+        }
+        return false
+    }
     private val bytesServed = AtomicLong(0L)
     private val tvRequests = AtomicLong(0L)
 
@@ -916,6 +994,7 @@ object DlnaRelay {
             castState = CastState.IDLE
             castStartedAtMs = 0L
             lastSeekAtMs = 0L
+            discardWarmedLive()
             activeCall.getAndSet(null)?.let {
                 runCatching { it.cancel() }
             }
@@ -1442,15 +1521,70 @@ object DlnaRelay {
         }
         val total = Dlna.LIVE_DLNA_LENGTH
         val start = liveRangeStart(rangeHeader)
-        val response = runCatching { liveUpstreamCall(up).execute() }
-            .onFailure { e ->
+        // Pre-warmed stream first: instant first byte for TV.
+        val warmed = warmedLive?.takeIf {
+            System.currentTimeMillis() - it.atMs <
+                LIVE_WARM_FRESH_MS
+        }
+        if (warmed != null) {
+            warmedLive = null
+            warmed.response.use { resp ->
+                val length = total - start
+                val ranged = rangeHeader != null
+                writeHeaders(
+                    output,
+                    if (ranged) 206 else 200,
+                    if (ranged) "Partial Content" else "OK",
+                    Dlna.mimeFor(up.url, up.ext), length,
+                    if (ranged) {
+                        "bytes $start-${total - 1}/$total"
+                    } else null,
+                    isLive = true,
+                    connectionClose = true,
+                )
+                output.write(warmed.prefix)
+                output.flush()
+                val served = warmed.prefix.size + copyStream(
+                    resp.body!!.byteStream(), output, 0L,
+                    length - warmed.prefix.size,
+                    flushEach = true,
+                )
+                bytesServed.addAndGet(served)
+                output.flush()
+                log("Sent live ${humanBytes(served)} to TV (warmed)")
+            }
+            return false
+        }
+        discardWarmedLive()
+        // Cold path with transparent retry: a 403/5xx while the
+        // max-1 slot frees must not reach the TV as an error.
+        var response: okhttp3.Response? = null
+        repeat(LIVE_WARM_TRIES) { attempt ->
+            val candidate = runCatching {
+                liveUpstreamCall(up).execute()
+            }.onFailure { e ->
                 log(
                     "Live server fetch failed: " +
                         e.javaClass.simpleName +
                         (e.message?.let { " ($it)" } ?: ""),
                 )
-                writeSimple(output, 502, "Bad Gateway")
             }.getOrNull()
+            if (candidate != null && candidate.isSuccessful) {
+                response = candidate
+                return@repeat
+            }
+            log(
+                "Live fetch attempt ${attempt + 1} answered " +
+                    "${candidate?.code ?: "no reply"}",
+            )
+            runCatching { candidate?.close() }
+            if (attempt < LIVE_WARM_TRIES - 1) {
+                Thread.sleep(LIVE_WARM_RETRY_MS)
+            }
+        }
+        if (response == null) {
+            writeSimple(output, 502, "Bad Gateway")
+        }
         response?.use { resp ->
             val body = resp.body
             val upstreamType =
@@ -1478,6 +1612,7 @@ object DlnaRelay {
                 )
                 val served = copyStream(
                     body.byteStream(), output, 0L, length,
+                    flushEach = true,
                 )
                 bytesServed.addAndGet(served)
                 output.flush()
@@ -1671,6 +1806,7 @@ object DlnaRelay {
         skipBytes: Long,
         maxBytes: Long,
         chunked: Boolean = false,
+        flushEach: Boolean = false,
     ): Long {
         var remainingSkip = skipBytes
         val buffer = ByteArray(256 * 1024)
@@ -1701,9 +1837,14 @@ object DlnaRelay {
                 output.write(buffer, 0, read)
             }
             served += read
-            // Flush periodically so the TV starts decoding
-            // instead of waiting for a full buffer.
-            if (served % (1024 * 1024L) < buffer.size) output.flush()
+            // Live flushes every chunk: waiting ~1MB before the
+            // first flush starved the TV decoder into its error
+            // dialog on slow starts. VOD flushes periodically.
+            if (flushEach ||
+                served % (1024 * 1024L) < buffer.size
+            ) {
+                output.flush()
+            }
         }
         if (chunked) {
             output.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))

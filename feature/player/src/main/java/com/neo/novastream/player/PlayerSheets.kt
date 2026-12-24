@@ -107,8 +107,6 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.CircularProgressIndicator
@@ -460,12 +458,16 @@ fun CastControls(
     onPrevChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onSelectChannel: (Int) -> Unit = {},
+    // Live: no fake seeker (the 4h file illusion is for the TV,
+    // not a real position) and no ±10s — channel controls take
+    // their place beside play/pause (Mohammed 2026-12-24).
+    isLive: Boolean = false,
 ) {
     var showChannelList by remember { mutableStateOf(false) }
     var castScrubbing by remember { mutableStateOf(false) }
     var castScrubFraction by remember { mutableFloatStateOf(0f) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (durationMs > 0L) {
+        if (!isLive && durationMs > 0L) {
             // Physical LTR seek (fill/thumb/times) even in RTL.
             CompositionLocalProvider(
                 LocalLayoutDirection provides LayoutDirection.Ltr,
@@ -476,7 +478,7 @@ fun CastControls(
                 val shownMs = if (castScrubbing) {
                     (castScrubFraction * durationMs).toLong()
                 } else positionMs
-                Slider(
+                NovaSlider(
                     value = if (castScrubbing) {
                         castScrubFraction
                     } else fraction,
@@ -492,11 +494,7 @@ fun CastControls(
                     },
                     valueRange = 0f..1f,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = NovaColors.Cyan,
-                        activeTrackColor = NovaColors.Magenta,
-                        inactiveTrackColor = NovaColors.InkCardSoft,
-                    ),
+                    description = "Seek on TV",
                 )
                 Row(Modifier.fillMaxWidth()) {
                     Text(
@@ -519,17 +517,67 @@ fun CastControls(
             }
             }
         }
+        if (isLive) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            NovaColors.LiveRed.copy(alpha = 0.18f),
+                        )
+                        .border(
+                            1.dp,
+                            NovaColors.LiveRed.copy(alpha = 0.7f),
+                            RoundedCornerShape(50),
+                        )
+                        .padding(
+                            horizontal = 14.dp, vertical = 7.dp,
+                        ),
+                ) {
+                    Text(
+                        "● LIVE",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        color = NovaColors.LiveRed,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    L10n.t("On TV now"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NovaColors.Cyan,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (isLive && channelNames.size > 1) {
+                CastPillButton(
+                    label = "Prev channel",
+                    icon = Icons.Filled.SkipPrevious,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onPrevChannel() }
+            } else if (!isLive) {
             CastPillButton(
                 label = "-10s",
                 icon = Icons.Filled.Replay10,
                 modifier = Modifier.weight(1f),
                 enabled = true,
             ) { onSeekBy(-10_000L) }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             Box(
                 modifier = Modifier
                     .size(58.dp)
@@ -553,12 +601,23 @@ fun CastControls(
                     modifier = Modifier.size(30.dp),
                 )
             }
-            CastPillButton(
-                label = "+10s",
-                icon = Icons.Filled.Forward10,
-                modifier = Modifier.weight(1f),
-                enabled = true,
-            ) { onSeekBy(10_000L) }
+            if (isLive && channelNames.size > 1) {
+                CastPillButton(
+                    label = "Next channel",
+                    icon = Icons.Filled.SkipNext,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onNextChannel() }
+            } else if (!isLive) {
+                CastPillButton(
+                    label = "+10s",
+                    icon = Icons.Filled.Forward10,
+                    modifier = Modifier.weight(1f),
+                    enabled = true,
+                ) { onSeekBy(10_000L) }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
         }
         if (seekBusy) {
             Row(
@@ -599,34 +658,16 @@ fun CastControls(
             }
         }
         if (channelNames.size > 1) {
-            Row(
+            CastPillButton(
+                label = if (showChannelList) {
+                    "Hide list"
+                } else {
+                    "Channels"
+                },
+                icon = Icons.Filled.List,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CastPillButton(
-                    label = "Prev ch",
-                    icon = Icons.Filled.KeyboardArrowDown,
-                    modifier = Modifier.weight(1f),
-                    enabled = true,
-                ) { onPrevChannel() }
-                CastPillButton(
-                    label = if (showChannelList) {
-                        "Hide list"
-                    } else {
-                        "Channels"
-                    },
-                    icon = Icons.Filled.List,
-                    modifier = Modifier.weight(1f),
-                    enabled = true,
-                ) { showChannelList = !showChannelList }
-                CastPillButton(
-                    label = "Next ch",
-                    icon = Icons.Filled.KeyboardArrowUp,
-                    modifier = Modifier.weight(1f),
-                    enabled = true,
-                ) { onNextChannel() }
-            }
+                enabled = true,
+            ) { showChannelList = !showChannelList }
             if (showChannelList) {
                 Column(
                     modifier = Modifier
@@ -728,17 +769,13 @@ fun CastControls(
                 tint = NovaColors.TextSecondary,
                 modifier = Modifier.size(18.dp),
             )
-            Slider(
+            NovaSlider(
                 value = volume.coerceIn(0f, 1f),
                 onValueChange = onVolume,
                 onValueChangeFinished = onVolumeFinished,
                 valueRange = 0f..1f,
                 modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = NovaColors.Cyan,
-                    activeTrackColor = NovaColors.Violet,
-                    inactiveTrackColor = NovaColors.InkCardSoft,
-                ),
+                description = "TV volume",
             )
         }
         }
@@ -784,7 +821,8 @@ fun CastPillButton(
                 NovaColors.Violet.copy(alpha = 0.55f),
                 RoundedCornerShape(50),
             )
-            .clickable(enabled = enabled) { onClick() },
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -800,8 +838,9 @@ fun CastPillButton(
         )
         Spacer(Modifier.width(6.dp))
         Text(
-            label,
+            L10n.t(label),
             fontWeight = FontWeight.ExtraBold,
+            fontSize = 15.sp,
             color = if (enabled) {
                 NovaColors.TextPrimary
             } else {
