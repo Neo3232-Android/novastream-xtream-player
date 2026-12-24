@@ -317,7 +317,6 @@ object L10n {
         "Updating catalog…" to "جارٍ تحديث الكتالوج…",
         "Loading your catalog" to "جارٍ تحميل الكتالوج",
         "Account" to "الحساب",
-        "ACCOUNT" to "الحساب",
         "Active" to "نشط",
         "Expired" to "منتهي",
         "Expires" to "ينتهي",
