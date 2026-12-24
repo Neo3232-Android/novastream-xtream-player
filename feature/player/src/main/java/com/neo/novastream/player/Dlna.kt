@@ -42,6 +42,8 @@ object Dlna {
      */
     const val LIVE_DLNA_LENGTH: Long = 188L * 11_420_000L
     const val LIVE_DLNA_DURATION_MS: Long = 4L * 60L * 60L * 1000L
+    private const val SINK_LOG_CHARS = 90
+    private const val LIVE_FLOW_BYTES = 65_536L
 
     data class Device(
         val name: String,
@@ -583,7 +585,7 @@ object Dlna {
         val advertised = chooseProtocolInfo(sink, url, ext, isLive)
         DlnaRelay.noteEvent(
             "TV sink entries: ${sink.size}; using " +
-                advertised.substringAfter("*:").take(90),
+                advertised.substringAfter("*:").take(SINK_LOG_CHARS),
         )
         // Attempts, most-correct first. Samsung units differ:
         // some want their advertised string, some reject DIDL
@@ -787,7 +789,7 @@ object Dlna {
             // Live PLAYING with zero relayed bytes is the TV
             // showing its error over a dead fetch, not success.
             val flowing = !isLive ||
-                DlnaRelay.bytesServedTotal() > 65_536L
+                DlnaRelay.bytesServedTotal() > LIVE_FLOW_BYTES
             when {
                 state == "PLAYING" && flowing -> return true
                 status.contains("ERROR") -> return false
@@ -800,7 +802,7 @@ object Dlna {
         // benefit of the doubt rather than restarting playback.
         // Live only when bytes really flowed.
         return sawTransition &&
-            (!isLive || DlnaRelay.bytesServedTotal() > 65_536L)
+            (!isLive || DlnaRelay.bytesServedTotal() > LIVE_FLOW_BYTES)
     }
 
     suspend fun pause(device: Device) {
