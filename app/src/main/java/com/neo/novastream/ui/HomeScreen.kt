@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -186,6 +187,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.neo.novastream.data.AccountInfo
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
@@ -575,40 +577,6 @@ fun HomeScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(4.dp))
-                    // Expires pill under the profile name so the greeting
-                    // always gets full width and never truncates.
-                    (catalog?.account ?: state.homeAccount)?.takeIf { it.expDate > 0 }?.let { account ->
-                        val daysLeft = ((account.expDate * 1000L -
-                            System.currentTimeMillis()) / 86_400_000L).toInt()
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .border(
-                                    1.5.dp,
-                                    Brush.linearGradient(
-                                        listOf(NovaColors.Magenta, NovaColors.Cyan)
-                                    ),
-                                    RoundedCornerShape(50),
-                                )
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                when {
-                                    daysLeft < 0 -> "Expired"
-                                    daysLeft == 0 -> "Expires today"
-                                    daysLeft == 1 -> "Expires • 1d"
-                                    else -> "Expires • ${daysLeft}d"
-                                },
-                                color = NovaColors.Magenta,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
@@ -646,16 +614,16 @@ fun HomeScreen(
             LazyRow(
                 state = homeRowState("quick"),
                 contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
             ) {
                 item {
-                    GlassButton(text = L10n.t("Surprise Me"), icon = Icons.Filled.Shuffle, small = true, onClick = {
+                    HomeQuickPill(text = L10n.t("Surprise Me"), icon = Icons.Filled.Shuffle, medallion = NovaColors.Magenta, onClick = {
                         showSurprise = true
                     })
                 }
                 item {
-                    GlassButton(text = stringResource(R.string.nav_my_list), icon = Icons.Filled.Bookmark, small = true, onClick = onMyList)
+                    HomeQuickPill(text = stringResource(R.string.nav_my_list), icon = Icons.Filled.Bookmark, medallion = NovaColors.Violet, onClick = onMyList)
                 }
                 // Audit slice 4: no EPG data from this
                 // provider -> no guide entry; one (or unknown)
@@ -664,7 +632,7 @@ fun HomeScreen(
                 // buttons.
                 if (ConnectionBudget.hasEpgData(catalog)) {
                     item {
-                        GlassButton(text = L10n.t("TV Guide"), icon = Icons.Filled.CalendarMonth, small = true, onClick = onGuide)
+                        HomeQuickPill(text = L10n.t("TV Guide"), icon = Icons.Filled.CalendarMonth, medallion = NovaColors.Cyan, onClick = onGuide)
                     }
                 }
                 if (ConnectionBudget.showMultiView(
@@ -673,27 +641,27 @@ fun HomeScreen(
                     )
                 ) {
                     item {
-                        GlassButton(text = L10n.t("Multi-view"), icon = Icons.Filled.GridView, small = true, onClick = onMultiView)
+                        HomeQuickPill(text = L10n.t("Multi-view"), icon = Icons.Filled.GridView, medallion = NovaColors.Magenta, onClick = onMultiView)
                     }
                 }
                 item {
-                    GlassButton(text = L10n.t("Recordings"), icon = Icons.Filled.FiberManualRecord, small = true, onClick = onRecordings)
+                    HomeQuickPill(text = L10n.t("Recordings"), icon = Icons.Filled.FiberManualRecord, medallion = NovaColors.Cyan, onClick = onRecordings)
                 }
                 item {
-                    GlassButton(text = L10n.t("MAG Portal"), icon = Icons.Filled.Tv, small = true, onClick = onStalker)
+                    HomeQuickPill(text = L10n.t("MAG Portal"), icon = Icons.Filled.Tv, medallion = NovaColors.Violet, onClick = onStalker)
                 }
                 item {
-                    GlassButton(text = L10n.t("Watch Together"), icon = Icons.Filled.Groups, small = true, onClick = {
+                    HomeQuickPill(text = L10n.t("Watch Together"), icon = Icons.Filled.Groups, medallion = NovaColors.Cyan, onClick = {
                         showWatchTogetherJoin = true
                     })
                 }
                 item {
-                    GlassButton(text = L10n.t("Refresh"), icon = Icons.Filled.Refresh, small = true, onClick = {
+                    HomeQuickPill(text = L10n.t("Refresh"), icon = Icons.Filled.Refresh, medallion = NovaColors.Magenta, onClick = {
                         vm.refreshCatalog()
                     })
                 }
                 item {
-                    GlassButton(text = L10n.t("Customize Home"), icon = Icons.Filled.Sort, small = true, onClick = {
+                    HomeQuickPill(text = L10n.t("Customize Home"), icon = Icons.Filled.Sort, medallion = NovaColors.Violet, onClick = {
                         showCustomizeHome = true
                     })
                 }
@@ -708,6 +676,34 @@ fun HomeScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        // Approved 2026-12-25: one slim stylish account/counts
+        // line above Featured (replaces the big ACCOUNT card +
+        // count cards that sat below Featured, and the duplicate
+        // Expires pill under the greeting).
+        val homeAccount = catalog?.account ?: state.homeAccount
+        if (homeAccount != null || state.visibleCounts != Triple(0, 0, 0)) {
+            item(key = "home_account_line", contentType = "home") {
+                HomeAccountLine(
+                    account = homeAccount,
+                    counts = state.visibleCounts,
+                    onSection = onSection,
+                )
+            }
+        } else if (state.catalogLoading) {
+            // Reserved exact-height placeholder so Featured never
+            // shifts when the line lands (first launch only).
+            item(key = "home_account_line_placeholder", contentType = "home") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.Violet.copy(alpha = 0.10f)),
                 )
             }
         }
@@ -820,101 +816,20 @@ fun HomeScreen(
             }
         }
 
-        if (catalog == null && state.homeAccount == null &&
-            state.visibleCounts == Triple(0, 0, 0) && state.catalogLoading
-        ) {
-            // Reserved exact-height placeholders (first launch only) so
-            // account/count cards never pop in and shift Home.
-            item(key = "home_account_placeholder", contentType = "home") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                        .height(118.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(NovaColors.Violet.copy(alpha = 0.10f)),
+        if (catalog != null && catalog.fetchedAt > 0) {
+            item(key = "home_catalog_updated", contentType = "home") {
+                val nextAuto = CatalogQuery.nextAutoRefreshAt(
+                    state.settings.autoRefresh, catalog.fetchedAt
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                        .height(132.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(NovaColors.Violet.copy(alpha = 0.10f)),
+                Text(
+                    "Catalog updated " + formatCatalogTimestamp(catalog.fetchedAt) +
+                        if (nextAuto != null) {
+                            " \u00b7 Auto-refresh " + formatCatalogTimestamp(nextAuto)
+                        } else " \u00b7 Manual refresh only",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 )
-            }
-        }
-        (catalog?.account ?: state.homeAccount)?.let { account ->
-            item(key = "home_account", contentType = "home") {
-                GlassCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    Column {
-                        Text(L10n.t("ACCOUNT"), style = MaterialTheme.typography.labelSmall,
-                            color = NovaColors.Magenta, fontWeight = FontWeight.ExtraBold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Status: ${account.status.ifBlank { "Unknown" }}" +
-                                if (account.isTrial) " (trial)" else "",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "Expires: " +
-                                if (account.expDate > 0) formatEpochDate(account.expDate)
-                                else "Unlimited / not set",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        if (account.maxConnections > 0) {
-                            Text(L10n.t("Connections: ${account.activeConnections} / ${account.maxConnections}"),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (catalog != null || state.visibleCounts != Triple(0, 0, 0)) {
-            item(key = "home_counts", contentType = "home") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CountCard(
-                        "Live", state.visibleCounts.first,
-                        Icons.Filled.LiveTv, Modifier.weight(1f),
-                    ) { onSection(Section.LIVE) }
-                    CountCard(
-                        "Movies", state.visibleCounts.second,
-                        Icons.Filled.Movie, Modifier.weight(1f),
-                    ) { onSection(Section.VOD) }
-                    CountCard(
-                        "Series", state.visibleCounts.third,
-                        Icons.Filled.Tv, Modifier.weight(1f),
-                    ) { onSection(Section.SERIES) }
-                }
-                if (catalog != null && catalog.fetchedAt > 0) {
-                    val nextAuto = CatalogQuery.nextAutoRefreshAt(
-                        state.settings.autoRefresh, catalog.fetchedAt
-                    )
-                    Text(
-                        "Catalog updated " + formatCatalogTimestamp(catalog.fetchedAt) +
-                            if (nextAuto != null) {
-                                " · Auto-refresh " + formatCatalogTimestamp(nextAuto)
-                            } else " · Manual refresh only",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
             }
         }
 
@@ -2276,41 +2191,259 @@ internal fun WatchTogetherJoinDialog(
     }
 }
 
+/**
+ * Approved 2026-12-25 compact Home quick pill: slim dark-glass
+ * pill, Nebula gradient border, icon in a gradient medallion
+ * (same language as the approved cast-sheet icons). Visual pill
+ * is compact; touch target stays 48dp around it.
+ */
+@Suppress("FunctionNaming") // Compose convention
 @Composable
-internal fun CountCard(
-    label: String,
-    count: Int,
+internal fun HomeQuickPill(
+    text: String,
     icon: ImageVector,
-    modifier: Modifier,
+    medallion: Color,
     onClick: () -> Unit,
 ) {
-    GlassCard(modifier = modifier, cornerRadius = 22.dp, onClick = onClick) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconTile(icon, size = 46.dp)
-            Spacer(Modifier.height(10.dp))
-            val animatedCount by animateIntAsState(
-                targetValue = count,
-                animationSpec = tween(900, easing = FastOutSlowInEasing),
-                label = "countUp",
-            )
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .height(38.dp)
+                .clip(shape)
+                .background(NovaColors.InkCard.copy(alpha = 0.72f))
+                .background(NovaColors.auroraButtonFill)
+                .border(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan)
+                    ),
+                    shape,
+                )
+                .padding(start = 5.dp, end = 14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(27.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(medallion, medallion.copy(alpha = 0.55f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Spacer(Modifier.width(7.dp))
             Text(
-                java.lang.String.format(java.util.Locale.US, "%,d", animatedCount),
+                text,
                 color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-                fontSize = 21.sp,
-                fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,
             )
-            Text(
-                label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
+}
+
+/**
+ * Approved 2026-12-25 slim account/counts line above Featured:
+ * one dark-glass pill, Nebula gradient border, each info its own
+ * tinted segment with hairline dividers so every value is
+ * distinguishable without clutter. Counts tap through to their
+ * section, exactly like the old count cards did.
+ */
+@Suppress("FunctionNaming") // Compose convention
+@Composable
+internal fun HomeAccountLine(
+    account: AccountInfo?,
+    counts: Triple<Int, Int, Int>,
+    onSection: (Section) -> Unit,
+) {
+    val shape = RoundedCornerShape(50)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        // Fit the whole line on one row at any width/font scale:
+        // shrink type proportionally instead of clipping a segment.
+        val fit = (maxWidth.value / 372f).coerceIn(0.78f, 1.08f)
+        val fontSize = (12.5f * fit).sp
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(shape)
+                .background(NovaColors.InkCard.copy(alpha = 0.72f))
+                .border(
+                    1.2.dp,
+                    Brush.horizontalGradient(
+                        listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan)
+                    ),
+                    shape,
+                ),
+        ) {
+            val active = account?.status?.contains("active", ignoreCase = true) == true
+            AccountSegment(
+                weight = 1.02f,
+                tint = if (active) Color(0xFF34D399) else NovaColors.Gold,
+                fontSize = fontSize,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (active) Color(0xFF34D399) else NovaColors.Gold
+                        ),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    L10n.t(
+                        account?.status?.replaceFirstChar { it.uppercase() }
+                            ?.ifBlank { "Unknown" } ?: "Unknown"
+                    ) + if (account?.isTrial == true) " · trial" else "",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            SegmentDivider()
+            AccountSegment(
+                weight = 1.58f,
+                tint = NovaColors.Violet,
+                fontSize = fontSize,
+            ) {
+                Text(
+                    L10n.t("Exp") + " ",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    if (account != null && account.expDate > 0) {
+                        formatEpochDate(account.expDate)
+                    } else {
+                        L10n.t("Unlimited")
+                    },
+                    color = NovaColors.Violet,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            SegmentDivider()
+            CountSegment(counts.first, "Live", NovaColors.Magenta, 1.38f, fontSize) {
+                onSection(Section.LIVE)
+            }
+            SegmentDivider()
+            CountSegment(counts.second, "Movies", NovaColors.Violet, 1.58f, fontSize) {
+                onSection(Section.VOD)
+            }
+            SegmentDivider()
+            CountSegment(counts.third, "Series", NovaColors.Cyan, 1.48f, fontSize) {
+                onSection(Section.SERIES)
+            }
+        }
+    }
+}
+
+@Suppress("FunctionNaming") // Compose convention
+@Composable
+private fun RowScope.AccountSegment(
+    weight: Float,
+    tint: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .weight(weight)
+            .fillMaxHeight()
+            .background(tint.copy(alpha = 0.13f))
+            .padding(horizontal = 4.dp),
+        content = content,
+    )
+}
+
+@Suppress("FunctionNaming") // Compose convention
+@Composable
+private fun RowScope.CountSegment(
+    count: Int,
+    label: String,
+    tint: Color,
+    weight: Float,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .weight(weight)
+            .fillMaxHeight()
+            .background(tint.copy(alpha = 0.13f))
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = L10n.t(label)
+            }
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp),
+    ) {
+        Text(
+            java.lang.String.format(java.util.Locale.US, "%,d", count),
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            L10n.t(label),
+            color = tint,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Suppress("FunctionNaming") // Compose convention
+@Composable
+private fun SegmentDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .fillMaxHeight(0.55f)
+            .background(Color.White.copy(alpha = 0.18f)),
+    )
 }
 
 
