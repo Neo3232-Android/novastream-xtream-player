@@ -654,78 +654,19 @@ object Dlna {
         // first tap, before any error reaches him.
         val passes = if (isLive) 2 else 1
         for (pass in 0 until passes) {
-        val passAttempts = castPassAttempts(attempts, pass)
-        for ((attemptIndex, attempt) in
-            passAttempts.withIndex()) {
-            val (fetchUrl, metadata, protocol) = attempt
-            DlnaRelay.noteEvent(
-                "Cast attempt ${attemptIndex + 1}/${attempts.size}" +
-                    if (metadata.isBlank()) " (empty metadata)" else "",
-            )
-            try {
-                // Clear any previous (errored) transport first;
-                // Samsung keeps the error dialog state otherwise.
-                // Between attempts (relay -> direct fallback
-                // especially) WAIT for the TV to actually stop:
-                // starting the direct fetch while the TV still
-                // pulls the relay opens two upstream connections
-                // and breaks the max-1 rule (structural phase).
-                runCatching { stop(device) }
-                if (attemptIndex > 0 || pass > 0) {
-                    awaitTerminal(device)
-                } else {
-                    delay(CAST_SETTLE_MS)
+            val passAttempts = castPassAttempts(attempts, pass)
+            for ((attemptIndex, attempt) in
+                passAttempts.withIndex()) {
+                val result = runCastAttempt(
+                    device, attempt, attemptIndex, pass,
+                    attempts.size, isLive, startMs, durationMs,
+                    ext, title, posterUrl,
+                )
+                if (result.isSuccess) {
+                    return result.getOrThrow()
                 }
-                soap(
-                    device.avTransportUrl, AV_TRANSPORT,
-                    "SetAVTransportURI",
-                    "<InstanceID>0</InstanceID>" +
-                        "<CurrentURI>${escapeXml(fetchUrl)}</CurrentURI>" +
-                        "<CurrentURIMetaData>${escapeXml(metadata)}" +
-                        "</CurrentURIMetaData>",
-                )
-                delay(300L)
-                soap(
-                    device.avTransportUrl, AV_TRANSPORT, "Play",
-                    "<InstanceID>0</InstanceID><Speed>1</Speed>",
-                )
-                if (awaitPlaying(device, isLive)) {
-                    if (isLive && protocol.isNotBlank()) {
-                        learnedLiveProtocol[
-                            device.avTransportUrl
-                        ] = protocol
-                    }
-                    if (isLive || startMs <= 5_000L) return true
-                    // Resume exactly where he left it: SOAP seek
-                    // first, relay clip restart when the TV
-                    // refuses every seek dialect (Samsung).
-                    // Before this, a refused resume seek silently
-                    // restarted the title from the beginning.
-                    if (runCatching {
-                            seekWithFallback(
-                                device, startMs, durationMs, ext,
-                                title, posterUrl, fromMs = 0L,
-                            )
-                        }.isSuccess
-                    ) {
-                        return true
-                    }
-                    delay(1_500L)
-                    return runCatching {
-                        seekWithFallback(
-                            device, startMs, durationMs, ext,
-                            title, posterUrl, fromMs = 0L,
-                        )
-                    }.isSuccess
-                }
-                lastError = IllegalStateException(
-                    "TV couldn't play this format over DLNA."
-                )
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
+                lastError = result.exceptionOrNull() as? Exception
             }
-        }
         }
         throw IllegalStateException(
             rejectionMessage(isLive, lastError),
@@ -738,6 +679,100 @@ object Dlna {
      * Unreachable/unknown states time out and the caller
      * proceeds — a dead TV must not hang the cast forever.
      */
+
+    private suspend fun runCastAttempt(
+        device: Device,
+        attempt: Triple<String, String, String>,
+        attemptIndex: Int,
+        pass: Int,
+        attemptCount: Int,
+        isLive: Boolean,
+        startMs: Long,
+        durationMs: Long,
+        ext: String,
+        title: String,
+        posterUrl: String,
+    ): Result<Boolean> {
+        val (fetchUrl, metadata, protocol) = attempt
+        DlnaRelay.noteEvent(
+            "Cast attempt ${attemptIndex + 1}/$attemptCount" +
+                if (metadata.isBlank()) " (empty metadata)" else "",
+        )
+        return try {
+            // Clear previous (errored) transport; between
+            // attempts wait for TV stop so fetches never overlap
+            // (max-1 connection rule).
+            runCatching { stop(device) }
+            if (attemptIndex > 0 || pass > 0) {
+                awaitTerminal(device)
+            } else {
+                delay(CAST_SETTLE_MS)
+            }
+            soap(
+                device.avTransportUrl, AV_TRANSPORT,
+                "SetAVTransportURI",
+                "<InstanceID>0</InstanceID>" +
+                    "<CurrentURI>${escapeXml(fetchUrl)}</CurrentURI>" +
+                    "<CurrentURIMetaData>${escapeXml(metadata)}" +
+                    "</CurrentURIMetaData>",
+            )
+            delay(CAST_POLL_MS)
+            soap(
+                device.avTransportUrl, AV_TRANSPORT, "Play",
+                "<InstanceID>0</InstanceID><Speed>1</Speed>",
+            )
+            if (!awaitPlaying(device, isLive)) {
+                Result.failure(
+                    IllegalStateException(
+                        "TV couldn't play this format over DLNA.",
+                    ),
+                )
+            } else {
+                if (isLive && protocol.isNotBlank()) {
+                    learnedLiveProtocol[
+                        device.avTransportUrl
+                    ] = protocol
+                }
+                Result.success(
+                    resumeOnTv(
+                        device, isLive, startMs, durationMs,
+                        ext, title, posterUrl,
+                    ),
+                )
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            Result.failure(e)
+        }
+    }
+
+    /** Exact resume: seek, retry once after buffering. */
+    private suspend fun resumeOnTv(
+        device: Device,
+        isLive: Boolean,
+        startMs: Long,
+        durationMs: Long,
+        ext: String,
+        title: String,
+        posterUrl: String,
+    ): Boolean {
+        if (isLive || startMs <= 5_000L) return true
+        val first = runCatching {
+            seekWithFallback(
+                device, startMs, durationMs, ext,
+                title, posterUrl, fromMs = 0L,
+            )
+        }.isSuccess
+        if (first) return true
+        delay(1_500L)
+        return runCatching {
+            seekWithFallback(
+                device, startMs, durationMs, ext,
+                title, posterUrl, fromMs = 0L,
+            )
+        }.isSuccess
+    }
+
     /** Pre-warm live upstream before telling TV to play. */
     private suspend fun warmIfLive(isLive: Boolean) {
         if (isLive) {

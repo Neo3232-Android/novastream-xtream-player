@@ -1584,10 +1584,11 @@ object DlnaRelay {
         rangeHeader: String?,
         up: Upstream,
     ): Boolean {
+        var keepAlive = false
         if (method == "HEAD") {
             serveLiveHead(output, up)
-            return true
-        }
+            keepAlive = true
+        } else {
         val total = Dlna.LIVE_DLNA_LENGTH
         val start = liveRangeStart(rangeHeader)
         // Pre-warmed stream first: instant first byte for TV.
@@ -1598,7 +1599,7 @@ object DlnaRelay {
         if (warmed != null) {
             warmedLive = null
             serveWarmedLive(output, rangeHeader, up, warmed)
-            return false
+            return keepAlive
         }
         discardWarmedLive()
         val response = fetchLiveWithRetry(up)
@@ -1639,7 +1640,8 @@ object DlnaRelay {
                 log("Sent live ${humanBytes(served)} to TV")
             }
         }
-        return false
+        }
+        return keepAlive
     }
 
     private fun serveUpstream(
