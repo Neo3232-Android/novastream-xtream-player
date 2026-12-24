@@ -93,7 +93,8 @@ class DlnaRelayTest {
 
     @Test fun contentFeaturesAndBytes() {
         assertTrue(DlnaRelay.contentFeatures(false).contains("OP=11"))
-        assertTrue(DlnaRelay.contentFeatures(true).contains("OP=00"))
+        assertTrue(DlnaRelay.contentFeatures(true).contains("OP=01"))
+        assertTrue(DlnaRelay.contentFeatures(true).contains("PN=MPEG_TS_HD_NA_ISO"))
         assertEquals("1.5 MB", DlnaRelay.humanBytes(1_572_864))
     }
 

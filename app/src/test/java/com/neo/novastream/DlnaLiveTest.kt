@@ -1,6 +1,7 @@
 package com.neo.novastream
 
 import com.neo.novastream.player.Dlna
+import com.neo.novastream.player.DlnaRelay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,6 +51,43 @@ class DlnaLiveTest {
                 "http://s.example/live/u/p/1.m3u8", "m3u8", true,
             ),
         )
+    }
+
+    @Test fun liveLooksLikeFiniteFile() {
+        // Samsung HEADs first: length 0 / chunked endless
+        // read as an empty stream and error (v1.2.242 verdict).
+        assertTrue(Dlna.LIVE_DLNA_LENGTH in 1 until 2_147_483_648L)
+        assertEquals(0L, Dlna.LIVE_DLNA_LENGTH % 188L)
+        val didl = Dlna.didlMetadata(
+            "http://phone/s/t/video.ts", "ts", "Channel", "",
+            isLive = true,
+        )
+        assertTrue(didl.contains("size=\"${Dlna.LIVE_DLNA_LENGTH}\""))
+        assertTrue(didl.contains("duration=\"4:00:00.000\""))
+        assertTrue(didl.contains("DLNA.ORG_PN=MPEG_TS_HD_NA_ISO"))
+        assertTrue(didl.contains("DLNA.ORG_OP=01"))
+    }
+
+    @Test fun liveRangeStartWrapsAtAdvertisedEnd() {
+        assertEquals(0L, DlnaRelay.liveRangeStart(null))
+        assertEquals(0L, DlnaRelay.liveRangeStart("bytes=0-"))
+        assertEquals(1234L, DlnaRelay.liveRangeStart("bytes=1234-9999"))
+        assertEquals(
+            0L,
+            DlnaRelay.liveRangeStart(
+                "bytes=${Dlna.LIVE_DLNA_LENGTH}-",
+            ),
+        )
+        assertEquals(0L, DlnaRelay.liveRangeStart("bytes=-500"))
+    }
+
+    @Test fun soapFaultDetailParsed() {
+        val xml = "<s:Fault><faultstring>UPnPError</faultstring>" +
+            "<detail><UPnPError><errorCode>714</errorCode>" +
+            "<errorDescription>Illegal MIME-type" +
+            "</errorDescription></UPnPError></detail></s:Fault>"
+        assertEquals("714 Illegal MIME-type", Dlna.parseSoapFault(xml))
+        assertEquals("", Dlna.parseSoapFault("<ok/>"))
     }
 
     @Test fun sinkHlsAliasesMatched() {

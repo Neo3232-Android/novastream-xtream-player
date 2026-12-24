@@ -258,7 +258,8 @@ class AuditV1283Test {
         assertTrue(info.contains("DLNA.ORG_OP=11"))
         assertTrue(info.contains("DLNA.ORG_FLAGS="))
         val live = Dlna.protocolInfoFor("http://s/1.ts", "ts", isLive = true)
-        assertTrue(live.contains("DLNA.ORG_OP=00"))
+        assertTrue(live.contains("DLNA.ORG_OP=01"))
+        assertTrue(live.contains("DLNA.ORG_PN=MPEG_TS_HD_NA_ISO"))
         val didl = Dlna.didlMetadata(
             "http://s/1.mkv", "mkv", "Hershey", "",
             durationMs = 6_474_000L,

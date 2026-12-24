@@ -106,9 +106,33 @@ object DlnaRelay {
      *  OP=11 = time seek AND byte seek; OP=01 told Samsung time
      *  seek was off and it rejected REL_TIME Seek (v1.2.97). */
     fun contentFeatures(isLive: Boolean): String {
-        val op = if (isLive) "00" else "11"
-        return "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;" +
+        // Live matches the DIDL protocolInfo exactly (profile
+        // name + OP=01 byte ranges over the finite length);
+        // Samsung compares the two and errors on mismatch.
+        val pn = if (isLive) "DLNA.ORG_PN=MPEG_TS_HD_NA_ISO;" else ""
+        val op = if (isLive) "01" else "11"
+        return pn + "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;" +
             "DLNA.ORG_FLAGS=01700000000000000000000000000000"
+    }
+
+    /**
+     * Byte offset a live TV request maps to in the finite
+     * file illusion. No/invalid range = 0; a start at/past
+     * the advertised end wraps to 0 (the TV re-requesting
+     * after exhausting the length gets the live edge again
+     * instead of a 416 that ends the cast). Pure.
+     */
+    fun liveRangeStart(rangeHeader: String?): Long {
+        val spec = rangeHeader?.trim()
+            ?.removePrefix("bytes=")?.substringBefore(',')
+            ?.trim().orEmpty()
+        val start = spec.substringBefore('-').trim()
+            .toLongOrNull() ?: return 0L
+        return if (start < 0L || start >= Dlna.LIVE_DLNA_LENGTH) {
+            0L
+        } else {
+            start
+        }
     }
 
     /**
@@ -518,10 +542,13 @@ object DlnaRelay {
         if (events.isEmpty()) return ""
         val summary = "TV requests: ${tvRequests.get()} · " +
             "relayed: ${humanBytes(bytesServed.get())}"
-        return (events.takeLast(8) + summary).joinToString("\n")
+        return (events.takeLast(14) + summary).joinToString("\n")
     }
 
     val isRunning: Boolean get() = serverSocket != null
+
+    /** Bytes relayed to the TV this session (live proof). */
+    fun bytesServedTotal(): Long = bytesServed.get()
 
     /** Upstream file size once probed (for DLNA byte seek). */
     val probedTotalBytes: Long get() = probedLength
@@ -1173,6 +1200,11 @@ object DlnaRelay {
         log(
             "TV $method ${path.substringAfterLast('/')}" +
                 (rangeHeader?.let { " range $it" } ?: "") +
+                (if (headers.containsKey("getcontentfeatures.dlna.org")) {
+                    " getFeatures"
+                } else "") +
+                (headers["transfermode.dlna.org"]
+                    ?.let { " mode=$it" } ?: "") +
                 " from $remote",
         )
         val rest = path.removePrefix(expectedPrefix)
@@ -1359,6 +1391,87 @@ object DlnaRelay {
         return true
     }
 
+    /**
+     * Live TS serving (v1.2.243): finite file illusion.
+     * HEAD answers the advertised length WITHOUT touching
+     * upstream (Samsung HEADs first; Content-Length: 0 read
+     * as an empty stream and errored, and the probe fetch
+     * also burned the max-1 connection). GET never forwards
+     * the TV's Range upstream and never answers chunked —
+     * raw TS with a real Content-Length, connection close.
+     */
+    private fun serveLive(
+        output: BufferedOutputStream,
+        method: String,
+        rangeHeader: String?,
+        up: Upstream,
+    ): Boolean {
+        val total = Dlna.LIVE_DLNA_LENGTH
+        val mime = Dlna.mimeFor(up.url, up.ext)
+        if (method == "HEAD") {
+            writeHeaders(
+                output, 200, "OK", mime, total, null,
+                isLive = true,
+            )
+            output.flush()
+            log("Live HEAD answered length ${humanBytes(total)}")
+            return true
+        }
+        val start = liveRangeStart(rangeHeader)
+        val requestBuilder = Request.Builder().url(up.url)
+            .header("User-Agent", up.userAgent)
+            .header("Accept", "*/*")
+        up.headers.forEach { (name, value) ->
+            runCatching { requestBuilder.header(name, value) }
+        }
+        val call = relayClient.newCall(requestBuilder.build())
+        activeCall.getAndSet(call)?.let { previous ->
+            if (previous !== call) runCatching { previous.cancel() }
+        }
+        val response = try {
+            call.execute()
+        } catch (e: Exception) {
+            log("Live server fetch failed: ${e.javaClass.simpleName}" +
+                (e.message?.let { " ($it)" } ?: ""))
+            writeSimple(output, 502, "Bad Gateway")
+            return false
+        }
+        response.use { resp ->
+            val body = resp.body
+            val upstreamType =
+                body?.contentType()?.toString().orEmpty()
+            log(
+                "Live server answered ${resp.code}" +
+                    (upstreamType.takeIf { it.isNotBlank() }
+                        ?.let { ", $it" } ?: ""),
+            )
+            if (!resp.isSuccessful || body == null) {
+                writeSimple(output, 502, "Bad Gateway")
+                return false
+            }
+            val length = total - start
+            val ranged = rangeHeader != null
+            writeHeaders(
+                output,
+                if (ranged) 206 else 200,
+                if (ranged) "Partial Content" else "OK",
+                mime, length,
+                if (ranged) {
+                    "bytes $start-${total - 1}/$total"
+                } else null,
+                isLive = true,
+                connectionClose = true,
+            )
+            val served = copyStream(
+                body.byteStream(), output, 0L, length,
+            )
+            bytesServed.addAndGet(served)
+            output.flush()
+            log("Sent live ${humanBytes(served)} to TV")
+            return false
+        }
+    }
+
     private fun serveUpstream(
         output: BufferedOutputStream,
         url: String,
@@ -1367,6 +1480,9 @@ object DlnaRelay {
         up: Upstream,
         isPlaylistCandidate: Boolean,
     ): Boolean {
+        if (up.isLive && url == up.url && !isPlaylistCandidate) {
+            return serveLive(output, method, rangeHeader, up)
+        }
         val isHead = method == "HEAD"
         // Answer HEAD from the probe cache when we have it: an
         // extra upstream connection can trip max-1 accounts.
@@ -1588,6 +1704,7 @@ object DlnaRelay {
         contentLength: Long,
         contentRange: String?,
         isLive: Boolean,
+        connectionClose: Boolean = false,
     ) {
         val head = buildString {
             append("HTTP/1.1 $status $statusText\r\n")
@@ -1597,10 +1714,10 @@ object DlnaRelay {
             } else {
                 append("Transfer-Encoding: chunked\r\n")
             }
-            append(
-                "Accept-Ranges: " +
-                    (if (isLive) "none" else "bytes") + "\r\n",
-            )
+            // Live advertises byte ranges over its finite
+            // length (file illusion); "none" contradicted the
+            // DIDL OP and Samsung refused the stream.
+            append("Accept-Ranges: bytes\r\n")
             if (isLive) {
                 append("realTimeInfo.dlna.org: DLNA.ORG_TLAG=*\r\n")
             }
@@ -1620,7 +1737,11 @@ object DlnaRelay {
                 append("CaptionInfo.sec: $captionUrl\r\n")
             }
             append("Server: Streamora DLNA Relay\r\n")
-            append("Connection: keep-alive\r\n")
+            append(
+                "Connection: " +
+                    (if (connectionClose) "close" else "keep-alive") +
+                    "\r\n",
+            )
             append("\r\n")
         }
         output.write(head.toByteArray(Charsets.US_ASCII))

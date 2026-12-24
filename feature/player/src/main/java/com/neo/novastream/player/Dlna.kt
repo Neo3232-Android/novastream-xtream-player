@@ -28,6 +28,21 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 object Dlna {
 
+    /**
+     * Finite length a live TS cast advertises (v1.2.243).
+     * Samsung renderers HEAD before GET and treat a
+     * Content-Length of 0 (what the relay answered for an
+     * endless live stream) as an empty stream, then show
+     * their error dialog; endless chunked bodies are also
+     * refused. A live cast must look like a file: plausible
+     * length under 2^31 (signed 32-bit firmware math),
+     * aligned to 188-byte TS packets, Accept-Ranges: bytes.
+     * When the advertised length is exhausted the TV
+     * re-requests and the relay serves the live edge again.
+     */
+    const val LIVE_DLNA_LENGTH: Long = 188L * 11_420_000L
+    const val LIVE_DLNA_DURATION_MS: Long = 4L * 60L * 60L * 1000L
+
     data class Device(
         val name: String,
         val location: String,
@@ -215,7 +230,7 @@ object Dlna {
 
     /**
      * Full DLNA protocolInfo with the flags Samsung checks:
-     * OP=11 (time seek AND byte seek) for VOD, OP=00 for live;
+     * OP=11 (time seek AND byte seek) for VOD, OP=01 live;
      * CI=0 (not transcoded); FLAGS streaming + background
      * transfer. OP=01 (byte only, v1.2.94-96) told the TV time
      * seeking was unavailable, and Mohammed's Samsung answered
@@ -226,8 +241,17 @@ object Dlna {
     fun protocolInfoFor(
         url: String, ext: String, isLive: Boolean = false,
     ): String {
-        val op = if (isLive) "00" else "11"
-        return "http-get:*:${mimeFor(url, ext)}:" +
+        val mime = mimeFor(url, ext)
+        // Live TS carries its DLNA profile name and OP=01:
+        // the relay advertises a finite length and answers
+        // byte ranges (file illusion, see LIVE_DLNA_LENGTH),
+        // so claiming byte-seek is honest and matches what
+        // Samsung's own sink list advertises for TS.
+        val pn = if (isLive && mime == "video/mp2t") {
+            "DLNA.ORG_PN=MPEG_TS_HD_NA_ISO;"
+        } else ""
+        val op = if (isLive) "01" else "11"
+        return "http-get:*:$mime:" + pn +
             "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;" +
             "DLNA.ORG_FLAGS=01700000000000000000000000000000"
     }
@@ -243,15 +267,24 @@ object Dlna {
             "<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">" +
                 escapeXml(posterUrl) + "</upnp:albumArtURI>"
         } else ""
-        val duration = if (!isLive && durationMs > 0L) {
-            " duration=\"${formatSeekTime(durationMs)}.000\""
-        } else ""
+        // Live advertises the finite file illusion (length +
+        // plausible duration); a live res with neither reads
+        // as an empty/endless stream Samsung refuses.
+        val duration = when {
+            isLive ->
+                " duration=\"${formatSeekTime(LIVE_DLNA_DURATION_MS)}.000\""
+            durationMs > 0L ->
+                " duration=\"${formatSeekTime(durationMs)}.000\""
+            else -> ""
+        }
         // duration + size + bitrate together are what renderers
         // need to enable seeking (JRiver/Samsung seek reports);
         // duration alone left Samsung's seek disabled.
-        val size = if (!isLive && sizeBytes > 0L) {
-            " size=\"$sizeBytes\""
-        } else ""
+        val size = when {
+            isLive -> " size=\"$LIVE_DLNA_LENGTH\""
+            sizeBytes > 0L -> " size=\"$sizeBytes\""
+            else -> ""
+        }
         val bitrate = if (!isLive && sizeBytes > 0L && durationMs > 0L) {
             " bitrate=\"${sizeBytes * 8 / (durationMs / 1000).coerceAtLeast(1)}\""
         } else ""
@@ -346,6 +379,19 @@ object Dlna {
 
     fun parseTransportStatus(xml: String): String =
         xmlTag(xml, "CurrentTransportStatus").uppercase()
+
+    /**
+     * UPnP SOAP fault detail ("714 Illegal MIME-type" etc.)
+     * for diagnostics: the bare HTTP 500 hid WHY Samsung
+     * rejected live, so every fix was guesswork.
+     */
+    fun parseSoapFault(xml: String): String {
+        val code = xmlTag(xml, "errorCode")
+        val description = xmlTag(xml, "errorDescription")
+            .ifBlank { xmlTag(xml, "faultstring") }
+        return listOf(code, description)
+            .filter { it.isNotBlank() }.joinToString(" ")
+    }
 
     fun soapEnvelope(serviceType: String, action: String, args: String): String =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
@@ -478,9 +524,11 @@ object Dlna {
                 if (!response.isSuccessful || text.contains("Fault", ignoreCase = true) &&
                     text.contains("faultstring", ignoreCase = true)
                 ) {
+                    val fault = parseSoapFault(text)
                     throw IllegalStateException(
-                        "TV rejected $action (HTTP ${response.code}). " +
-                            "Format may be unsupported by this TV."
+                        "TV rejected $action (HTTP ${response.code}" +
+                            (if (fault.isNotBlank()) ", $fault" else "") +
+                            "). Format may be unsupported by this TV."
                     )
                 }
                 text
@@ -533,6 +581,10 @@ object Dlna {
             }.getOrDefault(emptyList())
         } else emptyList()
         val advertised = chooseProtocolInfo(sink, url, ext, isLive)
+        DlnaRelay.noteEvent(
+            "TV sink entries: ${sink.size}; using " +
+                advertised.substringAfter("*:").take(90),
+        )
         // Attempts, most-correct first. Samsung units differ:
         // some want their advertised string, some reject DIDL
         // entirely and only play with empty metadata, some only
@@ -586,6 +638,10 @@ object Dlna {
         var lastError: Exception? = null
         for ((attemptIndex, attempt) in attempts.withIndex()) {
             val (fetchUrl, metadata) = attempt
+            DlnaRelay.noteEvent(
+                "Cast attempt ${attemptIndex + 1}/${attempts.size}" +
+                    if (metadata.isBlank()) " (empty metadata)" else "",
+            )
             try {
                 // Clear any previous (errored) transport first;
                 // Samsung keeps the error dialog state otherwise.
@@ -613,7 +669,7 @@ object Dlna {
                     device.avTransportUrl, AV_TRANSPORT, "Play",
                     "<InstanceID>0</InstanceID><Speed>1</Speed>",
                 )
-                if (awaitPlaying(device)) {
+                if (awaitPlaying(device, isLive)) {
                     if (isLive || startMs <= 5_000L) return true
                     // Resume exactly where he left it: SOAP seek
                     // first, relay clip restart when the TV
@@ -679,10 +735,14 @@ object Dlna {
             advertised,
             protocolInfoFor(relayUrl, ext, isLive = true),
             "http-get:*:video/vnd.dlna.mpeg-tts:" +
-                "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
+                "DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
+                "DLNA.ORG_FLAGS=01700000000000000000000000000000",
+            "http-get:*:video/mpeg:" +
+                "DLNA.ORG_PN=MPEG_TS_HD_NA_ISO;DLNA.ORG_OP=01;" +
+                "DLNA.ORG_CI=0;" +
                 "DLNA.ORG_FLAGS=01700000000000000000000000000000",
             "http-get:*:application/vnd.apple.mpegurl:" +
-                "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
+                "DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
                 "DLNA.ORG_FLAGS=01700000000000000000000000000000",
         ).distinct()
     } else listOf(advertised)
@@ -705,8 +765,11 @@ object Dlna {
      * toward it); false when it errors/stops. Without this the
      * app claimed success while the TV showed its error dialog.
      */
-    private suspend fun awaitPlaying(device: Device): Boolean {
+    private suspend fun awaitPlaying(
+        device: Device, isLive: Boolean = false,
+    ): Boolean {
         var sawTransition = false
+        var lastState = ""
         repeat(14) {
             delay(500L)
             val xml = runCatching {
@@ -717,17 +780,27 @@ object Dlna {
             }.getOrNull() ?: return@repeat
             val state = parseTransportState(xml)
             val status = parseTransportStatus(xml)
+            if (state != lastState) {
+                lastState = state
+                DlnaRelay.noteEvent("TV transport: $state $status")
+            }
+            // Live PLAYING with zero relayed bytes is the TV
+            // showing its error over a dead fetch, not success.
+            val flowing = !isLive ||
+                DlnaRelay.bytesServedTotal() > 65_536L
             when {
-                state == "PLAYING" -> return true
+                state == "PLAYING" && flowing -> return true
                 status.contains("ERROR") -> return false
                 state == "TRANSITIONING" -> sawTransition = true
                 state == "STOPPED" && sawTransition -> return false
-                state == "PAUSED_PLAYBACK" -> return true
+                state == "PAUSED_PLAYBACK" && flowing -> return true
             }
         }
         // Still transitioning after ~7s: slow server, give it the
         // benefit of the doubt rather than restarting playback.
-        return sawTransition
+        // Live only when bytes really flowed.
+        return sawTransition &&
+            (!isLive || DlnaRelay.bytesServedTotal() > 65_536L)
     }
 
     suspend fun pause(device: Device) {
