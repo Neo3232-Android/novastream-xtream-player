@@ -2197,7 +2197,7 @@ internal fun WatchTogetherJoinDialog(
  * (same language as the approved cast-sheet icons). Visual pill
  * is compact; touch target stays 48dp around it.
  */
-@Suppress("FunctionNaming") // Compose convention
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
 internal fun HomeQuickPill(
     text: String,
@@ -2269,7 +2269,7 @@ internal fun HomeQuickPill(
  * distinguishable without clutter. Counts tap through to their
  * section, exactly like the old count cards did.
  */
-@Suppress("FunctionNaming") // Compose convention
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
 internal fun HomeAccountLine(
     account: AccountInfo?,
@@ -2371,7 +2371,7 @@ internal fun HomeAccountLine(
     }
 }
 
-@Suppress("FunctionNaming") // Compose convention
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
 private fun RowScope.AccountSegment(
     weight: Float,
@@ -2391,7 +2391,7 @@ private fun RowScope.AccountSegment(
     )
 }
 
-@Suppress("FunctionNaming") // Compose convention
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
 private fun RowScope.CountSegment(
     count: Int,
@@ -2435,7 +2435,7 @@ private fun RowScope.CountSegment(
     }
 }
 
-@Suppress("FunctionNaming") // Compose convention
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
 private fun SegmentDivider() {
     Box(
