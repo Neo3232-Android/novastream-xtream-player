@@ -880,7 +880,6 @@ object L10n {
         "No similar titles found on your server." to "لم يتم العثور على عناوين مشابهة على خادمك.",
         "On TV" to "على التلفاز",
         "On TV now" to "يُعرض الآن على التلفاز",
-        "Prev channel" to "القناة السابقة",
         "Next channel" to "القناة التالية",
         "Channels" to "القنوات",
         "Hide list" to "إخفاء القائمة",
