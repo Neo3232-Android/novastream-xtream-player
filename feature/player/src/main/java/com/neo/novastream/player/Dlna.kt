@@ -756,21 +756,25 @@ object Dlna {
         title: String,
         posterUrl: String,
     ): Boolean {
-        if (isLive || startMs <= 5_000L) return true
-        val first = runCatching {
-            seekWithFallback(
-                device, startMs, durationMs, ext,
-                title, posterUrl, fromMs = 0L,
-            )
-        }.isSuccess
-        if (first) return true
-        delay(1_500L)
-        return runCatching {
-            seekWithFallback(
-                device, startMs, durationMs, ext,
-                title, posterUrl, fromMs = 0L,
-            )
-        }.isSuccess
+        var resumed = isLive || startMs <= 5_000L
+        if (!resumed) {
+            resumed = runCatching {
+                seekWithFallback(
+                    device, startMs, durationMs, ext,
+                    title, posterUrl, fromMs = 0L,
+                )
+            }.isSuccess
+        }
+        if (!resumed) {
+            delay(1_500L)
+            resumed = runCatching {
+                seekWithFallback(
+                    device, startMs, durationMs, ext,
+                    title, posterUrl, fromMs = 0L,
+                )
+            }.isSuccess
+        }
+        return resumed
     }
 
     /** Pre-warm live upstream before telling TV to play. */
