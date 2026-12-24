@@ -811,6 +811,7 @@ fun CastControls(
 
 /** Approved live cast fit (Mohammed 2026-12-25): icon-only
  *  dark-glass channel orbs with the sheet's Nebula ring. */
+@Suppress("FunctionNaming") // Compose convention
 @Composable
 fun CastChannelOrb(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -844,6 +845,7 @@ fun CastChannelOrb(
 
 /** Approved Channels pill: Aurora fill/border from the app
  *  theme, chosen dots-and-lines medallion, centred as one group. */
+@Suppress("FunctionNaming") // Compose convention
 @Composable
 fun CastChannelsButton(label: String, onClick: () -> Unit) {
     Row(
