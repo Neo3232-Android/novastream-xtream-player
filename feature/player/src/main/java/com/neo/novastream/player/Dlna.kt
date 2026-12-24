@@ -275,7 +275,7 @@ object Dlna {
         } else {
             ""
         }
-        return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
+        return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" """ +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
             "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
             "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\"" + secNs + ">" +
@@ -570,18 +570,8 @@ object Dlna {
         // answer SetAVTransportURI HTTP 500 for the wrong one,
         // so live tries the TV-advertised string, our mp2t,
         // the DLNA mpeg-tts profile, then empty metadata.
-        val protocolVariants = if (isLive) {
-            listOf(
-                advertised,
-                protocolInfoFor(relayUrl, ext, isLive = true),
-                "http-get:*:video/vnd.dlna.mpeg-tts:" +
-                    "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
-                    "DLNA.ORG_FLAGS=01700000000000000000000000000000",
-                "http-get:*:application/vnd.apple.mpegurl:" +
-                    "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
-                    "DLNA.ORG_FLAGS=01700000000000000000000000000000",
-            ).distinct()
-        } else listOf(advertised)
+        val protocolVariants =
+            liveProtocolVariants(advertised, relayUrl, ext, isLive)
         val attempts = fetchUrls.flatMap { fetchUrl ->
             val caption = if (fetchUrl == relayUrl) subtitleUrl else ""
             protocolVariants.mapIndexed { index, protocol ->
@@ -677,6 +667,22 @@ object Dlna {
      * Unreachable/unknown states time out and the caller
      * proceeds — a dead TV must not hang the cast forever.
      */
+    private fun liveProtocolVariants(
+        advertised: String, relayUrl: String, ext: String,
+        isLive: Boolean,
+    ): List<String> = if (isLive) {
+        listOf(
+            advertised,
+            protocolInfoFor(relayUrl, ext, isLive = true),
+            "http-get:*:video/vnd.dlna.mpeg-tts:" +
+                "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
+                "DLNA.ORG_FLAGS=01700000000000000000000000000000",
+            "http-get:*:application/vnd.apple.mpegurl:" +
+                "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
+                "DLNA.ORG_FLAGS=01700000000000000000000000000000",
+        ).distinct()
+    } else listOf(advertised)
+
     private suspend fun awaitTerminal(device: Device) {
         repeat(10) {
             val state = runCatching { transportState(device) }
