@@ -1436,7 +1436,10 @@ object DlnaRelay {
         rangeHeader: String?,
         up: Upstream,
     ): Boolean {
-        if (method == "HEAD") return serveLiveHead(output, up)
+        if (method == "HEAD") {
+            serveLiveHead(output, up)
+            return true
+        }
         val total = Dlna.LIVE_DLNA_LENGTH
         val start = liveRangeStart(rangeHeader)
         val response = runCatching { liveUpstreamCall(up).execute() }
@@ -1447,8 +1450,8 @@ object DlnaRelay {
                         (e.message?.let { " ($it)" } ?: ""),
                 )
                 writeSimple(output, 502, "Bad Gateway")
-            }.getOrNull() ?: return false
-        response.use { resp ->
+            }.getOrNull()
+        response?.use { resp ->
             val body = resp.body
             val upstreamType =
                 body?.contentType()?.toString().orEmpty()
