@@ -1597,7 +1597,13 @@ object DlnaRelay {
             } else {
                 append("Transfer-Encoding: chunked\r\n")
             }
-            append("Accept-Ranges: bytes\r\n")
+            append(
+                "Accept-Ranges: " +
+                    (if (isLive) "none" else "bytes") + "\r\n",
+            )
+            if (isLive) {
+                append("realTimeInfo.dlna.org: DLNA.ORG_TLAG=*\r\n")
+            }
             if (contentRange != null) {
                 append("Content-Range: $contentRange\r\n")
             }

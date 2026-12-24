@@ -2,6 +2,7 @@ package com.neo.novastream.player
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import com.neo.novastream.data.StreamFormat
 import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.MulticastSocket
@@ -167,6 +168,23 @@ object Dlna {
         )
     }
 
+    /**
+     * DLNA live target: Samsung renderers reject HLS
+     * (application/x-mpegURL) at SetAVTransportURI with HTTP
+     * 500 before fetching anything (Mohammed's live channel,
+     * 2026-12-24), while the same Xtream live stream serves
+     * MPEG-TS by extension. DLNA live therefore always uses
+     * the .ts form; phone/Chromecast playback keep HLS.
+     * Non-Xtream HLS (generic M3U) cannot flip and stays HLS.
+     */
+    fun liveTarget(url: String, ext: String, isLive: Boolean): Pair<String, String> {
+        if (!isLive) return url to ext
+        val flipped = PlaybackRecovery.withLiveFormat(
+            url, StreamFormat.TS,
+        )
+        return if (flipped != url) flipped to "ts" else url to ext
+    }
+
     fun escapeXml(value: String): String = value
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         .replace("\"", "&quot;").replace("'", "&apos;")
@@ -263,7 +281,8 @@ object Dlna {
             "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\"" + secNs + ">" +
             "<item id=\"0\" parentID=\"-1\" restricted=\"1\">" +
             "<dc:title>${escapeXml(title)}</dc:title>" +
-            "<upnp:class>object.item.videoItem.movie</upnp:class>" +
+            "<upnp:class>object.item.videoItem" +
+            (if (isLive) "" else ".movie") + "</upnp:class>" +
             poster +
             "<res protocolInfo=\"${escapeXml(protocolInfo)}\"$duration$size$bitrate>" +
             escapeXml(url) + "</res>" + caption + "</item></DIDL-Lite>"
@@ -289,6 +308,11 @@ object Dlna {
             "video/x-mkv" -> listOf("video/x-mkv", "video/x-matroska")
             "video/mp2t" -> listOf(
                 "video/mp2t", "video/vnd.dlna.mpeg-tts", "video/mpeg",
+            )
+            "application/x-mpegURL" -> listOf(
+                "application/x-mpegURL",
+                "application/vnd.apple.mpegurl",
+                "audio/x-mpegurl", "video/mp2t",
             )
             else -> listOf(mime)
         }
@@ -364,9 +388,13 @@ object Dlna {
     fun parseVolume(xml: String): Int =
         xmlTag(xml, "CurrentVolume").toIntOrNull()?.coerceIn(0, 100) ?: -1
 
-    fun formatWarning(url: String, ext: String): String? = when {
+    fun formatWarning(
+        url: String, ext: String, isLive: Boolean = false,
+    ): String? = when {
         url.startsWith("file:") || url.startsWith("content:") ->
             "Downloaded files can't be sent by DLNA — the TV can't reach phone storage."
+        isLive && liveTarget(url, ext, true).second == "ts" ->
+            "Live channels are sent to Samsung as TS for DLNA."
         url.contains(".m3u8", true) ->
             "Many Samsung TVs play HLS over DLNA, but some reject it. " +
                 "MP4 copies are the most reliable."
@@ -537,22 +565,33 @@ object Dlna {
         // without it, then with empty metadata — subtitles must
         // never cost the cast itself. The sidecar only exists on
         // the relay, so the direct-URL attempt never carries it.
+        // Live protocolInfo dialects: Samsung generations
+        // disagree on the TS/HLS MIME they accept in DIDL and
+        // answer SetAVTransportURI HTTP 500 for the wrong one,
+        // so live tries the TV-advertised string, our mp2t,
+        // the DLNA mpeg-tts profile, then empty metadata.
+        val protocolVariants = if (isLive) {
+            listOf(
+                advertised,
+                protocolInfoFor(relayUrl, ext, isLive = true),
+                "http-get:*:video/vnd.dlna.mpeg-tts:" +
+                    "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
+                    "DLNA.ORG_FLAGS=01700000000000000000000000000000",
+                "http-get:*:application/vnd.apple.mpegurl:" +
+                    "DLNA.ORG_OP=00;DLNA.ORG_CI=0;" +
+                    "DLNA.ORG_FLAGS=01700000000000000000000000000000",
+            ).distinct()
+        } else listOf(advertised)
         val attempts = fetchUrls.flatMap { fetchUrl ->
             val caption = if (fetchUrl == relayUrl) subtitleUrl else ""
-            listOf(
+            protocolVariants.mapIndexed { index, protocol ->
                 fetchUrl to didlMetadata(
                     fetchUrl, ext, title, posterUrl, isLive,
-                    durationMs, advertised,
+                    durationMs, protocol,
                     sizeBytes = DlnaRelay.probedTotalBytes,
-                    subtitleUrl = caption,
-                ),
-                fetchUrl to didlMetadata(
-                    fetchUrl, ext, title, posterUrl, isLive,
-                    durationMs, advertised,
-                    sizeBytes = DlnaRelay.probedTotalBytes,
-                ),
-                fetchUrl to "",
-            )
+                    subtitleUrl = if (index == 0) caption else "",
+                )
+            } + (fetchUrl to "")
         }.distinct()
         var lastError: Exception? = null
         for ((attemptIndex, attempt) in attempts.withIndex()) {
@@ -617,11 +656,18 @@ object Dlna {
             }
         }
         throw IllegalStateException(
-            "TV rejected this title over DLNA. Check the relay " +
-                "diagnostics below — if the TV fetched megabytes " +
-                "then stopped, this copy's codec/container " +
-                "doesn't suit the TV; try an MP4/FHD copy. (" +
-                (lastError?.message ?: "unknown") + ")"
+            if (isLive) {
+                "TV rejected this live channel over DLNA. " +
+                    "Check the relay diagnostics below, then " +
+                    "try another copy of the channel. (" +
+                    (lastError?.message ?: "unknown") + ")"
+            } else {
+                "TV rejected this title over DLNA. Check the relay " +
+                    "diagnostics below — if the TV fetched megabytes " +
+                    "then stopped, this copy's codec/container " +
+                    "doesn't suit the TV; try an MP4/FHD copy. (" +
+                    (lastError?.message ?: "unknown") + ")"
+            }
         )
     }
 

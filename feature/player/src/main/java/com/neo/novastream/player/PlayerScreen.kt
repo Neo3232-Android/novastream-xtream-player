@@ -1323,10 +1323,13 @@ fun PlayerScreen(
                 }
                 player.pause()
                 player.stop()
+                val (dlnaUrl, dlnaExt) = Dlna.liveTarget(
+                    activePlaybackUrl, request.ext, liveNow,
+                )
                 val relay = DlnaRelay.start(
                     context = context,
-                    upstreamUrl = activePlaybackUrl,
-                    ext = request.ext,
+                    upstreamUrl = dlnaUrl,
+                    ext = dlnaExt,
                     userAgent = settings.effectiveUserAgent(),
                     headers = request.httpHeaders,
                     isLive = liveNow,
@@ -1334,7 +1337,7 @@ fun PlayerScreen(
                 DlnaRelay.setSubtitle(srtBytes)
                 DlnaRelay.attachCast(
                     device, request.title, durationMs,
-                    ext = request.ext, posterUrl = request.icon,
+                    ext = dlnaExt, posterUrl = request.icon,
                     isLive = liveNow,
                 )
                 DlnaRelay.progressSaver = { pos, dur ->
@@ -1347,9 +1350,9 @@ fun PlayerScreen(
                 runCatching {
                     Dlna.playOn(
                         device = device,
-                        url = activePlaybackUrl,
+                        url = dlnaUrl,
                         relayUrl = relay?.url.orEmpty(),
-                        ext = request.ext,
+                        ext = dlnaExt,
                         title = request.title,
                         posterUrl = request.icon,
                         startMs = request.resumePositionMs,

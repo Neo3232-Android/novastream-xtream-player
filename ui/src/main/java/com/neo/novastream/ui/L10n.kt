@@ -888,6 +888,8 @@ object L10n {
         "Streamora is locked" to "Streamora مقفل",
         "Subtitle look" to "مظهر الترجمة",
         "Tap to play" to "اضغط للتشغيل",
+        "Live channels are sent to Samsung as TS for DLNA." to
+            "تُرسل القنوات المباشرة إلى Samsung بصيغة TS عبر DLNA.",
         "That name is already used on this server." to "هذا الاسم مستخدم بالفعل على هذا الخادم.",
         "The full guide is empty for this channel." to "الدليل الكامل فارغ لهذه القناة.",
         "Tune recommendations" to "توصيات Tune",

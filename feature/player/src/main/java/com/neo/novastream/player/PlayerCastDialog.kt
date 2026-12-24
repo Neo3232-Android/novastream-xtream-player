@@ -438,7 +438,8 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                     fontWeight = FontWeight.ExtraBold,
                                 )
                                 Dlna.formatWarning(
-                                    refs.request.url, refs.request.ext,
+                                    refs.activePlaybackUrl,
+                                    refs.request.ext, refs.isLive,
                                 )?.let {
                                     Text(
                                         L10n.t(it),
@@ -524,11 +525,19 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 // TV fetches (max-1).
                                                 refs.player.pause()
                                                 refs.player.stop()
+                                                // DLNA live = TS:
+                                                // Samsung rejects
+                                                // HLS metadata.
+                                                val (dlnaUrl, dlnaExt) =
+                                                    Dlna.liveTarget(
+                                                        refs.activePlaybackUrl,
+                                                        refs.request.ext,
+                                                        refs.isLive,
+                                                    )
                                                 val relay = DlnaRelay.start(
                                                     context = refs.context,
-                                                    upstreamUrl =
-                                                        refs.activePlaybackUrl,
-                                                    ext = refs.request.ext,
+                                                    upstreamUrl = dlnaUrl,
+                                                    ext = dlnaExt,
                                                     userAgent = refs.settings
                                                         .effectiveUserAgent(),
                                                     headers =
@@ -542,7 +551,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 DlnaRelay.attachCast(
                                                     device, refs.request.title,
                                                     refs.durationMs,
-                                                    ext = refs.request.ext,
+                                                    ext = dlnaExt,
                                                     posterUrl =
                                                         refs.request.icon,
                                                     isLive = refs.isLive,
@@ -587,12 +596,11 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                     runCatching {
                                                         Dlna.playOn(
                                                             device = device,
-                                                            url =
-                                                                refs.activePlaybackUrl,
+                                                            url = dlnaUrl,
                                                             relayUrl = relay
                                                                 ?.url
                                                                 .orEmpty(),
-                                                            ext = refs.request.ext,
+                                                            ext = dlnaExt,
                                                             title =
                                                                 refs.request.title,
                                                             posterUrl =
@@ -711,12 +719,16 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         )
                                     }
                                 }
-                                Row(
+                                Column(
+                                    verticalArrangement =
+                                        Arrangement.spacedBy(4.dp),
+                                ) {
+                                  Row(
                                     verticalAlignment =
                                         Alignment.CenterVertically,
                                     horizontalArrangement =
                                         Arrangement.spacedBy(10.dp),
-                                ) {
+                                  ) {
                                     if (refs.dlnaBusy) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
@@ -759,6 +771,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                             softWrap = false,
                                         )
                                     }
+                                  }
                                     if (refs.dlnaStatus.isNotBlank()) {
                                         Text(
                                             refs.dlnaStatus,
@@ -766,7 +779,8 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 .typography.bodySmall,
                                             color =
                                                 NovaColors.TextSecondary,
-                                            modifier = Modifier.weight(1f),
+                                            modifier =
+                                                Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
