@@ -44,6 +44,10 @@ object Dlna {
     const val LIVE_DLNA_DURATION_MS: Long = 4L * 60L * 60L * 1000L
     private const val SINK_LOG_CHARS = 90
     private const val LIVE_FLOW_BYTES = 65_536L
+    private const val CAST_SETTLE_MS = 150L
+    private const val CAST_POLL_MS = 300L
+    private const val CAST_POLL_TRIES = 24
+    private const val LIVE_RETRY_DELAY_MS = 1_200L
 
     /** Protocol dialect that last worked per TV (control URL),
      *  tried first next cast: no variant guessing, no error
@@ -638,29 +642,11 @@ object Dlna {
                         learnedLiveProtocol[device.avTransportUrl],
                     )
                 }
-        // Pre-warm the live upstream BEFORE telling the TV to
-        // play: first bytes buffered on the phone, TV GET
-        // answered instantly (first-try reliability).
-        if (isLive) {
-            withContext(Dispatchers.IO) {
-                runCatching { DlnaRelay.warmLive() }
-            }
-        }
-        val attempts = fetchUrls.flatMap { fetchUrl ->
-            val caption = if (fetchUrl == relayUrl) subtitleUrl else ""
-            protocolVariants.mapIndexed { index, protocol ->
-                Triple(
-                    fetchUrl,
-                    didlMetadata(
-                        fetchUrl, ext, title, posterUrl, isLive,
-                        durationMs, protocol,
-                        sizeBytes = DlnaRelay.probedTotalBytes,
-                        subtitleUrl = if (index == 0) caption else "",
-                    ),
-                    protocol,
-                )
-            } + Triple(fetchUrl, "", "")
-        }.distinct()
+        warmIfLive(isLive)
+        val attempts = buildCastAttempts(
+            fetchUrls, relayUrl, subtitleUrl, protocolVariants,
+            ext, title, posterUrl, isLive, durationMs,
+        )
         var lastError: Exception? = null
         // Live gets an automatic second pass (best dialect +
         // empty metadata, re-warmed): the manual "try again"
@@ -668,18 +654,7 @@ object Dlna {
         // first tap, before any error reaches him.
         val passes = if (isLive) 2 else 1
         for (pass in 0 until passes) {
-        val passAttempts = if (pass == 0) {
-            attempts
-        } else {
-            DlnaRelay.noteEvent(
-                "Live auto-retry: second pass",
-            )
-            delay(1_200L)
-            withContext(Dispatchers.IO) {
-                runCatching { DlnaRelay.warmLive() }
-            }
-            attempts.take(1) + attempts.takeLast(1)
-        }
+        val passAttempts = castPassAttempts(attempts, pass)
         for ((attemptIndex, attempt) in
             passAttempts.withIndex()) {
             val (fetchUrl, metadata, protocol) = attempt
@@ -699,7 +674,7 @@ object Dlna {
                 if (attemptIndex > 0 || pass > 0) {
                     awaitTerminal(device)
                 } else {
-                    delay(150L)
+                    delay(CAST_SETTLE_MS)
                 }
                 soap(
                     device.avTransportUrl, AV_TRANSPORT,
@@ -763,6 +738,58 @@ object Dlna {
      * Unreachable/unknown states time out and the caller
      * proceeds — a dead TV must not hang the cast forever.
      */
+    /** Pre-warm live upstream before telling TV to play. */
+    private suspend fun warmIfLive(isLive: Boolean) {
+        if (isLive) {
+            withContext(Dispatchers.IO) {
+                runCatching { DlnaRelay.warmLive() }
+            }
+        }
+    }
+
+    private fun buildCastAttempts(
+        fetchUrls: List<String>,
+        relayUrl: String,
+        subtitleUrl: String,
+        protocolVariants: List<String>,
+        ext: String,
+        title: String,
+        posterUrl: String,
+        isLive: Boolean,
+        durationMs: Long,
+    ): List<Triple<String, String, String>> =
+        fetchUrls.flatMap { fetchUrl ->
+            val caption =
+                if (fetchUrl == relayUrl) subtitleUrl else ""
+            protocolVariants.mapIndexed { index, protocol ->
+                Triple(
+                    fetchUrl,
+                    didlMetadata(
+                        fetchUrl, ext, title, posterUrl, isLive,
+                        durationMs, protocol,
+                        sizeBytes = DlnaRelay.probedTotalBytes,
+                        subtitleUrl =
+                            if (index == 0) caption else "",
+                    ),
+                    protocol,
+                )
+            } + Triple(fetchUrl, "", "")
+        }.distinct()
+
+    /** Pass 0 = all dialects; live pass 1 = best + empty. */
+    private suspend fun castPassAttempts(
+        attempts: List<Triple<String, String, String>>,
+        pass: Int,
+    ): List<Triple<String, String, String>> =
+        if (pass == 0) {
+            attempts
+        } else {
+            DlnaRelay.noteEvent("Live auto-retry: second pass")
+            delay(LIVE_RETRY_DELAY_MS)
+            warmIfLive(isLive = true)
+            attempts.take(1) + attempts.takeLast(1)
+        }
+
     private fun rejectionMessage(
         isLive: Boolean, lastError: Exception?,
     ): String = if (isLive) {
@@ -830,8 +857,8 @@ object Dlna {
     ): Boolean {
         var sawTransition = false
         var lastState = ""
-        repeat(24) {
-            delay(300L)
+        repeat(CAST_POLL_TRIES) {
+            delay(CAST_POLL_MS)
             val xml = runCatching {
                 soap(
                     device.avTransportUrl, AV_TRANSPORT,

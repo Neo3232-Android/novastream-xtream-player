@@ -548,10 +548,12 @@ object DlnaRelay {
      * when bytes are flowing and held ready for the TV.
      */
     fun warmLive(): Boolean {
-        val up = upstream ?: return false
-        if (!up.isLive) return false
+        val up = upstream
+        var warmed = false
+        if (up == null || !up.isLive) return false
         discardWarmedLive()
         repeat(LIVE_WARM_TRIES) { attempt ->
+            if (warmed) return@repeat
             val response = runCatching {
                 liveUpstreamCall(up).execute()
             }.getOrNull()
@@ -580,7 +582,7 @@ object DlnaRelay {
                             humanBytes(prefix.size.toLong()) +
                             " ready for TV",
                     )
-                    return true
+                    warmed = true
                 }
                 runCatching { response.close() }
             } else {
@@ -590,11 +592,11 @@ object DlnaRelay {
                 )
                 runCatching { response?.close() }
             }
-            if (attempt < LIVE_WARM_TRIES - 1) {
+            if (!warmed && attempt < LIVE_WARM_TRIES - 1) {
                 Thread.sleep(LIVE_WARM_RETRY_MS)
             }
         }
-        return false
+        return warmed
     }
     private val bytesServed = AtomicLong(0L)
     private val tvRequests = AtomicLong(0L)
@@ -1509,6 +1511,73 @@ object DlnaRelay {
         return call
     }
 
+    private fun serveWarmedLive(
+        output: BufferedOutputStream,
+        rangeHeader: String?,
+        up: Upstream,
+        warmed: WarmedLive,
+    ) {
+        val total = Dlna.LIVE_DLNA_LENGTH
+        val start = liveRangeStart(rangeHeader)
+        warmed.response.use { resp ->
+            val length = total - start
+            val ranged = rangeHeader != null
+            writeHeaders(
+                output,
+                if (ranged) 206 else 200,
+                if (ranged) "Partial Content" else "OK",
+                Dlna.mimeFor(up.url, up.ext), length,
+                if (ranged) {
+                    "bytes $start-${total - 1}/$total"
+                } else null,
+                isLive = true,
+                connectionClose = true,
+            )
+            output.write(warmed.prefix)
+            output.flush()
+            val served = warmed.prefix.size + copyStream(
+                resp.body!!.byteStream(), output, 0L,
+                length - warmed.prefix.size,
+                flushEach = true,
+            )
+            bytesServed.addAndGet(served)
+            output.flush()
+            log("Sent live ${humanBytes(served)} to TV (warmed)")
+        }
+    }
+
+    /** Cold fetch with transparent retry (max-1 slot freeing). */
+    private fun fetchLiveWithRetry(
+        up: Upstream,
+    ): okhttp3.Response? {
+        var response: okhttp3.Response? = null
+        repeat(LIVE_WARM_TRIES) { attempt ->
+            if (response != null) return@repeat
+            val candidate = runCatching {
+                liveUpstreamCall(up).execute()
+            }.onFailure { e ->
+                log(
+                    "Live server fetch failed: " +
+                        e.javaClass.simpleName +
+                        (e.message?.let { " ($it)" } ?: ""),
+                )
+            }.getOrNull()
+            if (candidate != null && candidate.isSuccessful) {
+                response = candidate
+            } else {
+                log(
+                    "Live fetch attempt ${attempt + 1} " +
+                        "answered ${candidate?.code ?: "no reply"}",
+                )
+                runCatching { candidate?.close() }
+                if (attempt < LIVE_WARM_TRIES - 1) {
+                    Thread.sleep(LIVE_WARM_RETRY_MS)
+                }
+            }
+        }
+        return response
+    }
+
     private fun serveLive(
         output: BufferedOutputStream,
         method: String,
@@ -1528,60 +1597,11 @@ object DlnaRelay {
         }
         if (warmed != null) {
             warmedLive = null
-            warmed.response.use { resp ->
-                val length = total - start
-                val ranged = rangeHeader != null
-                writeHeaders(
-                    output,
-                    if (ranged) 206 else 200,
-                    if (ranged) "Partial Content" else "OK",
-                    Dlna.mimeFor(up.url, up.ext), length,
-                    if (ranged) {
-                        "bytes $start-${total - 1}/$total"
-                    } else null,
-                    isLive = true,
-                    connectionClose = true,
-                )
-                output.write(warmed.prefix)
-                output.flush()
-                val served = warmed.prefix.size + copyStream(
-                    resp.body!!.byteStream(), output, 0L,
-                    length - warmed.prefix.size,
-                    flushEach = true,
-                )
-                bytesServed.addAndGet(served)
-                output.flush()
-                log("Sent live ${humanBytes(served)} to TV (warmed)")
-            }
+            serveWarmedLive(output, rangeHeader, up, warmed)
             return false
         }
         discardWarmedLive()
-        // Cold path with transparent retry: a 403/5xx while the
-        // max-1 slot frees must not reach the TV as an error.
-        var response: okhttp3.Response? = null
-        repeat(LIVE_WARM_TRIES) { attempt ->
-            val candidate = runCatching {
-                liveUpstreamCall(up).execute()
-            }.onFailure { e ->
-                log(
-                    "Live server fetch failed: " +
-                        e.javaClass.simpleName +
-                        (e.message?.let { " ($it)" } ?: ""),
-                )
-            }.getOrNull()
-            if (candidate != null && candidate.isSuccessful) {
-                response = candidate
-                return@repeat
-            }
-            log(
-                "Live fetch attempt ${attempt + 1} answered " +
-                    "${candidate?.code ?: "no reply"}",
-            )
-            runCatching { candidate?.close() }
-            if (attempt < LIVE_WARM_TRIES - 1) {
-                Thread.sleep(LIVE_WARM_RETRY_MS)
-            }
-        }
+        val response = fetchLiveWithRetry(up)
         if (response == null) {
             writeSimple(output, 502, "Bad Gateway")
         }
