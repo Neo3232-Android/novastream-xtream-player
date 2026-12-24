@@ -558,16 +558,19 @@ fun CastControls(
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = if (isLive) {
+                Arrangement.Center
+            } else {
+                Arrangement.spacedBy(10.dp)
+            },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isLive && channelNames.size > 1) {
-                CastPillButton(
-                    label = "Prev channel",
-                    icon = Icons.Filled.SkipPrevious,
-                    modifier = Modifier.weight(1f),
-                    enabled = true,
+                CastChannelOrb(
+                    icon = Icons.Filled.KeyboardArrowDown,
+                    description = "Previous channel",
                 ) { onPrevChannel() }
+                Spacer(Modifier.width(36.dp))
             } else if (!isLive) {
             CastPillButton(
                 label = "-10s",
@@ -580,9 +583,16 @@ fun CastControls(
             }
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(if (isLive) 64.dp else 58.dp)
+                    .shadow(
+                        if (isLive) 14.dp else 0.dp,
+                        CircleShape,
+                        clip = false,
+                        ambientColor = NovaColors.Magenta,
+                        spotColor = NovaColors.Cyan,
+                    )
                     .clip(CircleShape)
-                    .background(NovaColors.accentGradient)
+                    .background(NovaColors.accentGradientDiagonal)
                     .clickable { onTogglePlayPause() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -602,11 +612,10 @@ fun CastControls(
                 )
             }
             if (isLive && channelNames.size > 1) {
-                CastPillButton(
-                    label = "Next channel",
-                    icon = Icons.Filled.SkipNext,
-                    modifier = Modifier.weight(1f),
-                    enabled = true,
+                Spacer(Modifier.width(36.dp))
+                CastChannelOrb(
+                    icon = Icons.Filled.KeyboardArrowUp,
+                    description = "Next channel",
                 ) { onNextChannel() }
             } else if (!isLive) {
                 CastPillButton(
@@ -658,15 +667,12 @@ fun CastControls(
             }
         }
         if (channelNames.size > 1) {
-            CastPillButton(
+            CastChannelsButton(
                 label = if (showChannelList) {
                     "Hide list"
                 } else {
                     "Channels"
                 },
-                icon = Icons.Filled.List,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = true,
             ) { showChannelList = !showChannelList }
             if (showChannelList) {
                 Column(
@@ -790,7 +796,7 @@ fun CastControls(
                     RoundedCornerShape(50),
                 )
                 .clickable { onStop() }
-                .padding(vertical = 12.dp),
+                .padding(vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(L10n.t("Stop · resume on phone"),
@@ -800,6 +806,85 @@ fun CastControls(
                 softWrap = false,
             )
         }
+    }
+}
+
+/** Approved live cast fit (Mohammed 2026-12-25): icon-only
+ *  dark-glass channel orbs with the sheet's Nebula ring. */
+@Composable
+fun CastChannelOrb(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(54.dp)
+            .shadow(
+                10.dp,
+                CircleShape,
+                clip = false,
+                ambientColor = NovaColors.Magenta,
+                spotColor = NovaColors.Cyan,
+            )
+            .clip(CircleShape)
+            .background(NovaColors.InkCardSoft)
+            .border(1.5.dp, NovaColors.accentGradient, CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = L10n.t(description),
+            tint = Color.White,
+            modifier = Modifier.size(34.dp),
+        )
+    }
+}
+
+/** Approved Channels pill: Aurora fill/border from the app
+ *  theme, chosen dots-and-lines medallion, centred as one group. */
+@Composable
+fun CastChannelsButton(label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .clip(RoundedCornerShape(50))
+            .background(NovaColors.auroraButtonFill)
+            .border(
+                1.5.dp,
+                NovaColors.auroraButtonBorder,
+                RoundedCornerShape(50),
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(NovaColors.accentGradientDiagonal),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.List,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(23.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            L10n.t(label),
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 17.sp,
+            color = NovaColors.TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
