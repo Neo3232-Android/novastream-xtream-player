@@ -275,7 +275,7 @@ object Dlna {
         } else {
             ""
         }
-        return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" """ +
+        return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
             "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
             "xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\"" + secNs + ">" +
@@ -646,18 +646,7 @@ object Dlna {
             }
         }
         throw IllegalStateException(
-            if (isLive) {
-                "TV rejected this live channel over DLNA. " +
-                    "Check the relay diagnostics below, then " +
-                    "try another copy of the channel. (" +
-                    (lastError?.message ?: "unknown") + ")"
-            } else {
-                "TV rejected this title over DLNA. Check the relay " +
-                    "diagnostics below — if the TV fetched megabytes " +
-                    "then stopped, this copy's codec/container " +
-                    "doesn't suit the TV; try an MP4/FHD copy. (" +
-                    (lastError?.message ?: "unknown") + ")"
-            }
+            rejectionMessage(isLive, lastError),
         )
     }
 
@@ -667,6 +656,21 @@ object Dlna {
      * Unreachable/unknown states time out and the caller
      * proceeds — a dead TV must not hang the cast forever.
      */
+    private fun rejectionMessage(
+        isLive: Boolean, lastError: Exception?,
+    ): String = if (isLive) {
+        "TV rejected this live channel over DLNA. " +
+            "Check the relay diagnostics below, then " +
+            "try another copy of the channel. (" +
+            (lastError?.message ?: "unknown") + ")"
+    } else {
+        "TV rejected this title over DLNA. Check the relay " +
+            "diagnostics below — if the TV fetched megabytes " +
+            "then stopped, this copy's codec/container " +
+            "doesn't suit the TV; try an MP4/FHD copy. (" +
+            (lastError?.message ?: "unknown") + ")"
+    }
+
     private fun liveProtocolVariants(
         advertised: String, relayUrl: String, ext: String,
         isLive: Boolean,
