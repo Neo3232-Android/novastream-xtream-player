@@ -57,6 +57,7 @@ object DlnaRelay {
     private const val DEFAULT_CAPACITY = 4096
     private const val ID_BYTES = 16
     private const val REGISTRY_INITIAL_CAPACITY = 16
+    private const val DIAGNOSTIC_LINES = 14
 
 
     data class Session(val url: String, val token: String)
@@ -542,7 +543,7 @@ object DlnaRelay {
         if (events.isEmpty()) return ""
         val summary = "TV requests: ${tvRequests.get()} · " +
             "relayed: ${humanBytes(bytesServed.get())}"
-        return (events.takeLast(14) + summary).joinToString("\n")
+        return (events.takeLast(DIAGNOSTIC_LINES) + summary).joinToString("\n")
     }
 
     val isRunning: Boolean get() = serverSocket != null
@@ -1400,24 +1401,22 @@ object DlnaRelay {
      * the TV's Range upstream and never answers chunked —
      * raw TS with a real Content-Length, connection close.
      */
-    private fun serveLive(
-        output: BufferedOutputStream,
-        method: String,
-        rangeHeader: String?,
-        up: Upstream,
+    private fun serveLiveHead(
+        output: BufferedOutputStream, up: Upstream,
     ): Boolean {
-        val total = Dlna.LIVE_DLNA_LENGTH
-        val mime = Dlna.mimeFor(up.url, up.ext)
-        if (method == "HEAD") {
-            writeHeaders(
-                output, 200, "OK", mime, total, null,
-                isLive = true,
-            )
-            output.flush()
-            log("Live HEAD answered length ${humanBytes(total)}")
-            return true
-        }
-        val start = liveRangeStart(rangeHeader)
+        writeHeaders(
+            output, 200, "OK", Dlna.mimeFor(up.url, up.ext),
+            Dlna.LIVE_DLNA_LENGTH, null, isLive = true,
+        )
+        output.flush()
+        log(
+            "Live HEAD answered length " +
+                humanBytes(Dlna.LIVE_DLNA_LENGTH),
+        )
+        return true
+    }
+
+    private fun liveUpstreamCall(up: Upstream): Call {
         val requestBuilder = Request.Builder().url(up.url)
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
@@ -1428,14 +1427,27 @@ object DlnaRelay {
         activeCall.getAndSet(call)?.let { previous ->
             if (previous !== call) runCatching { previous.cancel() }
         }
-        val response = try {
-            call.execute()
-        } catch (e: Exception) {
-            log("Live server fetch failed: ${e.javaClass.simpleName}" +
-                (e.message?.let { " ($it)" } ?: ""))
-            writeSimple(output, 502, "Bad Gateway")
-            return false
-        }
+        return call
+    }
+
+    private fun serveLive(
+        output: BufferedOutputStream,
+        method: String,
+        rangeHeader: String?,
+        up: Upstream,
+    ): Boolean {
+        if (method == "HEAD") return serveLiveHead(output, up)
+        val total = Dlna.LIVE_DLNA_LENGTH
+        val start = liveRangeStart(rangeHeader)
+        val response = runCatching { liveUpstreamCall(up).execute() }
+            .onFailure { e ->
+                log(
+                    "Live server fetch failed: " +
+                        e.javaClass.simpleName +
+                        (e.message?.let { " ($it)" } ?: ""),
+                )
+                writeSimple(output, 502, "Bad Gateway")
+            }.getOrNull() ?: return false
         response.use { resp ->
             val body = resp.body
             val upstreamType =
@@ -1447,29 +1459,29 @@ object DlnaRelay {
             )
             if (!resp.isSuccessful || body == null) {
                 writeSimple(output, 502, "Bad Gateway")
-                return false
+            } else {
+                val length = total - start
+                val ranged = rangeHeader != null
+                writeHeaders(
+                    output,
+                    if (ranged) 206 else 200,
+                    if (ranged) "Partial Content" else "OK",
+                    Dlna.mimeFor(up.url, up.ext), length,
+                    if (ranged) {
+                        "bytes $start-${total - 1}/$total"
+                    } else null,
+                    isLive = true,
+                    connectionClose = true,
+                )
+                val served = copyStream(
+                    body.byteStream(), output, 0L, length,
+                )
+                bytesServed.addAndGet(served)
+                output.flush()
+                log("Sent live ${humanBytes(served)} to TV")
             }
-            val length = total - start
-            val ranged = rangeHeader != null
-            writeHeaders(
-                output,
-                if (ranged) 206 else 200,
-                if (ranged) "Partial Content" else "OK",
-                mime, length,
-                if (ranged) {
-                    "bytes $start-${total - 1}/$total"
-                } else null,
-                isLive = true,
-                connectionClose = true,
-            )
-            val served = copyStream(
-                body.byteStream(), output, 0L, length,
-            )
-            bytesServed.addAndGet(served)
-            output.flush()
-            log("Sent live ${humanBytes(served)} to TV")
-            return false
         }
+        return false
     }
 
     private fun serveUpstream(
