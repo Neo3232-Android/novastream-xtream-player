@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -59,8 +58,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AccountInfo
@@ -451,54 +448,6 @@ private fun RowScope.AccountStat(
             }
         }
     }
-}
-
-@Suppress("FunctionNaming", "MagicNumber")
-@Composable
-private fun StatDivider() {
-    Box(
-        Modifier.width(1.dp).height(36.dp)
-            .background(Color.White.copy(alpha = 0.14f))
-    )
-}
-
-@Suppress("FunctionNaming", "MagicNumber")
-@Composable
-private fun PanelText(
-    text: String,
-    color: Color,
-    fontSize: TextUnit,
-    fontWeight: FontWeight,
-    modifier: Modifier = Modifier,
-    letterSpacing: TextUnit = 0.sp,
-) {
-    Text(
-        text, color = color, fontSize = fontSize,
-        lineHeight = fontSize * 1.12f, letterSpacing = letterSpacing,
-        fontWeight = fontWeight, maxLines = 1, softWrap = false,
-        overflow = TextOverflow.Ellipsis, modifier = modifier,
-    )
-}
-
-@Suppress("MagicNumber")
-private fun expiryDays(account: AccountInfo?): Int? =
-    account?.takeIf { it.expDate > 0 }?.let {
-        ((it.expDate * 1000L - System.currentTimeMillis()) / 86_400_000L).toInt()
-    }
-
-@Suppress("MagicNumber")
-private fun expiryFraction(account: AccountInfo?, days: Int?): Float = when {
-    account == null || account.expDate <= 0 || days == null -> 1f
-    days <= 0 -> 0f
-    else -> (days / 30f).coerceIn(0.04f, 1f)
-}
-
-private fun expiryDaysText(days: Int?): String = when {
-    days == null -> L10n.t("Unlimited")
-    days < 0 -> L10n.t("Expired")
-    days == 0 -> L10n.t("Expires today")
-    days == 1 -> L10n.t("1 day left")
-    else -> L10n.t("$days days left")
 }
 
 /** Smooth curved sand clock: no sharp X-shaped glass edges. */
