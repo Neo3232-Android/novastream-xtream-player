@@ -34,8 +34,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 255
-        versionName = "1.2.251"
+        versionCode = 256
+        versionName = "1.2.252"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping

@@ -552,24 +552,31 @@ fun HomeScreen(
                         else -> "Good night"
                     }
                     androidx.compose.foundation.layout.BoxWithConstraints {
+                        // Option A (2026-12-25): greeting fitted a
+                        // touch smaller, and it must shrink (then
+                        // ellipsize) inside its own column -- never
+                        // overflow toward the refresh orb. The old
+                        // 0.7 floor + Visible overflow let long /
+                        // large-text greetings reach the button.
                         val base = MaterialTheme.typography.headlineSmall
                             .copy(fontWeight = FontWeight.ExtraBold)
+                            .let { it.copy(fontSize = it.fontSize * 0.95f) }
                         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
                         val density = androidx.compose.ui.platform.LocalDensity.current
-                        val measured = remember(greeting, base) {
+                        val measured = remember(greeting, base, density) {
                             measurer.measure(greeting, base, maxLines = 1, softWrap = false)
                                 .size.width
                         }
                         val available = with(density) { maxWidth.toPx() }
                         val fit = if (measured > 0 && available > 0) {
-                            (available / measured).coerceIn(0.7f, 1f)
+                            (available / measured).coerceIn(0.55f, 1f)
                         } else 1f
                         Text(
                             greeting,
                             style = base.copy(fontSize = base.fontSize * fit),
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Visible,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     val homeAccount = catalog?.account ?: state.homeAccount
@@ -618,14 +625,22 @@ fun HomeScreen(
                         }
                     }
                 }
+                // Option A (2026-12-25): guaranteed clean gap
+                // between greeting/name column and refresh orb,
+                // whichever greeting, language or font scale.
+                Spacer(Modifier.width(12.dp))
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
                     contentDescription = L10n.t("Refresh catalog"),
                     onClick = { vm.refreshCatalog() },
                     // Same colour as the profile icon beside it.
+                    // Visible orb smaller (44 -> 40dp); the
+                    // component keeps a full 48dp tap target.
                     tint = NovaColors.Magenta,
+                    size = 40.dp,
+                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(6.dp))
                 // Viewer avatar (same 48dp slot the profile icon
                 // had): tap = who's watching / switch viewer.
                 Box(
@@ -641,9 +656,11 @@ fun HomeScreen(
                         .clickable { onProfiles() },
                     contentAlignment = Alignment.Center,
                 ) {
+                    // Option A: visible orb 44 -> 40dp to match
+                    // refresh; 48dp tap slot above unchanged.
                     ViewerAvatar(
                         viewer = state.activeViewer,
-                        size = 44.dp,
+                        size = 40.dp,
                         selected = true,
                     )
                 }
