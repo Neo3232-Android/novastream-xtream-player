@@ -543,6 +543,18 @@ fun HeroCarousel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Balanced ambient glow (v1.2.255, Mohammed):
+                    // smooth light behind the exact card design,
+                    // breathing/drifting, touch-reactive. Outside
+                    // the cover-flow layer so the light stays put
+                    // while the card transforms; dims off-centre.
+                    .featuredAmbientGlow {
+                        runCatching {
+                            kotlin.math.abs(
+                                pagerState.getOffsetDistanceInPages(page)
+                            )
+                        }.getOrDefault(0f)
+                    }
                     .graphicsLayer {
                         // Cover-flow feel, draw-phase only, no alpha
                         // (alpha forces an offscreen layer per page).
