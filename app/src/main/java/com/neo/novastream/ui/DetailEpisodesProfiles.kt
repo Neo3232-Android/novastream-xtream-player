@@ -603,23 +603,34 @@ internal fun EpisodeRow(
             verticalAlignment = Alignment.Top,
         ) {
             Box {
-                PosterImage(
-                    url = episode.icon,
-                    type = ContentType.SERIES,
-                    // Stylish titled fallback if no still/art
-                    // exists anywhere — never the plain green
-                    // TV placeholder (Harry Potter S1E1).
-                    title = episode.title,
-                    thumb = true,
-                    // Own still first; canonical series
-                    // backdrop/poster when still missing/dead.
-                    fallbackArt = seriesItem != null,
-                    fallbackItem = seriesItem,
-                    identityFirst = false,
-                    modifier = Modifier
-                        .size(width = 104.dp, height = 64.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                )
+                // Batch 4/6: one still URL decided in :data
+                // (own still, else series-record backdrop —
+                // E1 with no still paints the same record
+                // picture as the hero). Stylish titled
+                // monogram if no art exists anywhere — never
+                // the plain green TV placeholder.
+                if (seriesItem != null) {
+                    EpisodeStillImage(
+                        seriesItem = seriesItem,
+                        episodeIcon = episode.icon,
+                        season = episode.season,
+                        episodeNum = episode.episodeNum,
+                        title = episode.title,
+                        modifier = Modifier
+                            .size(width = 104.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                } else {
+                    PosterImage(
+                        url = episode.icon,
+                        type = ContentType.SERIES,
+                        title = episode.title,
+                        thumb = true,
+                        modifier = Modifier
+                            .size(width = 104.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                }
                 // Watched toggle on the thumbnail corner: same card
                 // height/layout as the approved episode design.
                 Box(

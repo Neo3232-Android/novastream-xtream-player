@@ -66,7 +66,21 @@ object DataUiBridge : UiDataBridge {
     override fun artDecision(
         item: StreamItem,
         slot: ArtSlot,
-    ): UiArtDecision = ArtRecordSnapshot.decision(item, slot)
+        providerTrusted: Boolean,
+    ): UiArtDecision = ArtRecordSnapshot.decision(
+        item, slot, providerTrusted,
+    )
+
+    override fun episodeStillDecision(
+        series: StreamItem,
+        episodeIcon: String,
+        season: Int,
+        episodeNum: Int,
+        providerTrusted: Boolean,
+    ): UiArtDecision = ArtRecordSnapshot.episodeDecision(
+        series, episodeIcon, season, episodeNum,
+        providerTrusted,
+    )
 
     override fun requestArtRecord(item: StreamItem) =
         ArtRecordResolver.request(item)

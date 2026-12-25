@@ -176,10 +176,11 @@ fun ItemGridCard(
     // rating chip in the meta row.
     rank: Int? = null,
     showFavorite: Boolean = true,
-    // Canonical Art Record: Home (batch 2) and Browse/
-    // My List/Downloads grids (batch 3) pass true
-    // (single-URL ArtImage, reserved 2:3 slot); detail
-    // related/Actor/Kids keep PosterImage until batch 4.
+    // Canonical Art Record: Home (batch 2), Browse/
+    // My List/Downloads grids (batch 3) and detail
+    // Franchise/More Like This (batch 4) pass true
+    // (single-URL ArtImage, reserved 2:3 slot);
+    // Actor/Kids keep PosterImage for now.
     useArtRecord: Boolean = false,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }

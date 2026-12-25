@@ -278,24 +278,27 @@ internal fun DownloadedEpisodeCard(
         Column {
             Row(verticalAlignment = Alignment.Top) {
                 Box {
-                    PosterImage(
-                        url = cachedEpisode?.icon?.ifBlank { null }
-                            ?: entry.poster.ifBlank { fallbackPoster },
-                        type = ContentType.SERIES,
+                    // Batch 4/6: same one-URL still decision
+                    // as detail episodes (own still, else
+                    // series-record backdrop/poster).
+                    EpisodeStillImage(
+                        seriesItem =
+                            com.neo.novastream.data.StreamItem(
+                                id = entry.itemId,
+                                name = entry.title,
+                                icon = entry.poster
+                                    .ifBlank { fallbackPoster },
+                                type = ContentType.SERIES,
+                                canonicalId = entry.canonicalId,
+                                releaseDate =
+                                    if (entry.releaseYear > 0) {
+                                        entry.releaseYear.toString()
+                                    } else "",
+                            ),
+                        episodeIcon = cachedEpisode?.icon.orEmpty(),
+                        season = season,
+                        episodeNum = episodeNum,
                         title = entry.title,
-                        thumb = true,
-                        fallbackArt = true,
-                        fallbackItem = com.neo.novastream.data.StreamItem(
-                            id = entry.itemId,
-                            name = entry.title,
-                            icon = entry.poster,
-                            type = ContentType.SERIES,
-                            canonicalId = entry.canonicalId,
-                            releaseDate = if (entry.releaseYear > 0) {
-                                entry.releaseYear.toString()
-                            } else "",
-                        ),
-                        identityFirst = false,
                         modifier = Modifier
                             .size(width = 104.dp, height = 64.dp)
                             .clip(RoundedCornerShape(8.dp)),

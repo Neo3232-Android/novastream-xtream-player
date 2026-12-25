@@ -334,7 +334,13 @@ def check_guard_sync(diff, changed, test_files, relevant=None):
             if tf in changed_set:
                 continue
             text = (ROOT / tf).read_text(errors="ignore")
-            if re.search(rf"(?<![\d.]){re.escape(old)}(?![\d.])", text):
+            # 0.5f (removed aspect clamp) must not match an
+            # unrelated 0.5s comment: optional float suffix,
+            # then no letter/digit/dot may follow.
+            if re.search(
+                rf"(?<![\d.]){re.escape(old)}[fF]?(?![\d.a-zA-Z])",
+                text,
+            ):
                 fail(f"stale guard: main value {old} changed "
                      f"(now {sorted(added) or 'removed'}) but {tf} still "
                      f"expects {old} and was not updated in this diff")
@@ -500,6 +506,41 @@ def self_test():
     clean_ok = not FAILURES
     cases.append(("clean-change-passes", clean_ok, list(FAILURES)))
     print(f"self-test clean-change-passes: {'OK' if clean_ok else 'FAILED'}")
+    # 8. Removed 0.5f must not stale-match an unrelated 0.5s
+    # comment in a relevant test (batch 4 false positive).
+    FAILURES, WARNINGS = [], []
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        for rel, content in {
+            "ui/src/main/java/Glow.kt":
+                "object Glow { val a = 1 }\n",
+            "app/src/test/java/GlowTest.kt":
+                "class GlowTest { // ~0.5s budget\n"
+                " fun t() { assert(Glow.a == 1) } }\n",
+            "app/build.gradle.kts": 'versionName = "1.2.266"\n',
+        }.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content)
+        old_root = ROOT
+        globals()["ROOT"] = root
+        try:
+            audit(
+                ["ui/src/main/java/Glow.kt",
+                 "app/build.gradle.kts"],
+                "+++ b/ui/src/main/java/Glow.kt\n"
+                "-    val aspect = x.coerceIn(0.5f, 2.4f)\n"
+                '+++ b/app/build.gradle.kts\n'
+                '+versionName = "1.2.266"\n',
+            )
+        finally:
+            globals()["ROOT"] = old_root
+    unit_ok = not FAILURES
+    cases.append(("unit-suffix-not-stale", unit_ok, list(FAILURES)))
+    print(
+        "self-test unit-suffix-not-stale: "
+        f"{'OK' if unit_ok else 'FAILED'}"
+    )
 
     missed = [n for n, ok, _ in cases if not ok]
     if missed:

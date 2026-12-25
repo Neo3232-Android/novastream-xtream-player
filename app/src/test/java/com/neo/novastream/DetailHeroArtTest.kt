@@ -1,209 +1,199 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.ArtRecords
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.StreamItem
 import com.neo.novastream.ui.canonicalTypeMismatch
-import com.neo.novastream.ui.detailArtCandidates
-import com.neo.novastream.ui.detailHeroPredictedWideBanner
-import com.neo.novastream.ui.stableHeroCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v1.2.172 wide detail hero banner: only wide-only art (a
- * landscape backdrop fallback with no portrait poster, e.g.
- * True Love in Disguise) gets the full-width banner below the
- * back button. Portrait titles keep the small centred poster.
+ * Detail hero art, batch 4/6 Canonical Art Record: the
+ * banner-vs-small-poster shape and the one hero URL are
+ * decided in :data from the record (UiArtDecision.wideArt),
+ * replacing the WideArtImage candidate/aspect state machine.
+ * Wide-only art (v1.2.172 preview) still gets the full-width
+ * banner; portrait titles keep the small centred poster.
  */
 class DetailHeroArtTest {
 
-    private fun predicted(
+    private fun item(
+        id: String = "1",
+        name: String = "True Love in Disguise",
         icon: String = "",
         backdrop: String = "",
-        fetchedPoster: String = "",
-        fetchedBackdrop: String = "",
-        fetchPending: Boolean = false,
-        knownAspects: Map<String, Float> = emptyMap(),
-    ): Boolean = detailHeroPredictedWideBanner(
-        icon = icon,
-        backdrop = backdrop,
-        fetchedPoster = fetchedPoster,
-        fetchedBackdrop = fetchedBackdrop,
-        fetchPending = fetchPending,
-        knownAspects = knownAspects,
+        canonicalId: String = "",
+        type: ContentType = ContentType.VOD,
+    ) = StreamItem(
+        id = id, name = name, icon = icon, backdrop = backdrop,
+        type = type, canonicalId = canonicalId,
+    )
+
+    private fun record(
+        poster: String = "",
+        backdrop: String = "",
+        source: String = ArtRecords.SOURCE_CANONICAL,
+    ) = ArtRecords.Record(
+        identityKey = "cid|VOD|imdb:tt0000001",
+        posterPath = poster,
+        backdropPath = backdrop,
+        source = source,
+        confidence = 90,
+        resolvedAt = 1L,
+    )
+
+    private fun decide(
+        item: StreamItem,
+        record: ArtRecords.Record?,
+        loaded: Boolean = true,
+        trusted: Boolean = true,
+    ) = ArtRecords.decide(
+        item, "p1", record, loaded,
+        ArtSlot.POSTER_DETAIL, providerTrusted = trusted,
     )
 
     @Test
-    fun fetchedBackdropOnlyIsWideBanner() {
-        // True Love in Disguise: no server poster, no fetched
-        // portrait poster, only the wide TMDB backdrop.
-        assertTrue(predicted(fetchedBackdrop = "https://img/backdrop.jpg"))
-    }
-
-    @Test
-    fun serverBackdropOnlyIsWideBanner() {
-        assertTrue(predicted(backdrop = "https://img/backdrop.jpg"))
-    }
-
-    @Test
-    fun serverPosterStaysSmallPortrait() {
-        assertFalse(
-            predicted(
-                icon = "https://img/poster.jpg",
-                fetchedBackdrop = "https://img/backdrop.jpg",
-            )
+    fun backdropOnlyRecordIsWideBanner() {
+        val d = decide(
+            item(canonicalId = "imdb:tt0000001"),
+            record(backdrop = "/back.jpg"),
+        )
+        assertTrue(d.wideArt)
+        assertEquals(16f / 9f, d.aspect, 0.001f)
+        assertEquals(
+            "https://image.tmdb.org/t/p/w780/back.jpg", d.url,
         )
     }
 
     @Test
-    fun fetchedPosterBeatsBackdropAndStaysPortrait() {
-        assertFalse(
-            predicted(
-                fetchedPoster = "https://img/poster.jpg",
-                backdrop = "https://img/server-backdrop.jpg",
-                fetchedBackdrop = "https://img/backdrop.jpg",
-            )
+    fun posterRecordStaysSmallPortraitSharperThanGrid() {
+        val d = decide(
+            item(canonicalId = "imdb:tt0000001"),
+            record(poster = "/p.jpg", backdrop = "/back.jpg"),
         )
-    }
-
-    @Test
-    fun knownWideAspectOfServerPosterIsBanner() {
-        // Server "poster" that actually loaded landscape.
-        assertTrue(
-            predicted(
-                icon = "https://img/wide.jpg",
-                knownAspects = mapOf("https://img/wide.jpg" to 16f / 9f),
-            )
-        )
-    }
-
-    @Test
-    fun knownPortraitAspectOfBackdropStaysSmall() {
-        // A backdrop URL whose real art is not landscape must
-        // not stretch into a banner.
-        assertFalse(
-            predicted(
-                fetchedBackdrop = "https://img/square.jpg",
-                knownAspects = mapOf("https://img/square.jpg" to 1f),
-            )
-        )
-    }
-
-    @Test
-    fun aspectBoundaryIsStrictlyAboveOnePointTwo() {
-        assertFalse(
-            predicted(
-                icon = "https://img/a.jpg",
-                knownAspects = mapOf("https://img/a.jpg" to 1.2f),
-            )
-        )
-        assertTrue(
-            predicted(
-                icon = "https://img/a.jpg",
-                knownAspects = mapOf("https://img/a.jpg" to 1.21f),
-            )
-        )
-    }
-
-    @Test
-    fun fetchPendingReservesWideBanner() {
-        // No candidate yet, metadata fetch in flight: reserve
-        // the banner so a backdrop landing does not jump.
-        assertTrue(predicted(fetchPending = true))
-    }
-
-    @Test
-    fun noArtDefinitiveMissStaysSmallMonogram() {
-        assertFalse(predicted(fetchPending = false))
-    }
-
-    @Test
-    fun blankAndDuplicateUrlsAreIgnored() {
-        assertTrue(
-            predicted(
-                icon = "  ",
-                fetchedPoster = "",
-                backdrop = " https://img/backdrop.jpg ",
-                fetchedBackdrop = "https://img/backdrop.jpg",
-            )
-        )
-        assertFalse(
-            predicted(
-                icon = " https://img/poster.jpg ",
-                fetchedPoster = "https://img/poster.jpg",
-                fetchedBackdrop = "https://img/backdrop.jpg",
-            )
-        )
-    }
-    @Test
-    fun fetchedIdentityArtBeatsProviderMoviePoster() {
-        // Harry Potter: provider icon is the Deathly Hallows
-        // movie poster, fetched art is the HBO series poster.
-        val candidates = detailArtCandidates(
-            icon = "https://img/deathly-hallows.jpg",
-            backdrop = "https://img/provider-back.jpg",
-            fetchedPoster = "https://img/hbo-poster.jpg",
-            fetchedBackdrop = "https://img/hbo-back.jpg",
+        assertFalse(d.wideArt)
+        assertEquals(2f / 3f, d.aspect, 0.001f)
+        // Detail poster w500; placeholder is the grid slot of
+        // the same identity: same picture, sharper.
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/p.jpg", d.url,
         )
         assertEquals(
-            "https://img/hbo-poster.jpg",
-            candidates.first().first,
+            "cid|VOD|imdb:tt0000001|poster-detail|v1",
+            d.cacheKey,
+        )
+        assertEquals(
+            "cid|VOD|imdb:tt0000001|poster-grid|v1",
+            d.placeholderCacheKey,
         )
     }
 
     @Test
-    fun untrustedProviderArtIsExcludedEntirely() {
-        val candidates = detailArtCandidates(
-            icon = "https://img/deathly-hallows.jpg",
-            backdrop = "https://img/provider-back.jpg",
-            fetchedPoster = "",
-            fetchedBackdrop = "",
-            providerArtTrusted = false,
+    fun providerPosterStaysPortraitBackdropOnlyIsBanner() {
+        val poster = decide(
+            item(icon = "https://img/poster.jpg"), record = null,
         )
-        assertEquals(emptyList<Pair<String, Float>>(), candidates)
-        assertFalse(
-            detailHeroPredictedWideBanner(
+        assertFalse(poster.wideArt)
+        assertEquals("https://img/poster.jpg", poster.url)
+        val wide = decide(
+            item(backdrop = "https://img/back.jpg"),
+            record = null,
+        )
+        assertTrue(wide.wideArt)
+        assertEquals("https://img/back.jpg", wide.url)
+    }
+
+    @Test
+    fun pendingReservesBannerOnlyWithoutProviderPoster() {
+        // Identity known, no provider poster: reserve wide so
+        // a backdrop landing does not jump the header.
+        val noPoster = decide(
+            item(canonicalId = "imdb:tt0000001"), record = null,
+        )
+        assertTrue(noPoster.pending)
+        assertTrue(noPoster.wideArt)
+        assertEquals("", noPoster.url)
+        // Provider poster exists but identity art pending:
+        // portrait reserve, provider art never paints.
+        val withPoster = decide(
+            item(
                 icon = "https://img/deathly-hallows.jpg",
-                backdrop = "",
-                fetchedPoster = "",
-                fetchedBackdrop = "",
-                fetchPending = false,
-                knownAspects = emptyMap(),
-                providerArtTrusted = false,
-            )
+                canonicalId = "imdb:tt0000001",
+            ),
+            record = null,
+        )
+        assertTrue(withPoster.pending)
+        assertFalse(withPoster.wideArt)
+        assertEquals("", withPoster.url)
+    }
+
+    @Test
+    fun blankRecordIsSmallMonogramNeverProvider() {
+        val d = decide(
+            item(
+                icon = "https://img/provider.jpg",
+                canonicalId = "imdb:tt0000001",
+            ),
+            record(source = ArtRecords.SOURCE_PROVIDER_MISS),
+        )
+        assertEquals("", d.url)
+        assertFalse(d.pending)
+        assertFalse(d.wideArt)
+    }
+
+    @Test
+    fun quarantineNeverPaintsProviderOrProviderMissRecord() {
+        // Franchise films grouped as episodes: provider art
+        // excluded; canonical record art still paints.
+        val suspect = item(
+            icon = "https://img/deathly-hallows.jpg",
+            type = ContentType.SERIES,
+        )
+        val pending = decide(suspect, record = null, trusted = false)
+        assertTrue(pending.pending)
+        assertTrue(pending.requestResolve)
+        assertEquals("", pending.url)
+        val miss = decide(
+            suspect,
+            record(
+                poster = "https://img/deathly-hallows.jpg",
+                source = ArtRecords.SOURCE_PROVIDER_MISS,
+            ),
+            trusted = false,
+        )
+        assertEquals("", miss.url)
+        val canonical = decide(
+            suspect, record(poster = "/hbo.jpg"), trusted = false,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/hbo.jpg",
+            canonical.url,
         )
     }
 
     @Test
-    fun trustedProviderPosterBeatsFetchedBackdropOnly() {
-        // No fetched poster: a trusted provider poster keeps
-        // the small-portrait layout ahead of fetched backdrop.
-        val candidates = detailArtCandidates(
-            icon = "https://img/provider-poster.jpg",
-            backdrop = "",
-            fetchedPoster = "",
-            fetchedBackdrop = "https://img/fetched-back.jpg",
+    fun qualityCopiesDecideIdenticalHeroArt() {
+        val rec = record(poster = "/p.jpg", backdrop = "/b.jpg")
+        val copyA = decide(
+            item(id = "10", canonicalId = "imdb:tt0000001"), rec,
         )
-        assertEquals(
-            listOf(
-                "https://img/provider-poster.jpg",
-                "https://img/fetched-back.jpg",
+        val copyB = decide(
+            item(
+                id = "11", name = "True Love in Disguise 4K",
+                icon = "https://img/other-provider.jpg",
+                canonicalId = "imdb:tt0000001",
             ),
-            candidates.map { it.first },
+            rec,
         )
-        // Untrusted: fetched backdrop is the only candidate.
-        val untrusted = detailArtCandidates(
-            icon = "https://img/deathly-hallows.jpg",
-            backdrop = "",
-            fetchedPoster = "",
-            fetchedBackdrop = "https://img/hbo-back.jpg",
-            providerArtTrusted = false,
-        )
+        assertEquals(copyA.url, copyB.url)
+        assertEquals(copyA.cacheKey, copyB.cacheKey)
         assertEquals(
-            listOf("https://img/hbo-back.jpg"),
-            untrusted.map { it.first },
+            copyA.placeholderCacheKey, copyB.placeholderCacheKey,
         )
+        assertEquals(copyA.wideArt, copyB.wideArt)
     }
 
     @Test
@@ -222,51 +212,6 @@ class DetailHeroArtTest {
             canonicalTypeMismatch(
                 "tmdb:tv:224377", ContentType.SERIES,
             )
-        )
-    }
-
-    @Test
-    fun stableHeroUpgradesOnceAndNeverFlipsBack() {
-        val provider = "https://img/provider.jpg" to (2f / 3f)
-        val fetched = "https://img/fetched.jpg" to (2f / 3f)
-        // First paint: provider (fetched not landed yet).
-        assertEquals(
-            provider,
-            stableHeroCandidate(
-                null, listOf(provider), emptySet(), false,
-            ),
-        )
-        // Identity art lands at index 0: one upgrade switch.
-        assertEquals(
-            fetched,
-            stableHeroCandidate(
-                provider, listOf(fetched, provider),
-                emptySet(), false,
-            ),
-        )
-        // Detail refresh reorders back: never flip back/flash.
-        assertEquals(
-            fetched,
-            stableHeroCandidate(
-                fetched, listOf(provider, fetched),
-                emptySet(), true,
-            ),
-        )
-        // Displayed art fails: advance to next usable.
-        assertEquals(
-            provider,
-            stableHeroCandidate(
-                fetched, listOf(fetched, provider),
-                setOf(fetched.first), true,
-            ),
-        )
-        // Everything failed: no candidate, monogram.
-        assertEquals(
-            null,
-            stableHeroCandidate(
-                fetched, listOf(fetched),
-                setOf(fetched.first), true,
-            ),
         )
     }
 }

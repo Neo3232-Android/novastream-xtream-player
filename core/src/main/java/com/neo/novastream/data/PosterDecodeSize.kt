@@ -39,7 +39,7 @@ object PosterDecodeSize {
  * (server backdrop fallback) while the decode cap is ~300px —
  * bytes + decode the card can never show. Rewrite ONLY the
  * TMDB size segment down to w342 for grid cards; hero/detail
- * (WideArtImage) never calls this and keeps large art.
+ * ArtImage slots never call this and keep large art.
  * Non-TMDB URLs, smaller sizes and face crops pass through.
  */
 object TmdbImageUrl {

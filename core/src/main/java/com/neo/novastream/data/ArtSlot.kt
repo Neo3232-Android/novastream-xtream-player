@@ -33,6 +33,24 @@ enum class ArtSlot(
         "backdrop-featured", "w780", "w1280", 16f / 9f,
         wide = true, placeholderKey = "poster-grid",
     ),
+    // Batch 4/6: detail hero, poster-first (small centred
+    // poster w500); backdrop-only art (w780) becomes the
+    // full-width banner via UiArtDecision.wideArt. The
+    // placeholder is the grid slot of the same identity, so
+    // the already-decoded grid bitmap paints instantly and
+    // the sharper detail art crossfades over the same
+    // picture (never a different poster, never a hole).
+    POSTER_DETAIL(
+        "poster-detail", "w500", "w780", 2f / 3f,
+        wide = false, placeholderKey = "poster-grid",
+    ),
+    // Batch 4/6: episode still w300 (official still size);
+    // fallback decided in :data from the series record
+    // (backdrop w300, then poster on its w185 ladder).
+    EPISODE_STILL(
+        "episode-still", "w185", "w300", 16f / 9f,
+        wide = true, placeholderKey = "backdrop-thumb",
+    ),
     ;
 
     /** Stable even if the CDN URL changes. */
@@ -63,11 +81,38 @@ data class UiArtDecision(
     val version: Int = 0,
     val pending: Boolean = false,
     val requestResolve: Boolean = false,
+    // Batch 4/6: the chosen art is landscape (backdrop/still
+    // kind). Detail hero sizes its banner vs small poster
+    // from this alone; pending reserves wide only when no
+    // provider poster exists to keep the portrait layout.
+    val wideArt: Boolean = false,
+    // True only when [url] came from the persisted record:
+    // a load error then marks that record suspect. An
+    // episode's own still erroring must never delete the
+    // (healthy) series record.
+    val fromRecord: Boolean = false,
+    // Episode discriminator ("|s1e1") so two episodes of one
+    // series never share a Coil key for different stills.
+    val keySuffix: String = "",
+    // Explicit placeholder key when the slot default is not
+    // the same picture (episode fallback vs own still).
+    val placeholderKeyOverride: String = "",
 ) {
     val cacheKey: String
-        get() = slot.cacheKey(identityKey, version)
+        get() = "$identityKey|${slot.key}$keySuffix|v$version"
     val placeholderCacheKey: String
-        get() = slot.placeholderCacheKey(identityKey, version)
+        get() = placeholderKeyOverride.ifBlank {
+            slot.placeholderCacheKey(identityKey, version)
+        }
+
+    /** Reserved aspect: detail backdrop-only art is a 16:9
+     *  banner; every other slot keeps its fixed aspect. */
+    val aspect: Float
+        get() = if (slot == ArtSlot.POSTER_DETAIL && wideArt) {
+            16f / 9f
+        } else {
+            slot.aspect
+        }
 }
 
 /**

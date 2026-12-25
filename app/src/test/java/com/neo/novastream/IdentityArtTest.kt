@@ -1,7 +1,6 @@
 package com.neo.novastream
 
 import com.neo.novastream.data.ContentType
-import com.neo.novastream.data.EpisodeTitles
 import com.neo.novastream.ui.identityArtCandidates
 import com.neo.novastream.ui.identityArtKnown
 import com.neo.novastream.ui.stableArtCandidate
@@ -15,7 +14,8 @@ import org.junit.Test
  * movie poster, and detail art still flashed/swapped. One
  * resolver serves Featured/Home/Top10/Recently/Search/
  * Movies/Series/detail/Franchise/Continue/MyList/Downloads
- * via PosterImage/WideArtImage.
+ * via PosterImage; detail/episode surfaces moved to the
+ * Canonical Art Record in batch 4/6.
  */
 class IdentityArtTest {
 
@@ -137,73 +137,4 @@ class IdentityArtTest {
         )
     }
 
-    @Test
-    fun episodeStillFirstThenSeriesArt() {
-        val candidates = identityArtCandidates(
-            providerUrl = "https://img/e2-still.jpg",
-            fetchedPoster = "https://img/hbo-poster.jpg",
-            fetchedBackdrop = "https://img/hbo-back.jpg",
-            identityKnown = true,
-            identityFirst = false,
-        )
-        assertEquals(
-            listOf(
-                "https://img/e2-still.jpg",
-                "https://img/hbo-back.jpg",
-                "https://img/hbo-poster.jpg",
-            ),
-            candidates.map { it.first },
-        )
-    }
-
-    @Test
-    fun e1MissingStillUsesCanonicalBackdrop() {
-        // Harry Potter S1E1 fixture: no still anywhere, E2
-        // had one. Canonical backdrop must paint, not the
-        // green placeholder; relative TMDB paths normalize.
-        assertEquals(
-            "https://image.tmdb.org/t/p/w1280/hbo-back.jpg",
-            EpisodeTitles.episodeStillFallback(
-                episodeIcon = "",
-                metaStill = "",
-                metaBackdrop = "/hbo-back.jpg",
-                metaPoster = "/hbo-poster.jpg",
-                cachedBackdrop = "",
-                cachedPoster = "",
-                providerBackdrop = "https://img/movie-back.jpg",
-                providerPoster = "https://img/deathly-hallows.jpg",
-                providerTrusted = false,
-            ),
-        )
-        // BackdropArt identity cache fills when meta art blank.
-        assertEquals(
-            "https://img/cached-hbo-back.jpg",
-            EpisodeTitles.episodeStillFallback(
-                episodeIcon = "null",
-                metaStill = "",
-                metaBackdrop = "",
-                metaPoster = "",
-                cachedBackdrop = "https://img/cached-hbo-back.jpg",
-                cachedPoster = "https://img/cached-hbo-poster.jpg",
-                providerBackdrop = "",
-                providerPoster = "https://img/deathly-hallows.jpg",
-                providerTrusted = false,
-            ),
-        )
-        // Own still wins when it exists.
-        assertEquals(
-            "https://img/e1-still.jpg",
-            EpisodeTitles.episodeStillFallback(
-                episodeIcon = "https://img/e1-still.jpg",
-                metaStill = "",
-                metaBackdrop = "https://img/hbo-back.jpg",
-                metaPoster = "",
-                cachedBackdrop = "",
-                cachedPoster = "",
-                providerBackdrop = "",
-                providerPoster = "",
-                providerTrusted = true,
-            ),
-        )
-    }
 }

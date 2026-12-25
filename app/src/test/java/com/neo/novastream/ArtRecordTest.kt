@@ -489,7 +489,7 @@ class ArtRecordTest {
     }
 
     @Test
-    fun `batch3 surfaces switched detail episode live unchanged`() {
+    fun `batch3 and 4 surfaces switched live unchanged`() {
         fun src(path: String) = java.io.File(path).readText()
         fun ui(f: String) = src(
             "src/main/java/com/neo/novastream/ui/$f",
@@ -519,19 +519,33 @@ class ArtRecordTest {
         assertEquals(
             1, Regex("useArtRecord = true").findAll(feature).count(),
         )
-        // Downloads grid + movie row; downloaded-episode still
-        // keeps PosterImage identityFirst=false until batch 4.
+        // Downloads grid + movie row + downloaded-episode
+        // still (batch 4 one-URL EpisodeStillImage).
         val downloads = ui("DownloadsScreen.kt")
         assertEquals(
             1,
             Regex("useArtRecord = true").findAll(downloads).count(),
         )
         assertTrue(downloads.contains("slot = ArtSlot.POSTER_THUMB"))
-        assertTrue(downloads.contains("identityFirst = false"))
-        // Detail keeps old art until batch 4.
+        assertTrue(downloads.contains("EpisodeStillImage("))
+        assertFalse(downloads.contains("identityFirst"))
+        // Detail Franchise + More Like This paint the record
+        // (batch 4); hero itself is in DetailHelpers.
         val detail = ui("ItemDetailScreen.kt")
-        assertFalse(detail.contains("ArtImage("))
-        assertFalse(detail.contains("useArtRecord"))
+        assertEquals(
+            2,
+            Regex("useArtRecord = true").findAll(detail).count(),
+        )
+        val episodes = ui("DetailEpisodesProfiles.kt")
+        assertTrue(episodes.contains("EpisodeStillImage("))
+        assertFalse(episodes.contains("identityFirst"))
+        val helpers = src(
+            "../feature/detail/src/main/java/com/neo/" +
+                "novastream/ui/DetailHelpers.kt",
+        )
+        assertTrue(helpers.contains("ArtSlot.POSTER_DETAIL"))
+        assertTrue(helpers.contains("freezeKey = heroFreezeKey"))
+        assertFalse(helpers.contains("WideArtImage"))
         val cards = src(
             "../ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsCards.kt",
@@ -547,10 +561,164 @@ class ArtRecordTest {
             poster.contains("decision.placeholderCacheKey"),
         )
         assertTrue(poster.contains("markArtSuspect"))
-        // PosterImage candidate logic stays: live logo, detail,
-        // episode and player paths still use it (batch 4).
+        // PosterImage candidate logic stays for live logo /
+        // player / Actor / Kids; the detail wide-art state
+        // machine and episode identityFirst chain are gone.
         assertTrue(poster.contains("fun PosterImage("))
         assertTrue(poster.contains("identityArtCandidates("))
+        assertFalse(poster.contains("fun WideArtImage("))
+        assertFalse(poster.contains("stableHeroCandidate"))
+        assertFalse(poster.contains("identityFirst"))
+        assertTrue(poster.contains("fun EpisodeStillImage("))
+        val titles = src(
+            "../data/src/main/java/com/neo/novastream/" +
+                "data/EpisodeTitles.kt",
+        )
+        assertFalse(titles.contains("episodeStillFallback"))
     }
 
+    // ---- Batch 4/6: detail hero + episode stills ----
+
+    @Test
+    fun `e1 missing still falls back to series record backdrop`() {
+        // Harry Potter S1E1: no still anywhere, E2 had one.
+        // The series record backdrop paints at still size
+        // w300, placeholder is the same picture's thumb slot.
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val e1 = ArtRecords.decideEpisodeStill(
+            series = harry, episodeIcon = "", season = 1,
+            episodeNum = 1, profileId = "p1",
+            record = harryRecord(), loaded = true,
+            providerTrusted = false,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/hbo-backdrop.jpg",
+            e1.url,
+        )
+        assertTrue(e1.wideArt)
+        assertTrue(e1.fromRecord)
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|episode-still|s1e1|v1",
+            e1.cacheKey,
+        )
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|backdrop-thumb|v1",
+            e1.placeholderCacheKey,
+        )
+        // Junk still icon is missing, not painted.
+        val junk = ArtRecords.decideEpisodeStill(
+            series = harry, episodeIcon = "null", season = 1,
+            episodeNum = 1, profileId = "p1",
+            record = harryRecord(), loaded = true,
+            providerTrusted = false,
+        )
+        assertEquals(e1.url, junk.url)
+    }
+
+    @Test
+    fun `own episode still wins at w300 and is not record art`() {
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val e2 = ArtRecords.decideEpisodeStill(
+            series = harry,
+            episodeIcon =
+                "https://image.tmdb.org/t/p/original/e2.jpg",
+            season = 1, episodeNum = 2, profileId = "p1",
+            record = harryRecord(), loaded = true,
+            providerTrusted = false,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/e2.jpg", e2.url,
+        )
+        // Own-still error must not mark the series record
+        // suspect, and no series placeholder paints under it.
+        assertFalse(e2.fromRecord)
+        assertEquals(e2.cacheKey, e2.placeholderCacheKey)
+        // Provider placeholder equal to the series cover is
+        // not a still when provider art is untrusted.
+        val cover = ArtRecords.decideEpisodeStill(
+            series = harry,
+            episodeIcon = "https://provider.example/s.jpg",
+            season = 1, episodeNum = 1, profileId = "p1",
+            record = harryRecord(), loaded = true,
+            providerTrusted = false,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/hbo-backdrop.jpg",
+            cover.url,
+        )
+    }
+
+    @Test
+    fun `episode poster-only record falls back on poster ladder`() {
+        val posterOnly = harryRecord().copy(backdropPath = "")
+        val d = ArtRecords.decideEpisodeStill(
+            series = series(canonicalId = "tmdb:movie:671"),
+            episodeIcon = "", season = 2, episodeNum = 3,
+            profileId = "p1", record = posterOnly, loaded = true,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w185/hbo-poster.jpg",
+            d.url,
+        )
+        assertFalse(d.wideArt)
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|poster-thumb|v1",
+            d.placeholderCacheKey,
+        )
+    }
+
+    @Test
+    fun `episode still pending identity never provider cover`() {
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val pending = ArtRecords.decideEpisodeStill(
+            series = harry, episodeIcon = "", season = 1,
+            episodeNum = 1, profileId = "p1", record = null,
+            loaded = true,
+        )
+        assertEquals("", pending.url)
+        assertTrue(pending.pending)
+        assertTrue(pending.requestResolve)
+        // No identity, no record: trusted provider backdrop
+        // frozen as the fallback, one URL.
+        val provider = ArtRecords.decideEpisodeStill(
+            series = series().copy(
+                backdrop = "https://img/series-back.jpg",
+            ),
+            episodeIcon = "", season = 1, episodeNum = 1,
+            profileId = "p1", record = null, loaded = true,
+        )
+        assertEquals("https://img/series-back.jpg", provider.url)
+        assertFalse(provider.fromRecord)
+    }
+
+    @Test
+    fun `detail slot sizes and grid placeholder same picture`() {
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val detail = ArtRecords.decide(
+            harry, "p1", harryRecord(), loaded = true,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/hbo-poster.jpg",
+            detail.url,
+        )
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|poster-grid|v1",
+            detail.placeholderCacheKey,
+        )
+        // Backdrop-only: banner w780, placeholder is the grid
+        // slot's backdrop bitmap (same picture, smaller).
+        val wide = ArtRecords.decide(
+            harry, "p1", harryRecord().copy(posterPath = ""),
+            loaded = true, slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w780/hbo-backdrop.jpg",
+            wide.url,
+        )
+        assertTrue(wide.wideArt)
+        assertEquals(
+            detail.placeholderCacheKey, wide.placeholderCacheKey,
+        )
+    }
 }

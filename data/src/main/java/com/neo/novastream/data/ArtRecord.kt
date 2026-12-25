@@ -36,8 +36,9 @@ import kotlinx.coroutines.sync.withPermit
  * Batch 1 filled records in shadow; batch 2 (v1.2.264)
  * paints Home rows + Featured from them via ArtImage;
  * batch 3 (v1.2.265) adds Browse/Search/My List/Continue/
- * Downloads. Detail/episode/live keep the existing UI
- * until batch 4 (Animation v2 untouched throughout).
+ * Downloads; batch 4 (v1.2.266) adds the detail hero,
+ * episode stills and detail Franchise/More Like This.
+ * Live logos keep PosterImage (Animation v2 untouched).
  *
  * Record: {identityKey, posterPath, backdropPath, source,
  * confidence, resolvedAt, version}. TMDB art stores the file
@@ -287,6 +288,12 @@ object ArtRecords {
      *    the provider fallback — Harry Potter franchise).
      *  - no record, no identity: provider art, normalized
      *    once here, frozen for the entry by the UI.
+     * Batch 4/6: [providerTrusted] false (detail quarantine:
+     * provider grouped franchise films as episodes) never
+     * paints provider art, including a provider-miss record
+     * recorded before the quarantine was known; canonical/
+     * search/cache records still paint. [UiArtDecision]
+     * .wideArt tells the detail hero banner vs small poster.
      */
     fun decide(
         item: StreamItem,
@@ -294,37 +301,60 @@ object ArtRecords {
         record: Record?,
         loaded: Boolean,
         slot: ArtSlot,
+        providerTrusted: Boolean = true,
     ): UiArtDecision {
         val key = identityKey(item, profileId)
         if (record != null) {
-            val posterFirst = !slot.wide
-            val path = if (posterFirst) {
-                record.posterPath.ifBlank { record.backdropPath }
-            } else {
-                record.backdropPath.ifBlank { record.posterPath }
+            if (!providerTrusted &&
+                record.source == SOURCE_PROVIDER_MISS
+            ) {
+                return UiArtDecision(
+                    identityKey = key,
+                    slot = slot,
+                    version = record.version,
+                    fromRecord = true,
+                )
             }
-            val usedPoster = path.isNotBlank() &&
-                path == record.posterPath
+            val posterFirst = !slot.wide
+            val usePoster = if (posterFirst) {
+                record.posterPath.isNotBlank()
+            } else {
+                record.backdropPath.isBlank() &&
+                    record.posterPath.isNotBlank()
+            }
+            val path = if (usePoster) {
+                record.posterPath
+            } else {
+                record.backdropPath
+            }
             return UiArtDecision(
                 identityKey = key,
                 slot = slot,
                 url = urlFor(
                     path,
-                    if (usedPoster) slot.posterSize
+                    if (usePoster) slot.posterSize
                     else slot.backdropSize,
                 ),
                 version = record.version,
+                wideArt = path.isNotBlank() && !usePoster,
+                fromRecord = true,
             )
         }
         val identityKnown = CanonicalId.isValid(
             item.canonicalId.trim().lowercase(),
         )
-        if (!loaded || identityKnown) {
+        if (!loaded || identityKnown || !providerTrusted) {
             return UiArtDecision(
                 identityKey = key,
                 slot = slot,
                 pending = true,
-                requestResolve = loaded && identityKnown,
+                requestResolve = loaded &&
+                    (identityKnown || !providerTrusted),
+                // Reserve the detail wide banner only when no
+                // trusted provider poster keeps the portrait
+                // layout (old fetch-pending prediction).
+                wideArt = slot == ArtSlot.POSTER_DETAIL &&
+                    (item.icon.isBlank() || !providerTrusted),
             )
         }
         // Wide slot with only provider poster art: the poster
@@ -346,6 +376,142 @@ object ArtRecords {
                 if (usedBackdrop) slot.backdropSize
                 else slot.posterSize,
             ),
+            wideArt = usedBackdrop && path.isNotBlank(),
+        )
+    }
+
+    /**
+     * Batch 4/6 episode still: exactly one URL, decided here.
+     * The episode's own still (provider still, or the meta
+     * still EpisodeTitles.enrich filled) wins at official
+     * still size w300; a provider placeholder equal to the
+     * series cover is not a still when provider art is
+     * untrusted. Missing/dead still (E1 with no still in any
+     * source) falls back to the SERIES RECORD backdrop
+     * (w300), then its poster (w185 ladder) — never an
+     * 8-source UI/data chain, never the plain placeholder
+     * while record art exists. No record + canonical
+     * identity = pending monogram + resolve request (the
+     * record landing fades the backdrop in once); no record
+     * + no identity = trusted provider backdrop/poster,
+     * frozen for the entry by the UI.
+     */
+    fun decideEpisodeStill(
+        series: StreamItem,
+        episodeIcon: String,
+        season: Int,
+        episodeNum: Int,
+        profileId: String,
+        record: Record?,
+        loaded: Boolean,
+        providerTrusted: Boolean = true,
+    ): UiArtDecision {
+        val key = identityKey(series, profileId)
+        val suffix = "|s${season}e$episodeNum"
+        val trusted = providerTrusted &&
+            !CanonicalId.typeMismatch(
+                series.canonicalId.trim().lowercase(),
+                series.type,
+            )
+        val own = CatalogQuery.normalizeArtUrl(
+            episodeIcon, poster = false,
+        )
+        val providerUrls = setOf(
+            CatalogQuery.normalizeArtUrl(
+                series.backdrop, poster = false,
+            ),
+            CatalogQuery.normalizeArtUrl(series.icon),
+        ).filter { it.isNotBlank() }.toSet()
+        if (own.isNotBlank() &&
+            (trusted || own !in providerUrls)
+        ) {
+            val path = pathOf(own, poster = false)
+            val decision = UiArtDecision(
+                identityKey = key,
+                slot = ArtSlot.EPISODE_STILL,
+                url = urlFor(path, ArtSlot.EPISODE_STILL.backdropSize),
+                version = record?.version ?: 0,
+                wideArt = true,
+                keySuffix = suffix,
+            )
+            // Own still is its own picture: no series-art
+            // placeholder may paint under it first.
+            return decision.copy(
+                placeholderKeyOverride = decision.cacheKey,
+            )
+        }
+        if (record != null) {
+            if (!trusted &&
+                record.source == SOURCE_PROVIDER_MISS
+            ) {
+                return UiArtDecision(
+                    identityKey = key,
+                    slot = ArtSlot.EPISODE_STILL,
+                    version = record.version,
+                    fromRecord = true,
+                    keySuffix = suffix,
+                )
+            }
+            val usePoster = record.backdropPath.isBlank() &&
+                record.posterPath.isNotBlank()
+            val path = if (usePoster) {
+                record.posterPath
+            } else {
+                record.backdropPath
+            }
+            return UiArtDecision(
+                identityKey = key,
+                slot = ArtSlot.EPISODE_STILL,
+                url = urlFor(
+                    path,
+                    if (usePoster) {
+                        ArtSlot.EPISODE_STILL.posterSize
+                    } else {
+                        ArtSlot.EPISODE_STILL.backdropSize
+                    },
+                ),
+                version = record.version,
+                wideArt = path.isNotBlank() && !usePoster,
+                fromRecord = true,
+                keySuffix = suffix,
+                // Same series picture, smaller slot, paints
+                // instantly under the still-size backdrop.
+                placeholderKeyOverride = if (usePoster) {
+                    "$key|poster-thumb|v${record.version}"
+                } else {
+                    "$key|backdrop-thumb|v${record.version}"
+                },
+            )
+        }
+        val identityKnown = CanonicalId.isValid(
+            series.canonicalId.trim().lowercase(),
+        )
+        if (!loaded || identityKnown || !trusted) {
+            return UiArtDecision(
+                identityKey = key,
+                slot = ArtSlot.EPISODE_STILL,
+                pending = true,
+                requestResolve = loaded &&
+                    (identityKnown || !trusted),
+                keySuffix = suffix,
+            )
+        }
+        val usedBackdrop = series.backdrop.isNotBlank()
+        val raw = series.backdrop.ifBlank { series.icon }
+        val path = pathOf(raw, poster = !usedBackdrop)
+        return UiArtDecision(
+            identityKey = key,
+            slot = ArtSlot.EPISODE_STILL,
+            url = urlFor(
+                path,
+                if (usedBackdrop) {
+                    ArtSlot.EPISODE_STILL.backdropSize
+                } else {
+                    ArtSlot.EPISODE_STILL.posterSize
+                },
+            ),
+            wideArt = usedBackdrop && path.isNotBlank(),
+            keySuffix = suffix,
         )
     }
 
@@ -498,6 +664,7 @@ object ArtRecordSnapshot {
     fun decision(
         item: StreamItem,
         slot: ArtSlot,
+        providerTrusted: Boolean = true,
     ): UiArtDecision = ArtRecords.decide(
         item = item,
         profileId = profileId,
@@ -506,6 +673,26 @@ object ArtRecordSnapshot {
         ],
         loaded = loaded,
         slot = slot,
+        providerTrusted = providerTrusted,
+    )
+
+    fun episodeDecision(
+        series: StreamItem,
+        episodeIcon: String,
+        season: Int,
+        episodeNum: Int,
+        providerTrusted: Boolean = true,
+    ): UiArtDecision = ArtRecords.decideEpisodeStill(
+        series = series,
+        episodeIcon = episodeIcon,
+        season = season,
+        episodeNum = episodeNum,
+        profileId = profileId,
+        record = records[
+            ArtRecords.identityKey(series, profileId)
+        ],
+        loaded = loaded,
+        providerTrusted = providerTrusted,
     )
 }
 

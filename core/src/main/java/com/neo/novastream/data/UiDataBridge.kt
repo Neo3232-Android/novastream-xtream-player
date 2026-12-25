@@ -50,9 +50,21 @@ interface UiDataBridge {
     ): String
     fun resolveBackdropArt(item: StreamItem)
 
-    // Canonical Art Record (batch 2/6, Home rows + Featured):
+    // Canonical Art Record (batch 2/6 Home/Featured, 3
+    // Browse/Search/MyList/Downloads, 4 detail/episodes):
     // one immutable URL per identity + slot + record version.
-    fun artDecision(item: StreamItem, slot: ArtSlot): UiArtDecision
+    fun artDecision(
+        item: StreamItem,
+        slot: ArtSlot,
+        providerTrusted: Boolean = true,
+    ): UiArtDecision
+    fun episodeStillDecision(
+        series: StreamItem,
+        episodeIcon: String,
+        season: Int,
+        episodeNum: Int,
+        providerTrusted: Boolean = true,
+    ): UiArtDecision
     fun requestArtRecord(item: StreamItem)
     fun markArtSuspect(item: StreamItem)
 
@@ -97,14 +109,39 @@ interface UiDataBridge {
             override fun artDecision(
                 item: StreamItem,
                 slot: ArtSlot,
+                providerTrusted: Boolean,
             ) = UiArtDecision(
                 identityKey = "${item.type}|${item.id}",
                 slot = slot,
-                url = if (slot.wide) {
+                url = if (!providerTrusted) {
+                    ""
+                } else if (slot.wide) {
                     item.backdrop.ifBlank { item.icon }
                 } else {
                     item.icon.ifBlank { item.backdrop }
                 },
+                wideArt = providerTrusted &&
+                    item.backdrop.isNotBlank() &&
+                    (slot.wide || item.icon.isBlank()),
+            )
+            override fun episodeStillDecision(
+                series: StreamItem,
+                episodeIcon: String,
+                season: Int,
+                episodeNum: Int,
+                providerTrusted: Boolean,
+            ) = UiArtDecision(
+                identityKey = "${series.type}|${series.id}",
+                slot = ArtSlot.EPISODE_STILL,
+                url = episodeIcon.ifBlank {
+                    if (providerTrusted) {
+                        series.backdrop.ifBlank { series.icon }
+                    } else {
+                        ""
+                    }
+                },
+                wideArt = true,
+                keySuffix = "|s${season}e$episodeNum",
             )
             override fun requestArtRecord(item: StreamItem) = Unit
             override fun markArtSuspect(item: StreamItem) = Unit

@@ -148,6 +148,7 @@ import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.BackupPreview
 import com.neo.novastream.data.DownloadStorage
 import com.neo.novastream.data.NetworkGate
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.Catchup
@@ -574,28 +575,32 @@ fun DetailHero(
     // preview): a landscape backdrop fallback with no portrait
     // poster becomes a full-width banner below the back button
     // instead of a small wide rectangle in the 52% poster box.
-    // Predicted on the first frame (cached backdrop / known
-    // aspect / fetch-pending reserve) so nothing jumps, then
-    // corrected by the art actually showing (broken poster
-    // advancing to a backdrop, or a wide server "poster").
-    // Portrait titles keep the small centred poster exactly.
-    val fetchedArt = com.neo.novastream.data.BackdropArt.artFor(detail)
-    var actualWideArt by remember(detail.id, detail.type) {
+    // Batch 4/6: the shape is decided in :data from the
+    // ArtRecord (UiArtDecision.wideArt) — poster record keeps
+    // the small centred poster exactly, backdrop-only record
+    // is the banner, pending reserves wide only when no
+    // trusted provider poster exists. The frozen decision
+    // reports back so a quality-copy switch (same identity,
+    // new provider id) cannot flip art or layout mid-entry;
+    // the grid bitmap is the placeholder, same picture
+    // sharper at detail size.
+    val heroDecision = if (detail.type != ContentType.LIVE) {
+        com.neo.novastream.data.UiData.bridge.artDecision(
+            detail, ArtSlot.POSTER_DETAIL, providerArtTrusted,
+        )
+    } else {
+        null
+    }
+    // titleKey strips quality/year tags, so quality copies
+    // share one freeze key even without a canonical id.
+    val heroFreezeKey = "detail|${detail.type}|" +
+        detail.canonicalId.trim().lowercase()
+            .ifBlank { CatalogQuery.titleKey(detail.name) }
+    var actualWideArt by remember(heroFreezeKey) {
         mutableStateOf<Boolean?>(null)
     }
-    val predictedWideBanner = detail.type != ContentType.LIVE &&
-        detailHeroPredictedWideBanner(
-            icon = detail.icon,
-            backdrop = detail.backdrop,
-            fetchedPoster = fetchedArt.poster,
-            fetchedBackdrop = fetchedArt.backdrop,
-            fetchPending = (detail.icon.isBlank() ||
-                !providerArtTrusted) &&
-                com.neo.novastream.data.BackdropArt.needsResolve(detail),
-            knownAspects = PosterAspects.byUrl,
-            providerArtTrusted = providerArtTrusted,
-        )
-    val wideBanner = actualWideArt ?: predictedWideBanner
+    val wideBanner = actualWideArt
+        ?: (heroDecision?.wideArt ?: false)
     val mergedGenre = rememberMergedGenre(detail)
     val meta = remember(detail.releaseDate, mergedGenre, detail.durationSecs) {
         listOf(
@@ -656,19 +661,20 @@ fun DetailHero(
                         .clip(RoundedCornerShape(18.dp)),
                 )
             } else {
-                // Small poster, container follows art aspect:
-                // full art, no crop, no bars.
+                // Small poster, container follows the decided
+                // art aspect: full art, no crop, no bars.
                 // Clean small poster (v1.2.58): 52% in every
                 // theme, NO purple glow frame, NO rim border —
                 // the v1.2.57 radial glow read as a thick purple
                 // frame around the art on device.
                 // Wide-only art (v1.2.172): full-width banner
                 // aligned with the cards/buttons below (16dp
-                // side padding), natural ratio, rounded.
-                WideArtImage(
+                // side padding), 16:9 ratio, rounded.
+                ArtImage(
                     item = detail,
-                    posterFirst = true,
+                    slot = ArtSlot.POSTER_DETAIL,
                     providerArtTrusted = providerArtTrusted,
+                    freezeKey = heroFreezeKey,
                     onWideArtChanged = { actualWideArt = it },
                     modifier = if (wideBanner) {
                         Modifier

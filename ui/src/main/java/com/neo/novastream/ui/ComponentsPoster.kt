@@ -58,9 +58,10 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.freezeArtDecision
 
-// Shimmer + poster/wide-art/avatar art, extracted verbatim
-// from Components.kt (audit J). Same package. PosterImage and
-// WideArtImage are data-bound (logo/backdrop singletons); see
+// Shimmer + poster/art/avatar art, extracted verbatim
+// from Components.kt (audit J). Same package. PosterImage
+// (live logos + remaining legacy surfaces) and ArtImage
+// (Canonical Art Record) are data-bound via the bridge; see
 // the ui->data note in Components.kt.
 // ------------------------------------------------------------ poster art
 
@@ -140,21 +141,19 @@ object PosterAspects {
 
 
 /**
- * One identity art resolver for every surface (Mohammed,
- * 2026-12-26: fix app-wide, not only detail). Featured, Home
- * rows incl. Top 10/Recently/Continue, Search, Movies/Series
- * grids, detail, Franchise, My List and Downloads all render
- * through [PosterImage]/[WideArtImage], so identity rules
- * live here once:
+ * Legacy identity art candidates for the surfaces still on
+ * [PosterImage] (live logos, player, Actor/Kids, trailer,
+ * multi-view). Home/Featured/Browse/Search/My List/
+ * Downloads/detail/episodes paint the Canonical Art Record
+ * via [ArtImage] instead (batches 2-4/6); identity rules
+ * for the remaining candidate surfaces live here once:
  *  - canonical identity known: fetched identity art first;
  *    provider art is excluded while identity art resolves
  *    (never paint a franchise movie poster, then swap), and
  *    only returns after a definitive fetched-art miss;
  *  - canonical type mismatch: provider art never trusted;
  *  - no canonical identity: provider art first (stable),
- *    fetched art is the blank/dead fallback;
- *  - episode stills ([identityFirst] false): the episode's
- *    own still first, then canonical series backdrop/poster.
+ *    fetched art is the blank/dead fallback.
  * Displayed art never swaps in-view except placeholder ->
  * first art or a failed URL advancing (see stableArtCandidate).
  */
@@ -171,7 +170,6 @@ fun identityArtCandidates(
     identityKnown: Boolean = false,
     providerTrusted: Boolean = true,
     identityPending: Boolean = false,
-    identityFirst: Boolean = true,
     preferWide: Boolean = false,
 ): List<Pair<String, Float>> {
     val providerAllowed = providerTrusted && !identityPending
@@ -180,9 +178,6 @@ fun identityArtCandidates(
     val fetchedP = fetchedPoster to (2f / 3f)
     val fetchedW = fetchedBackdrop to (16f / 9f)
     val ordered = when {
-        !identityFirst -> listOf(
-            providerUrl to (16f / 9f), fetchedW, fetchedP, providerWide,
-        )
         identityKnown && preferWide -> listOf(
             fetchedW, fetchedP, providerWide, providerPoster,
         )
@@ -246,9 +241,6 @@ fun PosterImage(
     // art resolves fetched art instead of initials.
     fallbackArt: Boolean = false,
     fallbackItem: StreamItem? = null,
-    // Episode stills pass false: own still first, canonical
-    // series backdrop/poster only when the still is missing.
-    identityFirst: Boolean = true,
     providerArtTrusted: Boolean = true,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
@@ -289,12 +281,12 @@ fun PosterImage(
     } else UiBackdropArt()
     val needsResolve = probe != null &&
         UiData.bridge.backdropNeedsResolve(probe, fetchedArt)
-    val identityPending = identityKnown && identityFirst &&
+    val identityPending = identityKnown &&
         needsResolve &&
         fetchedArt.poster.isBlank() && fetchedArt.backdrop.isBlank()
     val providerMissing = url.isBlank() || url in failedUrls
     if (probe != null && needsResolve &&
-        (identityKnown || providerMissing || !identityFirst)
+        (identityKnown || providerMissing)
     ) {
         LaunchedEffect(probe, providerMissing) {
             // Visible cards only; posters win over background
@@ -305,7 +297,7 @@ fun PosterImage(
     }
     val candidates = remember(
         url, probe, fetchedArt, identityKnown, providerTrusted,
-        identityPending, identityFirst, resolvedLogo, isLive,
+        identityPending, resolvedLogo, isLive,
     ) {
         if (isLive) {
             listOf(url to (16f / 9f), resolvedLogo to (16f / 9f))
@@ -321,7 +313,6 @@ fun PosterImage(
                 identityKnown = identityKnown,
                 providerTrusted = providerTrusted,
                 identityPending = identityPending,
-                identityFirst = identityFirst,
             )
         }
     }
@@ -329,10 +320,10 @@ fun PosterImage(
     // (placeholder -> art / failed advance only), keyed by
     // identity so quality-copy switches cannot flip it.
     val identityKey = artIdentityKey(probe, title, type)
-    var displayed by remember(identityKey, identityFirst) {
+    var displayed by remember(identityKey) {
         mutableStateOf<Pair<String, Float>?>(null)
     }
-    var previousUrl by remember(identityKey, identityFirst) {
+    var previousUrl by remember(identityKey) {
         mutableStateOf("")
     }
     LaunchedEffect(candidates, failedUrls) {
@@ -348,7 +339,7 @@ fun PosterImage(
         ?: candidates.firstOrNull { it.first !in failedUrls }
     val effectiveUrl = current?.first.orEmpty()
     val wideFallback = current != null && current.second > 1.2f
-    val reservedAspect = remember(identityKey, identityFirst) {
+    val reservedAspect = remember(identityKey) {
         PosterAspects.byUrl[effectiveUrl]
             ?: if (wideFallback) 16f / 9f else 2f / 3f
     }
@@ -442,22 +433,6 @@ fun PosterImage(
 }
 
 /**
- * Detail-hero layout prediction (v1.2.172, Mohammed-approved
- * preview): wide-only art — a landscape backdrop fallback with
- * no portrait poster (True Love in Disguise) — gets a
- * full-width banner below the back button instead of the small
- * 52% poster box. Predicted from the same poster-first
- * candidate order [WideArtImage] uses, so the banner aspect is
- * reserved on the first frame: a known loaded aspect wins,
- * then the first candidate's kind (backdrop = wide, poster =
- * portrait). No candidate yet while a metadata fetch is
- * pending reserves the wide banner, so a backdrop landing
- * does not expand/jump the header; a definitive miss with no
- * art predicts portrait, keeping the monogram as before.
- * The actual loaded/broken candidate still reports back via
- * [WideArtImage]'s onWideArtChanged, which overrides this.
- */
-/**
  * True when a TMDB canonical id names the opposite kind
  * (tmdb:movie:* on a series, tmdb:tv:* on a movie): provider
  * art for such an entry is identity-suspect (franchise
@@ -473,376 +448,15 @@ fun canonicalTypeMismatch(
             canonicalId.startsWith("tmdb:tv:"))
 
 /**
- * Detail-hero art candidates, identity-first (v1.2.260):
- * fetched canonical/type-matched poster first, then a
- * trusted provider poster (keeps the small-portrait layout
- * when no fetched poster exists), then fetched backdrop,
- * then provider backdrop. Provider cover used to win
- * whenever it merely loaded — that is how the Deathly
- * Hallows movie poster sat on the HBO series page while
- * correct fetched art waited behind it. When provider art
- * is untrusted (movie-franchise quarantine / canonical type
- * mismatch) it is excluded entirely: clean Nebula monogram
- * beats wrong art.
- */
-fun detailArtCandidates(
-    icon: String,
-    backdrop: String,
-    fetchedPoster: String,
-    fetchedBackdrop: String,
-    providerArtTrusted: Boolean = true,
-): List<Pair<String, Float>> {
-    val ordered = listOf(
-        fetchedPoster to (2f / 3f),
-        (if (providerArtTrusted) icon else "") to (2f / 3f),
-        fetchedBackdrop to (16f / 9f),
-        (if (providerArtTrusted) backdrop else "") to (16f / 9f),
-    )
-    return ordered
-        .map { (url, aspect) -> url.trim() to aspect }
-        .filter { it.first.isNotBlank() }
-        .distinctBy { it.first }
-}
-
-fun detailHeroPredictedWideBanner(
-    icon: String,
-    backdrop: String,
-    fetchedPoster: String,
-    fetchedBackdrop: String,
-    fetchPending: Boolean,
-    knownAspects: Map<String, Float>,
-    providerArtTrusted: Boolean = true,
-): Boolean {
-    val candidates = detailArtCandidates(
-        icon, backdrop, fetchedPoster, fetchedBackdrop,
-        providerArtTrusted,
-    )
-    val first = candidates.firstOrNull() ?: return fetchPending
-    knownAspects[first.first]?.let { return it > 1.2f }
-    return first.second > 1.2f
-}
-
-/**
- * Hero art with NO cropping and NO bars: the container is sized to
- * the art's own aspect ratio and the full image is Fit inside it.
- *
- * Candidates in order: server backdrop -> fetched TMDB backdrop ->
- * fetched poster -> server poster; a broken URL advances instead of
- * a black hero (Insidious). Aspect defaults by candidate kind
- * (backdrop 16:9, poster 2:3), then corrects to the loaded image's
- * intrinsic aspect. Monogram only when every candidate fails.
- *
- * [stableWideAspect] (Featured hero, v1.2.93): the container is
- * locked to 16:9 from the FIRST frame. Without it, a title whose
- * server art is only a portrait poster opened as a huge 2:3 card,
- * then shrank to the small wide card when the fetched TMDB backdrop
- * arrived and swapped the candidate (Mohammed's Street Fighter
- * screenshots). With it, the poster is Fit inside the wide box
- * (full art, no crop) until the backdrop lands in the same box —
- * the card size never jumps. Detail page keeps natural aspect.
- */
-
-/**
- * Stable hero-art choice (Mohammed, 2026-12-25): entering a
- * title flashed/reloaded the poster, sometimes swapping to
- * another poster. Cause: fetched identity art inserts at
- * candidate index 0 when it lands, so the showing URL swapped
- * provider -> fetched with crossfade off and a transparent
- * placeholder. Rule: keep the displayed art; allow at most
- * ONE upgrade switch to the new first candidate (identity
- * art arriving), advance only when the displayed URL failed,
- * and never flip back when detail refresh reorders candidates.
- */
-fun stableHeroCandidate(
-    displayed: Pair<String, Float>?,
-    candidates: List<Pair<String, Float>>,
-    failedUrls: Set<String>,
-    upgraded: Boolean,
-    allowUpgrade: Boolean = true,
-): Pair<String, Float>? {
-    val usable = candidates.filter { it.first !in failedUrls }
-    val first = usable.firstOrNull() ?: return null
-    if (displayed == null) return first
-    if (displayed.first in failedUrls) return first
-    if (allowUpgrade && !upgraded &&
-        first.first != displayed.first
-    ) return first
-    return usable.firstOrNull { it.first == displayed.first }
-        ?: displayed
-}
-
-@Composable
-fun WideArtImage(
-    item: StreamItem,
-    modifier: Modifier = Modifier,
-    posterFirst: Boolean = false,
-    stableWideAspect: Boolean = false,
-    // Detail only: false when provider art is identity-suspect
-    // (movie-franchise quarantine). Canonical type mismatch is
-    // detected here from the item itself.
-    providerArtTrusted: Boolean = true,
-    // Detail hero only: reports whether the art actually
-    // showing is wide (>1.2 aspect), or null when no candidate
-    // exists yet (fetch pending / monogram), so the header can
-    // size the banner vs the small poster box. Featured passes
-    // nothing and is unchanged.
-    onWideArtChanged: ((Boolean?) -> Unit)? = null,
-) {
-    // Only fetch TMDB art when the primary art is actually missing.
-    // v1.2.25 resolved unconditionally: every Featured page + detail
-    // fired a network search, persisted the whole cache, then swapped
-    // candidates and relaid out the hero mid-scroll (lag, v1.2.28).
-    val artCacheSize = UiData.bridge.backdropCacheSize()
-    val fetched = remember(item, artCacheSize) {
-        UiData.bridge.backdropArtFor(item)
-    }
-    val identityKnown = identityArtKnown(item.canonicalId, item.type)
-    val trustProvider = providerArtTrusted &&
-        !canonicalTypeMismatch(item.canonicalId, item.type)
-    val needsResolve = UiData.bridge.backdropNeedsResolve(item, fetched)
-    // Identity known + fetched art still resolving: provider
-    // art is excluded, reserved monogram paints instead of a
-    // wrong franchise poster that would swap/flash later.
-    val identityPending = identityKnown && needsResolve &&
-        fetched.poster.isBlank() && fetched.backdrop.isBlank()
-    // Detail (posterFirst) resolves fetched art even when a
-    // provider cover exists: that cover can be dead/blank — or
-    // the WRONG identity entirely (Deathly Hallows movie
-    // poster on the HBO series page). Fetched identity art
-    // therefore sits BEFORE provider art in candidates.
-    val needFetch = needsResolve &&
-        (posterFirst || identityKnown || item.backdrop.isBlank())
-    LaunchedEffect(item.id, item.type, needFetch) {
-        if (needFetch) {
-            UiData.bridge.awaitNotScrolling()
-            UiData.bridge.resolveBackdropArt(item)
-        }
-    }
-    // (url, defaultAspect) — backdrops wide, posters portrait.
-    // Detail page (v1.2.26) is poster-first: small centered poster;
-    // Featured keeps backdrop-first.
-    val candidates = remember(
-        item.backdrop, item.icon, fetched, posterFirst,
-        trustProvider, identityKnown, identityPending,
-    ) {
-        if (posterFirst) {
-            detailArtCandidates(
-                item.icon, item.backdrop,
-                fetched.poster, fetched.backdrop,
-                trustProvider && !identityPending,
-            )
-        } else {
-            identityArtCandidates(
-                providerUrl = item.icon,
-                providerBackdrop = item.backdrop,
-                fetchedPoster = fetched.poster,
-                fetchedBackdrop = fetched.backdrop,
-                identityKnown = identityKnown,
-                providerTrusted = trustProvider,
-                identityPending = identityPending,
-                preferWide = true,
-            )
-        }
-    }
-    // Stable displayed art (v1.2.261): fetched identity art
-    // inserting at candidate 0 used to swap the showing URL
-    // provider -> fetched with no crossfade and a transparent
-    // placeholder — the entry flash/reload Mohammed saw.
-    // Keep the first displayed art, allow one upgrade switch
-    // when identity art lands (previous bitmap stays as the
-    // placeholder, one smooth crossfade), advance only on
-    // failure, never flip back on detail-refresh reorders.
-    val identityKey = artIdentityKey(item, item.name, item.type)
-    var displayed by remember(
-        identityKey, posterFirst, trustProvider,
-    ) { mutableStateOf<Pair<String, Float>?>(null) }
-    var failedUrls by remember(
-        identityKey, posterFirst, trustProvider,
-    ) { mutableStateOf<Set<String>>(emptySet()) }
-    var upgraded by remember(
-        identityKey, posterFirst, trustProvider,
-    ) { mutableStateOf(false) }
-    var previousUrl by remember(
-        identityKey, posterFirst, trustProvider,
-    ) { mutableStateOf("") }
-    LaunchedEffect(candidates, failedUrls) {
-        // No in-view upgrade swap: placeholder -> art or
-        // failed advance only. Fetched art caches for the
-        // next entry instead of flashing/changing this one.
-        val next = stableHeroCandidate(
-            displayed, candidates, failedUrls, upgraded,
-            allowUpgrade = false,
-        )
-        if (next != null && next.first != displayed?.first) {
-            if (displayed != null) {
-                previousUrl = displayed!!.first
-                upgraded = true
-            }
-            displayed = next
-        } else if (next == null && displayed != null &&
-            displayed!!.first in failedUrls
-        ) {
-            displayed = null
-        }
-    }
-    val current = displayed
-        ?: candidates.firstOrNull { it.first !in failedUrls }
-    var loadedUrl by remember(identityKey, posterFirst, trustProvider) {
-        mutableStateOf("")
-    }
-    // A hanging provider cover must not leave a blank tall hero
-    // forever: advance to the next candidate after 8s unloaded.
-    LaunchedEffect(current?.first, loadedUrl) {
-        val url = current?.first ?: return@LaunchedEffect
-        if (loadedUrl == url) return@LaunchedEffect
-        kotlinx.coroutines.delay(8_000)
-        if (loadedUrl != url) {
-            failedUrls = failedUrls + url
-        }
-    }
-    // Broken provider art: once every candidate failed, resolve
-    // fetched art even though icon was non-blank.
-    LaunchedEffect(failedUrls, candidates.size) {
-        if (candidates.isNotEmpty() &&
-            candidates.all { it.first in failedUrls }
-        ) {
-            UiData.bridge.awaitNotScrolling()
-            UiData.bridge.resolveBackdropArt(item)
-        }
-    }
-    // Aspect keyed by item, not current URL: resetting it on
-    // the one upgrade switch relaid out the hero mid-load.
-    // Reserved from the first candidate, corrected on load.
-    var aspect by remember(identityKey, posterFirst) {
-        mutableStateOf(
-            candidates.firstOrNull()?.let {
-                PosterAspects.byUrl[it.first] ?: it.second
-            } ?: if (posterFirst) (2f / 3f) else (16f / 9f)
-        )
-    }
-    var aspectLocked by remember(identityKey, posterFirst) {
-        mutableStateOf(false)
-    }
-    // First art after an identity-pending placeholder sets
-    // the reserved aspect once, before it loads.
-    LaunchedEffect(current?.first) {
-        if (!aspectLocked && current != null) {
-            aspect = PosterAspects.byUrl[current.first]
-                ?: current.second
-        }
-    }
-    // Report the showing art's shape to the detail header:
-    // candidate kind first (backdrop reserves wide on frame
-    // one), corrected by the loaded intrinsic aspect, and
-    // advanced when a broken poster falls through to a
-    // backdrop. Null = no candidate yet, header keeps its
-    // prediction instead of collapsing the reserved banner.
-    LaunchedEffect(current?.first, aspect, stableWideAspect) {
-        onWideArtChanged?.invoke(
-            current?.let {
-                (if (stableWideAspect) 16f / 9f else aspect) > 1.2f
-            }
-        )
-    }
-    val heroWide = current != null &&
-        (current.second >= 1f || aspect > 1.2f)
-    val heroDensity = LocalDensity.current.density
-    val heroDecode = remember(current?.first, heroWide, heroDensity) {
-        com.neo.novastream.data.PosterDecodeSize.hero(
-            heroDensity, heroWide,
-        )
-    }
-    val heroCacheKey = current?.let {
-        "${it.first}|${heroDecode.first}x${heroDecode.second}"
-    }.orEmpty()
-    Box(
-        modifier = modifier
-            .aspectRatio(
-                if (stableWideAspect) 16f / 9f
-                else aspect.coerceIn(0.5f, 2.4f)
-            )
-            .then(
-                if (current == null) Modifier.background(
-                    NovaColors.posterGradient(
-                        item.name.ifBlank { item.icon },
-                    ),
-                ) else Modifier
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (current == null) {
-            MonogramArt(title = item.name, type = item.type)
-        }
-        if (current != null) {
-            val context = LocalContext.current
-            // Decode at display size, not 1280x1280: detail poster is
-            // ~52% of screen width, hero backdrop ~full width 16:9.
-            // A server "poster" that is actually wide art also
-            // decodes at banner size once its aspect is known.
-            // One smooth crossfade on the single upgrade
-            // switch, previous bitmap as placeholder so the
-            // hero never flashes blank while identity art
-            // loads. First paint stays instant (cached art
-            // chosen before first frame, no fade-in).
-            val previousCacheKey = if (previousUrl.isNotBlank() &&
-                previousUrl != current.first
-            ) {
-                "$previousUrl|${heroDecode.first}x${heroDecode.second}"
-            } else {
-                heroCacheKey
-            }
-            val request = remember(heroCacheKey, previousCacheKey) {
-                ImageRequest.Builder(context)
-                    .data(current.first)
-                    .size(heroDecode.first, heroDecode.second)
-                    .crossfade(
-                        if (previousCacheKey != heroCacheKey) 280 else 0
-                    )
-                    .memoryCacheKey(heroCacheKey)
-                    .placeholderMemoryCacheKey(previousCacheKey)
-                    .allowHardware(true)
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                // Full art, never cropped; container matches its
-                // aspect, so no bars either.
-                contentScale = ContentScale.Fit,
-                placeholder = TransparentPainter,
-                error = TransparentPainter,
-                onError = { failedUrls = failedUrls + current.first },
-                onSuccess = { result ->
-                    loadedUrl = current.first
-                    val size = result.painter.intrinsicSize
-                    if (size.width > 0 && size.height > 0 &&
-                        size.width.isFinite() && size.height.isFinite()
-                    ) {
-                        val real = size.width / size.height
-                        PosterAspects.byUrl[current.first] = real
-                        // Lock aspect on first load: later
-                        // candidates never relayout/flash the
-                        // hero. Stable-wide stays fixed 16:9.
-                        if (!stableWideAspect && !aspectLocked &&
-                            kotlin.math.abs(real - aspect) > 0.02f
-                        ) aspect = real
-                        aspectLocked = true
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
-
-
-/**
- * Canonical Art Record batch 2/6 (Home rows + Featured only):
+ * Canonical Art Record art (batch 2/6 Home rows + Featured,
+ * 3/6 Browse/Search/My List/Continue/Downloads, 4/6 detail
+ * hero + episode stills + Franchise/More Like This):
  * exactly one immutable URL per identity + slot + record
  * version, decided in :data from the persisted record. No
- * candidate list, no failed-URL advance, no aspect correction
- * state machine:
- *  - reserved slot aspect from the first frame;
+ * candidate list, no failed-URL advance, no aspect
+ * * correction state machine:
+ *  - reserved slot aspect from the first frame (detail
+ *    backdrop-only art reserves the 16:9 banner aspect);
  *  - gradient + monogram placeholder ALWAYS under the art,
  *    so loading/fade/error never reveals a transparent hole
  *    during Animation v2's whole-card bounce;
@@ -850,16 +464,27 @@ fun WideArtImage(
  *    on memory-cache hits, so cached art paints instantly);
  *  - memory + disk cache keys are identity|slot|version,
  *    placeholderMemoryCacheKey is the same identity's
- *    smaller slot (Featured reuses the Home card bitmap);
- *  - a showing URL is frozen for the entry (freezeArtDecision):
- *    a newer record applies next entry, never mid-view;
- *  - error -> monogram stays, record marked suspect and a
- *    re-resolve queued in :data for the next entry.
- * Live logos keep [PosterImage]; detail/episode stills
- * switch in batch 4. Batch 3 surfaces with an exact-size
- * box (Search 2:3 card, Browse 84x56 row, Downloads row)
- * pass reserveAspect=false so the caller's box is kept
- * pixel-identical and only the art source changes.
+ *    smaller slot (detail reuses the grid bitmap: same
+ *    picture, sharper; Featured likewise);
+ *  - a showing URL is frozen for the entry
+ *    (freezeArtDecision): a newer record applies next
+ *    entry, never mid-view. [freezeKey] lets the detail
+ *    hero stay frozen across a quality-copy switch (same
+ *    canonical identity/title, different provider id), so
+ *    switching copies cannot flip the art;
+ *  - error -> monogram stays; record art is marked suspect
+ *    and a re-resolve queued in :data for the next entry
+ *    (an episode's own still erroring never deletes the
+ *    series record).
+ * Live logos keep [PosterImage]. Surfaces with an exact-size
+ * box (Search 2:3 card, Browse 84x56 row, Downloads row,
+ * episode 104x64 thumb) pass reserveAspect=false so the
+ * caller's box is kept pixel-identical and only the art
+ * source changes. [cropWideArt] fills that exact box when
+ * the decided art is landscape (episode still); a portrait
+ * poster fallback stays Fit, never centre-cropped.
+ * [onWideArtChanged] reports the frozen decision's shape
+ * to the detail header (banner vs small poster).
  */
 @Composable
 fun ArtImage(
@@ -869,6 +494,9 @@ fun ArtImage(
     title: String = item.name,
     reserveAspect: Boolean = true,
     compact: Boolean = false,
+    providerArtTrusted: Boolean = true,
+    freezeKey: String? = null,
+    onWideArtChanged: ((Boolean) -> Unit)? = null,
 ) {
     if (item.type == ContentType.LIVE) {
         PosterImage(
@@ -882,32 +510,107 @@ fun ArtImage(
         )
         return
     }
-    val live = UiData.bridge.artDecision(item, slot)
+    val live = UiData.bridge.artDecision(
+        item, slot, providerArtTrusted,
+    )
+    ArtDecisionImage(
+        item = item,
+        live = live,
+        title = title,
+        modifier = modifier,
+        reserveAspect = reserveAspect,
+        compact = compact,
+        freezeKey = freezeKey
+            ?: "${item.type}|${item.id}|${item.canonicalId}",
+        cropWideArt = false,
+        onWideArtChanged = onWideArtChanged,
+    )
+}
+
+/**
+ * Batch 4/6 episode still: one URL decided in :data
+ * (own still w300, else series-record backdrop/poster).
+ * Exact 104x64 thumb box kept; landscape art fills it,
+ * portrait poster fallback stays Fit over the monogram.
+ */
+@Composable
+fun EpisodeStillImage(
+    seriesItem: StreamItem,
+    episodeIcon: String,
+    season: Int,
+    episodeNum: Int,
+    title: String,
+    modifier: Modifier = Modifier,
+    providerArtTrusted: Boolean = true,
+) {
+    val live = UiData.bridge.episodeStillDecision(
+        seriesItem, episodeIcon, season, episodeNum,
+        providerArtTrusted,
+    )
+    ArtDecisionImage(
+        item = seriesItem,
+        live = live,
+        title = title,
+        modifier = modifier,
+        reserveAspect = false,
+        compact = true,
+        freezeKey = "episode|${seriesItem.type}|" +
+            "${seriesItem.id}|s${season}e$episodeNum",
+        cropWideArt = true,
+        onWideArtChanged = null,
+    )
+}
+
+@Composable
+private fun ArtDecisionImage(
+    item: StreamItem,
+    live: com.neo.novastream.data.UiArtDecision,
+    title: String,
+    modifier: Modifier,
+    reserveAspect: Boolean,
+    compact: Boolean,
+    freezeKey: String,
+    cropWideArt: Boolean,
+    onWideArtChanged: ((Boolean) -> Unit)?,
+) {
+    val slot = live.slot
     // Frozen per entry + slot; quality/Arabic copies of one
     // identity decide the same URL, so they cannot flip art.
-    var frozen by remember(
-        item.type, item.id, item.canonicalId, slot,
-    ) { mutableStateOf(live) }
+    var frozen by remember(freezeKey, slot) {
+        mutableStateOf(live)
+    }
     LaunchedEffect(live) {
         frozen = freezeArtDecision(frozen, live)
     }
     val decision = frozen
-    var failed by remember(
-        item.type, item.id, item.canonicalId, slot,
-    ) { mutableStateOf(false) }
+    var failed by remember(freezeKey, slot) {
+        mutableStateOf(false)
+    }
     if (decision.requestResolve) {
         LaunchedEffect(decision.identityKey) {
             UiData.bridge.requestArtRecord(item)
         }
     }
+    if (onWideArtChanged != null) {
+        LaunchedEffect(decision.wideArt) {
+            onWideArtChanged(decision.wideArt)
+        }
+    }
     val density = LocalDensity.current.density
-    val decode = remember(slot, density, DataSaverPrefs.enabled) {
+    val decode = remember(
+        slot, decision.wideArt, density, DataSaverPrefs.enabled,
+    ) {
         when (slot) {
             ArtSlot.BACKDROP_FEATURED ->
                 com.neo.novastream.data.PosterDecodeSize.hero(
                     density, wide = true,
                 )
-            ArtSlot.POSTER_THUMB, ArtSlot.BACKDROP_THUMB ->
+            ArtSlot.POSTER_DETAIL ->
+                com.neo.novastream.data.PosterDecodeSize.hero(
+                    density, wide = decision.wideArt,
+                )
+            ArtSlot.POSTER_THUMB, ArtSlot.BACKDROP_THUMB,
+            ArtSlot.EPISODE_STILL ->
                 com.neo.novastream.data.PosterDecodeSize.grid(
                     density, thumb = true, fitLogo = false,
                     dataSaver = DataSaverPrefs.enabled,
@@ -922,8 +625,9 @@ fun ArtImage(
     Box(
         modifier = modifier
             .then(
-                if (reserveAspect) Modifier.aspectRatio(slot.aspect)
-                else Modifier
+                if (reserveAspect) {
+                    Modifier.aspectRatio(decision.aspect)
+                } else Modifier
             )
             .background(
                 NovaColors.posterGradient(title.ifBlank { item.icon }),
@@ -951,13 +655,22 @@ fun ArtImage(
             AsyncImage(
                 model = request,
                 contentDescription = null,
-                // Full art, never cropped; slot aspect reserved.
-                contentScale = ContentScale.Fit,
+                // Full art, never cropped, except landscape
+                // still art filling its exact thumb box.
+                contentScale = if (
+                    cropWideArt && decision.wideArt
+                ) {
+                    ContentScale.Crop
+                } else {
+                    ContentScale.Fit
+                },
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
                 onError = {
                     failed = true
-                    UiData.bridge.markArtSuspect(item)
+                    if (decision.fromRecord) {
+                        UiData.bridge.markArtSuspect(item)
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
             )

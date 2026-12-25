@@ -1624,6 +1624,9 @@ fun ItemDetailScreen(
                         val entryKey = "${entry.type}_${entry.id}"
                         ItemGridCard(
                             item = entry,
+                            // Batch 4/6: detail Franchise row
+                            // paints the ArtRecord like Home.
+                            useArtRecord = true,
                             isFavorite = entryKey in slice.favoriteKeys,
                             onClick = {
                                 onOpenItemState.value(entry, franchise)
@@ -1673,6 +1676,9 @@ fun ItemDetailScreen(
                             Column(modifier = Modifier.width(130.dp)) {
                                 ItemGridCard(
                                     item = sim,
+                                    // Batch 4/6: More Like This
+                                    // paints the ArtRecord.
+                                    useArtRecord = true,
                                     isFavorite = simKey in slice.favoriteKeys,
                                     onClick = remember(simKey) {
                                         {

@@ -56,10 +56,11 @@ object EpisodeTitles {
     data class TitleMeta(
         val description: String = "",
         val episodes: Map<Pair<Int, Int>, EpisodeMeta> = emptyMap(),
-        // Canonical series art: still fallback for episodes
-        // whose own still is missing everywhere (Harry Potter
-        // S1E1 had no still in any source while E2 did, so E1
-        // showed the plain green TV placeholder).
+        // Canonical series art from the same meta fetch.
+        // Batch 4/6: episode-still fallback paints the
+        // series ArtRecord, not this; these fields only mark
+        // the meta as real for session caching (batch 5
+        // merges the metadata chains).
         val backdrop: String = "",
         val poster: String = "",
     )
@@ -193,50 +194,6 @@ object EpisodeTitles {
     }
 
     /**
-     * Episode still chain (pure, fixture-tested): own still ->
-     * canonical backdrop/poster -> BackdropArt identity cache
-     * -> trusted provider backdrop/poster. Junk/relative URLs
-     * normalize; a provider placeholder icon equal to the
-     * series cover is not a still. Harry Potter S1E1: still
-     * missing everywhere, canonical backdrop must paint.
-     */
-    fun episodeStillFallback(
-        episodeIcon: String,
-        metaStill: String,
-        metaBackdrop: String,
-        metaPoster: String,
-        cachedBackdrop: String,
-        cachedPoster: String,
-        providerBackdrop: String,
-        providerPoster: String,
-        providerTrusted: Boolean,
-    ): String {
-        val own = CatalogQuery.normalizeArtUrl(episodeIcon, poster = false)
-        val providerUrls = setOf(
-            CatalogQuery.normalizeArtUrl(providerBackdrop, poster = false),
-            CatalogQuery.normalizeArtUrl(providerPoster),
-        ).filter { it.isNotBlank() }.toSet()
-        if (own.isNotBlank() &&
-            (providerTrusted || own !in providerUrls)
-        ) return own
-        return listOf(
-            CatalogQuery.normalizeArtUrl(metaStill, poster = false),
-            CatalogQuery.normalizeArtUrl(metaBackdrop, poster = false),
-            CatalogQuery.normalizeArtUrl(metaPoster),
-            CatalogQuery.normalizeArtUrl(cachedBackdrop, poster = false),
-            CatalogQuery.normalizeArtUrl(cachedPoster),
-            if (providerTrusted) {
-                CatalogQuery.normalizeArtUrl(
-                    providerBackdrop, poster = false,
-                )
-            } else "",
-            if (providerTrusted) {
-                CatalogQuery.normalizeArtUrl(providerPoster)
-            } else "",
-        ).firstOrNull { it.isNotBlank() }.orEmpty()
-    }
-
-    /**
      * Fill placeholder episode titles, missing stills, blank
      * episode overviews and the series description from the
      * canonical identity (same identity as cast/poster).
@@ -285,31 +242,36 @@ object EpisodeTitles {
                             ?: displayTitle(episode.title),
                     )
                 }
+                // Batch 4/6: enrich fills only the episode's
+                // OWN meta still. A missing still falls back
+                // to the series ArtRecord backdrop, decided
+                // in ArtRecords.decideEpisodeStill (one URL
+                // in the UI) — the old 8-source still chain
+                // here is deleted, so E1 art and detail hero
+                // art are the same record picture.
                 val providerTrusted = !blocked &&
                     !CanonicalId.typeMismatch(
                         detail.item.canonicalId,
                         detail.item.type,
                     )
-                val cachedArt = BackdropArt.artFor(detail.item)
-                val fallbackStill = episodeStillFallback(
-                    episodeIcon = out.icon,
-                    metaStill = epMeta?.still.orEmpty(),
-                    metaBackdrop = meta.backdrop,
-                    metaPoster = meta.poster,
-                    cachedBackdrop = cachedArt.backdrop,
-                    cachedPoster = cachedArt.poster,
-                    providerBackdrop = detail.item.backdrop,
-                    providerPoster = detail.item.icon,
-                    providerTrusted = providerTrusted,
+                val ownIcon = CatalogQuery.normalizeArtUrl(
+                    out.icon, poster = false,
                 )
-                if (fallbackStill.isNotBlank() &&
-                    fallbackStill != out.icon
+                val providerUrls = setOf(
+                    CatalogQuery.normalizeArtUrl(
+                        detail.item.backdrop, poster = false,
+                    ),
+                    CatalogQuery.normalizeArtUrl(detail.item.icon),
+                ).filter { it.isNotBlank() }.toSet()
+                val metaStill = CatalogQuery.normalizeArtUrl(
+                    epMeta?.still.orEmpty(), poster = false,
+                )
+                if (metaStill.isNotBlank() &&
+                    (ownIcon.isBlank() ||
+                        (!providerTrusted &&
+                            ownIcon in providerUrls))
                 ) {
-                    out = out.copy(icon = fallbackStill)
-                } else if (fallbackStill.isBlank()) {
-                    // Identity art may land via BackdropArt;
-                    // episode row fallback paints it then.
-                    BackdropArt.resolve(detail.item)
+                    out = out.copy(icon = metaStill)
                 }
                 if (out.plot.isBlank() &&
                     !epMeta?.overview.isNullOrBlank()
