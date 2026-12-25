@@ -62,6 +62,27 @@ fun PlayerCastDialog(refs: PlayerRefs) {
         // TV + controls; device search and Chromecast appear only
         // before connecting. Diagnostics collapsed behind Details.
         // The v1.2.95 sheet showed everything at once — busy.
+        var rememberedTv by remember(refs.showCastDialog) {
+            mutableStateOf(RememberedTvStore.load(refs.context))
+        }
+        var showManualTv by remember(refs.showCastDialog) {
+            mutableStateOf(false)
+        }
+        var manualAddress by remember(refs.showCastDialog) {
+            mutableStateOf("")
+        }
+        var manualError by remember(refs.showCastDialog) {
+            mutableStateOf("")
+        }
+        var manualBusy by remember(refs.showCastDialog) {
+            mutableStateOf(false)
+        }
+        var checkResult by remember(refs.showCastDialog) {
+            mutableStateOf<RememberedTv.CheckResult?>(null)
+        }
+        var showForgetTv by remember(refs.showCastDialog) {
+            mutableStateOf(false)
+        }
         LaunchedEffect(refs.showCastDialog) {
             if (refs.dlnaDevices.isEmpty() && refs.dlnaDevice == null && !refs.dlnaBusy) {
                 refs.dlnaBusy = true
@@ -69,6 +90,14 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                 runCatching { Dlna.discover(refs.context) }
                     .onSuccess { devices ->
                         refs.dlnaDevices = devices
+                        // Discovery refreshes a remembered TV
+                        // whose IP changed (same UDN).
+                        RememberedTv.refreshed(
+                            rememberedTv, devices,
+                        )?.let { fresh ->
+                            RememberedTvStore.save(refs.context, fresh)
+                            rememberedTv = fresh
+                        }
                         refs.dlnaStatus = if (devices.isEmpty()) {
                             "No TV found — same Wi-Fi as the TV?"
                         } else ""
@@ -449,7 +478,35 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         color = NovaColors.Gold,
                                     )
                                 }
-                                refs.dlnaDevices.forEach { device ->
+                                rememberedTv?.let { remembered ->
+                                    RememberedTvCard(
+                                        device = remembered,
+                                        enabled = !refs.dlnaBusy &&
+                                            refs.castToken == null,
+                                        onCast = {
+                                            startDlnaCast(
+                                                refs, remembered,
+                                            )
+                                        },
+                                        onForget = {
+                                            showForgetTv = true
+                                        },
+                                    )
+                                }
+                                BandLine()
+                                if (refs.dlnaBusy) {
+                                    SearchingTvCard(
+                                        hasRemembered =
+                                            rememberedTv != null,
+                                    )
+                                }
+                                refs.dlnaDevices.filter { device ->
+                                    rememberedTv?.let {
+                                        !RememberedTv.isSameTv(
+                                            it, device,
+                                        )
+                                    } ?: true
+                                }.forEach { device ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -467,228 +524,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                 enabled = !refs.dlnaBusy &&
                                                     refs.castToken == null,
                                             ) {
-                                                refs.dlnaBusy = true
-                                                refs.dlnaStatus =
-                                                    "Sending to " +
-                                                        "${device.name}…"
-                                                // Exact resume spot:
-                                                // live TV position if
-                                                // this title was
-                                                // already casting,
-                                                // else the player's
-                                                // spot, else the
-                                                // saved resume point
-                                                // (casting before the
-                                                // player is ready
-                                                // used to send 0 and
-                                                // restart the title).
-                                                val startPos = maxOf(
-                                                    refs.player.currentPosition
-                                                        .coerceAtLeast(0L),
-                                                    refs.positionMs,
-                                                    if (
-                                                        DlnaRelay
-                                                            .castTitle ==
-                                                            refs.request.title
-                                                    ) {
-                                                        DlnaRelay
-                                                            .lastPositionMs
-                                                    } else 0L,
-                                                ).takeIf { it > 0L }
-                                                    ?: refs.request
-                                                        .resumePositionMs
-                                                val castClaim =
-                                                    refs.claimCast(
-                                                        CastOwnership
-                                                            .Owner.DLNA,
-                                                    )
-                                                // One cast owner:
-                                                // Chromecast stops
-                                                // before DLNA starts.
-                                                if (CastOwnership
-                                                        .mustStopOther(
-                                                            CastOwnership
-                                                                .Owner
-                                                                .DLNA,
-                                                            refs.dlnaDevice !=
-                                                                null,
-                                                            refs.castActive,
-                                                        )
-                                                ) {
-                                                    CastSupport
-                                                        .disconnect(
-                                                            refs.context,
-                                                        )
-                                                    refs.castActive = false
-                                                }
-                                                // Free the server
-                                                // connection BEFORE the
-                                                // TV fetches (max-1).
-                                                refs.player.pause()
-                                                refs.player.stop()
-                                                // DLNA live = TS:
-                                                // Samsung rejects
-                                                // HLS metadata.
-                                                val (dlnaUrl, dlnaExt) =
-                                                    Dlna.liveTarget(
-                                                        refs.activePlaybackUrl,
-                                                        refs.request.ext,
-                                                        refs.isLive,
-                                                    )
-                                                val relay = DlnaRelay.start(
-                                                    context = refs.context,
-                                                    upstreamUrl = dlnaUrl,
-                                                    ext = dlnaExt,
-                                                    userAgent = refs.settings
-                                                        .effectiveUserAgent(),
-                                                    headers =
-                                                        refs.request.httpHeaders,
-                                                    isLive = refs.isLive,
-                                                )
-                                                // Foreground service
-                                                // owns the cast from
-                                                // here: minimizing the
-                                                // app can't kill it.
-                                                DlnaRelay.attachCast(
-                                                    device, refs.request.title,
-                                                    refs.durationMs,
-                                                    ext = dlnaExt,
-                                                    posterUrl =
-                                                        refs.request.icon,
-                                                    isLive = refs.isLive,
-                                                )
-                                                DlnaRelay.progressSaver =
-                                                    { pos, dur ->
-                                                        refs.saveContinueState
-                                                            .value(pos, dur)
-                                                    }
-                                                DlnaCastService.start(
-                                                    refs.context, device.name,
-                                                    refs.request.title,
-                                                )
-                                                refs.dlnaDiagnostics = ""
-                                                refs.playerScope.launch {
-                                                    // Arabic sidecar
-                                                    // (opt-in): resolve
-                                                    // before the TV
-                                                    // fetches; failure
-                                                    // casts without it.
-                                                    val srtBytes =
-                                                        refs.dlnaArabicSrtBytes()
-                                                    if (!CastGate
-                                                            .isCurrent(
-                                                                castClaim,
-                                                            )
-                                                    ) {
-                                                        refs.dlnaBusy = false
-                                                        return@launch
-                                                    }
-                                                    DlnaRelay.setSubtitle(
-                                                        srtBytes
-                                                    )
-                                                    val subtitleNote = when {
-                                                        srtBytes != null ->
-                                                            "Arabic subtitles sent to TV — turn subtitles on with the TV remote if needed"
-                                                        refs.settings.dlnaArabicSubtitles &&
-                                                            !refs.isLive ->
-                                                            "Casting without Arabic subtitles — none found"
-                                                        else -> ""
-                                                    }
-                                                    runCatching {
-                                                        Dlna.playOn(
-                                                            device = device,
-                                                            url = dlnaUrl,
-                                                            relayUrl = relay
-                                                                ?.url
-                                                                .orEmpty(),
-                                                            ext = dlnaExt,
-                                                            title =
-                                                                refs.request.title,
-                                                            posterUrl =
-                                                                refs.request.icon,
-                                                            startMs = startPos,
-                                                            isLive = refs.isLive,
-                                                            durationMs =
-                                                                refs.durationMs,
-                                                            subtitleUrl =
-                                                                DlnaRelay
-                                                                    .subtitleUrl(),
-                                                        )
-                                                    }.onSuccess { resumed ->
-                                                        if (!CastGate
-                                                                .isCurrent(
-                                                                    castClaim,
-                                                                )
-                                                        ) {
-                                                            refs.dlnaBusy =
-                                                                false
-                                                            return@launch
-                                                        }
-                                                        DlnaRelay
-                                                            .markCastLive()
-                                                        refs.dlnaDiagnostics =
-                                                            DlnaRelay
-                                                                .diagnostics()
-                                                        refs.dlnaDevice = device
-                                                        refs.dlnaPlaying = true
-                                                        refs.dlnaPositionMs =
-                                                            startPos
-                                                        DlnaRelay
-                                                            .lastPositionMs =
-                                                            startPos
-                                                        if (refs.durationMs > 0L) {
-                                                            refs.dlnaDurationMs =
-                                                                refs.durationMs
-                                                            DlnaRelay
-                                                                .lastDurationMs =
-                                                                refs.durationMs
-                                                        }
-                                                        refs.dlnaStatus =
-                                                            if (resumed) {
-                                                                subtitleNote
-                                                            } else {
-                                                                "Started over " +
-                                                                    "on TV" +
-                                                                    if (subtitleNote.isNotBlank()) {
-                                                                        " • $subtitleNote"
-                                                                    } else {
-                                                                        ""
-                                                                    }
-                                                            }
-                                                    }.onFailure { error ->
-                                                        if (!CastGate
-                                                                .isCurrent(
-                                                                    castClaim,
-                                                                )
-                                                        ) {
-                                                            refs.dlnaBusy =
-                                                                false
-                                                            return@launch
-                                                        }
-                                                        refs.releaseCast(
-                                                            castClaim,
-                                                        )
-                                                        refs.dlnaDiagnostics =
-                                                            DlnaRelay
-                                                                .diagnostics()
-                                                        DlnaRelay.stop()
-                                                        DlnaCastService
-                                                            .stop(refs.context)
-                                                        refs.dlnaStatus =
-                                                            error.message
-                                                                ?: "TV " +
-                                                                "rejected " +
-                                                                "the stream"
-                                                        refs.player.prepare()
-                                                        if (startPos > 0) {
-                                                            refs.exactPhoneSeekTo(
-                                                                startPos,
-                                                            )
-                                                        }
-                                                        refs.player.play()
-                                                    }
-                                                    refs.dlnaBusy = false
-                                                }
+                                                startDlnaCast(refs, device)
                                             }
                                             .padding(
                                                 horizontal = 16.dp,
@@ -720,71 +556,180 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         )
                                     }
                                 }
-                                Column(
-                                    verticalArrangement =
-                                        Arrangement.spacedBy(4.dp),
-                                ) {
-                                  Row(
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(12.dp),
                                     verticalAlignment =
                                         Alignment.CenterVertically,
-                                    horizontalArrangement =
-                                        Arrangement.spacedBy(10.dp),
-                                  ) {
-                                    if (refs.dlnaBusy) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = NovaColors.Cyan,
-                                        )
-                                    }
-                                    TextButton(
+                                ) {
+                                    OutlinePillButton(
+                                        text = "Search again",
+                                        modifier = Modifier.weight(1f),
                                         enabled = !refs.dlnaBusy,
-                                        onClick = {
-                                            refs.dlnaBusy = true
-                                            refs.dlnaStatus =
-                                                "Searching for TVs…"
-                                            refs.playerScope.launch {
-                                                runCatching {
-                                                    Dlna.discover(refs.context)
-                                                }.onSuccess { devices ->
-                                                    refs.dlnaDevices = devices
-                                                    refs.dlnaStatus =
-                                                        if (
-                                                            devices.isEmpty()
-                                                        ) {
-                                                            "No TV found — " +
-                                                                "same Wi-Fi?"
-                                                        } else ""
-                                                }.onFailure {
-                                                    refs.dlnaStatus =
-                                                        "Search failed — " +
-                                                            "retry."
-                                                }
-                                                refs.dlnaBusy = false
-                                            }
-                                        },
                                     ) {
-                                        Text(
-                                            if (refs.dlnaDevices.isEmpty()) {
-                                                "Find TVs"
-                                            } else "Search again",
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
+                                        refs.dlnaBusy = true
+                                        refs.dlnaStatus =
+                                            "Searching for TVs…"
+                                        refs.playerScope.launch {
+                                            runCatching {
+                                                Dlna.discover(
+                                                    refs.context,
+                                                )
+                                            }.onSuccess { devices ->
+                                                refs.dlnaDevices =
+                                                    devices
+                                                RememberedTv
+                                                    .refreshed(
+                                                        rememberedTv,
+                                                        devices,
+                                                    )?.let { fresh ->
+                                                        RememberedTvStore
+                                                            .save(
+                                                                refs.context,
+                                                                fresh,
+                                                            )
+                                                        rememberedTv =
+                                                            fresh
+                                                    }
+                                                refs.dlnaStatus =
+                                                    if (
+                                                        devices.isEmpty()
+                                                    ) {
+                                                        "No TV found — " +
+                                                            "same Wi-Fi?"
+                                                    } else ""
+                                            }.onFailure {
+                                                refs.dlnaStatus =
+                                                    "Search failed — " +
+                                                        "retry."
+                                            }
+                                            refs.dlnaBusy = false
+                                        }
                                     }
-                                  }
-                                    if (refs.dlnaStatus.isNotBlank()) {
-                                        Text(
-                                            refs.dlnaStatus,
-                                            style = MaterialTheme
-                                                .typography.bodySmall,
-                                            color =
-                                                NovaColors.TextSecondary,
-                                            modifier =
-                                                Modifier.fillMaxWidth(),
-                                        )
+                                    GradientPillButton(
+                                        text = "+ Add TV by address",
+                                        modifier = Modifier.weight(ADD_TV_BUTTON_WEIGHT),
+                                        enabled = !manualBusy,
+                                    ) {
+                                        showManualTv = true
+                                        manualError = ""
                                     }
                                 }
+                                Text(
+                                    L10n.t(
+                                        "Use \u201cAdd TV by address\u201d " +
+                                            "when search can't see " +
+                                            "your TV — different " +
+                                            "band, guest Wi-Fi, or " +
+                                            "a separate network.",
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = NovaColors.TextSecondary,
+                                )
+                                if (refs.dlnaStatus.isNotBlank() &&
+                                    !refs.dlnaBusy
+                                ) {
+                                    Text(
+                                        L10n.t(refs.dlnaStatus),
+                                        style = MaterialTheme
+                                            .typography.bodySmall,
+                                        color =
+                                            NovaColors.TextSecondary,
+                                        modifier =
+                                            Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                        if (showManualTv) {
+                            ManualTvCard(
+                                address = manualAddress,
+                                onAddressChange = {
+                                    manualAddress = it
+                                    manualError = ""
+                                },
+                                error = manualError,
+                                busy = manualBusy,
+                                onCancel = {
+                                    showManualTv = false
+                                    manualError = ""
+                                },
+                                onCheck = {
+                                    val host = RememberedTv
+                                        .validateAddress(manualAddress)
+                                    if (host == null) {
+                                        manualError =
+                                            "That doesn't look like " +
+                                                "a TV address. Example: " +
+                                                "192.168.1.50"
+                                    } else {
+                                        manualBusy = true
+                                        manualError = ""
+                                        checkResult = null
+                                        refs.playerScope.launch {
+                                            val device = runCatching {
+                                                Dlna.probeAddress(host)
+                                            }.getOrNull()
+                                            if (device == null) {
+                                                checkResult =
+                                                    RememberedTv
+                                                        .checkResult(
+                                                            false,
+                                                            false,
+                                                            false,
+                                                        )
+                                            } else {
+                                                // Found: remember it
+                                                // even if a later
+                                                // check step fails,
+                                                // so cast can be
+                                                // tried direct.
+                                                RememberedTvStore.save(
+                                                    refs.context, device,
+                                                )
+                                                rememberedTv = device
+                                                checkResult =
+                                                    runCatching {
+                                                        Dlna
+                                                            .checkReachability(
+                                                                device,
+                                                            )
+                                                    }.getOrDefault(
+                                                        RememberedTv
+                                                            .checkResult(
+                                                                true,
+                                                                false,
+                                                                false,
+                                                            ),
+                                                    )
+                                            }
+                                            manualBusy = false
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        checkResult?.let { result ->
+                            ConnectionCheckCard(result)
+                        }
+                        if (showForgetTv) {
+                            rememberedTv?.let { remembered ->
+                                ForgetTvCard(
+                                    device = remembered,
+                                    onForget = {
+                                        RememberedTvStore.forget(
+                                            refs.context,
+                                        )
+                                        rememberedTv = null
+                                        showForgetTv = false
+                                        checkResult = null
+                                    },
+                                    onKeep = {
+                                        showForgetTv = false
+                                    },
+                                )
                             }
                         }
                         // ---- Chromecast (compact) ----
@@ -1356,4 +1301,246 @@ fun PlayerCastDialog(refs: PlayerRefs) {
             },
         )
     }
+}
+
+
+/**
+ * Start DLNA cast to [device] -- the one existing working cast
+ * path, shared by discovered TVs and the remembered TV (direct
+ * unicast, no search). Relay token URL only; credentials never
+ * reach the TV. On success the TV is remembered for next time.
+ */
+@androidx.media3.common.util.UnstableApi
+fun startDlnaCast(refs: PlayerRefs, device: Dlna.Device) {
+                                                refs.dlnaBusy = true
+                                                refs.dlnaStatus =
+                                                    "Sending to " +
+                                                        "${device.name}…"
+                                                // Exact resume spot:
+                                                // live TV position if
+                                                // this title was
+                                                // already casting,
+                                                // else the player's
+                                                // spot, else the
+                                                // saved resume point
+                                                // (casting before the
+                                                // player is ready
+                                                // used to send 0 and
+                                                // restart the title).
+                                                val startPos = maxOf(
+                                                    refs.player.currentPosition
+                                                        .coerceAtLeast(0L),
+                                                    refs.positionMs,
+                                                    if (
+                                                        DlnaRelay
+                                                            .castTitle ==
+                                                            refs.request.title
+                                                    ) {
+                                                        DlnaRelay
+                                                            .lastPositionMs
+                                                    } else 0L,
+                                                ).takeIf { it > 0L }
+                                                    ?: refs.request
+                                                        .resumePositionMs
+                                                val castClaim =
+                                                    refs.claimCast(
+                                                        CastOwnership
+                                                            .Owner.DLNA,
+                                                    )
+                                                // One cast owner:
+                                                // Chromecast stops
+                                                // before DLNA starts.
+                                                if (CastOwnership
+                                                        .mustStopOther(
+                                                            CastOwnership
+                                                                .Owner
+                                                                .DLNA,
+                                                            refs.dlnaDevice !=
+                                                                null,
+                                                            refs.castActive,
+                                                        )
+                                                ) {
+                                                    CastSupport
+                                                        .disconnect(
+                                                            refs.context,
+                                                        )
+                                                    refs.castActive = false
+                                                }
+                                                // Free the server
+                                                // connection BEFORE the
+                                                // TV fetches (max-1).
+                                                refs.player.pause()
+                                                refs.player.stop()
+                                                // DLNA live = TS:
+                                                // Samsung rejects
+                                                // HLS metadata.
+                                                val (dlnaUrl, dlnaExt) =
+                                                    Dlna.liveTarget(
+                                                        refs.activePlaybackUrl,
+                                                        refs.request.ext,
+                                                        refs.isLive,
+                                                    )
+                                                val relay = DlnaRelay.start(
+                                                    context = refs.context,
+                                                    upstreamUrl = dlnaUrl,
+                                                    ext = dlnaExt,
+                                                    userAgent = refs.settings
+                                                        .effectiveUserAgent(),
+                                                    headers =
+                                                        refs.request.httpHeaders,
+                                                    isLive = refs.isLive,
+                                                    tvHost = RememberedTv
+                                                        .hostOf(
+                                                            device
+                                                                .avTransportUrl,
+                                                        ),
+                                                )
+                                                // Foreground service
+                                                // owns the cast from
+                                                // here: minimizing the
+                                                // app can't kill it.
+                                                DlnaRelay.attachCast(
+                                                    device, refs.request.title,
+                                                    refs.durationMs,
+                                                    ext = dlnaExt,
+                                                    posterUrl =
+                                                        refs.request.icon,
+                                                    isLive = refs.isLive,
+                                                )
+                                                DlnaRelay.progressSaver =
+                                                    { pos, dur ->
+                                                        refs.saveContinueState
+                                                            .value(pos, dur)
+                                                    }
+                                                DlnaCastService.start(
+                                                    refs.context, device.name,
+                                                    refs.request.title,
+                                                )
+                                                refs.dlnaDiagnostics = ""
+                                                refs.playerScope.launch {
+                                                    // Arabic sidecar
+                                                    // (opt-in): resolve
+                                                    // before the TV
+                                                    // fetches; failure
+                                                    // casts without it.
+                                                    val srtBytes =
+                                                        refs.dlnaArabicSrtBytes()
+                                                    if (!CastGate
+                                                            .isCurrent(
+                                                                castClaim,
+                                                            )
+                                                    ) {
+                                                        refs.dlnaBusy = false
+                                                        return@launch
+                                                    }
+                                                    DlnaRelay.setSubtitle(
+                                                        srtBytes
+                                                    )
+                                                    val subtitleNote = when {
+                                                        srtBytes != null ->
+                                                            "Arabic subtitles sent to TV — turn subtitles on with the TV remote if needed"
+                                                        refs.settings.dlnaArabicSubtitles &&
+                                                            !refs.isLive ->
+                                                            "Casting without Arabic subtitles — none found"
+                                                        else -> ""
+                                                    }
+                                                    runCatching {
+                                                        Dlna.playOn(
+                                                            device = device,
+                                                            url = dlnaUrl,
+                                                            relayUrl = relay
+                                                                ?.url
+                                                                .orEmpty(),
+                                                            ext = dlnaExt,
+                                                            title =
+                                                                refs.request.title,
+                                                            posterUrl =
+                                                                refs.request.icon,
+                                                            startMs = startPos,
+                                                            isLive = refs.isLive,
+                                                            durationMs =
+                                                                refs.durationMs,
+                                                            subtitleUrl =
+                                                                DlnaRelay
+                                                                    .subtitleUrl(),
+                                                        )
+                                                    }.onSuccess { resumed ->
+                                                        if (!CastGate
+                                                                .isCurrent(
+                                                                    castClaim,
+                                                                )
+                                                        ) {
+                                                            refs.dlnaBusy =
+                                                                false
+                                                            return@launch
+                                                        }
+                                                        DlnaRelay
+                                                            .markCastLive()
+                                                        refs.dlnaDiagnostics =
+                                                            DlnaRelay
+                                                                .diagnostics()
+                                                        RememberedTvStore.save(
+                                                            refs.context,
+                                                            device,
+                                                        )
+                                                        refs.dlnaDevice = device
+                                                        refs.dlnaPlaying = true
+                                                        refs.dlnaPositionMs =
+                                                            startPos
+                                                        DlnaRelay
+                                                            .lastPositionMs =
+                                                            startPos
+                                                        if (refs.durationMs > 0L) {
+                                                            refs.dlnaDurationMs =
+                                                                refs.durationMs
+                                                            DlnaRelay
+                                                                .lastDurationMs =
+                                                                refs.durationMs
+                                                        }
+                                                        refs.dlnaStatus =
+                                                            if (resumed) {
+                                                                subtitleNote
+                                                            } else {
+                                                                "Started over " +
+                                                                    "on TV" +
+                                                                    if (subtitleNote.isNotBlank()) {
+                                                                        " • $subtitleNote"
+                                                                    } else {
+                                                                        ""
+                                                                    }
+                                                            }
+                                                    }.onFailure { error ->
+                                                        if (!CastGate
+                                                                .isCurrent(
+                                                                    castClaim,
+                                                                )
+                                                        ) {
+                                                            refs.dlnaBusy =
+                                                                false
+                                                            return@launch
+                                                        }
+                                                        refs.releaseCast(
+                                                            castClaim,
+                                                        )
+                                                        refs.dlnaDiagnostics =
+                                                            DlnaRelay
+                                                                .diagnostics()
+                                                        DlnaRelay.stop()
+                                                        DlnaCastService
+                                                            .stop(refs.context)
+                                                        refs.dlnaStatus =
+                                                            error.message
+                                                                ?: "TV " +
+                                                                "rejected " +
+                                                                "the stream"
+                                                        refs.player.prepare()
+                                                        if (startPos > 0) {
+                                                            refs.exactPhoneSeekTo(
+                                                                startPos,
+                                                            )
+                                                        }
+                                                        refs.player.play()
+                                                    }
+                                                    refs.dlnaBusy = false
+                                                }
 }

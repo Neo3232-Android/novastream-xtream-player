@@ -48,6 +48,7 @@ object Dlna {
     private const val CAST_POLL_MS = 300L
     private const val CAST_POLL_TRIES = 24
     private const val LIVE_RETRY_DELAY_MS = 1_200L
+    private const val PROBE_TIMEOUT_MS = 900
 
     /** Protocol dialect that last worked per TV (control URL),
      *  tried first next cast: no variant guessing, no error
@@ -62,6 +63,7 @@ object Dlna {
         val renderingControlUrl: String = "",
         val manufacturer: String = "",
         val connectionManagerUrl: String = "",
+        val udn: String = "",
     )
 
     fun ssdpSearchRequest(): String = buildString {
@@ -152,6 +154,7 @@ object Dlna {
     fun parseDeviceDescription(location: String, xml: String): Device? {
         val name = xmlTag(xml, "friendlyName").ifBlank { "DLNA TV" }
         val manufacturer = xmlTag(xml, "manufacturer")
+        val udn = xmlTag(xml, "UDN")
         // Each <service> block: serviceType + controlURL.
         val serviceBlocks = Regex(
             "<(?:[^:>]+:)?service>(.*?)</(?:[^:>]+:)?service>",
@@ -191,7 +194,7 @@ object Dlna {
         }
         return Device(
             name, location, avTransport, rendering, manufacturer,
-            connectionManager,
+            connectionManager, udn,
         )
     }
 
@@ -511,6 +514,120 @@ object Dlna {
 
     private val PlaybackNetClient
         get() = com.neo.novastream.data.PlaybackNet.client
+
+    private suspend fun fetchDescription(location: String): Device? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder().url(location).build()
+                val xml = PlaybackNetClient.newCall(request)
+                    .execute().use {
+                        com.neo.novastream.data.BoundedBody.readString(
+                            it.body,
+                            com.neo.novastream.data.BoundedBody
+                                .SMALL_BYTES,
+                        ).orEmpty()
+                    }
+                parseDeviceDescription(location, xml)
+            }.getOrNull()
+        }
+
+    /**
+     * Direct unicast probe of one TV address -- no multicast,
+     * so it works when phone and TV sit on different Wi-Fi
+     * bands/subnets and SSDP search cannot cross. First a
+     * unicast SSDP M-SEARCH to the TV itself, then the known
+     * Samsung/DLNA description URLs.
+     */
+    suspend fun probeAddress(host: String): Device? {
+        val locations = LinkedHashSet<String>()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                MulticastSocket().use { socket ->
+                    socket.soTimeout = PROBE_TIMEOUT_MS
+                    val target = InetAddress.getByName(host)
+                    val payload = ssdpSearchRequest()
+                        .toByteArray(Charsets.UTF_8)
+                    repeat(2) {
+                        socket.send(
+                            DatagramPacket(
+                                payload, payload.size, target, 1900,
+                            ),
+                        )
+                    }
+                    val buffer = ByteArray(8192)
+                    repeat(4) {
+                        val packet = DatagramPacket(
+                            buffer, buffer.size,
+                        )
+                        runCatching { socket.receive(packet) }
+                            .onSuccess {
+                                val text = String(
+                                    packet.data, 0, packet.length,
+                                    Charsets.UTF_8,
+                                )
+                                parseSsdpLocation(text)
+                                    ?.let(locations::add)
+                            }
+                    }
+                }
+            }
+        }
+        for (location in locations) {
+            fetchDescription(location)?.let { return it }
+        }
+        for (candidate in RememberedTv.manualCandidateUrls(host)) {
+            fetchDescription(candidate)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Plain 3-step reachability check for one TV: description
+     * answers (found), AVTransport answers (commands), and the
+     * TV fetches a tiny token probe from the phone (fetch --
+     * the step router band separation / AP isolation breaks).
+     * The probe carries no stream and no credentials, and the
+     * TV is stopped afterwards.
+     */
+    suspend fun checkReachability(
+        device: Device,
+    ): RememberedTv.CheckResult {
+        val found = fetchDescription(device.location) != null ||
+            probeAddress(RememberedTv.hostOf(device.avTransportUrl)) !=
+            null
+        if (!found) return RememberedTv.checkResult(false, false, false)
+        val commands = runCatching { transportState(device) }
+            .isSuccess
+        if (!commands) {
+            return RememberedTv.checkResult(true, false, false)
+        }
+        val tvHost = RememberedTv.hostOf(device.avTransportUrl)
+        val phoneIp = DlnaRelay.lanAddressFor(tvHost)
+            ?: return RememberedTv.checkResult(true, true, false)
+        val probe = FetchProbe(phoneIp)
+        val fetched = try {
+            val probeUrl = probe.start()
+            runCatching {
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT,
+                    "SetAVTransportURI",
+                    "<InstanceID>0</InstanceID>" +
+                        "<CurrentURI>${escapeXml(probeUrl)}" +
+                        "</CurrentURI>" +
+                        "<CurrentURIMetaData></CurrentURIMetaData>",
+                )
+                soap(
+                    device.avTransportUrl, AV_TRANSPORT, "Play",
+                    "<InstanceID>0</InstanceID><Speed>1</Speed>",
+                )
+            }
+            withContext(Dispatchers.IO) { probe.awaitFetch() }
+        } finally {
+            runCatching { stop(device) }
+            probe.close()
+        }
+        return RememberedTv.checkResult(true, true, fetched)
+    }
 
     private suspend fun soap(
         controlUrl: String,

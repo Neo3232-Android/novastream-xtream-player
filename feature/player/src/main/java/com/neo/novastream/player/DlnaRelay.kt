@@ -288,6 +288,54 @@ object DlnaRelay {
             ?: usable.firstOrNull()?.second
     }
 
+    /**
+     * LAN address to advertise to one specific TV: an address
+     * on the TV's own subnet wins (same band), otherwise the
+     * normal Wi-Fi address -- across 2.4GHz/5GHz bands or
+     * separate subnets the router routes unicast to that
+     * address, which is exactly what remembered-TV casting
+     * relies on. Pure, unit-tested both band directions.
+     */
+    fun pickLanAddressFor(
+        tvHost: String,
+        candidates: List<Pair<String, String>>,
+    ): String? {
+        val tvPrefix = tvHost.split('.')
+            .take(3).joinToString(".")
+        val sameSubnet = candidates.filter {
+            tvPrefix.isNotBlank() &&
+                it.second.substringBeforeLast('.') == tvPrefix
+        }
+        return pickLanAddress(sameSubnet)
+            ?: pickLanAddress(candidates)
+    }
+
+    /** Current phone LAN address for reaching [tvHost]. */
+    fun lanAddressFor(tvHost: String): String? =
+        pickLanAddressFor(tvHost, lanCandidates())
+
+    private fun lanCandidates(): List<Pair<String, String>> {
+        val candidates = mutableListOf<Pair<String, String>>()
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                val addresses = iface.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (address is Inet4Address) {
+                        candidates.add(
+                            iface.name to
+                                (address.hostAddress ?: ""),
+                        )
+                    }
+                }
+            }
+        }
+        return candidates
+    }
+
     fun humanBytes(bytes: Long): String = when {
         bytes < 0L -> "unknown size"
         bytes < 1024L -> "$bytes B"
@@ -901,26 +949,12 @@ object DlnaRelay {
             .build()
     }
 
-    private fun lanAddress(): String? {
-        val candidates = mutableListOf<Pair<String, String>>()
-        runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces()
-            while (interfaces.hasMoreElements()) {
-                val iface = interfaces.nextElement()
-                if (!iface.isUp || iface.isLoopback) continue
-                val addresses = iface.inetAddresses
-                while (addresses.hasMoreElements()) {
-                    val address = addresses.nextElement()
-                    if (address is Inet4Address) {
-                        candidates.add(
-                            iface.name to (address.hostAddress ?: ""),
-                        )
-                    }
-                }
-            }
+    private fun lanAddress(tvHost: String = ""): String? =
+        if (tvHost.isBlank()) {
+            pickLanAddress(lanCandidates())
+        } else {
+            pickLanAddressFor(tvHost, lanCandidates())
         }
-        return pickLanAddress(candidates)
-    }
 
     /**
      * Start (or restart) the relay for one title and return the
@@ -934,9 +968,10 @@ object DlnaRelay {
         userAgent: String,
         headers: Map<String, String>,
         isLive: Boolean,
+        tvHost: String = "",
     ): Session? {
         stop()
-        val lanIp = lanAddress() ?: return null
+        val lanIp = lanAddress(tvHost) ?: return null
         val cleanExt = ext.lowercase().filter { it.isLetterOrDigit() }
             .ifBlank {
                 upstreamUrl.substringBefore('?')
