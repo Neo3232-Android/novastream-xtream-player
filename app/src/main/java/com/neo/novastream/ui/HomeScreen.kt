@@ -57,6 +57,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -571,12 +572,24 @@ fun HomeScreen(
                         val fit = headerTextFit(
                             measured, available, minScale = 0.55f,
                         )
+                        // Optical nudge A (2026-12-25): greeting
+                        // only, 2dp toward start edge (mirrored
+                        // in Arabic/RTL) so it looks aligned
+                        // with the name below. Offset does not
+                        // change layout or shrink-to-fit.
+                        val greetingRtl =
+                            androidx.compose.ui.platform
+                                .LocalLayoutDirection.current ==
+                                androidx.compose.ui.unit.LayoutDirection.Rtl
                         Text(
                             greeting,
                             style = base.copy(fontSize = base.fontSize * fit),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.offset(
+                                x = greetingOpticalOffsetDp(greetingRtl).dp,
+                            ),
                         )
                     }
                     val homeAccount = catalog?.account ?: state.homeAccount

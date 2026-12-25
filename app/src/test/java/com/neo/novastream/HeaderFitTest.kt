@@ -1,5 +1,6 @@
 package com.neo.novastream
 
+import com.neo.novastream.ui.greetingOpticalOffsetDp
 import com.neo.novastream.ui.headerTextAvailablePx
 import com.neo.novastream.ui.headerTextFit
 import org.junit.Assert.assertEquals
@@ -36,6 +37,12 @@ class HeaderFitTest {
     fun `reserved chevron and gap always subtracted`() {
         assertEquals(116f, headerTextAvailablePx(140f, 24f), 0.001f)
         assertEquals(0f, headerTextAvailablePx(20f, 24f), 0.001f)
+    }
+
+    @Test
+    fun `greeting optical nudge is 2dp and mirrors in rtl`() {
+        assertEquals(-2f, greetingOpticalOffsetDp(rtl = false), 0.001f)
+        assertEquals(2f, greetingOpticalOffsetDp(rtl = true), 0.001f)
     }
 
     @Test

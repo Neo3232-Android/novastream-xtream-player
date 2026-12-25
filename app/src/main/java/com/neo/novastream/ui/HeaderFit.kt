@@ -21,3 +21,15 @@ internal fun headerTextAvailablePx(
     columnPx: Float,
     reservedPx: Float,
 ): Float = (columnPx - reservedPx).coerceAtLeast(0f)
+
+/**
+ * Optical greeting nudge (2026-12-25, Mohammed approved
+ * preview A): measured left edges of greeting and name are
+ * identical, but the name's straight stem looks like it
+ * starts before the greeting's curved first letter. Shift
+ * the greeting only 2dp toward its start edge so they look
+ * aligned; Arabic/RTL mirrors the direction. Layout, fit,
+ * name, chevron, orbs and gaps are untouched.
+ */
+internal fun greetingOpticalOffsetDp(rtl: Boolean): Float =
+    if (rtl) 2f else -2f
