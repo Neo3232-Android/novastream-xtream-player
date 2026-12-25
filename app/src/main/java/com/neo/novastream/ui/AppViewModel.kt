@@ -1163,6 +1163,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 Diagnostics.setEnabled(q.c.diagnosticsEnabled)
                 LocaleSupport.apply(q.c.appLanguage)
                 coreReady = true
+                // Art-record provider keys need the active
+                // profile before Home snapshot paints.
+                com.neo.novastream.data.ArtRecordSnapshot
+                    .profileId = q.b
                 _state.update {
                     it.copy(profiles = q.a, activeProfileId = q.b)
                 }

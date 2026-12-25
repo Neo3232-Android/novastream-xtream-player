@@ -1,6 +1,8 @@
 package com.neo.novastream
 
 import com.neo.novastream.data.ArtRecords
+import com.neo.novastream.data.ArtSlot
+import com.neo.novastream.data.freezeArtDecision
 import com.neo.novastream.data.BackdropArt
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
@@ -262,5 +264,202 @@ class ArtRecordTest {
         assertEquals(
             "cid|VOD|imdb:tt1591095", seeded.identityKey,
         )
+    }
+
+    // ---- Batch 2/6: ArtImage single-URL decisions ----
+
+    private fun harryRecord() = ArtRecords.Record(
+        identityKey = "cid|SERIES|tmdb:movie:671",
+        posterPath = "/hbo-poster.jpg",
+        backdropPath = "/hbo-backdrop.jpg",
+        source = ArtRecords.SOURCE_CANONICAL,
+        confidence = 90,
+        resolvedAt = 1L,
+    )
+
+    @Test
+    fun `harry potter hbo art paints top10 grid and featured`() {
+        // Provider grouped the HBO series under the movie id:
+        // provider poster is a franchise movie poster.
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val grid = ArtRecords.decide(
+            harry, "p1", harryRecord(), loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w342/hbo-poster.jpg",
+            grid.url,
+        )
+        val featured = ArtRecords.decide(
+            harry, "p1", harryRecord(), loaded = true,
+            slot = ArtSlot.BACKDROP_FEATURED,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w1280/hbo-backdrop.jpg",
+            featured.url,
+        )
+        // Cache keys: identity|slot|version, placeholder is
+        // the same identity's smaller slot.
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|poster-grid|v1",
+            grid.cacheKey,
+        )
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|poster-thumb|v1",
+            grid.placeholderCacheKey,
+        )
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|backdrop-featured|v1",
+            featured.cacheKey,
+        )
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|poster-grid|v1",
+            featured.placeholderCacheKey,
+        )
+    }
+
+    @Test
+    fun `identity without record paints monogram never provider`() {
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val pending = ArtRecords.decide(
+            harry, "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        assertEquals("", pending.url)
+        assertTrue(pending.pending)
+        assertTrue(pending.requestResolve)
+        // Store not loaded yet: pending for everyone, so
+        // provider art cannot paint then swap to the record.
+        val cold = ArtRecords.decide(
+            movie(), "p1", record = null, loaded = false,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        assertEquals("", cold.url)
+        assertTrue(cold.pending)
+        assertFalse(cold.requestResolve)
+    }
+
+    @Test
+    fun `definitive blank record is monogram not provider`() {
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val blank = harryRecord().copy(
+            posterPath = "", backdropPath = "",
+            source = ArtRecords.SOURCE_PROVIDER_MISS,
+        )
+        val d = ArtRecords.decide(
+            harry, "p1", blank, loaded = true,
+            slot = ArtSlot.BACKDROP_FEATURED,
+        )
+        assertEquals("", d.url)
+        assertFalse(d.pending)
+    }
+
+    @Test
+    fun `no identity no record freezes provider art`() {
+        val d = ArtRecords.decide(
+            movie(), "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        assertEquals("https://provider.example/p.jpg", d.url)
+        assertFalse(d.pending)
+        assertEquals("provider|p1|VOD|1|poster-grid|v0", d.cacheKey)
+    }
+
+    @Test
+    fun `slot falls back to other kind at its official size`() {
+        val backdropOnly = harryRecord().copy(posterPath = "")
+        val grid = ArtRecords.decide(
+            series(canonicalId = "tmdb:movie:671"), "p1",
+            backdropOnly, loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        // Backdrop ladder has no w342; w300 is official.
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/hbo-backdrop.jpg",
+            grid.url,
+        )
+        val posterOnly = harryRecord().copy(backdropPath = "")
+        val featured = ArtRecords.decide(
+            series(canonicalId = "tmdb:movie:671"), "p1",
+            posterOnly, loaded = true,
+            slot = ArtSlot.BACKDROP_FEATURED,
+        )
+        // Poster ladder tops at w780, never w1280.
+        assertEquals(
+            "https://image.tmdb.org/t/p/w780/hbo-poster.jpg",
+            featured.url,
+        )
+    }
+
+    @Test
+    fun `freeze allows placeholder to art never a swap`() {
+        val harry = series(canonicalId = "tmdb:movie:671")
+        val pending = ArtRecords.decide(
+            harry, "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        val landed = ArtRecords.decide(
+            harry, "p1", harryRecord(), loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        assertEquals(landed, freezeArtDecision(pending, landed))
+        // Newer record mid-view: showing URL stays frozen.
+        val newer = landed.copy(
+            url = "https://image.tmdb.org/t/p/w342/other.jpg",
+            version = 2,
+        )
+        assertEquals(landed, freezeArtDecision(landed, newer))
+        // Provider frozen, record lands: next entry only.
+        val provider = ArtRecords.decide(
+            movie(), "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        val recordLater = provider.copy(
+            url = "https://image.tmdb.org/t/p/w342/x.jpg",
+            version = 1,
+        )
+        assertEquals(
+            provider, freezeArtDecision(provider, recordLater),
+        )
+    }
+
+    @Test
+    fun `home and featured switched other surfaces unchanged`() {
+        fun src(path: String) = java.io.File(path).readText()
+        val home = src(
+            "src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+        )
+        assertEquals(
+            11, Regex("useArtRecord = true").findAll(home).count(),
+        )
+        assertTrue(home.contains("slot = ArtSlot.POSTER_GRID"))
+        val chrome = src(
+            "src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+        )
+        assertTrue(
+            chrome.contains("slot = ArtSlot.BACKDROP_FEATURED"),
+        )
+        assertFalse(chrome.contains("stableWideAspect = true"))
+        // Browse/Search/MyList/detail/downloads keep old art.
+        for (f in listOf(
+            "BrowseScreen.kt", "SearchScreen.kt",
+            "ItemDetailScreen.kt", "DownloadsScreen.kt",
+        )) {
+            val text = src(
+                "src/main/java/com/neo/novastream/ui/$f",
+            )
+            assertFalse(f, text.contains("ArtImage("))
+            assertFalse(f, text.contains("useArtRecord"))
+        }
+        val poster = src(
+            "../ui/src/main/java/com/neo/novastream/ui/" +
+                "ComponentsPoster.kt",
+        )
+        assertTrue(poster.contains("crossfade(120)"))
+        assertTrue(poster.contains("diskCacheKey(decision.cacheKey)"))
+        assertTrue(
+            poster.contains("decision.placeholderCacheKey"),
+        )
+        assertTrue(poster.contains("markArtSuspect"))
     }
 }

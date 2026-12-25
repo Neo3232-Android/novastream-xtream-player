@@ -53,8 +53,10 @@ import androidx.compose.ui.semantics.contentDescription
 import com.neo.novastream.data.PosterMath
 import com.neo.novastream.data.UiBackdropArt
 import com.neo.novastream.data.UiData
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.freezeArtDecision
 
 // Shimmer + poster/wide-art/avatar art, extracted verbatim
 // from Components.kt (audit J). Same package. PosterImage and
@@ -826,6 +828,118 @@ fun WideArtImage(
                         ) aspect = real
                         aspectLocked = true
                     }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+
+/**
+ * Canonical Art Record batch 2/6 (Home rows + Featured only):
+ * exactly one immutable URL per identity + slot + record
+ * version, decided in :data from the persisted record. No
+ * candidate list, no failed-URL advance, no aspect correction
+ * state machine:
+ *  - reserved slot aspect from the first frame;
+ *  - gradient + monogram placeholder ALWAYS under the art,
+ *    so loading/fade/error never reveals a transparent hole
+ *    during Animation v2's whole-card bounce;
+ *  - 120ms crossfade over the monogram (Coil skips crossfade
+ *    on memory-cache hits, so cached art paints instantly);
+ *  - memory + disk cache keys are identity|slot|version,
+ *    placeholderMemoryCacheKey is the same identity's
+ *    smaller slot (Featured reuses the Home card bitmap);
+ *  - a showing URL is frozen for the entry (freezeArtDecision):
+ *    a newer record applies next entry, never mid-view;
+ *  - error -> monogram stays, record marked suspect and a
+ *    re-resolve queued in :data for the next entry.
+ * Live logos keep [PosterImage]; other surfaces switch in
+ * later batches.
+ */
+@Composable
+fun ArtImage(
+    item: StreamItem,
+    slot: ArtSlot,
+    modifier: Modifier = Modifier,
+    title: String = item.name,
+) {
+    if (item.type == ContentType.LIVE) {
+        PosterImage(
+            url = item.icon,
+            type = item.type,
+            title = title,
+            fitLogo = true,
+            modifier = modifier.aspectRatio(slot.aspect),
+        )
+        return
+    }
+    val live = UiData.bridge.artDecision(item, slot)
+    // Frozen per entry + slot; quality/Arabic copies of one
+    // identity decide the same URL, so they cannot flip art.
+    var frozen by remember(
+        item.type, item.id, item.canonicalId, slot,
+    ) { mutableStateOf(live) }
+    LaunchedEffect(live) {
+        frozen = freezeArtDecision(frozen, live)
+    }
+    val decision = frozen
+    var failed by remember(
+        item.type, item.id, item.canonicalId, slot,
+    ) { mutableStateOf(false) }
+    if (decision.requestResolve) {
+        LaunchedEffect(decision.identityKey) {
+            UiData.bridge.requestArtRecord(item)
+        }
+    }
+    val density = LocalDensity.current.density
+    val decode = remember(slot, density, DataSaverPrefs.enabled) {
+        if (slot.wide) {
+            com.neo.novastream.data.PosterDecodeSize.hero(
+                density, wide = true,
+            )
+        } else {
+            com.neo.novastream.data.PosterDecodeSize.grid(
+                density, thumb = false, fitLogo = false,
+                dataSaver = DataSaverPrefs.enabled,
+            )
+        }
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(slot.aspect)
+            .background(
+                NovaColors.posterGradient(title.ifBlank { item.icon }),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        MonogramArt(title = title, type = item.type)
+        if (decision.url.isNotBlank() && !failed) {
+            val context = LocalContext.current
+            val request = remember(decision.cacheKey, decode) {
+                ImageRequest.Builder(context)
+                    .data(decision.url)
+                    .size(decode.first, decode.second)
+                    .crossfade(120)
+                    .memoryCacheKey(decision.cacheKey)
+                    .diskCacheKey(decision.cacheKey)
+                    .placeholderMemoryCacheKey(
+                        decision.placeholderCacheKey,
+                    )
+                    .allowHardware(true)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                // Full art, never cropped; slot aspect reserved.
+                contentScale = ContentScale.Fit,
+                placeholder = TransparentPainter,
+                error = TransparentPainter,
+                onError = {
+                    failed = true
+                    UiData.bridge.markArtSuspect(item)
                 },
                 modifier = Modifier.fillMaxSize(),
             )

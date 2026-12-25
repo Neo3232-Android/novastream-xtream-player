@@ -186,6 +186,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AdultFilter
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.Category
@@ -601,13 +602,14 @@ fun HeroCarousel(
                             .aspectRatio(16f / 9f),
                     )
                 } else {
-                    // Stable 16:9 from the first frame: a portrait
-                    // poster must not open huge then shrink when
-                    // the fetched backdrop arrives (v1.2.93).
-                    WideArtImage(
+                    // Batch 2/6: Featured paints the record's
+                    // one backdrop URL; reserved 16:9 from the
+                    // first frame (v1.2.93 rule kept), monogram
+                    // always under, no candidate swap.
+                    ArtImage(
                         item = item,
+                        slot = ArtSlot.BACKDROP_FEATURED,
                         modifier = Modifier.fillMaxWidth(),
-                        stableWideAspect = true,
                     )
                 }
                 }

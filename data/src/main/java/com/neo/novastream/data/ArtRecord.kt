@@ -20,6 +20,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -29,10 +33,10 @@ import kotlinx.coroutines.sync.withPermit
  * identity, resolved once in the background, instead of art
  * identity being re-decided per card in the UI.
  *
- * SHADOW in this batch: records fill behind the existing UI and
- * nothing reads them for painting yet, so Home/browse/detail
- * behave exactly as v1.2.262 (Animation v2 untouched). Batch 2
- * switches Home/Featured to single-URL painting from records.
+ * Batch 1 filled records in shadow; batch 2 (v1.2.264)
+ * paints Home rows + Featured from them via ArtImage.
+ * Other surfaces keep the existing UI until their batch
+ * (Animation v2 untouched throughout).
  *
  * Record: {identityKey, posterPath, backdropPath, source,
  * confidence, resolvedAt, version}. TMDB art stores the file
@@ -267,6 +271,78 @@ object ArtRecords {
                 "$priorityTotal ($priorityPercent%)"
     }
 
+    /**
+     * Batch 2/6: the one URL a slot paints for [item], from
+     * its record alone. No candidate list reaches the UI.
+     *  - record landed: its poster/backdrop at the slot's
+     *    official size (the other kind only when the slot's
+     *    kind is absent); blank paths = definitive monogram,
+     *    provider art never resurrects behind a record.
+     *  - no record, store not loaded yet: pending monogram,
+     *    so provider art cannot paint then swap.
+     *  - no record, canonical identity: pending monogram +
+     *    visible-card resolve request (provider art is
+     *    identity-suspect until a definitive miss records
+     *    the provider fallback — Harry Potter franchise).
+     *  - no record, no identity: provider art, normalized
+     *    once here, frozen for the entry by the UI.
+     */
+    fun decide(
+        item: StreamItem,
+        profileId: String,
+        record: Record?,
+        loaded: Boolean,
+        slot: ArtSlot,
+    ): UiArtDecision {
+        val key = identityKey(item, profileId)
+        if (record != null) {
+            val posterFirst = !slot.wide
+            val path = if (posterFirst) {
+                record.posterPath.ifBlank { record.backdropPath }
+            } else {
+                record.backdropPath.ifBlank { record.posterPath }
+            }
+            val usedPoster = path.isNotBlank() &&
+                path == record.posterPath
+            return UiArtDecision(
+                identityKey = key,
+                slot = slot,
+                url = urlFor(
+                    path,
+                    if (usedPoster) slot.posterSize
+                    else slot.backdropSize,
+                ),
+                version = record.version,
+            )
+        }
+        val identityKnown = CanonicalId.isValid(
+            item.canonicalId.trim().lowercase(),
+        )
+        if (!loaded || identityKnown) {
+            return UiArtDecision(
+                identityKey = key,
+                slot = slot,
+                pending = true,
+                requestResolve = loaded && identityKnown,
+            )
+        }
+        val raw = if (slot.wide) {
+            item.backdrop.ifBlank { item.icon }
+        } else {
+            item.icon.ifBlank { item.backdrop }
+        }
+        val path = pathOf(raw, poster = !slot.wide)
+        return UiArtDecision(
+            identityKey = key,
+            slot = slot,
+            url = urlFor(
+                path,
+                if (slot.wide) slot.backdropSize
+                else slot.posterSize,
+            ),
+        )
+    }
+
     fun coverage(
         existingKeys: Set<String>,
         plan: Plan,
@@ -320,6 +396,14 @@ interface ArtRecordDao {
 
     @Query("SELECT COUNT(*) FROM art_records")
     suspend fun count(): Int
+
+    @Query("SELECT * FROM art_records")
+    suspend fun all(): List<ArtRecordEntity>
+
+    @Query(
+        "DELETE FROM art_records WHERE identityKey = :key",
+    )
+    suspend fun delete(key: String)
 }
 
 @Database(
@@ -374,6 +458,49 @@ class ArtRecordStore(context: Context) {
     suspend fun allKeys(): Set<String> = dao.allKeys().toHashSet()
 
     suspend fun count(): Int = dao.count()
+
+    suspend fun all(): List<ArtRecords.Record> =
+        dao.all().map { it.toRecord() }
+
+    suspend fun delete(key: String) = dao.delete(key)
+}
+
+/**
+ * In-memory snapshot the UI paints from (batch 2/6). Records
+ * are small and catalog-sized (~60k rows worst case); loading
+ * them once at startup means Home's first frame already knows
+ * each title's one URL instead of swapping when a DB read
+ * lands. Snapshot-state reads subscribe per identity key, so
+ * one record landing recomposes only its own cards — never
+ * the old global cache-size invalidation.
+ */
+object ArtRecordSnapshot {
+    val records =
+        mutableStateMapOf<String, ArtRecords.Record>()
+    var loaded by mutableStateOf(false)
+        private set
+    var profileId by mutableStateOf("")
+
+    fun publish(list: Collection<ArtRecords.Record>) {
+        list.forEach { records[it.identityKey] = it }
+    }
+
+    fun markLoaded() {
+        loaded = true
+    }
+
+    fun decision(
+        item: StreamItem,
+        slot: ArtSlot,
+    ): UiArtDecision = ArtRecords.decide(
+        item = item,
+        profileId = profileId,
+        record = records[
+            ArtRecords.identityKey(item, profileId)
+        ],
+        loaded = loaded,
+        slot = slot,
+    )
 }
 
 /**
@@ -396,14 +523,105 @@ object ArtRecordResolver {
     var lastCoverage: ArtRecords.Coverage? = null
         private set
 
+    private val requested =
+        java.util.Collections.synchronizedSet(HashSet<String>())
+    private val suspect =
+        java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile
+    private var preloaded = false
+    @Volatile
+    private var appContext: Context? = null
+
+    private fun storeFor(context: Context): ArtRecordStore {
+        appContext = context.applicationContext
+        return store ?: ArtRecordStore(context).also {
+            store = it
+        }
+    }
+
+    /** Startup: publish every persisted record to the UI
+     *  snapshot before Home paints (local read only). */
+    fun preload(context: Context) {
+        if (preloaded) return
+        preloaded = true
+        val artStore = storeFor(context)
+        scope.launch {
+            runCatching {
+                ArtRecordSnapshot.publish(artStore.all())
+            }.onFailure {
+                AppLog.w("ArtRecord") {
+                    "snapshot preload failed: " +
+                        (it.message ?: it.javaClass.simpleName)
+                }
+            }
+            // Loaded either way: a failed read must not leave
+            // Home on monograms; provider/pending rules in
+            // decide() take over and records re-resolve.
+            ArtRecordSnapshot.markLoaded()
+        }
+    }
+
+    /**
+     * Visible-card record request (Home/Featured pending
+     * identity art): same resolver chain, deduped per
+     * identity, posters/scroll win via the idle gate.
+     */
+    fun request(item: StreamItem) {
+        val context = appContext ?: return
+        val profileId = ArtRecordSnapshot.profileId
+        val key = ArtRecords.identityKey(item, profileId)
+        if (ArtRecordSnapshot.records.containsKey(key)) return
+        if (!requested.add(key)) return
+        val artStore = storeFor(context)
+        scope.launch {
+            try {
+                BackgroundWorkGate.awaitIdle()
+                val record = gate.withPermit {
+                    resolveOne(item, profileId)
+                }
+                if (record != null) {
+                    artStore.upsert(listOf(record))
+                    ArtRecordSnapshot.publish(listOf(record))
+                }
+            } catch (e: Exception) {
+                AppLog.w("ArtRecord") {
+                    "visible resolve failed: " +
+                        (e.message ?: e.javaClass.simpleName)
+                }
+            } finally {
+                requested.remove(key)
+            }
+        }
+    }
+
+    /**
+     * Painted URL errored: monogram stays in-view (UI), the
+     * record is marked suspect, dropped from snapshot+store,
+     * and one re-resolve is queued for the next entry. Once
+     * per identity per session, so a permanently dead URL
+     * cannot loop network resolves on every entry.
+     */
+    fun markSuspect(item: StreamItem) {
+        val context = appContext ?: return
+        val profileId = ArtRecordSnapshot.profileId
+        val key = ArtRecords.identityKey(item, profileId)
+        if (!suspect.add(key)) return
+        ArtRecordSnapshot.records.remove(key)
+        val artStore = storeFor(context)
+        scope.launch {
+            runCatching { artStore.delete(key) }
+            requested.remove(key)
+            request(item)
+        }
+    }
+
     fun enqueue(
         context: Context,
         profileId: String,
         plan: ArtRecords.Plan,
     ) {
-        val artStore = store ?: ArtRecordStore(context).also {
-            store = it
-        }
+        ArtRecordSnapshot.profileId = profileId
+        val artStore = storeFor(context)
         // A new catalog publish supersedes the old queue; records
         // already written stay, the new plan re-checks existing.
         worker?.cancel()
@@ -427,6 +645,7 @@ object ArtRecordResolver {
             ArtRecords.identityKey(it, profileId)
         }
         val existing = artStore.existing(keys).toMutableMap()
+        ArtRecordSnapshot.publish(existing.values)
         logCoverage(artStore, plan)
         val now = System.currentTimeMillis()
         val pending = plan.items.filter { item ->
@@ -473,6 +692,7 @@ object ArtRecordResolver {
                 }
             }
             artStore.upsert(toWrite)
+            ArtRecordSnapshot.publish(toWrite)
         }
         val coverage = logCoverage(artStore, plan)
         AppLog.w("ArtRecord") {

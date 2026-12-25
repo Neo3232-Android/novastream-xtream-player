@@ -153,6 +153,7 @@ import com.neo.novastream.data.CatalogReconcile
 import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.PosterDecodeSize
 import com.neo.novastream.data.PosterPrewarm
 import com.neo.novastream.data.BrowseWindow
@@ -1019,16 +1020,11 @@ fun HomeScreen(
                             }
                             Column {
                                 Box {
-                                    PosterImage(
-                                        url = catalogItem?.icon
-                                            ?.ifBlank { item.icon }
-                                            ?: item.icon,
-                                        type = item.type,
-                                        title = mainTitle,
-                                        fitLogo = item.type ==
-                                            ContentType.LIVE,
-                                        fallbackArt = true,
-                                        fallbackItem = catalogItem
+                                    // Batch 2/6: Continue is a
+                                    // Home row, so it paints the
+                                    // record's one URL too.
+                                    ArtImage(
+                                        item = catalogItem
                                             ?: com.neo.novastream.data.StreamItem(
                                                 id = item.itemId,
                                                 name = mainTitle,
@@ -1041,9 +1037,10 @@ fun HomeScreen(
                                                     item.releaseYear.toString()
                                                 } else "",
                                             ),
+                                        slot = ArtSlot.POSTER_GRID,
+                                        title = mainTitle,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(2f / 3f),
+                                            .fillMaxWidth(),
                                     )
                                     // Bottom scrim so play/progress
                                     // read over any poster.
@@ -1194,6 +1191,7 @@ fun HomeScreen(
                 ) {
                     items(visibleFavorites, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                             onClick = remember(streamItem.id) {
@@ -1252,6 +1250,7 @@ fun HomeScreen(
                     ) { item ->
                         val cardKey = Taste.itemKey(item)
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = cardKey in state.favoriteKeys,
                             onClick = remember(item.id, diffItems) {
@@ -1308,6 +1307,7 @@ fun HomeScreen(
                             val item = explained.item
                             Column(modifier = Modifier.width(130.dp)) {
                                 ItemGridCard(
+                                    useArtRecord = true,
                                     item = item,
                                     isFavorite = "${item.type}_${item.id}" in
                                         state.favoriteKeys,
@@ -1371,6 +1371,7 @@ fun HomeScreen(
                                     val item = explained.item
                                     Column(modifier = Modifier.width(130.dp)) {
                                         ItemGridCard(
+                                            useArtRecord = true,
                                             item = item,
                                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                                             onClick = remember(item.id, rowItems) {
@@ -1414,6 +1415,7 @@ fun HomeScreen(
                 ) {
                     items(state.recentlyAdded, key = { "ra_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.recentlyAdded) {
@@ -1449,6 +1451,7 @@ fun HomeScreen(
                 ) {
                     items(state.topRated, key = { "tr_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.topRated) {
@@ -1491,6 +1494,7 @@ fun HomeScreen(
                         contentType = { _, _ -> "card" },
                     ) { rank, item ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,
@@ -1543,6 +1547,7 @@ fun HomeScreen(
                                 type = hist.type, ext = hist.ext, directUrl = hist.directUrl,
                             )
                         ItemGridCard(
+                            useArtRecord = true,
                             item = streamItem,
                             isFavorite = vm.isFavorite(streamItem),
                             onClick = remember(streamItem.id) {
@@ -1590,6 +1595,7 @@ fun HomeScreen(
                         contentType = { "card" },
                     ) { item ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, collection.items) {
@@ -1631,6 +1637,7 @@ fun HomeScreen(
                 ) {
                     items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.spotlightItems) {
@@ -1783,6 +1790,7 @@ fun HomeScreen(
                         contentType = { "card" },
                     ) { item ->
                         ItemGridCard(
+                            useArtRecord = true,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,

@@ -63,6 +63,17 @@ object DataUiBridge : UiDataBridge {
     override fun resolveBackdropArt(item: StreamItem) =
         BackdropArt.resolve(item)
 
+    override fun artDecision(
+        item: StreamItem,
+        slot: ArtSlot,
+    ): UiArtDecision = ArtRecordSnapshot.decision(item, slot)
+
+    override fun requestArtRecord(item: StreamItem) =
+        ArtRecordResolver.request(item)
+
+    override fun markArtSuspect(item: StreamItem) =
+        ArtRecordResolver.markSuspect(item)
+
     override suspend fun awaitBackgroundIdle() =
         BackgroundWorkGate.awaitIdle()
 

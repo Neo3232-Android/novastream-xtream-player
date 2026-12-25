@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 
@@ -175,6 +176,10 @@ fun ItemGridCard(
     // rating chip in the meta row.
     rank: Int? = null,
     showFavorite: Boolean = true,
+    // Canonical Art Record batch 2/6: Home rows pass true
+    // (single-URL ArtImage); every other surface keeps
+    // PosterImage exactly as before until its batch.
+    useArtRecord: Boolean = false,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -255,21 +260,30 @@ fun ItemGridCard(
     ) {
         Column {
             Box {
-                PosterImage(
-                    url = item.icon,
-                    type = item.type,
-                    title = displayName,
-                    fitLogo = isLive,
-                    naturalAspect = naturalAspect && !isLive,
-                    fallbackArt = !isLive,
-                    fallbackItem = item,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (naturalAspect && !isLive) Modifier
-                            else Modifier.aspectRatio(if (isLive) 4f / 3f else 2f / 3f)
-                        ),
-                )
+                if (useArtRecord && !isLive) {
+                    ArtImage(
+                        item = item,
+                        slot = ArtSlot.POSTER_GRID,
+                        title = displayName,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    PosterImage(
+                        url = item.icon,
+                        type = item.type,
+                        title = displayName,
+                        fitLogo = isLive,
+                        naturalAspect = naturalAspect && !isLive,
+                        fallbackArt = !isLive,
+                        fallbackItem = item,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (naturalAspect && !isLive) Modifier
+                                else Modifier.aspectRatio(if (isLive) 4f / 3f else 2f / 3f)
+                            ),
+                    )
+                }
                 // Approved Option A (v1.2.167): "NEW" and the
                 // short "NEW EP" both sit top-start at the same
                 // 8dp offset and pill height. The heart's corner

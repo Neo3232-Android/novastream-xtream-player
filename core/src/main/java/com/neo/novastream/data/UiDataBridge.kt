@@ -50,6 +50,12 @@ interface UiDataBridge {
     ): String
     fun resolveBackdropArt(item: StreamItem)
 
+    // Canonical Art Record (batch 2/6, Home rows + Featured):
+    // one immutable URL per identity + slot + record version.
+    fun artDecision(item: StreamItem, slot: ArtSlot): UiArtDecision
+    fun requestArtRecord(item: StreamItem)
+    fun markArtSuspect(item: StreamItem)
+
     // Background-work gate (scroll/poster idle)
     suspend fun awaitBackgroundIdle()
     suspend fun awaitNotScrolling()
@@ -88,6 +94,20 @@ interface UiDataBridge {
                 }.orEmpty()
             override fun resolveBackdropArt(item: StreamItem) =
                 Unit
+            override fun artDecision(
+                item: StreamItem,
+                slot: ArtSlot,
+            ) = UiArtDecision(
+                identityKey = "${item.type}|${item.id}",
+                slot = slot,
+                url = if (slot.wide) {
+                    item.backdrop.ifBlank { item.icon }
+                } else {
+                    item.icon.ifBlank { item.backdrop }
+                },
+            )
+            override fun requestArtRecord(item: StreamItem) = Unit
+            override fun markArtSuspect(item: StreamItem) = Unit
             override suspend fun awaitBackgroundIdle() = Unit
             override suspend fun awaitNotScrolling() = Unit
             override fun onScrollingChanged(scrolling: Boolean) = Unit

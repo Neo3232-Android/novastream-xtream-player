@@ -190,6 +190,9 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
         // :ui reads data singletons through the :core bridge
         // (integration K); install before first composition.
         UiData.bridge = DataUiBridge
+        // Canonical Art Record batch 2/6: publish persisted
+        // records to the UI snapshot before Home paints.
+        com.neo.novastream.data.ArtRecordResolver.preload(this)
         AppLog.init(this)
         Diagnostics.init(this)
         PlaybackTuning.memoryClassMb = memoryClassMb(this)
