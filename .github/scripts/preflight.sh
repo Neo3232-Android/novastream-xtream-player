@@ -85,6 +85,20 @@ else
   err "versionName missing"
 fi
 
+echo "== gradle brace balance =="
+python3 - <<'PYEOF'
+import pathlib, re, sys
+for name in ['app/build.gradle.kts', 'build.gradle.kts']:
+    src = pathlib.Path(name).read_text()
+    src = re.sub(r'"(?:[^"\\]|\\.)*"', '""', src)
+    src = re.sub(r'//.*', '', src)
+    bal = src.count('{') - src.count('}')
+    print(name, 'brace balance', bal)
+    if bal != 0:
+        sys.exit(1)
+PYEOF
+[ $? -ne 0 ] && err "gradle brace imbalance"
+
 echo "== workflow yaml =="
 python3 -c 'import yaml,sys; yaml.safe_load(open(".github/workflows/android.yml")); print("yaml ok")' || err "workflow yaml invalid"
 

@@ -137,6 +137,12 @@ android {
     buildFeatures {
         compose = true
     }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
 }
 
 // CI speed/failure fix (Mohammed, 2026-12-25): source-text
@@ -186,13 +192,6 @@ tasks.withType<Test>().configureEach {
                 guardTestClasses.forEach { excludeTestsMatching(it) }
             }
             isFailOnNoMatchingTests = false
-        }
-    }
-}
-
-    packaging {
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
 }
