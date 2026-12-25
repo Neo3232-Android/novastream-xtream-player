@@ -32,7 +32,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.launch
 
@@ -65,7 +64,6 @@ private val AMBIENT_AGSL = """
     uniform float uAlpha;
     uniform float uReachX;
     uniform float uReachY;
-    uniform float uRayCount;
     uniform float uBloom;
     uniform float2 uTouch;
     uniform float uSheen;
@@ -100,15 +98,16 @@ private val AMBIENT_AGSL = """
         float2 dir = vLen > 0.001 ? v / vLen : float2(0.0, -1.0);
         float angle = atan(dir.y, dir.x);
 
-        // Shorter lively rays travelling around the perimeter.
-        float rayWave = 0.5 + 0.5 * sin(
-            angle * uRayCount + uTime * 1.9
-            + sin(angle * 3.0 + uTime * 0.8) * 1.4);
-        float ray = pow(rayWave, 2.0);
+        // Soft wide beams, preview-exact: 3 soft lobes, gentle
+        // warp, no sharpening, capped modulation, base halo.
+        float beam = pow(0.5 + 0.5 * sin(
+            angle * 3.0 + uTime * 0.55
+            + 0.6 * sin(angle * 2.0 - uTime * 0.35)), 1.2);
         float reach = mix(uReachY, uReachX, abs(dir.x));
-        reach *= 0.70 + 0.48 * ray;
-        float t = clamp(1.0 - max(dist, 0.0) / max(reach, 1.0), 0.0, 1.0);
-        float fall = t * t * (3.0 - 2.0 * t) * (0.35 + 0.65 * t);
+        reach *= 0.92 + 0.13 * beam;
+        float u = clamp(max(dist, 0.0) / max(reach, 1.0), 0.0, 1.0);
+        float fall = exp(-2.2 * u * u)
+            * (1.0 - smoothstep(0.0, 1.0, u));
         if (dist <= 0.0) { fall = 1.0; }
 
         // Neighbour protection: vertical light dies inside the
@@ -146,7 +145,7 @@ private val AMBIENT_AGSL = """
         float sheenBand = exp(-pow((diag - uSheen * 1.5 + 0.25) * 5.0, 2.0));
         float sheen = sheenBand * 0.10 * fall;
 
-        float alpha = uAlpha * fall * (0.70 + 0.55 * ray)
+        float alpha = uAlpha * fall * (0.86 + 0.20 * beam)
             + bloomLight * fall + sheen;
         alpha *= neighbour * bounds;
         alpha = clamp(alpha, 0.0, 1.0);
@@ -206,14 +205,13 @@ private fun ambientFallbackBitmap(
             val dirX = if (vLen > 0.001f) vx / vLen else 0f
             val dirY = if (vLen > 0.001f) vy / vLen else -1f
             val angle = atan2(dirY, dirX)
-            val rayWave = 0.5f + 0.5f * sin(
-                angle * spec.rayCount + phase * 6.283185f +
-                    sin(angle * 3f + phase * 3f) * 1.4f,
-            )
-            val ray = rayWave * rayWave
-            val reach = effectReachDp(spec, 0f, dirX) * (0.70f + 0.48f * ray)
+            // Same preview-exact beam maths as the shader;
+            // phase maps to beam time (period 2pi/0.55 s).
+            val beam = effectBeam(angle, phase * 11.416f)
+            val reach = effectReachDp(spec, 0f, dirX) *
+                effectBeamReachFactor(beam)
             var alpha = effectFalloff(maxOf(dist, 0f), reach) *
-                (0.70f + 0.55f * ray)
+                effectBeamAlphaFactor(beam)
             // Neighbour + bounds masks: zero before any edge.
             if (cardY < 0f) {
                 alpha *= ((cardY + spec.neighbourFadeDp * 1.25f) /
@@ -315,7 +313,6 @@ private fun DrawScope.drawAmbientShader(
     shader.setFloatUniform(
         "uReachY", effectVerticalReachDp(spec, bloom) * density,
     )
-    shader.setFloatUniform("uRayCount", spec.rayCount.toFloat())
     shader.setFloatUniform("uBloom", bloom * dim)
     shader.setFloatUniform(
         "uTouch", anim.touchX.value * w, anim.touchY.value * h,

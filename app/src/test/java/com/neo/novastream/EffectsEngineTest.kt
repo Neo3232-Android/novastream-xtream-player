@@ -3,6 +3,9 @@ package com.neo.novastream
 import androidx.compose.ui.graphics.Color
 import com.neo.novastream.ui.effects.EffectEasing
 import com.neo.novastream.ui.effects.EffectPresets
+import com.neo.novastream.ui.effects.effectBeam
+import com.neo.novastream.ui.effects.effectBeamAlphaFactor
+import com.neo.novastream.ui.effects.effectBeamReachFactor
 import com.neo.novastream.ui.effects.effectFalloff
 import com.neo.novastream.ui.effects.effectPaletteColor
 import com.neo.novastream.ui.effects.effectReachDp
@@ -79,8 +82,38 @@ class EffectsEngineTest {
         for (preset in listOf(spec, glow, bloom)) {
             assertTrue(preset.bloomSpreadDp < preset.layerPadDp)
             assertTrue(preset.idleAlphaMin < preset.idleAlphaMax)
-            assertTrue(preset.rayCount > 0)
+            assertEquals(3, preset.beamLobes)
         }
+    }
+
+    @Test
+    fun `soft wide beams - capped modulation, smooth, no spikes`() {
+        // v1.2.257: 28 rays + sharpening + 0.70..1.18 reach
+        // modulation = cartoon sun. Beam modulation is capped
+        // tiny and the base halo floors keep edges even.
+        assertEquals(0.92f, effectBeamReachFactor(0f), 0.0001f)
+        assertEquals(1.05f, effectBeamReachFactor(1f), 0.0001f)
+        assertEquals(0.86f, effectBeamAlphaFactor(0f), 0.0001f)
+        assertEquals(1.06f, effectBeamAlphaFactor(1f), 0.0001f)
+        assertEquals(0.40f, spec.idleAlphaMin, 0.0001f)
+        assertEquals(0.50f, spec.idleAlphaMax, 0.0001f)
+        // Beam stays 0..1 and changes smoothly around the
+        // perimeter: no narrow spike can form between samples.
+        var previous = effectBeam(-3.14159f, 1.7f)
+        var maxDelta = 0f
+        for (i in 1..360) {
+            val angle = -3.14159f + i * (6.28318f / 360f)
+            val beam = effectBeam(angle, 1.7f)
+            assertTrue(beam in 0f..1f)
+            maxDelta = maxOf(maxDelta, kotlin.math.abs(beam - previous))
+            previous = beam
+        }
+        assertTrue(maxDelta < 0.04f)
+        // Gaussian falloff preview value at u = 0.5:
+        // exp(-2.2 * 0.25) * (1 - smoothstep(0.5)) = 0.288.
+        assertEquals(
+            0.288f, effectFalloff(spec.spreadDp / 2f, spec.spreadDp), 0.002f,
+        )
     }
 
     @Test
@@ -119,6 +152,19 @@ class EffectsEngineTest {
         assertFalse(ambient.contains("drawRoundRect"))
         assertFalse(ambient.contains("ScrollGate"))
         assertFalse(animation.contains("ScrollGate"))
+        // Soft wide beams preview-exact, no spiky rays return.
+        assertTrue(ambient.contains("angle * 3.0 + uTime * 0.55"))
+        assertTrue(ambient.contains("0.92 + 0.13 * beam"))
+        assertTrue(ambient.contains("0.86 + 0.20 * beam"))
+        assertTrue(ambient.contains("exp(-2.2 * u * u)"))
+        assertFalse(ambient.contains("uRayCount"))
+        assertFalse(ambient.contains("pow(rayWave"))
+        // Touch observed, never consumed: press bloom, drag
+        // follow, release settle to lively idle.
+        assertTrue(ambient.contains("PointerEventPass.Initial"))
+        assertFalse(ambient.contains(".consume("))
+        assertTrue(ambient.contains("anim.bloom.animateTo(1f"))
+        assertTrue(ambient.contains("anim.bloom.animateTo(0f"))
         // Animation core: clock, springs, lifecycle pause.
         assertTrue(animation.contains("withFrameNanos"))
         assertTrue(animation.contains("repeatOnLifecycle"))

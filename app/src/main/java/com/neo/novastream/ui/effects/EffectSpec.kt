@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 // Streamora effects engine (Mohammed, 2026-12-25): reusable
@@ -37,8 +39,8 @@ data class EffectSpec(
     val bloomSpreadDp: Float = 30f,
     val neighbourFadeDp: Float = 15f,
     val layerPadDp: Float = 36f,
-    val rayCount: Int = 28,
-    val idleAlphaMin: Float = 0.34f,
+    val beamLobes: Int = 3,
+    val idleAlphaMin: Float = 0.40f,
     val idleAlphaMax: Float = 0.50f,
     val bloomAlpha: Float = 0.42f,
     val breathPeriodMs: Int = 2_600,
@@ -57,7 +59,7 @@ object EffectPresets {
         spreadDp = 14f,
         bloomSpreadDp = 20f,
         neighbourFadeDp = 10f,
-        rayCount = 18,
+        beamLobes = 3,
         idleAlphaMin = 0.22f,
         idleAlphaMax = 0.34f,
     )
@@ -129,11 +131,12 @@ internal fun roundedRectSdf(
 internal fun effectFalloff(distance: Float, reach: Float): Float {
     if (reach <= 0f || distance >= reach) return 0f
     if (distance <= 0f) return 1f
-    val t = 1f - distance / reach
-    // Smoothstep-shaped, slightly convex: bright near the card,
-    // melting away like real light, no visible contour steps.
-    val s = t * t * (3f - 2f * t)
-    return s * (0.35f + 0.65f * t)
+    // Preview-exact (soft wide beams, 2026-12-25): gaussian
+    // exp(-2.2u^2) times a smoothstep window to exactly zero
+    // at u = 1, where u = distance / reach.
+    val u = distance / reach
+    val window = 1f - u * u * (3f - 2f * u)
+    return kotlin.math.exp(-2.2f * u * u) * window
 }
 
 /**
@@ -146,6 +149,30 @@ internal fun effectReachDp(spec: EffectSpec, bloom: Float, dirX: Float): Float {
     val vertical = effectVerticalReachDp(spec, bloom)
     return vertical + (horizontal - vertical) * abs(dirX).coerceIn(0f, 1f)
 }
+
+/**
+ * Soft wide beam, preview-exact formula shared by shader and
+ * fallback: only 3 soft lobes around the card, gentle warp,
+ * no sharpening. v1.2.257 used 28 rays + pow(.,2) + huge
+ * modulation = spiky cartoon sun; this cannot spike because
+ * reach/alpha modulation below is capped tiny and a constant
+ * base halo keeps every edge/corner evenly lit.
+ */
+internal fun effectBeam(angle: Float, timeSeconds: Float): Float {
+    val wave = 0.5f + 0.5f * sin(
+        angle * 3f + timeSeconds * 0.55f +
+            0.6f * sin(angle * 2f - timeSeconds * 0.35f),
+    )
+    return wave.pow(1.2f)
+}
+
+/** Beam reach modulation: 0.92..1.05, never sticks out. */
+internal fun effectBeamReachFactor(beam: Float): Float =
+    0.92f + 0.13f * beam.coerceIn(0f, 1f)
+
+/** Beam alpha modulation: 0.86..1.06, base halo always on. */
+internal fun effectBeamAlphaFactor(beam: Float): Float =
+    0.86f + 0.20f * beam.coerceIn(0f, 1f)
 
 /** Cyclic palette travel: pink -> violet -> cyan -> violet. */
 internal fun effectPaletteColor(
