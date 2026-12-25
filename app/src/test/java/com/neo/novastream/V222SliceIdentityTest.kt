@@ -41,7 +41,7 @@ class V222SliceIdentityTest {
             "app/src/main/java/com/neo/novastream/ui/Screens.kt",
         )
         for (key in listOf(
-            "home_hero", "home_account_line",
+            "home_hero", "home_account_panel",
             "home_live_now", "continue_header", "continue_row",
             "mylist_header", "mylist_row",
             "recent_added_header", "recent_added_row",

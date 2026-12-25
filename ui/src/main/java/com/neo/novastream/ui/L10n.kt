@@ -317,6 +317,12 @@ object L10n {
         "Updating catalog…" to "جارٍ تحديث الكتالوج…",
         "Loading your catalog" to "جارٍ تحميل الكتالوج",
         "Account" to "الحساب",
+        "account" to "حساب",
+        "Show account details" to "إظهار تفاصيل الحساب",
+        "Hide account details" to "إخفاء تفاصيل الحساب",
+        "Expanded" to "موسّع",
+        "Collapsed" to "مطوي",
+        "1 day left" to "تبقّى يوم واحد",
         "Active" to "نشط",
         "Expired" to "منتهي",
         "Expires" to "ينتهي",
@@ -1226,6 +1232,13 @@ object L10n {
         Regex("""^Expires • (\d+)d$""").matchEntire(text)?.let {
             val n = it.groupValues[1].toInt()
             return "ينتهي خلال " + counted(
+                n, "day", "لا أيام", "يوم واحد", "يومان",
+                "أيام", "يومًا", "يوم",
+            )
+        }
+        Regex("""^(\d+) days left$""").matchEntire(text)?.let {
+            val n = it.groupValues[1].toInt()
+            return "تبقّى " + counted(
                 n, "day", "لا أيام", "يوم واحد", "يومان",
                 "أيام", "يومًا", "يوم",
             )

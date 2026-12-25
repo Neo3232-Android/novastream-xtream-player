@@ -143,6 +143,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ConnectionBudget
@@ -422,6 +423,11 @@ fun HomeScreen(
         mutableStateOf<Pair<String, List<StreamItem>>?>(null)
     }
     var showCustomizeHome by remember { mutableStateOf(false) }
+    // Even-stylish B (2026-12-25): account info hidden by
+    // default; pressing the viewer/server name expands it.
+    var accountExpanded by rememberSaveable(state.activeProfileId) {
+        mutableStateOf(false)
+    }
     var showSurprise by remember { mutableStateOf(false) }
     val hiddenRows = state.settings.homeHiddenRows.toSet()
     val top10Items = remember(state.heroItems, state.topRated) {
@@ -566,17 +572,51 @@ fun HomeScreen(
                             overflow = TextOverflow.Visible,
                         )
                     }
-                    Text(
-                        listOfNotNull(
-                            state.activeViewer?.name,
-                            profile?.name,
-                        ).joinToString(" • ")
-                            .ifBlank { "Streamora" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val homeAccount = catalog?.account ?: state.homeAccount
+                    val hasAccountInfo = homeAccount != null ||
+                        state.visibleCounts != Triple(0, 0, 0)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 28.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = L10n.t(
+                                    if (accountExpanded) {
+                                        "Hide account details"
+                                    } else {
+                                        "Show account details"
+                                    }
+                                )
+                                stateDescription = L10n.t(
+                                    if (accountExpanded) "Expanded"
+                                    else "Collapsed"
+                                )
+                            }
+                            .clickable(enabled = hasAccountInfo) {
+                                accountExpanded = !accountExpanded
+                            }
+                            .padding(vertical = 2.dp),
+                    ) {
+                        Text(
+                            listOfNotNull(
+                                state.activeViewer?.name,
+                                profile?.name,
+                            ).joinToString(" • ")
+                                .ifBlank { "Streamora" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (hasAccountInfo) {
+                            Spacer(Modifier.width(7.dp))
+                            AccountExpandArrow(accountExpanded)
+                        }
+                    }
                 }
                 GlassIconButton(
                     icon = Icons.Filled.Refresh,
@@ -680,38 +720,18 @@ fun HomeScreen(
             }
         }
 
-        // Approved 2026-12-25: one slim stylish account/counts
-        // line above Featured (replaces the big ACCOUNT card +
-        // count cards that sat below Featured, and the duplicate
-        // Expires pill under the greeting).
+        // Even-stylish B (2026-12-25): hidden by default;
+        // expanding pushes Featured down, nothing overlaps.
         val homeAccount = catalog?.account ?: state.homeAccount
         if (homeAccount != null || state.visibleCounts != Triple(0, 0, 0)) {
-            item(key = "home_account_line", contentType = "home") {
-                HomeAccountLine(
+            item(key = "home_account_panel", contentType = "home") {
+                HomeAccountPanel(
+                    expanded = accountExpanded,
                     account = homeAccount,
+                    serverName = profile?.name,
                     counts = state.visibleCounts,
                     onSection = onSection,
                 )
-            }
-        } else if (state.catalogLoading) {
-            // Reserved exact-height placeholder so Featured never
-            // shifts when the line lands (first launch only).
-            item(key = "home_account_line_placeholder", contentType = "home") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(NovaColors.Violet.copy(alpha = 0.10f)),
-                    )
-                }
             }
         }
 
