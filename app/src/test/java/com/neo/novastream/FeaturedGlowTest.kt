@@ -16,11 +16,11 @@ class FeaturedGlowTest {
     @Test
     fun `idle rays are balanced and lively - always present`() {
         // Mohammed: not so subtle, not overwhelming, always there.
-        assertEquals(0.34f, featuredGlowIdleAlpha(0f), 0.001f)
+        assertEquals(0.40f, featuredGlowIdleAlpha(0f), 0.001f)
         assertEquals(0.50f, featuredGlowIdleAlpha(1f), 0.001f)
-        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.34f..0.52f)
+        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.40f..0.52f)
         // Breathing clamps inside the balanced band.
-        assertEquals(0.34f, featuredGlowIdleAlpha(-1f), 0.001f)
+        assertEquals(0.40f, featuredGlowIdleAlpha(-1f), 0.001f)
         assertEquals(0.50f, featuredGlowIdleAlpha(2f), 0.001f)
     }
 
