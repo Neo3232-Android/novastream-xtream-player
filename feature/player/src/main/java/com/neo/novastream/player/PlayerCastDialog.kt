@@ -618,7 +618,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                 }
                                 Text(
                                     L10n.t(
-                                        "Use \u201cAdd TV by address\u201d when search can't see your TV — different band, guest Wi-Fi, or a separate network.",
+                                        "Use “Add TV by address” when search can't see your TV — different band, guest Wi-Fi, or a separate network.",
                                     ),
                                     style = MaterialTheme.typography
                                         .bodySmall,
@@ -657,9 +657,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                         .validateAddress(manualAddress)
                                     if (host == null) {
                                         manualError =
-                                            "That doesn't look like " +
-                                                "a TV address. Example: " +
-                                                "192.168.1.50"
+                                            "That doesn't look like a TV address. Example: 192.168.1.50"
                                     } else {
                                         manualBusy = true
                                         manualError = ""
