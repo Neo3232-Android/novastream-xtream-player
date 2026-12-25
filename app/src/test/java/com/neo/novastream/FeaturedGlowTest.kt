@@ -6,48 +6,65 @@ import com.neo.novastream.ui.featuredGlowIdleAlpha
 import com.neo.novastream.ui.featuredGlowSpreadDp
 import com.neo.novastream.ui.featuredGlowTouchFraction
 import com.neo.novastream.ui.featuredGlowTouchShift
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturedGlowTest {
     @Test
-    fun `idle glow is balanced - visible, never overwhelming`() {
-        // Mohammed: not so subtle, not overwhelming.
-        assertEquals(0.30f, featuredGlowIdleAlpha(0f), 0.001f)
-        assertEquals(0.42f, featuredGlowIdleAlpha(1f), 0.001f)
-        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.30f..0.45f)
+    fun `idle rays are balanced and lively - always present`() {
+        // Mohammed: not so subtle, not overwhelming, always there.
+        assertEquals(0.34f, featuredGlowIdleAlpha(0f), 0.001f)
+        assertEquals(0.50f, featuredGlowIdleAlpha(1f), 0.001f)
+        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.34f..0.52f)
+        // Breathing clamps inside the balanced band.
+        assertEquals(0.34f, featuredGlowIdleAlpha(-1f), 0.001f)
+        assertEquals(0.50f, featuredGlowIdleAlpha(2f), 0.001f)
     }
 
     @Test
-    fun `breathing stays inside the balanced band`() {
-        assertEquals(0.30f, featuredGlowIdleAlpha(-1f), 0.001f)
-        assertEquals(0.42f, featuredGlowIdleAlpha(2f), 0.001f)
-    }
-
-    @Test
-    fun `touch bloom brightens and spreads, release settles to idle`() {
-        assertEquals(0f, featuredGlowBloomAlpha(0f), 0.001f)
-        assertEquals(0.42f, featuredGlowBloomAlpha(1f), 0.001f)
-        assertEquals(30f, featuredGlowSpreadDp(0f), 0.001f)
-        assertEquals(42f, featuredGlowSpreadDp(1f), 0.001f)
+    fun `rays are shorter than v1_2_255 and bloom reaches further`() {
+        assertEquals(22f, featuredGlowSpreadDp(0f), 0.001f)
+        assertEquals(30f, featuredGlowSpreadDp(1f), 0.001f)
+        assertTrue(featuredGlowSpreadDp(0f) < 30f)
         assertTrue(featuredGlowSpreadDp(0.5f) > featuredGlowSpreadDp(0f))
     }
 
     @Test
-    fun `scrolling reduces the glow, centred page is full`() {
-        assertEquals(1f, featuredGlowDimFactor(scrolling = false, 0f), 0.001f)
-        assertEquals(0.45f, featuredGlowDimFactor(scrolling = true, 0f), 0.001f)
+    fun `touch bloom brightens, release settles to lively idle`() {
+        assertEquals(0f, featuredGlowBloomAlpha(0f), 0.001f)
+        assertEquals(0.42f, featuredGlowBloomAlpha(1f), 0.001f)
+    }
+
+    @Test
+    fun `no scroll dimming - centred page is always full`() {
+        // Mohammed: light faded while scrolling in v1.2.255.
+        // The dim factor has no scrolling input at all now.
+        assertEquals(1f, featuredGlowDimFactor(0f), 0.001f)
     }
 
     @Test
     fun `off-centre pages glow softer so pages never double up`() {
-        assertEquals(0.45f, featuredGlowDimFactor(scrolling = false, 1f), 0.001f)
-        assertTrue(
-            featuredGlowDimFactor(scrolling = false, 0.5f) <
-                featuredGlowDimFactor(scrolling = false, 0f),
-        )
-        assertEquals(0.45f, featuredGlowDimFactor(scrolling = false, 5f), 0.001f)
+        assertEquals(0.45f, featuredGlowDimFactor(1f), 0.001f)
+        assertTrue(featuredGlowDimFactor(0.5f) < featuredGlowDimFactor(0f))
+        assertEquals(0.45f, featuredGlowDimFactor(5f), 0.001f)
+    }
+
+    @Test
+    fun `no perimeter strokes and no scroll gate in the glow source`() {
+        // The v1.2.255 contour lines came from perimeter strokes;
+        // the scroll fade came from ScrollGate dimming. Neither
+        // may come back: light is a pre-blurred cached bitmap.
+        val path = "app/src/main/java/com/neo/novastream/ui/FeaturedGlow.kt"
+        val candidates = listOf(File(path), File("../$path"), File("../../$path"))
+        val source = candidates.first { it.exists() }.readText()
+        assertFalse(source.contains("drawRoundRect"))
+        assertFalse(source.contains("ScrollGate"))
+        assertFalse(source.contains("Stroke("))
+        assertTrue(source.contains("createScaledBitmap"))
+        assertTrue(source.contains("asImageBitmap"))
     }
 
     @Test

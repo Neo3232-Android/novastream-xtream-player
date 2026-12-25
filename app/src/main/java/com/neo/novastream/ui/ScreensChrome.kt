@@ -543,9 +543,10 @@ fun HeroCarousel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // Balanced ambient glow (v1.2.255, Mohammed):
-                    // smooth light behind the exact card design,
-                    // breathing/drifting, touch-reactive. Outside
+                    // Refined ambient rays (v1.2.256, Mohammed):
+                    // pre-blurred real light behind the exact card,
+                    // lively idle, touch-reactive, no scroll fade.
+                    // Outside
                     // the cover-flow layer so the light stays put
                     // while the card transforms; dims off-centre.
                     .featuredAmbientGlow {
