@@ -110,10 +110,13 @@ internal fun AccountExpandArrow(expanded: Boolean) {
         tween(320, easing = FastOutSlowInEasing),
         label = "accountArrowRotation",
     )
+    // Smaller chevron orb (2026-12-25, Mohammed: arrow
+    // beside Hydra was big): 24 -> 18dp visual; whole
+    // name row remains the tap target.
     Box(
-        Modifier.size(24.dp)
+        Modifier.size(18.dp)
             .shadow(
-                6.dp, CircleShape, clip = false,
+                4.dp, CircleShape, clip = false,
                 ambientColor = NovaColors.Magenta.copy(alpha = 0.45f),
                 spotColor = NovaColors.Cyan.copy(alpha = 0.45f),
             )
@@ -121,7 +124,7 @@ internal fun AccountExpandArrow(expanded: Boolean) {
             .background(NovaColors.InkCard.copy(alpha = 0.82f))
             .background(NovaColors.auroraButtonFill)
             .border(
-                1.1.dp,
+                1.dp,
                 Brush.linearGradient(
                     listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan)
                 ),
@@ -133,7 +136,7 @@ internal fun AccountExpandArrow(expanded: Boolean) {
             Icons.Filled.KeyboardArrowDown,
             contentDescription = null,
             tint = NovaColors.Magenta,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(12.dp)
                 .graphicsLayer { rotationZ = rotation },
         )
     }

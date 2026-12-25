@@ -568,9 +568,9 @@ fun HomeScreen(
                                 .size.width
                         }
                         val available = with(density) { maxWidth.toPx() }
-                        val fit = if (measured > 0 && available > 0) {
-                            (available / measured).coerceIn(0.55f, 1f)
-                        } else 1f
+                        val fit = headerTextFit(
+                            measured, available, minScale = 0.55f,
+                        )
                         Text(
                             greeting,
                             style = base.copy(fontSize = base.fontSize * fit),
@@ -582,46 +582,85 @@ fun HomeScreen(
                     val homeAccount = catalog?.account ?: state.homeAccount
                     val hasAccountInfo = homeAccount != null ||
                         state.visibleCounts != Triple(0, 0, 0)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 28.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                contentDescription = L10n.t(
-                                    if (accountExpanded) {
-                                        "Hide account details"
-                                    } else {
-                                        "Show account details"
-                                    }
-                                )
-                                stateDescription = L10n.t(
-                                    if (accountExpanded) "Expanded"
-                                    else "Collapsed"
-                                )
+                    // Name fitted smaller + shrink-to-fit
+                    // (2026-12-25): full "Mohamed \u2022 Hydra"
+                    // must show; v1.2.252 wider gap shrank the
+                    // column and the name ellipsized to "Hy...".
+                    // Chevron (18dp) + gap reserved first, text
+                    // shrinks, ellipsis only truly long names.
+                    BoxWithConstraints {
+                        val nameText = listOfNotNull(
+                            state.activeViewer?.name,
+                            profile?.name,
+                        ).joinToString(" \u2022 ")
+                            .ifBlank { "Streamora" }
+                        val nameBase = MaterialTheme.typography
+                            .bodyMedium.let {
+                                it.copy(fontSize = it.fontSize * 0.95f)
                             }
-                            .clickable(enabled = hasAccountInfo) {
-                                accountExpanded = !accountExpanded
-                            }
-                            .padding(vertical = 2.dp),
-                    ) {
-                        Text(
-                            listOfNotNull(
-                                state.activeViewer?.name,
-                                profile?.name,
-                            ).joinToString(" • ")
-                                .ifBlank { "Streamora" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                        val nameMeasurer =
+                            androidx.compose.ui.text
+                                .rememberTextMeasurer()
+                        val nameDensity =
+                            androidx.compose.ui.platform
+                                .LocalDensity.current
+                        val nameMeasured = remember(
+                            nameText, nameBase, nameDensity,
+                        ) {
+                            nameMeasurer.measure(
+                                nameText, nameBase,
+                                maxLines = 1, softWrap = false,
+                            ).size.width
+                        }
+                        val reserved = with(nameDensity) {
+                            if (hasAccountInfo) 24.dp.toPx() else 0f
+                        }
+                        val nameAvailable = headerTextAvailablePx(
+                            with(nameDensity) { maxWidth.toPx() },
+                            reserved,
                         )
-                        if (hasAccountInfo) {
-                            Spacer(Modifier.width(7.dp))
-                            AccountExpandArrow(accountExpanded)
+                        val nameFit = headerTextFit(
+                            nameMeasured, nameAvailable,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 32.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = L10n.t(
+                                        if (accountExpanded) {
+                                            "Hide account details"
+                                        } else {
+                                            "Show account details"
+                                        }
+                                    )
+                                    stateDescription = L10n.t(
+                                        if (accountExpanded) "Expanded"
+                                        else "Collapsed"
+                                    )
+                                }
+                                .clickable(enabled = hasAccountInfo) {
+                                    accountExpanded = !accountExpanded
+                                }
+                                .padding(vertical = 2.dp),
+                        ) {
+                            Text(
+                                nameText,
+                                style = nameBase.copy(
+                                    fontSize = nameBase.fontSize * nameFit,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (hasAccountInfo) {
+                                Spacer(Modifier.width(6.dp))
+                                AccountExpandArrow(accountExpanded)
+                            }
                         }
                     }
                 }
