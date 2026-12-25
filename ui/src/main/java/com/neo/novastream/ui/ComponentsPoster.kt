@@ -364,8 +364,10 @@ fun canonicalTypeMismatch(
 
 /**
  * Detail-hero art candidates, identity-first (v1.2.260):
- * fetched canonical/type-matched poster, then fetched
- * backdrop, then provider art. Provider cover used to win
+ * fetched canonical/type-matched poster first, then a
+ * trusted provider poster (keeps the small-portrait layout
+ * when no fetched poster exists), then fetched backdrop,
+ * then provider backdrop. Provider cover used to win
  * whenever it merely loaded — that is how the Deathly
  * Hallows movie poster sat on the HBO series page while
  * correct fetched art waited behind it. When provider art
@@ -380,16 +382,13 @@ fun detailArtCandidates(
     fetchedBackdrop: String,
     providerArtTrusted: Boolean = true,
 ): List<Pair<String, Float>> {
-    val fetched = listOf(
+    val ordered = listOf(
         fetchedPoster to (2f / 3f),
+        (if (providerArtTrusted) icon else "") to (2f / 3f),
         fetchedBackdrop to (16f / 9f),
+        (if (providerArtTrusted) backdrop else "") to (16f / 9f),
     )
-    val provider = if (providerArtTrusted) {
-        listOf(icon to (2f / 3f), backdrop to (16f / 9f))
-    } else {
-        emptyList()
-    }
-    return (fetched + provider)
+    return ordered
         .map { (url, aspect) -> url.trim() to aspect }
         .filter { it.first.isNotBlank() }
         .distinctBy { it.first }

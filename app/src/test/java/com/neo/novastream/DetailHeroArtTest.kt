@@ -175,6 +175,37 @@ class DetailHeroArtTest {
     }
 
     @Test
+    fun trustedProviderPosterBeatsFetchedBackdropOnly() {
+        // No fetched poster: a trusted provider poster keeps
+        // the small-portrait layout ahead of fetched backdrop.
+        val candidates = detailArtCandidates(
+            icon = "https://img/provider-poster.jpg",
+            backdrop = "",
+            fetchedPoster = "",
+            fetchedBackdrop = "https://img/fetched-back.jpg",
+        )
+        assertEquals(
+            listOf(
+                "https://img/provider-poster.jpg",
+                "https://img/fetched-back.jpg",
+            ),
+            candidates.map { it.first },
+        )
+        // Untrusted: fetched backdrop is the only candidate.
+        val untrusted = detailArtCandidates(
+            icon = "https://img/deathly-hallows.jpg",
+            backdrop = "",
+            fetchedPoster = "",
+            fetchedBackdrop = "https://img/hbo-back.jpg",
+            providerArtTrusted = false,
+        )
+        assertEquals(
+            listOf("https://img/hbo-back.jpg"),
+            untrusted.map { it.first },
+        )
+    }
+
+    @Test
     fun canonicalTypeMismatchDetection() {
         assertTrue(
             canonicalTypeMismatch(
