@@ -117,6 +117,12 @@ PYEOF
 echo "== workflow yaml =="
 python3 -c 'import yaml,sys; yaml.safe_load(open(".github/workflows/android.yml")); print("yaml ok")' || err "workflow yaml invalid"
 
+echo "== prevention checks (syntax/regex/guards/imports/API/version) =="
+python3 .github/scripts/preflight_checks.py || err "prevention checks failed"
+python3 .github/scripts/preflight_checks.py --self-test >/tmp/preflight-selftest.log 2>&1 \
+  && echo "preflight self-test ok (seeded bad examples caught)" \
+  || { cat /tmp/preflight-selftest.log; err "preflight self-test failed"; }
+
 if [ "$fail" -ne 0 ]; then
   echo "PREFLIGHT FAILED"
   exit 1
