@@ -367,11 +367,20 @@ fun Modifier.ambientEffect(
                 )
                 shader.setFloatUniform("uSheen", anim.sheenPhase)
                 shader.setFloatUniform("uRtl", if (rtl) 1f else 0f)
-                spec.colors.take(3).forEachIndexed { index, color ->
-                    shader.setFloatUniform(
-                        "uColor$index", color.red, color.green, color.blue,
-                    )
-                }
+                // Explicit calls (not a lambda): lint's API-33
+                // guard analysis loses the check inside lambdas.
+                shader.setFloatUniform(
+                    "uColor0",
+                    spec.colors[0].red, spec.colors[0].green, spec.colors[0].blue,
+                )
+                shader.setFloatUniform(
+                    "uColor1",
+                    spec.colors[1].red, spec.colors[1].green, spec.colors[1].blue,
+                )
+                shader.setFloatUniform(
+                    "uColor2",
+                    spec.colors[2].red, spec.colors[2].green, spec.colors[2].blue,
+                )
                 drawRect(
                     brush = ShaderBrush(shader),
                     topLeft = Offset(-padPx, -padPx),
