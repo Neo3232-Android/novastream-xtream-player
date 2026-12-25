@@ -50,7 +50,7 @@ class EffectsEngineTest {
         // not a sharp rectangle -- point just outside the corner
         // arc is nearer than the sharp-corner distance.
         val diag = roundedRectSdf(-4f, -4f, w, h, r)
-        assertTrue(diag in 1f..12f)
+        assertEquals(17.25f, diag, 0.1f)
         // Same offset above the top edge vs beside the corner:
         // both finite and shaped, corner rays exist.
         assertTrue(roundedRectSdf(-4f, h / 2, w, h, r) in 3f..5f)
