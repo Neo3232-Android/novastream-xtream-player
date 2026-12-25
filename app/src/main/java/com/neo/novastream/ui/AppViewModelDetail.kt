@@ -1063,7 +1063,20 @@ suspend fun AppViewModel.fetchVodDetail(rawItem: StreamItem): StreamItem {
     // before cache/network so episodes/metadata/play all use
     // the re-uploaded id (v1.2.225).
     val item = resolveCurrentItem(rawItem) ?: rawItem
-    cachedDetail(item)?.let { return it }
+    cachedDetail(item)?.let { cached ->
+        if (cached.plot.isNotBlank()) return cached
+        // Blank-description cache must not stick forever:
+        // canonical overview fills it (English fallback).
+        val description = EpisodeTitles.fetchTitleDescription(
+            cached, L10n.arabic,
+        )
+        if (description.isBlank()) return cached
+        val enriched = cached.copy(plot = description)
+        synchronized(detailCache) {
+            detailCache[detailKey(item)] = enriched
+        }
+        return enriched
+    }
     val profile = _state.value.activeProfile ?: return item
     if (profile.type != ProfileType.XTREAM) return item
     val key = detailKey(item)
@@ -1083,13 +1096,40 @@ suspend fun AppViewModel.fetchVodDetail(rawItem: StreamItem): StreamItem {
                             fallback, passwordFor(profile), item,
                         )
                     }.getOrDefault(item)
-                    if (detail !== item) {
+                    // Canonical overview when provider plot is
+                    // blank or identity-suspect; provider plot is
+                    // the fallback, never blank if TMDB has one.
+                    val withDescription = if (
+                        detail.plot.isBlank() ||
+                        com.neo.novastream.data.CanonicalId
+                            .typeMismatch(
+                                detail.canonicalId, detail.type,
+                            )
+                    ) {
+                        val description = EpisodeTitles
+                            .fetchTitleDescription(
+                                detail.copy(
+                                    plot = if (
+                                        com.neo.novastream.data
+                                            .CanonicalId
+                                            .typeMismatch(
+                                                detail.canonicalId,
+                                                detail.type,
+                                            )
+                                    ) "" else detail.plot,
+                                ),
+                                L10n.arabic,
+                            )
+                        if (description.isBlank()) detail
+                        else detail.copy(plot = description)
+                    } else detail
+                    if (withDescription !== item) {
                         synchronized(detailCache) {
-                            detailCache[key] = detail
+                            detailCache[key] = withDescription
                         }
                     }
-                    recordCastIndex(detail)
-                    detail
+                    recordCastIndex(withDescription)
+                    withDescription
                 } finally {
                     synchronized(vodDetailInFlight) {
                         vodDetailInFlight.remove(key)
@@ -1381,18 +1421,26 @@ internal fun AppViewModel.enrichSeriesTitlesInBackground(
     viewModelScope.launch(Dispatchers.Default) {
         // needsTitle regex scan over all episodes off-main
         // (v1.2.135); it ran on Main on every cached open.
-        if (detail.episodes.isEmpty() || detail.episodes.none {
-                EpisodeTitles.needsTitle(it.title) || it.icon.isBlank()
+        // Blank series/episode descriptions also enrich, even
+        // on a fresh cache hit — "No description available"
+        // must never be the cached final state when a canonical
+        // overview exists (Harry Potter, v1.2.260).
+        val needsEnrich = detail.episodesBlockedReason
+            .isNotBlank() || detail.item.plot.isBlank() ||
+            detail.episodes.any {
+                EpisodeTitles.needsTitle(it.title) ||
+                    it.icon.isBlank() || it.plot.isBlank()
             }
-        ) {
+        if (!needsEnrich) {
             // Nothing to enrich: drop listener so it cannot leak.
             synchronized(seriesDetailListeners) {
                 seriesDetailListeners.remove(key)
             }
             return@launch
         }
-        val enriched = runCatching { EpisodeTitles.enrich(detail) }
-            .getOrDefault(detail)
+        val enriched = runCatching {
+            EpisodeTitles.enrich(detail, L10n.arabic)
+        }.getOrDefault(detail)
         if (enriched != detail) {
             val fetchedAt = synchronized(seriesCache) {
                 seriesCacheAt[key] ?: System.currentTimeMillis()

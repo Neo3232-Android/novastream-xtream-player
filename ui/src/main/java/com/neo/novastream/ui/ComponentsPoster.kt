@@ -347,6 +347,54 @@ fun PosterImage(
  * The actual loaded/broken candidate still reports back via
  * [WideArtImage]'s onWideArtChanged, which overrides this.
  */
+/**
+ * True when a TMDB canonical id names the opposite kind
+ * (tmdb:movie:* on a series, tmdb:tv:* on a movie): provider
+ * art for such an entry is identity-suspect (franchise
+ * grouping, Harry Potter) and must never be shown.
+ */
+fun canonicalTypeMismatch(
+    canonicalId: String,
+    type: ContentType,
+): Boolean =
+    (type == ContentType.SERIES &&
+        canonicalId.startsWith("tmdb:movie:")) ||
+        (type == ContentType.VOD &&
+            canonicalId.startsWith("tmdb:tv:"))
+
+/**
+ * Detail-hero art candidates, identity-first (v1.2.260):
+ * fetched canonical/type-matched poster, then fetched
+ * backdrop, then provider art. Provider cover used to win
+ * whenever it merely loaded — that is how the Deathly
+ * Hallows movie poster sat on the HBO series page while
+ * correct fetched art waited behind it. When provider art
+ * is untrusted (movie-franchise quarantine / canonical type
+ * mismatch) it is excluded entirely: clean Nebula monogram
+ * beats wrong art.
+ */
+fun detailArtCandidates(
+    icon: String,
+    backdrop: String,
+    fetchedPoster: String,
+    fetchedBackdrop: String,
+    providerArtTrusted: Boolean = true,
+): List<Pair<String, Float>> {
+    val fetched = listOf(
+        fetchedPoster to (2f / 3f),
+        fetchedBackdrop to (16f / 9f),
+    )
+    val provider = if (providerArtTrusted) {
+        listOf(icon to (2f / 3f), backdrop to (16f / 9f))
+    } else {
+        emptyList()
+    }
+    return (fetched + provider)
+        .map { (url, aspect) -> url.trim() to aspect }
+        .filter { it.first.isNotBlank() }
+        .distinctBy { it.first }
+}
+
 fun detailHeroPredictedWideBanner(
     icon: String,
     backdrop: String,
@@ -354,15 +402,12 @@ fun detailHeroPredictedWideBanner(
     fetchedBackdrop: String,
     fetchPending: Boolean,
     knownAspects: Map<String, Float>,
+    providerArtTrusted: Boolean = true,
 ): Boolean {
-    val candidates = listOf(
-        icon to (2f / 3f),
-        fetchedPoster to (2f / 3f),
-        backdrop to (16f / 9f),
-        fetchedBackdrop to (16f / 9f),
-    ).map { (url, aspect) -> url.trim() to aspect }
-        .filter { it.first.isNotBlank() }
-        .distinctBy { it.first }
+    val candidates = detailArtCandidates(
+        icon, backdrop, fetchedPoster, fetchedBackdrop,
+        providerArtTrusted,
+    )
     val first = candidates.firstOrNull() ?: return fetchPending
     knownAspects[first.first]?.let { return it > 1.2f }
     return first.second > 1.2f
@@ -393,6 +438,10 @@ fun WideArtImage(
     modifier: Modifier = Modifier,
     posterFirst: Boolean = false,
     stableWideAspect: Boolean = false,
+    // Detail only: false when provider art is identity-suspect
+    // (movie-franchise quarantine). Canonical type mismatch is
+    // detected here from the item itself.
+    providerArtTrusted: Boolean = true,
     // Detail hero only: reports whether the art actually
     // showing is wide (>1.2 aspect), or null when no candidate
     // exists yet (fetch pending / monogram), so the header can
@@ -405,11 +454,13 @@ fun WideArtImage(
     // fired a network search, persisted the whole cache, then swapped
     // candidates and relaid out the hero mid-scroll (lag, v1.2.28).
     val fetched = UiData.bridge.backdropArtFor(item)
+    val trustProvider = providerArtTrusted &&
+        !canonicalTypeMismatch(item.canonicalId, item.type)
     // Detail (posterFirst) resolves fetched art even when a
-    // provider cover exists: that cover can be dead/blank while
-    // Featured's backdrop loaded fine (Harry Potter detail had
-    // no poster inside). Fetched art sits AFTER the provider
-    // cover in candidates, so a cover that loads never swaps.
+    // provider cover exists: that cover can be dead/blank — or
+    // the WRONG identity entirely (Deathly Hallows movie
+    // poster on the HBO series page). Fetched identity art
+    // therefore sits BEFORE provider art in candidates.
     val needFetch = if (posterFirst) {
         fetched.poster.isBlank() && fetched.backdrop.isBlank()
     } else {
@@ -424,13 +475,15 @@ fun WideArtImage(
     // (url, defaultAspect) — backdrops wide, posters portrait.
     // Detail page (v1.2.26) is poster-first: small centered poster;
     // Featured keeps backdrop-first.
-    val candidates = remember(item.backdrop, item.icon, fetched, posterFirst) {
+    val candidates = remember(
+        item.backdrop, item.icon, fetched, posterFirst,
+        trustProvider,
+    ) {
         val ordered = if (posterFirst) {
-            listOf(
-                item.icon to (2f / 3f),
-                fetched.poster to (2f / 3f),
-                item.backdrop to (16f / 9f),
-                fetched.backdrop to (16f / 9f),
+            detailArtCandidates(
+                item.icon, item.backdrop,
+                fetched.poster, fetched.backdrop,
+                trustProvider,
             )
         } else {
             listOf(
@@ -446,11 +499,11 @@ fun WideArtImage(
     }
     // Keyed by item, not candidates: a fetched-art arrival must not
     // reset the index and reload/flash the image already showing.
-    var index by remember(item.id, item.type, posterFirst) {
+    var index by remember(item.id, item.type, posterFirst, trustProvider) {
         mutableStateOf(0)
     }
     val current = candidates.getOrNull(index)
-    var loadedUrl by remember(item.id, item.type, posterFirst) {
+    var loadedUrl by remember(item.id, item.type, posterFirst, trustProvider) {
         mutableStateOf("")
     }
     // A hanging provider cover must not leave a blank tall hero

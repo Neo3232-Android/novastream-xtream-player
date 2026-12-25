@@ -1,11 +1,14 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.EpisodeTitles
+import com.neo.novastream.data.StreamItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,5 +85,152 @@ class EpisodeTitlesTest {
         assertEquals("Adar", titles[1 to 3])
         assertEquals("The Great Wave", titles[1 to 4])
         assertFalse(titles.containsKey(0 to 1))
+    }
+
+    @Test
+    fun `canonical meta description and episode overviews parse`() {
+        val root = Json.parseToJsonElement(
+            """
+            {"meta":{"id":"tmdb:224377","type":"series",
+              "name":"Harry Potter",
+              "description":"A young wizard begins school.",
+              "videos":[
+                {"season":1,"episode":1,"name":"Chapter One",
+                 "overview":"Harry receives his letter.",
+                 "thumbnail":"https://img/e1.jpg"},
+                {"season":1,"episode":2,"name":"Chapter Two",
+                 "description":"The journey to Hogwarts."}
+              ]}}
+            """.trimIndent(),
+        ) as JsonObject
+        val meta = EpisodeTitles.parseTitleMeta(
+            root, "series", "tmdb:224377",
+        )
+        assertEquals(
+            "A young wizard begins school.", meta.description,
+        )
+        assertEquals(
+            "Harry receives his letter.",
+            meta.episodes[1 to 1]?.overview,
+        )
+        assertEquals(
+            "The journey to Hogwarts.",
+            meta.episodes[1 to 2]?.overview,
+        )
+        // Wrong identity never supplies description text.
+        assertEquals(
+            "",
+            EpisodeTitles.parseTitleMeta(
+                root, "movie", "tmdb:671",
+            ).description,
+        )
+    }
+
+    @Test
+    fun `tvmaze summary html strips to overview`() {
+        val root = Json.parseToJsonElement(
+            """
+            [{"season":1,"number":1,"name":"Chapter One",
+              "summary":"<p>Harry &amp; Hagrid<br>travel.</p>"}]
+            """.trimIndent(),
+        ) as JsonArray
+        assertEquals(
+            "Harry & Hagrid travel.",
+            EpisodeTitles.parseTvmazeEpisodeMeta(root)[1 to 1]
+                ?.overview,
+        )
+    }
+
+    @Test
+    fun `description choice identity then language fallback`() {
+        // Canonical English beats provider movie plot.
+        assertEquals(
+            "HBO series overview.",
+            EpisodeTitles.chooseDescription(
+                provider = "Movie franchise plot.",
+                fetched = "HBO series overview.",
+                arabic = false,
+            ),
+        )
+        // Arabic provider plot wins in Arabic UI.
+        assertEquals(
+            "وصف عربي للمسلسل",
+            EpisodeTitles.chooseDescription(
+                provider = "وصف عربي للمسلسل",
+                fetched = "English overview.",
+                arabic = true,
+            ),
+        )
+        // Arabic missing: English fallback, never blank.
+        assertEquals(
+            "English overview.",
+            EpisodeTitles.chooseDescription(
+                provider = "",
+                fetched = "English overview.",
+                arabic = true,
+            ),
+        )
+        // Provider fallback when canonical has nothing.
+        assertEquals(
+            "Provider plot.",
+            EpisodeTitles.chooseDescription(
+                provider = "Provider plot.",
+                fetched = "",
+                arabic = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `description cache key carries canonical identity`() {
+        val series = StreamItem(
+            id = "1", name = "Harry Potter",
+            type = ContentType.SERIES,
+            canonicalId = "tmdb:tv:224377",
+        )
+        val movie = series.copy(canonicalId = "tmdb:movie:671")
+        assertTrue(
+            EpisodeTitles.cacheKey(series, false) !=
+                EpisodeTitles.cacheKey(movie, false)
+        )
+        assertTrue(
+            EpisodeTitles.cacheKey(series, true) !=
+                EpisodeTitles.cacheKey(series, false)
+        )
+    }
+
+    @Test
+    fun `search meta id rejects wrong type and remakes`() {
+        val mixed = Json.parseToJsonElement(
+            """
+            {"metas":[
+              {"id":"tmdb:671","name":"Harry Potter",
+               "type":"movie","releaseInfo":"2001"},
+              {"id":"tmdb:224377","name":"Harry Potter",
+               "type":"series","releaseInfo":"2027"}
+            ]}
+            """.trimIndent(),
+        ) as JsonObject
+        assertEquals(
+            "tmdb:224377",
+            EpisodeTitles.matchSearchMetaId(
+                mixed, "Harry Potter", null, "series",
+            ),
+        )
+        val remakes = Json.parseToJsonElement(
+            """
+            {"metas":[
+              {"id":"tmdb:841","name":"Dune","type":"movie",
+               "releaseInfo":"1984"},
+              {"id":"tmdb:438631","name":"Dune","type":"movie",
+               "releaseInfo":"2021"}
+            ]}
+            """.trimIndent(),
+        ) as JsonObject
+        assertNull(
+            EpisodeTitles.matchSearchMetaId(
+                remakes, "Dune", null, "movie",
+            )
+        )
     }
 }

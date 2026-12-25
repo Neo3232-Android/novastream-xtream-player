@@ -1,6 +1,10 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.ui.canonicalTypeMismatch
+import com.neo.novastream.ui.detailArtCandidates
 import com.neo.novastream.ui.detailHeroPredictedWideBanner
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -128,6 +132,63 @@ class DetailHeroArtTest {
                 icon = " https://img/poster.jpg ",
                 fetchedPoster = "https://img/poster.jpg",
                 fetchedBackdrop = "https://img/backdrop.jpg",
+            )
+        )
+    }
+    @Test
+    fun fetchedIdentityArtBeatsProviderMoviePoster() {
+        // Harry Potter: provider icon is the Deathly Hallows
+        // movie poster, fetched art is the HBO series poster.
+        val candidates = detailArtCandidates(
+            icon = "https://img/deathly-hallows.jpg",
+            backdrop = "https://img/provider-back.jpg",
+            fetchedPoster = "https://img/hbo-poster.jpg",
+            fetchedBackdrop = "https://img/hbo-back.jpg",
+        )
+        assertEquals(
+            "https://img/hbo-poster.jpg",
+            candidates.first().first,
+        )
+    }
+
+    @Test
+    fun untrustedProviderArtIsExcludedEntirely() {
+        val candidates = detailArtCandidates(
+            icon = "https://img/deathly-hallows.jpg",
+            backdrop = "https://img/provider-back.jpg",
+            fetchedPoster = "",
+            fetchedBackdrop = "",
+            providerArtTrusted = false,
+        )
+        assertEquals(emptyList<Pair<String, Float>>(), candidates)
+        assertFalse(
+            detailHeroPredictedWideBanner(
+                icon = "https://img/deathly-hallows.jpg",
+                backdrop = "",
+                fetchedPoster = "",
+                fetchedBackdrop = "",
+                fetchPending = false,
+                knownAspects = emptyMap(),
+                providerArtTrusted = false,
+            )
+        )
+    }
+
+    @Test
+    fun canonicalTypeMismatchDetection() {
+        assertTrue(
+            canonicalTypeMismatch(
+                "tmdb:movie:671", ContentType.SERIES,
+            )
+        )
+        assertTrue(
+            canonicalTypeMismatch(
+                "tmdb:tv:224377", ContentType.VOD,
+            )
+        )
+        assertFalse(
+            canonicalTypeMismatch(
+                "tmdb:tv:224377", ContentType.SERIES,
             )
         )
     }

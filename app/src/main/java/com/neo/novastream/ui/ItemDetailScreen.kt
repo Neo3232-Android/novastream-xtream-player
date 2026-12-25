@@ -509,7 +509,13 @@ fun ItemDetailScreen(
     }
     LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero", contentType = "hero") {
-            DetailHero(detail = detail, onBack = onBack)
+            DetailHero(
+                detail = detail,
+                onBack = onBack,
+                providerArtTrusted = seriesDetail
+                    ?.episodesBlockedReason !=
+                    CatalogQuery.EPISODES_BLOCKED_MOVIE_FRANCHISE,
+            )
         }
 
         item(key = "actions", contentType = "actions") {

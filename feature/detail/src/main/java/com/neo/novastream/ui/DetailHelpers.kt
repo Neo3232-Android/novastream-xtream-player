@@ -562,7 +562,14 @@ fun rememberMergedGenre(detail: StreamItem): String {
 }
 
 @Composable
-fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
+fun DetailHero(
+    detail: StreamItem,
+    onBack: () -> Unit,
+    // False when provider art is identity-suspect (episodes
+    // quarantined as a movie franchise): fetched identity art
+    // only, clean Nebula fallback beats a wrong poster.
+    providerArtTrusted: Boolean = true,
+) {
     // Wide-only detail art (v1.2.172, Mohammed-approved
     // preview): a landscape backdrop fallback with no portrait
     // poster becomes a full-width banner below the back button
@@ -582,9 +589,11 @@ fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
             backdrop = detail.backdrop,
             fetchedPoster = fetchedArt.poster,
             fetchedBackdrop = fetchedArt.backdrop,
-            fetchPending = detail.icon.isBlank() &&
+            fetchPending = (detail.icon.isBlank() ||
+                !providerArtTrusted) &&
                 com.neo.novastream.data.BackdropArt.needsResolve(detail),
             knownAspects = PosterAspects.byUrl,
+            providerArtTrusted = providerArtTrusted,
         )
     val wideBanner = actualWideArt ?: predictedWideBanner
     val mergedGenre = rememberMergedGenre(detail)
@@ -659,6 +668,7 @@ fun DetailHero(detail: StreamItem, onBack: () -> Unit) {
                 WideArtImage(
                     item = detail,
                     posterFirst = true,
+                    providerArtTrusted = providerArtTrusted,
                     onWideArtChanged = { actualWideArt = it },
                     modifier = if (wideBanner) {
                         Modifier

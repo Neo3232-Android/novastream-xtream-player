@@ -77,13 +77,33 @@ object BackdropArt {
         "Streamora/1.2.26 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/streamora-downloads)"
 
-    fun cacheKey(item: StreamItem): String = "art3|" + ImdbRatings.cacheKey(item)
+    /**
+     * Identity-aware art cache (v1.2.260): canonical id is part
+     * of the key and the generation bumped art3 -> art4, so art
+     * fetched under a title-only identity (Harry Potter movie
+     * poster cached for the HBO series page) can never be reused
+     * for a different canonical identity sharing the name.
+     */
+    fun cacheKey(item: StreamItem): String {
+        val cid = item.canonicalId.trim().lowercase()
+            .takeIf { CanonicalId.isValid(it) }
+        return if (cid != null) {
+            "art4|${item.type}|cid|$cid|" +
+                (CatalogQuery.yearOf(item)?.toString() ?: "")
+        } else {
+            "art4|" + ImdbRatings.cacheKey(item)
+        }
+    }
 
     fun loadCached(cached: Map<String, String>) {
         // Trim BEFORE merging so an oversized legacy persisted map
         // never lands in memory whole.
-        val incoming = trimStringCache(cached, MAX_ENTRIES)
-            .filterKeys { it !in resolved }
+        // Drop every pre-art4 entry: title-only keys may hold
+        // wrong-identity art (franchise movie poster on a series).
+        val incoming = trimStringCache(
+            cached.filterKeys { it.startsWith("art4|") },
+            MAX_ENTRIES,
+        ).filterKeys { it !in resolved }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
         trimToCap()
@@ -105,8 +125,11 @@ object BackdropArt {
         item: StreamItem,
     ): Art {
         parseArt(entries[cacheKey(item)])?.let { return it }
+        // Canonical identity: exact key only. Reusing another
+        // year/identity variant is how franchise art leaked in.
+        if (CanonicalId.isValid(item.canonicalId)) return Art()
         if (CatalogQuery.yearOf(item) != null) return Art()
-        val prefix = "art3|${item.type}|${CatalogQuery.titleKey(item.name)}|"
+        val prefix = "art4|${item.type}|${CatalogQuery.titleKey(item.name)}|"
         val variants = entries.entries.asSequence()
             .filter { it.key.startsWith(prefix) }
             .mapNotNull { parseArt(it.value) }
@@ -244,8 +267,9 @@ object BackdropArt {
                     }
                 }
             }.getOrNull()
-            root?.let { parseMetaArt(it) }
-                ?.let { return FetchResult.Found(it) }
+            root?.let {
+                parseMetaArt(it, catalogType, metaId)
+            }?.let { return FetchResult.Found(it) }
         }
         var sawSearch = false
         for (query in searchQueries(item.name)) {
@@ -266,7 +290,10 @@ object BackdropArt {
             }.getOrNull() ?: continue
             if (search["metas"] !is JsonArray) continue
             sawSearch = true
-            matchArt(search, item.name, CatalogQuery.yearOf(item))?.let {
+            matchArt(
+                search, item.name, CatalogQuery.yearOf(item),
+                catalogType,
+            )?.let {
                 return FetchResult.Found(it)
             }
             // Cinemeta fallback for Arabic titles TMDB addon misses.
@@ -288,7 +315,10 @@ object BackdropArt {
                 }
             }
         }.getOrNull() ?: return null
-        return matchArt(search, item.name, CatalogQuery.yearOf(item))
+        return matchArt(
+            search, item.name, CatalogQuery.yearOf(item),
+            catalogType,
+        )
     }
 
     /** Raw Arabic first (TMDB/Cinemeta index Arabic names), then
@@ -358,9 +388,33 @@ object BackdropArt {
     fun downscale(url: String): String =
         url.replace("image.tmdb.org/t/p/original/", "image.tmdb.org/t/p/w1280/")
 
-    /** Art from a TMDB-addon meta response (canonical-id path). */
-    fun parseMetaArt(root: JsonObject): Art? {
+    /**
+     * Art from a TMDB-addon meta response (canonical-id path).
+     * Identity validation: when the meta carries a type or id,
+     * it must agree with the requested type/id — a movie meta
+     * must never supply art for a series page (and vice versa).
+     */
+    fun parseMetaArt(
+        root: JsonObject,
+        expectedType: String? = null,
+        expectedId: String? = null,
+    ): Art? {
         val meta = root["meta"] as? JsonObject ?: root
+        val metaType = (meta["type"] as? JsonPrimitive)
+            ?.content?.trim()?.lowercase().orEmpty()
+        if (expectedType != null && metaType.isNotBlank() &&
+            metaType != expectedType
+        ) return null
+        if (expectedId != null) {
+            val ids = listOf(
+                (meta["id"] as? JsonPrimitive)?.content,
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ).mapNotNull { it?.trim()?.lowercase() }
+                .filter { it.isNotBlank() }
+            if (ids.isNotEmpty() &&
+                expectedId.lowercase() !in ids
+            ) return null
+        }
         val art = Art(
             backdrop = downscale(
                 (meta["background"] as? JsonPrimitive)
@@ -374,11 +428,21 @@ object BackdropArt {
         }
     }
 
-    fun matchArt(search: JsonObject, title: String, year: Int?): Art? {
+    fun matchArt(
+        search: JsonObject,
+        title: String,
+        year: Int?,
+        expectedType: String? = null,
+    ): Art? {
         val metas = search["metas"] as? JsonArray ?: return null
-        var exactAnyYear: Art? = null
+        val exact = ArrayList<Pair<Int?, Art>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
+            val metaType = (meta["type"] as? JsonPrimitive)
+                ?.content?.trim()?.lowercase().orEmpty()
+            if (expectedType != null && metaType.isNotBlank() &&
+                metaType != expectedType
+            ) continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
             if (!metadataTitleMatches(name, title)) continue
             val art = Art(
@@ -391,13 +455,19 @@ object BackdropArt {
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            if (year == null || releaseYear == null) {
-                if (exactAnyYear == null) exactAnyYear = art
-                if (year == null) return art
-            } else if (kotlin.math.abs(releaseYear - year) <= 1) {
-                return art
-            }
+            exact += releaseYear to art
         }
-        return if (year == null) exactAnyYear else null
+        if (year != null) {
+            return exact.firstOrNull { (releaseYear, _) ->
+                releaseYear != null &&
+                    kotlin.math.abs(releaseYear - year) <= 1
+            }?.second
+        }
+        // Year unknown: never guess between remakes/franchise
+        // entries sharing the name. One exact identity (or
+        // duplicates of it) is safe; distinct years are not.
+        val distinctYears = exact.mapNotNull { it.first }.distinct()
+        if (distinctYears.size > 1) return null
+        return exact.firstOrNull()?.second
     }
 }

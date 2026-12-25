@@ -45,13 +45,72 @@ object EpisodeTitles {
         "Streamora/1.2.10 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/streamora-downloads)"
 
-    /** Real title + still for one episode from an external source. */
-    data class EpisodeMeta(val title: String = "", val still: String = "")
-
-    /** series key -> (season to episodeNum) to real title/still. */
-    private val cache = java.util.Collections.synchronizedMap(
-        HashMap<String, Map<Pair<Int, Int>, EpisodeMeta>>(),
+    /** Real title + still + overview for one episode. */
+    data class EpisodeMeta(
+        val title: String = "",
+        val still: String = "",
+        val overview: String = "",
     )
+
+    /** Canonical title description + episode metadata. */
+    data class TitleMeta(
+        val description: String = "",
+        val episodes: Map<Pair<Int, Int>, EpisodeMeta> = emptyMap(),
+    )
+
+    /**
+     * Identity+language key -> canonical metadata. Canonical id
+     * is part of the key (v1.2.260): title-only caching let a
+     * franchise/movie identity supply text for the series page
+     * sharing its name.
+     */
+    private val cache = java.util.Collections.synchronizedMap(
+        HashMap<String, TitleMeta>(),
+    )
+
+    fun cacheKey(item: StreamItem, arabic: Boolean): String {
+        val cid = item.canonicalId.trim().lowercase()
+            .takeIf { CanonicalId.isValid(it) }
+        val identity = if (cid != null) {
+            "cid|$cid"
+        } else {
+            CatalogQuery.titleKey(item.name) + "|" +
+                (CatalogQuery.yearOf(item)?.toString() ?: "")
+        }
+        return "${item.type}|$identity|${if (arabic) "ar" else "en"}"
+    }
+
+    /**
+     * Description choice, identity first, language second:
+     * canonical fetched overview wins over provider plot (the
+     * provider grouped Harry Potter movies under the HBO
+     * series), except an Arabic provider plot wins over a
+     * non-Arabic fetched one in Arabic UI. English fetched
+     * text is the fallback when Arabic is missing — never
+     * blank while a canonical overview exists.
+     */
+    fun chooseDescription(
+        provider: String,
+        fetched: String,
+        arabic: Boolean,
+    ): String {
+        val providerText = provider.trim()
+        val fetchedText = fetched.trim()
+        if (fetchedText.isBlank()) return providerText
+        if (arabic && providerText.isNotBlank() &&
+            BackdropArt.hasArabicScript(providerText) &&
+            !BackdropArt.hasArabicScript(fetchedText)
+        ) return providerText
+        return fetchedText
+    }
+
+    /** Strip TVmaze HTML summaries to plain text. */
+    fun stripHtml(raw: String): String = raw
+        .replace(Regex("(?i)<br\s*/?>"), " ")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&amp;", "&").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&nbsp;", " ")
+        .replace(Regex("\s+"), " ").trim()
 
     private val placeholderRegex = Regex(
         """(?i)^(s\d{1,2}[\s._-]*e\d{1,3}|\d{1,2}x\d{1,3}|e\d{1,3}|""" +
@@ -128,57 +187,132 @@ object EpisodeTitles {
     }
 
     /**
-     * Fill placeholder episode titles in [detail] with real names.
-     * Returns [detail] unchanged when nothing needs a title or no
-     * source resolves. Bounded so detail opening never hangs.
+     * Fill placeholder episode titles, missing stills, blank
+     * episode overviews and the series description from the
+     * canonical identity (same identity as cast/poster).
+     * Provider episode plots that exist are kept; a quarantined
+     * movie-franchise page never keeps provider plot.
      */
-    suspend fun enrich(detail: SeriesDetail): SeriesDetail {
-        // Fetch when a title is placeholder/filename-style OR an
-        // episode still is missing (server gave no movie_image —
-        // "?" placeholder cards, Mohammed 2026-12-18).
-        if (detail.episodes.none {
-                needsTitle(it.title) || it.icon.isBlank()
+    suspend fun enrich(
+        detail: SeriesDetail,
+        arabic: Boolean = false,
+    ): SeriesDetail {
+        val blocked = detail.episodesBlockedReason.isNotBlank()
+        val needsFetch = blocked || detail.item.plot.isBlank() ||
+            detail.episodes.any {
+                needsTitle(it.title) || it.icon.isBlank() ||
+                    it.plot.isBlank()
             }
-        ) return detail
-        val metas = withTimeoutOrNull(15_000) {
-            runCatching { fetchTitles(detail.item) }.getOrNull()
-        }.orEmpty()
+        if (!needsFetch) return detail
+        val meta = withTimeoutOrNull(15_000) {
+            runCatching { fetchTitleMeta(detail.item, arabic) }
+                .getOrNull()
+        } ?: TitleMeta()
+        val description = chooseDescription(
+            provider = if (blocked) "" else detail.item.plot,
+            fetched = meta.description,
+            arabic = arabic,
+        )
         return detail.copy(
+            item = if (description.isNotBlank() &&
+                description != detail.item.plot
+            ) {
+                detail.item.copy(plot = description)
+            } else {
+                detail.item
+            },
             episodes = detail.episodes.map { episode ->
-                val meta = metas[episode.season to episode.episodeNum]
+                val epMeta = meta.episodes[
+                    episode.season to episode.episodeNum
+                ]
                 var out = episode
                 if (needsTitle(episode.title)) {
                     out = out.copy(
-                        title = meta?.title?.takeIf { !needsTitle(it) }
-                            // No real title fetched: at least strip
-                            // the SxxExx filename junk for display.
+                        title = epMeta?.title
+                            ?.takeIf { !needsTitle(it) }
                             ?: displayTitle(episode.title),
                     )
                 }
-                if (out.icon.isBlank() && !meta?.still.isNullOrBlank()) {
-                    out = out.copy(icon = meta.still)
+                if (out.icon.isBlank() &&
+                    !epMeta?.still.isNullOrBlank()
+                ) {
+                    out = out.copy(icon = epMeta.still)
+                }
+                if (out.plot.isBlank() &&
+                    !epMeta?.overview.isNullOrBlank()
+                ) {
+                    out = out.copy(plot = epMeta.overview)
                 }
                 out
             },
         )
     }
 
-    private suspend fun fetchTitles(
+    /**
+     * Canonical description for a movie/series detail page:
+     * fetched overview (English fallback in Arabic UI) or the
+     * provider plot when no canonical overview exists.
+     */
+    suspend fun fetchTitleDescription(
         item: StreamItem,
-    ): Map<Pair<Int, Int>, EpisodeMeta> {
-        val key = CatalogQuery.titleKey(item.name) + "|" +
-            (CatalogQuery.yearOf(item)?.toString() ?: "")
+        arabic: Boolean = false,
+    ): String {
+        if (item.type == ContentType.LIVE) return item.plot
+        val meta = withTimeoutOrNull(15_000) {
+            runCatching { fetchTitleMeta(item, arabic) }.getOrNull()
+        } ?: TitleMeta()
+        return chooseDescription(item.plot, meta.description, arabic)
+    }
+
+    private suspend fun fetchTitleMeta(
+        item: StreamItem,
+        arabic: Boolean,
+    ): TitleMeta {
+        val key = cacheKey(item, arabic)
         cache[key]?.let { return it }
-        val imdbId = ImdbRatings.ensureImdbId(item)
-        val titles = withContext(Dispatchers.IO) {
-            fetchTvmazeTitles(item, imdbId)
-                .ifEmpty { fetchCinemetaTitles(imdbId) }
-                .ifEmpty { fetchTmdbTitles(item, imdbId) }
+        val imdbId = CanonicalId.imdbId(item.canonicalId)
+            ?: ImdbRatings.ensureImdbId(item)
+        val meta = withContext(Dispatchers.IO) {
+            var out = fetchTmdbMeta(item, imdbId)
+            out = mergeTitleMeta(
+                out, fetchCinemetaMeta(item, imdbId),
+            )
+            if (item.type == ContentType.SERIES) {
+                out = mergeTitleMeta(
+                    out, fetchTvmazeMeta(item, imdbId),
+                )
+            }
+            out
         }
-        // Cache even an empty result for the session: reopening the
-        // series must not re-pay three failing requests each time.
-        cache[key] = titles
-        return titles
+        // Session-cache even an empty result: reopening must not
+        // re-pay failing requests each time. Identity+language
+        // key means a corrected identity never reads stale text.
+        cache[key] = meta
+        return meta
+    }
+
+    /** Primary (TMDB) text wins; later sources fill blanks. */
+    fun mergeTitleMeta(
+        primary: TitleMeta,
+        extra: TitleMeta,
+    ): TitleMeta {
+        if (extra.description.isBlank() &&
+            extra.episodes.isEmpty()
+        ) return primary
+        val episodes = HashMap(primary.episodes)
+        for ((key, ep) in extra.episodes) {
+            val current = episodes[key]
+            episodes[key] = if (current == null) ep else EpisodeMeta(
+                title = current.title.ifBlank { ep.title },
+                still = current.still.ifBlank { ep.still },
+                overview = current.overview.ifBlank { ep.overview },
+            )
+        }
+        return TitleMeta(
+            description = primary.description
+                .ifBlank { extra.description },
+            episodes = episodes,
+        )
     }
 
     private fun enc(value: String): String =
@@ -203,12 +337,60 @@ object EpisodeTitles {
             .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
             .ifBlank { item.name.trim() }
 
-    // ---- TVmaze ----
+    // ---- Canonical meta sources ----
 
-    private fun fetchTvmazeTitles(
+    private fun catalogType(item: StreamItem): String =
+        if (item.type == ContentType.SERIES) "series" else "movie"
+
+    private fun fetchTmdbMeta(
         item: StreamItem,
         imdbId: String?,
-    ): Map<Pair<Int, Int>, EpisodeMeta> {
+    ): TitleMeta {
+        val type = catalogType(item)
+        val metaId = CanonicalId.imdbId(item.canonicalId)
+            ?: CanonicalId.tmdbMetaId(item.canonicalId)
+            ?: imdbId?.takeIf { it.startsWith("tt") }
+            ?: run {
+                var found: String? = null
+                for (query in BackdropArt
+                    .metadataSearchQueries(item.name)) {
+                    val search = getJson(
+                        "https://tmdb.elfhosted.com/catalog/" +
+                            "$type/tmdb.top/search=" +
+                            enc(query) + ".json",
+                    ) ?: continue
+                    found = matchSearchMetaId(
+                        search, item.name,
+                        CatalogQuery.yearOf(item), type,
+                    )
+                    if (found != null) break
+                }
+                found
+            } ?: return TitleMeta()
+        val root = getJson(
+            "https://tmdb.elfhosted.com/meta/$type/$metaId.json",
+        ) ?: return TitleMeta()
+        return parseTitleMeta(root, type, metaId)
+    }
+
+    private fun fetchCinemetaMeta(
+        item: StreamItem,
+        imdbId: String?,
+    ): TitleMeta {
+        val id = CanonicalId.imdbId(item.canonicalId)
+            ?: imdbId?.takeIf { it.startsWith("tt") }
+            ?: return TitleMeta()
+        val type = catalogType(item)
+        val root = getJson(
+            "https://v3-cinemeta.strem.io/meta/$type/$id.json",
+        ) ?: return TitleMeta()
+        return parseTitleMeta(root, type, id)
+    }
+
+    private fun fetchTvmazeMeta(
+        item: StreamItem,
+        imdbId: String?,
+    ): TitleMeta {
         val show = imdbId?.takeIf { it.startsWith("tt") }?.let {
             getJson("https://api.tvmaze.com/lookup/shows?imdb=$it")
         }?.takeIf { show ->
@@ -216,49 +398,126 @@ object EpisodeTitles {
                 ?.get("imdb") as? JsonPrimitive)?.content
             extImdb == null || extImdb == imdbId
         } ?: getJson(
-            "https://api.tvmaze.com/singlesearch/shows?q=" + enc(cleanTitle(item))
+            "https://api.tvmaze.com/singlesearch/shows?q=" +
+                enc(cleanTitle(item))
         )?.takeIf { show ->
-            val name = (show["name"] as? JsonPrimitive)?.content.orEmpty()
-            val premieredYear = (show["premiered"] as? JsonPrimitive)?.content
-                ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
+            val name = (show["name"] as? JsonPrimitive)
+                ?.content.orEmpty()
+            val premieredYear = (show["premiered"]
+                as? JsonPrimitive)?.content
+                ?.let {
+                    Regex("""(19|20)\d{2}""").find(it)?.value
+                        ?.toIntOrNull()
+                }
             val year = CatalogQuery.yearOf(item)
-            CatalogQuery.titleKey(name) == CatalogQuery.titleKey(item.name) &&
+            CatalogQuery.titleKey(name) ==
+                CatalogQuery.titleKey(item.name) &&
                 (year == null || premieredYear == null ||
                     kotlin.math.abs(premieredYear - year) <= 1)
-        } ?: return emptyMap()
-        val showId = (show["id"] as? JsonPrimitive)?.content?.toIntOrNull()
-            ?: return emptyMap()
+        } ?: return TitleMeta()
+        val description = stripHtml(
+            (show["summary"] as? JsonPrimitive)?.content.orEmpty(),
+        )
+        val showId = (show["id"] as? JsonPrimitive)?.content
+            ?.toIntOrNull() ?: return TitleMeta(description)
         val episodes = getJsonElement(
             "https://api.tvmaze.com/shows/$showId/episodes",
-        ) as? JsonArray ?: return emptyMap()
-        return parseTvmazeEpisodeMeta(episodes)
+        ) as? JsonArray ?: return TitleMeta(description)
+        return TitleMeta(
+            description = description,
+            episodes = parseTvmazeEpisodeMeta(episodes),
+        )
     }
 
-    // ---- Cinemeta / TMDB addon (Stremio meta videos[]) ----
-
-    private fun fetchCinemetaTitles(
-        imdbId: String?,
-    ): Map<Pair<Int, Int>, EpisodeMeta> {
-        val id = imdbId?.takeIf { it.startsWith("tt") } ?: return emptyMap()
-        val root = getJson("https://v3-cinemeta.strem.io/meta/series/$id.json")
-            ?: return emptyMap()
-        return parseMetaVideoMeta(root)
+    /**
+     * Search meta id with identity guards: exact title, type
+     * must agree when present, year ±1 when known, and never
+     * guess between distinct-year remakes when year is unknown.
+     */
+    fun matchSearchMetaId(
+        root: JsonObject,
+        title: String,
+        year: Int?,
+        expectedType: String,
+    ): String? {
+        val metas = root["metas"] as? JsonArray ?: return null
+        val exact = ArrayList<Pair<Int?, String>>()
+        for (el in metas) {
+            val meta = el as? JsonObject ?: continue
+            val metaType = (meta["type"] as? JsonPrimitive)
+                ?.content?.trim()?.lowercase().orEmpty()
+            if (metaType.isNotBlank() &&
+                metaType != expectedType
+            ) continue
+            val name = (meta["name"] as? JsonPrimitive)
+                ?.content.orEmpty()
+            if (!BackdropArt.metadataTitleMatches(name, title)) {
+                continue
+            }
+            val imdbId = (meta["imdb_id"] as? JsonPrimitive)
+                ?.content.orEmpty()
+            val tmdbId = (meta["id"] as? JsonPrimitive)
+                ?.content.orEmpty()
+            val metaId = when {
+                imdbId.startsWith("tt") -> imdbId
+                tmdbId.startsWith("tmdb:") -> tmdbId
+                else -> continue
+            }
+            val releaseYear = ((meta["releaseInfo"]
+                as? JsonPrimitive)?.content
+                ?: (meta["year"] as? JsonPrimitive)?.content)
+                ?.let {
+                    Regex("""(19|20)\d{2}""").find(it)?.value
+                        ?.toIntOrNull()
+                }
+            exact += releaseYear to metaId
+        }
+        if (year != null) {
+            return exact.firstOrNull { (releaseYear, _) ->
+                releaseYear != null &&
+                    kotlin.math.abs(releaseYear - year) <= 1
+            }?.second
+        }
+        if (exact.mapNotNull { it.first }.distinct().size > 1) {
+            return null
+        }
+        return exact.firstOrNull()?.second
     }
 
-    private fun fetchTmdbTitles(
-        item: StreamItem,
-        imdbId: String?,
-    ): Map<Pair<Int, Int>, EpisodeMeta> {
-        val metaId = imdbId?.takeIf { it.startsWith("tt") } ?: run {
-            val search = getJson(
-                "https://tmdb.elfhosted.com/catalog/series/tmdb.top/search=" +
-                    enc(cleanTitle(item)) + ".json",
-            ) ?: return emptyMap()
-            TmdbCast.matchSearch(search, item.name, CatalogQuery.yearOf(item))
-        } ?: return emptyMap()
-        val root = getJson("https://tmdb.elfhosted.com/meta/series/$metaId.json")
-            ?: return emptyMap()
-        return parseMetaVideoMeta(root)
+    /**
+     * Stremio meta -> description + episode overviews, with
+     * type/id identity validation when the meta carries them.
+     */
+    fun parseTitleMeta(
+        root: JsonObject,
+        expectedType: String? = null,
+        expectedId: String? = null,
+    ): TitleMeta {
+        val meta = root["meta"] as? JsonObject ?: return TitleMeta()
+        val metaType = (meta["type"] as? JsonPrimitive)
+            ?.content?.trim()?.lowercase().orEmpty()
+        if (expectedType != null && metaType.isNotBlank() &&
+            metaType != expectedType
+        ) return TitleMeta()
+        if (expectedId != null) {
+            val ids = listOf(
+                (meta["id"] as? JsonPrimitive)?.content,
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ).mapNotNull { it?.trim()?.lowercase() }
+                .filter { it.isNotBlank() }
+            if (ids.isNotEmpty() &&
+                expectedId.lowercase() !in ids
+            ) return TitleMeta()
+        }
+        val description = listOf("description", "overview")
+            .firstNotNullOfOrNull { field ->
+                (meta[field] as? JsonPrimitive)?.content
+                    ?.trim()?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+        return TitleMeta(
+            description = stripHtml(description),
+            episodes = parseMetaVideoMeta(root),
+        )
     }
 
     // ---- Pure parsers (unit-tested) ----
@@ -278,10 +537,17 @@ object EpisodeTitles {
             val still = ((image?.get("medium") as? JsonPrimitive)?.content
                 ?: (image?.get("original") as? JsonPrimitive)?.content)
                 ?.trim().orEmpty()
+            val overview = stripHtml(
+                (obj["summary"] as? JsonPrimitive)?.content.orEmpty(),
+            )
             if (season > 0 && number > 0 &&
-                (name.isNotBlank() || still.isNotBlank())
+                (name.isNotBlank() || still.isNotBlank() ||
+                    overview.isNotBlank())
             ) {
-                out.putIfAbsent(season to number, EpisodeMeta(name, still))
+                out.putIfAbsent(
+                    season to number,
+                    EpisodeMeta(name, still, overview),
+                )
             }
         }
         return out
@@ -313,10 +579,19 @@ object EpisodeTitles {
                 ?.trim().orEmpty()
             val still = (obj["thumbnail"] as? JsonPrimitive)?.content
                 ?.trim().orEmpty()
+            val overview = listOf("overview", "description")
+                .firstNotNullOfOrNull { field ->
+                    (obj[field] as? JsonPrimitive)?.content
+                        ?.trim()?.takeIf { it.isNotBlank() }
+                }.orEmpty()
             if (season > 0 && number > 0 &&
-                (name.isNotBlank() || still.isNotBlank())
+                (name.isNotBlank() || still.isNotBlank() ||
+                    overview.isNotBlank())
             ) {
-                out.putIfAbsent(season to number, EpisodeMeta(name, still))
+                out.putIfAbsent(
+                    season to number,
+                    EpisodeMeta(name, still, stripHtml(overview)),
+                )
             }
         }
         return out

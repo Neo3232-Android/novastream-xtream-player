@@ -63,6 +63,18 @@ object CanonicalId {
 
     fun isValid(value: String): Boolean = validPattern.matches(value)
 
+    /**
+     * True when a TMDB canonical id names the opposite kind:
+     * tmdb:movie:* on a SERIES entry or tmdb:tv:* on a movie.
+     * Provider art/plot for such an entry is identity-suspect
+     * (franchise grouping) and must not win over fetched art.
+     */
+    fun typeMismatch(canonicalId: String, type: ContentType): Boolean =
+        (type == ContentType.SERIES &&
+            canonicalId.startsWith("tmdb:movie:")) ||
+            (type == ContentType.VOD &&
+                canonicalId.startsWith("tmdb:tv:"))
+
     /** Canonicalize a stored/provider value of any known shape
      *  ("tt0903747", "tmdb:1396", "imdb:tt0903747") or "" . */
     fun normalize(value: String, type: ContentType): String {
