@@ -142,6 +142,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.CatalogQuery
@@ -1430,13 +1431,13 @@ internal fun SearchResultCard(
                     shape,
                 ),
         ) {
-            PosterImage(
-                url = item.icon,
-                type = item.type,
+            // Batch 3/6: record art in the exact 2:3 box
+            // (live logos keep PosterImage inside ArtImage).
+            ArtImage(
+                item = item,
+                slot = ArtSlot.POSTER_GRID,
                 title = item.name,
-                fitLogo = item.type == ContentType.LIVE,
-                fallbackArt = item.type != ContentType.LIVE,
-                fallbackItem = item,
+                reserveAspect = false,
                 modifier = Modifier.fillMaxSize(),
             )
             Column(

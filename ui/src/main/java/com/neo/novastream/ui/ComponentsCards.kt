@@ -176,9 +176,10 @@ fun ItemGridCard(
     // rating chip in the meta row.
     rank: Int? = null,
     showFavorite: Boolean = true,
-    // Canonical Art Record batch 2/6: Home rows pass true
-    // (single-URL ArtImage); every other surface keeps
-    // PosterImage exactly as before until its batch.
+    // Canonical Art Record: Home (batch 2) and Browse/
+    // My List/Downloads grids (batch 3) pass true
+    // (single-URL ArtImage, reserved 2:3 slot); detail
+    // related/Actor/Kids keep PosterImage until batch 4.
     useArtRecord: Boolean = false,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
@@ -517,6 +518,9 @@ fun ItemListRow(
     versionsCount: Int = 0,
     onVersionsClick: (() -> Unit)? = null,
     animateEntrance: Boolean = true,
+    // Batch 3/6: Browse list rows pass true (single-URL
+    // ArtImage wide thumb in the exact 84x56 box).
+    useArtRecord: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isLive = item.type == ContentType.LIVE
@@ -538,17 +542,38 @@ fun ItemListRow(
         contentPadding = PaddingValues(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            PosterImage(
-                url = item.icon,
-                type = item.type,
-                title = displayName,
-                fitLogo = isLive,
-                fallbackArt = !isLive,
-                fallbackItem = item,
-                modifier = Modifier
-                    .size(width = 84.dp, height = 56.dp)
-                    .clip(RoundedCornerShape(NovaTokens.CardInnerRadius)),
-            )
+            if (useArtRecord && !isLive) {
+                ArtImage(
+                    item = item,
+                    slot = ArtSlot.BACKDROP_THUMB,
+                    title = displayName,
+                    reserveAspect = false,
+                    compact = true,
+                    modifier = Modifier
+                        .size(width = 84.dp, height = 56.dp)
+                        .clip(
+                            RoundedCornerShape(
+                                NovaTokens.CardInnerRadius,
+                            ),
+                        ),
+                )
+            } else {
+                PosterImage(
+                    url = item.icon,
+                    type = item.type,
+                    title = displayName,
+                    fitLogo = isLive,
+                    fallbackArt = !isLive,
+                    fallbackItem = item,
+                    modifier = Modifier
+                        .size(width = 84.dp, height = 56.dp)
+                        .clip(
+                            RoundedCornerShape(
+                                NovaTokens.CardInnerRadius,
+                            ),
+                        ),
+                )
+            }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

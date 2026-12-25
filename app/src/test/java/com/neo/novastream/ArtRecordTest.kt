@@ -423,34 +423,120 @@ class ArtRecordTest {
         )
     }
 
+    // ---- Batch 3/6: Browse/Search/MyList/Continue/Downloads ----
+
     @Test
-    fun `home and featured switched other surfaces unchanged`() {
-        fun src(path: String) = java.io.File(path).readText()
-        val home = src(
-            "src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    fun `backdrop thumb slot official sizes both kinds`() {
+        val thumb = ArtRecords.decide(
+            series(canonicalId = "tmdb:movie:671"), "p1",
+            harryRecord(), loaded = true,
+            slot = ArtSlot.BACKDROP_THUMB,
         )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/hbo-backdrop.jpg",
+            thumb.url,
+        )
+        assertEquals(
+            "cid|SERIES|tmdb:movie:671|backdrop-thumb|v1",
+            thumb.cacheKey,
+        )
+        val posterOnly = harryRecord().copy(backdropPath = "")
+        val fallback = ArtRecords.decide(
+            series(canonicalId = "tmdb:movie:671"), "p1",
+            posterOnly, loaded = true,
+            slot = ArtSlot.BACKDROP_THUMB,
+        )
+        // Poster ladder w185, never backdrop-only w300.
+        assertEquals(
+            "https://image.tmdb.org/t/p/w185/hbo-poster.jpg",
+            fallback.url,
+        )
+    }
+
+    @Test
+    fun `no record wide slot keeps poster on poster ladder`() {
+        val posterOnly = movie(
+            icon = "https://image.tmdb.org/t/p/w500/p.jpg",
+        )
+        val thumb = ArtRecords.decide(
+            posterOnly, "p1", record = null, loaded = true,
+            slot = ArtSlot.BACKDROP_THUMB,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w185/p.jpg", thumb.url,
+        )
+        val withBackdrop = posterOnly.copy(
+            backdrop = "https://image.tmdb.org/t/p/w1280/b.jpg",
+        )
+        val wide = ArtRecords.decide(
+            withBackdrop, "p1", record = null, loaded = true,
+            slot = ArtSlot.BACKDROP_THUMB,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/b.jpg", wide.url,
+        )
+        // Grid slot, backdrop-only provider art: w300 official.
+        val grid = ArtRecords.decide(
+            movie(icon = "").copy(
+                backdrop = "https://image.tmdb.org/t/p/w1280/b.jpg",
+            ),
+            "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_GRID,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w300/b.jpg", grid.url,
+        )
+    }
+
+    @Test
+    fun `batch3 surfaces switched detail episode live unchanged`() {
+        fun src(path: String) = java.io.File(path).readText()
+        fun ui(f: String) = src(
+            "src/main/java/com/neo/novastream/ui/$f",
+        )
+        val home = ui("HomeScreen.kt")
         assertEquals(
             11, Regex("useArtRecord = true").findAll(home).count(),
         )
+        // Continue Watching already paints the record (batch 2).
         assertTrue(home.contains("slot = ArtSlot.POSTER_GRID"))
-        val chrome = src(
-            "src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
-        )
+        val chrome = ui("ScreensChrome.kt")
         assertTrue(
             chrome.contains("slot = ArtSlot.BACKDROP_FEATURED"),
         )
         assertFalse(chrome.contains("stableWideAspect = true"))
-        // Browse/Search/MyList/detail/downloads keep old art.
-        for (f in listOf(
-            "BrowseScreen.kt", "SearchScreen.kt",
-            "ItemDetailScreen.kt", "DownloadsScreen.kt",
-        )) {
-            val text = src(
-                "src/main/java/com/neo/novastream/ui/$f",
-            )
-            assertFalse(f, text.contains("ArtImage("))
-            assertFalse(f, text.contains("useArtRecord"))
-        }
+        // Browse grid + list row.
+        val browse = ui("BrowseScreen.kt")
+        assertEquals(
+            2, Regex("useArtRecord = true").findAll(browse).count(),
+        )
+        // Search result card: ArtImage only, no candidate path.
+        val search = ui("SearchScreen.kt")
+        assertTrue(search.contains("ArtImage("))
+        assertFalse(search.contains("PosterImage("))
+        // My List grid (Actor/Kids in same file stay old art).
+        val feature = ui("FeatureScreens.kt")
+        assertEquals(
+            1, Regex("useArtRecord = true").findAll(feature).count(),
+        )
+        // Downloads grid + movie row; downloaded-episode still
+        // keeps PosterImage identityFirst=false until batch 4.
+        val downloads = ui("DownloadsScreen.kt")
+        assertEquals(
+            1,
+            Regex("useArtRecord = true").findAll(downloads).count(),
+        )
+        assertTrue(downloads.contains("slot = ArtSlot.POSTER_THUMB"))
+        assertTrue(downloads.contains("identityFirst = false"))
+        // Detail keeps old art until batch 4.
+        val detail = ui("ItemDetailScreen.kt")
+        assertFalse(detail.contains("ArtImage("))
+        assertFalse(detail.contains("useArtRecord"))
+        val cards = src(
+            "../ui/src/main/java/com/neo/novastream/ui/" +
+                "ComponentsCards.kt",
+        )
+        assertTrue(cards.contains("slot = ArtSlot.BACKDROP_THUMB"))
         val poster = src(
             "../ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsPoster.kt",
@@ -461,5 +547,10 @@ class ArtRecordTest {
             poster.contains("decision.placeholderCacheKey"),
         )
         assertTrue(poster.contains("markArtSuspect"))
+        // PosterImage candidate logic stays: live logo, detail,
+        // episode and player paths still use it (batch 4).
+        assertTrue(poster.contains("fun PosterImage("))
+        assertTrue(poster.contains("identityArtCandidates("))
     }
+
 }

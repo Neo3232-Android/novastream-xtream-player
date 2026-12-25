@@ -855,8 +855,11 @@ fun WideArtImage(
  *    a newer record applies next entry, never mid-view;
  *  - error -> monogram stays, record marked suspect and a
  *    re-resolve queued in :data for the next entry.
- * Live logos keep [PosterImage]; other surfaces switch in
- * later batches.
+ * Live logos keep [PosterImage]; detail/episode stills
+ * switch in batch 4. Batch 3 surfaces with an exact-size
+ * box (Search 2:3 card, Browse 84x56 row, Downloads row)
+ * pass reserveAspect=false so the caller's box is kept
+ * pixel-identical and only the art source changes.
  */
 @Composable
 fun ArtImage(
@@ -864,6 +867,8 @@ fun ArtImage(
     slot: ArtSlot,
     modifier: Modifier = Modifier,
     title: String = item.name,
+    reserveAspect: Boolean = true,
+    compact: Boolean = false,
 ) {
     if (item.type == ContentType.LIVE) {
         PosterImage(
@@ -871,7 +876,9 @@ fun ArtImage(
             type = item.type,
             title = title,
             fitLogo = true,
-            modifier = modifier.aspectRatio(slot.aspect),
+            modifier = if (reserveAspect) {
+                modifier.aspectRatio(slot.aspect)
+            } else modifier,
         )
         return
     }
@@ -895,26 +902,37 @@ fun ArtImage(
     }
     val density = LocalDensity.current.density
     val decode = remember(slot, density, DataSaverPrefs.enabled) {
-        if (slot.wide) {
-            com.neo.novastream.data.PosterDecodeSize.hero(
-                density, wide = true,
-            )
-        } else {
-            com.neo.novastream.data.PosterDecodeSize.grid(
-                density, thumb = false, fitLogo = false,
-                dataSaver = DataSaverPrefs.enabled,
-            )
+        when (slot) {
+            ArtSlot.BACKDROP_FEATURED ->
+                com.neo.novastream.data.PosterDecodeSize.hero(
+                    density, wide = true,
+                )
+            ArtSlot.POSTER_THUMB, ArtSlot.BACKDROP_THUMB ->
+                com.neo.novastream.data.PosterDecodeSize.grid(
+                    density, thumb = true, fitLogo = false,
+                    dataSaver = DataSaverPrefs.enabled,
+                )
+            ArtSlot.POSTER_GRID ->
+                com.neo.novastream.data.PosterDecodeSize.grid(
+                    density, thumb = false, fitLogo = false,
+                    dataSaver = DataSaverPrefs.enabled,
+                )
         }
     }
     Box(
         modifier = modifier
-            .aspectRatio(slot.aspect)
+            .then(
+                if (reserveAspect) Modifier.aspectRatio(slot.aspect)
+                else Modifier
+            )
             .background(
                 NovaColors.posterGradient(title.ifBlank { item.icon }),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        MonogramArt(title = title, type = item.type)
+        MonogramArt(
+            title = title, type = item.type, compact = compact,
+        )
         if (decision.url.isNotBlank() && !failed) {
             val context = LocalContext.current
             val request = remember(decision.cacheKey, decode) {

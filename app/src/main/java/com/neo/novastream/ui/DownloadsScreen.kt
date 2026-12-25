@@ -145,6 +145,7 @@ import androidx.compose.ui.unit.dp
 import com.neo.novastream.R
 import androidx.compose.ui.res.stringResource
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.MediaDownloads
 import com.neo.novastream.data.BackupPreview
 import com.neo.novastream.data.DownloadStorage
@@ -1216,13 +1217,18 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                     cornerRadius = 20.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        PosterImage(
-                            url = entry.poster.ifBlank { selected.poster },
-                            type = entry.type,
+                        // Batch 3/6: record art, reserved
+                        // 2:3 thumb at the same 64dp width.
+                        ArtImage(
+                            item = heroItem.copy(
+                                name = entry.title,
+                                icon = entry.poster
+                                    .ifBlank { selected.poster },
+                                type = entry.type,
+                            ),
+                            slot = ArtSlot.POSTER_THUMB,
                             title = entry.title,
-                            naturalAspect = entry.type != ContentType.LIVE,
-                            fallbackArt = entry.type != ContentType.LIVE,
-                            fallbackItem = heroItem,
+                            compact = true,
                             modifier = Modifier
                                 .width(64.dp)
                                 .clip(RoundedCornerShape(14.dp)),
@@ -1594,6 +1600,8 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                         }
                         Box {
                             ItemGridCard(
+                                // Batch 3/6: record art.
+                                useArtRecord = true,
                                 item = remember(group.key, group.title, group.poster, cardItem) {
                                     cardItem.copy(
                                         name = group.title,
@@ -1603,7 +1611,6 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                                 isFavorite = false,
                                 onClick = { selectedKey = group.key },
                                 onToggleFavorite = { selectedKey = group.key },
-                                naturalAspect = true,
                             )
                             val packBadge = group.entries
                                 .filter { it.packId.isNotBlank() }

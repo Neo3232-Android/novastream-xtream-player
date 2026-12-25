@@ -23,6 +23,12 @@ enum class ArtSlot(
         "poster-grid", "w342", "w300", 2f / 3f,
         wide = false, placeholderKey = "poster-thumb",
     ),
+    // Batch 3/6: Browse list-row wide thumb (84x56 box);
+    // backdrop w300, poster fallback at poster-ladder w185.
+    BACKDROP_THUMB(
+        "backdrop-thumb", "w185", "w300", 16f / 9f,
+        wide = true, placeholderKey = "poster-thumb",
+    ),
     BACKDROP_FEATURED(
         "backdrop-featured", "w780", "w1280", 16f / 9f,
         wide = true, placeholderKey = "poster-grid",

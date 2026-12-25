@@ -770,6 +770,8 @@ fun BrowseScreen(
             { item, index, naturalAspect ->
                 val cardKey = "${item.type}_${item.id}"
                 ItemGridCard(
+                    // Batch 3/6: record art, reserved 2:3.
+                    useArtRecord = true,
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
                     onClick = remember(cardKey) {
@@ -805,6 +807,8 @@ fun BrowseScreen(
             { item, index ->
                 val cardKey = "${item.type}_${item.id}"
                 ItemListRow(
+                    // Batch 3/6: record art, exact 84x56 box.
+                    useArtRecord = true,
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
                     onClick = remember(cardKey) {

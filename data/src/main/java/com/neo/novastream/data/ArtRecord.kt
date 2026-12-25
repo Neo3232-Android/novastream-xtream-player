@@ -34,9 +34,10 @@ import kotlinx.coroutines.sync.withPermit
  * identity being re-decided per card in the UI.
  *
  * Batch 1 filled records in shadow; batch 2 (v1.2.264)
- * paints Home rows + Featured from them via ArtImage.
- * Other surfaces keep the existing UI until their batch
- * (Animation v2 untouched throughout).
+ * paints Home rows + Featured from them via ArtImage;
+ * batch 3 (v1.2.265) adds Browse/Search/My List/Continue/
+ * Downloads. Detail/episode/live keep the existing UI
+ * until batch 4 (Animation v2 untouched throughout).
  *
  * Record: {identityKey, posterPath, backdropPath, source,
  * confidence, resolvedAt, version}. TMDB art stores the file
@@ -326,18 +327,23 @@ object ArtRecords {
                 requestResolve = loaded && identityKnown,
             )
         }
+        // Wide slot with only provider poster art: the poster
+        // path must stay on the poster size ladder (w185/w780),
+        // never a backdrop-only size (w300/w1280) that 404s.
+        val usedBackdrop = item.backdrop.isNotBlank() &&
+            (slot.wide || item.icon.isBlank())
         val raw = if (slot.wide) {
             item.backdrop.ifBlank { item.icon }
         } else {
             item.icon.ifBlank { item.backdrop }
         }
-        val path = pathOf(raw, poster = !slot.wide)
+        val path = pathOf(raw, poster = !usedBackdrop)
         return UiArtDecision(
             identityKey = key,
             slot = slot,
             url = urlFor(
                 path,
-                if (slot.wide) slot.backdropSize
+                if (usedBackdrop) slot.backdropSize
                 else slot.posterSize,
             ),
         )

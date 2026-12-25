@@ -726,6 +726,8 @@ fun MyListScreen(
                 ) in state.settings.myListPinnedKeys
                 Column {
                     ItemGridCard(
+                        // Batch 3/6: My List record art.
+                        useArtRecord = true,
                         item = streamItem,
                         isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                         onClick = { onOpenItem(streamItem, view) },
