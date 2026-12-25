@@ -3,6 +3,7 @@ package com.neo.novastream.ui.effects
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -279,6 +281,68 @@ private fun ambientBlobBitmap(color: Color): ImageBitmap {
     return bitmap.asImageBitmap()
 }
 
+
+/**
+ * Shader draw, API 33+ only. Extracted with @RequiresApi so
+ * lint can prove the guard; callers check SDK_INT first and
+ * fall back to the masked bitmap below API 33.
+ */
+@RequiresApi(33)
+private fun DrawScope.drawAmbientShader(
+    shader: RuntimeShader,
+    spec: EffectSpec,
+    anim: EffectAnimationState,
+    motion: Boolean,
+    rtl: Boolean,
+    density: Float,
+    alpha: Float,
+    bloom: Float,
+    dim: Float,
+    padPx: Float,
+) {
+    val w = size.width
+    val h = size.height
+    shader.setFloatUniform("uSize", w, h)
+    shader.setFloatUniform("uPad", padPx)
+    shader.setFloatUniform("uRadius", spec.cornerRadiusDp * density)
+    shader.setFloatUniform(
+        "uTime", if (motion) anim.timeSeconds else 1.7f,
+    )
+    shader.setFloatUniform("uAlpha", alpha)
+    shader.setFloatUniform(
+        "uReachX", effectSpreadDp(spec, bloom) * density,
+    )
+    shader.setFloatUniform(
+        "uReachY", effectVerticalReachDp(spec, bloom) * density,
+    )
+    shader.setFloatUniform("uRayCount", spec.rayCount.toFloat())
+    shader.setFloatUniform("uBloom", bloom * dim)
+    shader.setFloatUniform(
+        "uTouch", anim.touchX.value * w, anim.touchY.value * h,
+    )
+    shader.setFloatUniform("uSheen", anim.sheenPhase)
+    shader.setFloatUniform("uRtl", if (rtl) 1f else 0f)
+    // Explicit calls (not a lambda): lint's API-33
+    // guard analysis loses the check inside lambdas.
+    shader.setFloatUniform(
+        "uColor0",
+        spec.colors[0].red, spec.colors[0].green, spec.colors[0].blue,
+    )
+    shader.setFloatUniform(
+        "uColor1",
+        spec.colors[1].red, spec.colors[1].green, spec.colors[1].blue,
+    )
+    shader.setFloatUniform(
+        "uColor2",
+        spec.colors[2].red, spec.colors[2].green, spec.colors[2].blue,
+    )
+    drawRect(
+        brush = ShaderBrush(shader),
+        topLeft = Offset(-padPx, -padPx),
+        size = Size(w + padPx * 2f, h + padPx * 2f),
+    )
+}
+
 /**
  * Apply an ambient-light [spec] behind this element.
  *
@@ -346,45 +410,10 @@ fun Modifier.ambientEffect(
             val alpha = (effectIdleAlpha(spec, anim.breath) +
                 0.14f * bloom) * dim * anim.entrance.value
             val padPx = spec.layerPadDp * density
-            if (shader != null) {
-                shader.setFloatUniform("uSize", w, h)
-                shader.setFloatUniform("uPad", padPx)
-                shader.setFloatUniform("uRadius", spec.cornerRadiusDp * density)
-                shader.setFloatUniform(
-                    "uTime", if (motion) anim.timeSeconds else 1.7f,
-                )
-                shader.setFloatUniform("uAlpha", alpha)
-                shader.setFloatUniform(
-                    "uReachX", effectSpreadDp(spec, bloom) * density,
-                )
-                shader.setFloatUniform(
-                    "uReachY", effectVerticalReachDp(spec, bloom) * density,
-                )
-                shader.setFloatUniform("uRayCount", spec.rayCount.toFloat())
-                shader.setFloatUniform("uBloom", bloom * dim)
-                shader.setFloatUniform(
-                    "uTouch", anim.touchX.value * w, anim.touchY.value * h,
-                )
-                shader.setFloatUniform("uSheen", anim.sheenPhase)
-                shader.setFloatUniform("uRtl", if (rtl) 1f else 0f)
-                // Explicit calls (not a lambda): lint's API-33
-                // guard analysis loses the check inside lambdas.
-                shader.setFloatUniform(
-                    "uColor0",
-                    spec.colors[0].red, spec.colors[0].green, spec.colors[0].blue,
-                )
-                shader.setFloatUniform(
-                    "uColor1",
-                    spec.colors[1].red, spec.colors[1].green, spec.colors[1].blue,
-                )
-                shader.setFloatUniform(
-                    "uColor2",
-                    spec.colors[2].red, spec.colors[2].green, spec.colors[2].blue,
-                )
-                drawRect(
-                    brush = ShaderBrush(shader),
-                    topLeft = Offset(-padPx, -padPx),
-                    size = Size(w + padPx * 2f, h + padPx * 2f),
+            if (shader != null && Build.VERSION.SDK_INT >= 33) {
+                drawAmbientShader(
+                    shader, spec, anim, motion, rtl, density,
+                    alpha, bloom, dim, padPx,
                 )
             } else {
                 val cardWDp = w / density
