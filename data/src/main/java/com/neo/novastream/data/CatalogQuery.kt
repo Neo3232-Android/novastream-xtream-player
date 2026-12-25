@@ -2732,22 +2732,25 @@ object CatalogQuery {
         videoWidth: Int,
         videoHeight: Int,
     ): Pair<Int, Int> {
-        if (containerWidth <= 0 || containerHeight <= 0 ||
-            videoWidth <= 0 || videoHeight <= 0
-        ) {
-            return containerWidth.coerceAtLeast(0) to
-                containerHeight.coerceAtLeast(0)
-        }
-        if (mode == 3) return containerWidth to containerHeight
-        val widthScale = containerWidth.toFloat() / videoWidth
-        val heightScale = containerHeight.toFloat() / videoHeight
+        val valid = listOf(
+            containerWidth, containerHeight, videoWidth, videoHeight,
+        ).min() > 0
+        val widthScale = containerWidth.toFloat() /
+            videoWidth.coerceAtLeast(1)
+        val heightScale = containerHeight.toFloat() /
+            videoHeight.coerceAtLeast(1)
         val scale = if (mode == 4) {
             maxOf(widthScale, heightScale)
         } else {
             minOf(widthScale, heightScale)
         }
-        return (videoWidth * scale).toInt().coerceAtLeast(1) to
-            (videoHeight * scale).toInt().coerceAtLeast(1)
+        return when {
+            !valid -> containerWidth.coerceAtLeast(0) to
+                containerHeight.coerceAtLeast(0)
+            mode == 3 -> containerWidth to containerHeight
+            else -> (videoWidth * scale).toInt().coerceAtLeast(1) to
+                (videoHeight * scale).toInt().coerceAtLeast(1)
+        }
     }
 
     /** (label, description) for an aspect resize mode toast. */
