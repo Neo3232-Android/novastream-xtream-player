@@ -431,6 +431,33 @@ fun detailHeroPredictedWideBanner(
  * (full art, no crop) until the backdrop lands in the same box —
  * the card size never jumps. Detail page keeps natural aspect.
  */
+
+/**
+ * Stable hero-art choice (Mohammed, 2026-12-25): entering a
+ * title flashed/reloaded the poster, sometimes swapping to
+ * another poster. Cause: fetched identity art inserts at
+ * candidate index 0 when it lands, so the showing URL swapped
+ * provider -> fetched with crossfade off and a transparent
+ * placeholder. Rule: keep the displayed art; allow at most
+ * ONE upgrade switch to the new first candidate (identity
+ * art arriving), advance only when the displayed URL failed,
+ * and never flip back when detail refresh reorders candidates.
+ */
+fun stableHeroCandidate(
+    displayed: Pair<String, Float>?,
+    candidates: List<Pair<String, Float>>,
+    failedUrls: Set<String>,
+    upgraded: Boolean,
+): Pair<String, Float>? {
+    val usable = candidates.filter { it.first !in failedUrls }
+    val first = usable.firstOrNull() ?: return null
+    if (displayed == null) return first
+    if (displayed.first in failedUrls) return first
+    if (!upgraded && first.first != displayed.first) return first
+    return usable.firstOrNull { it.first == displayed.first }
+        ?: displayed
+}
+
 @Composable
 fun WideArtImage(
     item: StreamItem,
@@ -496,12 +523,44 @@ fun WideArtImage(
             .filter { it.first.isNotBlank() }
             .distinctBy { it.first }
     }
-    // Keyed by item, not candidates: a fetched-art arrival must not
-    // reset the index and reload/flash the image already showing.
-    var index by remember(item.id, item.type, posterFirst, trustProvider) {
-        mutableStateOf(0)
+    // Stable displayed art (v1.2.261): fetched identity art
+    // inserting at candidate 0 used to swap the showing URL
+    // provider -> fetched with no crossfade and a transparent
+    // placeholder — the entry flash/reload Mohammed saw.
+    // Keep the first displayed art, allow one upgrade switch
+    // when identity art lands (previous bitmap stays as the
+    // placeholder, one smooth crossfade), advance only on
+    // failure, never flip back on detail-refresh reorders.
+    var displayed by remember(
+        item.id, item.type, posterFirst, trustProvider,
+    ) { mutableStateOf<Pair<String, Float>?>(null) }
+    var failedUrls by remember(
+        item.id, item.type, posterFirst, trustProvider,
+    ) { mutableStateOf<Set<String>>(emptySet()) }
+    var upgraded by remember(
+        item.id, item.type, posterFirst, trustProvider,
+    ) { mutableStateOf(false) }
+    var previousUrl by remember(
+        item.id, item.type, posterFirst, trustProvider,
+    ) { mutableStateOf("") }
+    LaunchedEffect(candidates, failedUrls) {
+        val next = stableHeroCandidate(
+            displayed, candidates, failedUrls, upgraded,
+        )
+        if (next != null && next.first != displayed?.first) {
+            if (displayed != null) {
+                previousUrl = displayed!!.first
+                upgraded = true
+            }
+            displayed = next
+        } else if (next == null && displayed != null &&
+            displayed!!.first in failedUrls
+        ) {
+            displayed = null
+        }
     }
-    val current = candidates.getOrNull(index)
+    val current = displayed
+        ?: candidates.firstOrNull { it.first !in failedUrls }
     var loadedUrl by remember(item.id, item.type, posterFirst, trustProvider) {
         mutableStateOf("")
     }
@@ -511,22 +570,28 @@ fun WideArtImage(
         val url = current?.first ?: return@LaunchedEffect
         if (loadedUrl == url) return@LaunchedEffect
         kotlinx.coroutines.delay(8_000)
-        if (loadedUrl != url && candidates.getOrNull(index)?.first == url) {
-            index += 1
+        if (loadedUrl != url) {
+            failedUrls = failedUrls + url
         }
     }
     // Broken provider art: once every candidate failed, resolve
     // fetched art even though icon was non-blank.
-    LaunchedEffect(index, candidates.size) {
-        if (candidates.isNotEmpty() && index >= candidates.size) {
+    LaunchedEffect(failedUrls, candidates.size) {
+        if (candidates.isNotEmpty() &&
+            candidates.all { it.first in failedUrls }
+        ) {
             UiData.bridge.awaitNotScrolling()
             UiData.bridge.resolveBackdropArt(item)
         }
     }
-    var aspect by remember(current?.first) {
+    // Aspect keyed by item, not current URL: resetting it on
+    // the one upgrade switch relaid out the hero mid-load.
+    // Reserved from the first candidate, corrected on load.
+    var aspect by remember(item.id, item.type, posterFirst) {
         mutableStateOf(
-            current?.let { PosterAspects.byUrl[it.first] } ?: current?.second
-                ?: (16f / 9f)
+            candidates.firstOrNull()?.let {
+                PosterAspects.byUrl[it.first] ?: it.second
+            } ?: (16f / 9f)
         )
     }
     // Report the showing art's shape to the detail header:
@@ -577,13 +642,27 @@ fun WideArtImage(
             // ~52% of screen width, hero backdrop ~full width 16:9.
             // A server "poster" that is actually wide art also
             // decodes at banner size once its aspect is known.
-            val request = remember(heroCacheKey) {
+            // One smooth crossfade on the single upgrade
+            // switch, previous bitmap as placeholder so the
+            // hero never flashes blank while identity art
+            // loads. First paint stays instant (cached art
+            // chosen before first frame, no fade-in).
+            val previousCacheKey = if (previousUrl.isNotBlank() &&
+                previousUrl != current.first
+            ) {
+                "$previousUrl|${heroDecode.first}x${heroDecode.second}"
+            } else {
+                heroCacheKey
+            }
+            val request = remember(heroCacheKey, previousCacheKey) {
                 ImageRequest.Builder(context)
                     .data(current.first)
                     .size(heroDecode.first, heroDecode.second)
-                    .crossfade(false)
+                    .crossfade(
+                        if (previousCacheKey != heroCacheKey) 280 else 0
+                    )
                     .memoryCacheKey(heroCacheKey)
-                    .placeholderMemoryCacheKey(heroCacheKey)
+                    .placeholderMemoryCacheKey(previousCacheKey)
                     .allowHardware(true)
                     .build()
             }
@@ -595,7 +674,7 @@ fun WideArtImage(
                 contentScale = ContentScale.Fit,
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
-                onError = { index += 1 },
+                onError = { failedUrls = failedUrls + current.first },
                 onSuccess = { result ->
                     loadedUrl = current.first
                     val size = result.painter.intrinsicSize

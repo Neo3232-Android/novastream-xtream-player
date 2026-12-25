@@ -4,6 +4,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.ui.canonicalTypeMismatch
 import com.neo.novastream.ui.detailArtCandidates
 import com.neo.novastream.ui.detailHeroPredictedWideBanner
+import com.neo.novastream.ui.stableHeroCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -221,6 +222,51 @@ class DetailHeroArtTest {
             canonicalTypeMismatch(
                 "tmdb:tv:224377", ContentType.SERIES,
             )
+        )
+    }
+
+    @Test
+    fun stableHeroUpgradesOnceAndNeverFlipsBack() {
+        val provider = "https://img/provider.jpg" to (2f / 3f)
+        val fetched = "https://img/fetched.jpg" to (2f / 3f)
+        // First paint: provider (fetched not landed yet).
+        assertEquals(
+            provider,
+            stableHeroCandidate(
+                null, listOf(provider), emptySet(), false,
+            ),
+        )
+        // Identity art lands at index 0: one upgrade switch.
+        assertEquals(
+            fetched,
+            stableHeroCandidate(
+                provider, listOf(fetched, provider),
+                emptySet(), false,
+            ),
+        )
+        // Detail refresh reorders back: never flip back/flash.
+        assertEquals(
+            fetched,
+            stableHeroCandidate(
+                fetched, listOf(provider, fetched),
+                emptySet(), true,
+            ),
+        )
+        // Displayed art fails: advance to next usable.
+        assertEquals(
+            provider,
+            stableHeroCandidate(
+                fetched, listOf(fetched, provider),
+                setOf(fetched.first), true,
+            ),
+        )
+        // Everything failed: no candidate, monogram.
+        assertEquals(
+            null,
+            stableHeroCandidate(
+                fetched, listOf(fetched),
+                setOf(fetched.first), true,
+            ),
         )
     }
 }

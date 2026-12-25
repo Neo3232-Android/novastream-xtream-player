@@ -127,6 +127,41 @@ class EpisodeTitlesTest {
     }
 
     @Test
+    fun `canonical art parsed as episode still fallback`() {
+        // Harry Potter S1E1: no episode still in any source,
+        // E2 had one. Canonical backdrop/poster must be
+        // available so E1 never shows the plain placeholder.
+        val root = Json.parseToJsonElement(
+            """
+            {"meta":{"id":"tmdb:224377","type":"series",
+              "name":"Harry Potter",
+              "background":"https://img/hbo-back.jpg",
+              "poster":"https://img/hbo-poster.jpg",
+              "videos":[
+                {"season":1,"episode":1,"name":"Chapter One"},
+                {"season":1,"episode":2,"name":"Chapter Two",
+                 "thumbnail":"https://img/e2.jpg"}
+              ]}}
+            """.trimIndent(),
+        ) as JsonObject
+        val meta = EpisodeTitles.parseTitleMeta(
+            root, "series", "tmdb:224377",
+        )
+        assertEquals("https://img/hbo-back.jpg", meta.backdrop)
+        assertEquals("https://img/hbo-poster.jpg", meta.poster)
+        assertEquals("", meta.episodes[1 to 1]?.still)
+        assertEquals(
+            "https://img/e2.jpg", meta.episodes[1 to 2]?.still,
+        )
+        // Merge fills art blanks from later sources.
+        val merged = EpisodeTitles.mergeTitleMeta(
+            EpisodeTitles.TitleMeta(description = "D"),
+            meta,
+        )
+        assertEquals("https://img/hbo-back.jpg", merged.backdrop)
+    }
+
+    @Test
     fun `tvmaze summary html strips to overview`() {
         val root = Json.parseToJsonElement(
             """

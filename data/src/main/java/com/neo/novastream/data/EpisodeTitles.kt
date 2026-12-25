@@ -56,6 +56,12 @@ object EpisodeTitles {
     data class TitleMeta(
         val description: String = "",
         val episodes: Map<Pair<Int, Int>, EpisodeMeta> = emptyMap(),
+        // Canonical series art: still fallback for episodes
+        // whose own still is missing everywhere (Harry Potter
+        // S1E1 had no still in any source while E2 did, so E1
+        // showed the plain green TV placeholder).
+        val backdrop: String = "",
+        val poster: String = "",
     )
 
     /**
@@ -233,10 +239,36 @@ object EpisodeTitles {
                             ?: displayTitle(episode.title),
                     )
                 }
-                if (out.icon.isBlank() &&
-                    !epMeta?.still.isNullOrBlank()
-                ) {
-                    out = out.copy(icon = epMeta.still)
+                if (out.icon.isBlank()) {
+                    // Still chain: episode still -> canonical
+                    // backdrop -> canonical poster -> trusted
+                    // provider backdrop/poster. Provider art is
+                    // only trusted when not quarantined and the
+                    // canonical type matches (franchise movie
+                    // art must never dress a series episode).
+                    val providerTrusted = !blocked &&
+                        !CanonicalId.typeMismatch(
+                            detail.item.canonicalId,
+                            detail.item.type,
+                        )
+                    val fallbackStill = listOf(
+                        epMeta?.still.orEmpty(),
+                        meta.backdrop,
+                        meta.poster,
+                        if (providerTrusted) {
+                            detail.item.backdrop
+                        } else {
+                            ""
+                        },
+                        if (providerTrusted) {
+                            detail.item.icon
+                        } else {
+                            ""
+                        },
+                    ).firstOrNull { it.isNotBlank() }
+                    if (fallbackStill != null) {
+                        out = out.copy(icon = fallbackStill)
+                    }
                 }
                 if (out.plot.isBlank() &&
                     !epMeta?.overview.isNullOrBlank()
@@ -297,7 +329,8 @@ object EpisodeTitles {
         extra: TitleMeta,
     ): TitleMeta {
         if (extra.description.isBlank() &&
-            extra.episodes.isEmpty()
+            extra.episodes.isEmpty() &&
+            extra.backdrop.isBlank() && extra.poster.isBlank()
         ) return primary
         val episodes = HashMap(primary.episodes)
         for ((key, ep) in extra.episodes) {
@@ -312,6 +345,8 @@ object EpisodeTitles {
             description = primary.description
                 .ifBlank { extra.description },
             episodes = episodes,
+            backdrop = primary.backdrop.ifBlank { extra.backdrop },
+            poster = primary.poster.ifBlank { extra.poster },
         )
     }
 
@@ -418,14 +453,23 @@ object EpisodeTitles {
         val description = stripHtml(
             (show["summary"] as? JsonPrimitive)?.content.orEmpty(),
         )
+        val showImage = show["image"] as? JsonObject
+        val showPoster = ((showImage?.get("original")
+            as? JsonPrimitive)?.content
+            ?: (showImage?.get("medium")
+                as? JsonPrimitive)?.content)
+            ?.trim().orEmpty()
         val showId = (show["id"] as? JsonPrimitive)?.content
-            ?.toIntOrNull() ?: return TitleMeta(description)
+            ?.toIntOrNull()
+            ?: return TitleMeta(description, poster = showPoster)
         val episodes = getJsonElement(
             "https://api.tvmaze.com/shows/$showId/episodes",
-        ) as? JsonArray ?: return TitleMeta(description)
+        ) as? JsonArray
+            ?: return TitleMeta(description, poster = showPoster)
         return TitleMeta(
             description = description,
             episodes = parseTvmazeEpisodeMeta(episodes),
+            poster = showPoster,
         )
     }
 
@@ -517,6 +561,12 @@ object EpisodeTitles {
         return TitleMeta(
             description = stripHtml(description),
             episodes = parseMetaVideoMeta(root),
+            backdrop = ((meta["background"] as? JsonPrimitive)
+                ?.content
+                ?: (meta["backdrop"] as? JsonPrimitive)?.content)
+                ?.trim().orEmpty(),
+            poster = (meta["poster"] as? JsonPrimitive)?.content
+                ?.trim().orEmpty(),
         )
     }
 

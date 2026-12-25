@@ -605,6 +605,10 @@ internal fun EpisodeRow(
                 PosterImage(
                     url = episode.icon,
                     type = ContentType.SERIES,
+                    // Stylish titled fallback if no still/art
+                    // exists anywhere — never the plain green
+                    // TV placeholder (Harry Potter S1E1).
+                    title = episode.title,
                     thumb = true,
                     modifier = Modifier
                         .size(width = 104.dp, height = 64.dp)
