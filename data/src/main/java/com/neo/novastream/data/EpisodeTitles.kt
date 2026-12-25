@@ -106,11 +106,11 @@ object EpisodeTitles {
 
     /** Strip TVmaze HTML summaries to plain text. */
     fun stripHtml(raw: String): String = raw
-        .replace(Regex("(?i)<br\s*/?>"), " ")
+        .replace(Regex("""(?i)<br\s*/?>"""), " ")
         .replace(Regex("<[^>]+>"), " ")
         .replace("&amp;", "&").replace("&quot;", "\"")
         .replace("&#39;", "'").replace("&nbsp;", " ")
-        .replace(Regex("\s+"), " ").trim()
+        .replace(Regex("""\s+"""), " ").trim()
 
     private val placeholderRegex = Regex(
         """(?i)^(s\d{1,2}[\s._-]*e\d{1,3}|\d{1,2}x\d{1,3}|e\d{1,3}|""" +
