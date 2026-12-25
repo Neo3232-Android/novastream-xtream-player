@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
  * image.tmdb.org/.../aXOUc4dkzp9wmJG5lC2iAE6VUdt.jpg).
  *
  * Exact normalized title + year ±1 match, cached persistently incl.
- * misses (30-day retry), 4 concurrent, displayed titles only.
+ * misses (3-day retry, so a newly
+ * released series gains art quickly), 4 concurrent, displayed titles only.
  */
 object BackdropArt {
 
@@ -76,7 +77,7 @@ object BackdropArt {
         "Streamora/1.2.26 (Android IPTV player; " +
             "https://github.com/Neo3232-Android/streamora-downloads)"
 
-    fun cacheKey(item: StreamItem): String = "art2|" + ImdbRatings.cacheKey(item)
+    fun cacheKey(item: StreamItem): String = "art3|" + ImdbRatings.cacheKey(item)
 
     fun loadCached(cached: Map<String, String>) {
         // Trim BEFORE merging so an oversized legacy persisted map
@@ -105,7 +106,7 @@ object BackdropArt {
     ): Art {
         parseArt(entries[cacheKey(item)])?.let { return it }
         if (CatalogQuery.yearOf(item) != null) return Art()
-        val prefix = "art2|${item.type}|${CatalogQuery.titleKey(item.name)}|"
+        val prefix = "art3|${item.type}|${CatalogQuery.titleKey(item.name)}|"
         val variants = entries.entries.asSequence()
             .filter { it.key.startsWith(prefix) }
             .mapNotNull { parseArt(it.value) }
@@ -147,7 +148,7 @@ object BackdropArt {
         val cached = resolved[cacheKey(item)] ?: return true
         if (!cached.startsWith("!")) return true
         val missDay = cached.drop(1).toLongOrNull() ?: return true
-        return today - missDay >= 30
+        return today - missDay >= 3
     }
 
     /**
@@ -219,6 +220,33 @@ object BackdropArt {
 
     private fun fetchArt(item: StreamItem): FetchResult {
         val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
+        // Same identity as cast: a provider canonical id beats
+        // title search, so poster/backdrop/cast cannot split
+        // across franchise/remake entries sharing one name.
+        val metaId = CanonicalId.imdbId(item.canonicalId)
+            ?: CanonicalId.tmdbMetaId(item.canonicalId)
+        if (metaId != null) {
+            val root = runCatching {
+                val request = Request.Builder()
+                    .url(
+                        "https://tmdb.elfhosted.com/meta/" +
+                            "$catalogType/$metaId.json"
+                    )
+                    .header("User-Agent", UA)
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null
+                    else BoundedBody.readString(
+                        response.body, BoundedBody.METADATA_BYTES,
+                    )?.takeIf { it.isNotBlank() }?.let { body ->
+                        JsonUtil.json.parseToJsonElement(body)
+                            as? JsonObject
+                    }
+                }
+            }.getOrNull()
+            root?.let { parseMetaArt(it) }
+                ?.let { return FetchResult.Found(it) }
+        }
         var sawSearch = false
         for (query in searchQueries(item.name)) {
             val request = Request.Builder()
@@ -329,6 +357,22 @@ object BackdropArt {
     /** TMDB originals are huge; w1280 is plenty for a phone hero. */
     fun downscale(url: String): String =
         url.replace("image.tmdb.org/t/p/original/", "image.tmdb.org/t/p/w1280/")
+
+    /** Art from a TMDB-addon meta response (canonical-id path). */
+    fun parseMetaArt(root: JsonObject): Art? {
+        val meta = root["meta"] as? JsonObject ?: root
+        val art = Art(
+            backdrop = downscale(
+                (meta["background"] as? JsonPrimitive)
+                    ?.content.orEmpty()
+            ),
+            poster = (meta["poster"] as? JsonPrimitive)
+                ?.content.orEmpty(),
+        )
+        return art.takeIf {
+            it.backdrop.isNotBlank() || it.poster.isNotBlank()
+        }
+    }
 
     fun matchArt(search: JsonObject, title: String, year: Int?): Art? {
         val metas = search["metas"] as? JsonArray ?: return null

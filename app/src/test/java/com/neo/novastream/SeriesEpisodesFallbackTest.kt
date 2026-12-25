@@ -111,10 +111,11 @@ class SeriesEpisodesFallbackTest {
     private fun series(
         id: String, name: String, year: String = "",
         categoryId: String = "", genre: String = "", cast: String = "",
+        canonicalId: String = "",
     ) = StreamItem(
         id = id, name = name, type = ContentType.SERIES,
         categoryId = categoryId, genre = genre, cast = cast,
-        releaseDate = year,
+        releaseDate = year, canonicalId = canonicalId,
     )
 
     @Test
@@ -143,6 +144,27 @@ class SeriesEpisodesFallbackTest {
         val candidates =
             CatalogQuery.seriesEpisodeFallbackCandidates(opened, pool)
         assertEquals(listOf("3"), candidates.map { it.id })
+    }
+
+    @Test
+    fun `different canonical ids never borrow episodes`() {
+        val opened = series(
+            "1", "Harry Potter", canonicalId = "tmdb:tv:224377",
+        )
+        val pool = listOf(
+            opened,
+            series(
+                "2", "Harry Potter",
+                canonicalId = "tmdb:tv:999999",
+            ),
+            series("3", "Harry Potter"),
+        )
+        assertEquals(
+            listOf("3"),
+            CatalogQuery.seriesEpisodeFallbackCandidates(
+                opened, pool,
+            ).map { it.id },
+        )
     }
 
     @Test

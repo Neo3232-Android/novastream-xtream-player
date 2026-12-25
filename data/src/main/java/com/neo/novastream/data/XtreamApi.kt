@@ -777,7 +777,9 @@ class XtreamApi(private val userAgent: String) {
             StreamItem(
                 id = id,
                 name = name,
-                icon = o.firstStr("stream_icon", "cover", "movie_image"),
+                icon = CatalogQuery.normalizeArtUrl(
+                    o.firstStr("stream_icon", "cover", "movie_image"),
+                ),
                 categoryId = o.str("category_id").ifBlank {
                     o["category_ids"].arr().firstOrNull()
                         ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -1024,7 +1026,9 @@ class XtreamApi(private val userAgent: String) {
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
             durationSecs = info.long("duration_secs").takeIf { it > 0 } ?: item.durationSecs,
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
-            icon = info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
+            icon = CatalogQuery.normalizeArtUrl(
+                info.firstStr("movie_image", "cover_big"),
+            ).ifBlank { item.icon },
             backdrop = CatalogQuery.chooseBackdrop(
                 backdropCandidates(info) + listOf(item.backdrop),
                 info.firstStr("movie_image", "cover_big").ifBlank { item.icon },
@@ -1083,7 +1087,9 @@ class XtreamApi(private val userAgent: String) {
             releaseDate = info.firstStr("releaseDate", "release_date").ifBlank { item.releaseDate },
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
-            icon = info.firstStr("cover", "cover_big").ifBlank { item.icon },
+            icon = CatalogQuery.normalizeArtUrl(
+                info.firstStr("cover", "cover_big"),
+            ).ifBlank { item.icon },
             backdrop = CatalogQuery.chooseBackdrop(
                 backdropCandidates(info) + listOf(item.backdrop),
                 info.firstStr("cover", "cover_big").ifBlank { item.icon },

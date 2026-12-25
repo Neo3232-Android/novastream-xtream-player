@@ -243,11 +243,13 @@ object CatalogQuery {
         fun tokens(raw: String): Set<String> =
             personKey(raw).split(' ').filter { it.length >= 3 }.toSet()
         val itemCast = tokens(item.cast)
-        val itemGenre = tokens(item.genre)
         return pool.asSequence()
             .filter {
                 it.type == ContentType.SERIES && it.id != item.id &&
-                    titleKey(it.name) == key
+                    titleKey(it.name) == key &&
+                    // Provably different canonical ids are different
+                    // titles (remake / franchise entry), never twins.
+                    CanonicalId.sameTitle(item, it) != false
             }
             .mapNotNull { candidate ->
                 val year = yearOf(candidate)
@@ -255,13 +257,11 @@ object CatalogQuery {
                     itemYear == year
                 val rank = qualityRank(candidate.name)
                 val qualityTwin = (itemRank == 4) != (rank == 4)
-                val sharedEvidence =
-                    (itemCast.isNotEmpty() &&
-                        tokens(candidate.cast).any { it in itemCast }) ||
-                        (itemGenre.isNotEmpty() &&
-                            tokens(candidate.genre).any { it in itemGenre }) ||
-                        (item.categoryId.isNotBlank() &&
-                            candidate.categoryId == item.categoryId)
+                // Cast overlap only: shared genre/category is far
+                // too weak to prove two same-name entries are one
+                // series (franchise collections share both).
+                val sharedEvidence = itemCast.isNotEmpty() &&
+                    tokens(candidate.cast).any { it in itemCast }
                 when {
                     yearCompatible -> 0 to candidate
                     qualityTwin || sharedEvidence -> 1 to candidate
@@ -275,6 +275,128 @@ object CatalogQuery {
             )
             .map { it.second }
             .toList()
+    }
+
+    const val EPISODES_BLOCKED_MOVIE_FRANCHISE = "movie_franchise"
+
+    /**
+     * Provider franchise-grouping guard (Mohammed, Harry Potter
+     * 2026-12-25): some panels group a movie franchise under a
+     * SERIES entry, so get_series_info returns the films as
+     * "Season 1" episodes (Philosopher's Stone 2h38 as E1...),
+     * while TMDB cast/art correctly match the real series.
+     * Those films must never be presented/played as episodes.
+     *
+     * Strong evidence, either route:
+     *  1. Catalog route: at least 3 and at least 60% of episode
+     *     titles exactly match distinct VOD movie titles in the
+     *     same catalog, with feature-length runtimes or years.
+     *  2. No-catalog route (cached detail before catalog load):
+     *     at least 4 episodes, 75% titled "<Series> <subtitle>",
+     *     75% at least 100 minutes, spanning 3+ release years.
+     * Long real episodes (Sherlock, anthologies) do not match
+     * distinct catalog movie titles, so they stay untouched.
+     */
+    fun isMovieFranchiseEpisodeList(
+        series: StreamItem,
+        episodes: List<Episode>,
+        movies: List<StreamItem> = emptyList(),
+    ): Boolean {
+        if (series.type != ContentType.SERIES || episodes.size < 3) {
+            return false
+        }
+        val seriesKey = titleKey(series.name)
+        if (seriesKey.isBlank()) return false
+        val episodeKeys = episodes.map { titleKey(it.title) }
+        val longCount = episodes.count { it.durationSecs >= 90 * 60 }
+        val yearCount = episodes.count { episode ->
+            yearRegex.containsMatchIn(episode.title) ||
+                yearRegex.containsMatchIn(episode.releaseDate)
+        }
+        // Normal series (short episodes, no film years) never
+        // pay the catalog scan below.
+        if (longCount * 2 < episodes.size &&
+            yearCount * 2 < episodes.size
+        ) {
+            return false
+        }
+        if (movies.isNotEmpty()) {
+            val movieKeys = movies.asSequence()
+                .filter { it.type == ContentType.VOD }
+                .map { titleKey(it.name) }
+                .filter { it.isNotBlank() }
+                .toHashSet()
+            val matched = episodeKeys.filter {
+                it.isNotBlank() && it != seriesKey && it in movieKeys
+            }.distinct()
+            val needed = maxOf(
+                3,
+                kotlin.math.ceil(episodes.size * 0.6).toInt(),
+            )
+            if (matched.size >= needed &&
+                (longCount * 2 >= episodes.size ||
+                    yearCount * 2 >= episodes.size)
+            ) {
+                return true
+            }
+        }
+        if (episodes.size < 4) return false
+        val franchiseTitles = episodeKeys.count {
+            it.startsWith("$seriesKey ") && it != seriesKey
+        }
+        val veryLong = episodes.count {
+            it.durationSecs >= 100 * 60
+        }
+        val years = episodes.mapNotNull { episode ->
+            yearRegex.find(episode.title)?.value?.toIntOrNull()
+                ?: yearRegex.find(episode.releaseDate)?.value
+                    ?.toIntOrNull()
+        }.distinct()
+        return franchiseTitles * 4 >= episodes.size * 3 &&
+            veryLong * 4 >= episodes.size * 3 &&
+            years.size >= 3
+    }
+
+    /**
+     * Quarantine a movie-franchise episode list: identity, cast
+     * and art stay, seasons/episodes are removed so Play,
+     * downloads, counts and Continue can never use the films.
+     * The films remain available as movies / in Franchise.
+     */
+    fun sanitizeSeriesDetail(
+        detail: SeriesDetail,
+        movies: List<StreamItem> = emptyList(),
+    ): SeriesDetail =
+        if (isMovieFranchiseEpisodeList(
+                detail.item, detail.episodes, movies,
+            )
+        ) {
+            detail.copy(
+                seasons = emptyList(),
+                episodes = emptyList(),
+                episodesBlockedReason =
+                    EPISODES_BLOCKED_MOVIE_FRANCHISE,
+            )
+        } else {
+            detail
+        }
+
+    /** Normalize provider art: TMDB relative paths and
+     *  protocol-relative URLs become loadable, junk becomes
+     *  blank so the fetched-art fallback can take over. */
+    fun normalizeArtUrl(raw: String, poster: Boolean = true): String {
+        val url = raw.trim()
+        return when {
+            url.isBlank() ||
+                url.equals("null", ignoreCase = true) -> ""
+            url.startsWith("http://", true) ||
+                url.startsWith("https://", true) -> url
+            url.startsWith("//") -> "https:$url"
+            url.startsWith("/") ->
+                "https://image.tmdb.org/t/p/" +
+                    (if (poster) "w500" else "w1280") + url
+            else -> ""
+        }
     }
 
     /**

@@ -600,7 +600,13 @@ fun ItemDetailScreen(
                         } else {
                             NovaToast.makeText(
                                 context,
-                                "Episodes still loading\u2026",
+                                if (loaded?.episodesBlockedReason
+                                        ?.isNotBlank() == true
+                                ) {
+                                    L10n.t("Real episodes aren't available from your server for this title yet.")
+                                } else {
+                                    "Episodes still loading\u2026"
+                                },
                                 NovaToast.LENGTH_SHORT,
                             ).show()
                         }
@@ -699,6 +705,8 @@ fun ItemDetailScreen(
                                             "This stream can't be downloaded"
                                         }
                                     sd == null -> "Episodes still loading\u2026"
+                                    sd.episodes.isEmpty() ->
+                                        L10n.t("Real episodes aren't available from your server for this title yet.")
                                     else -> {
                                         showDownloadPack = true
                                         ""
@@ -1466,10 +1474,45 @@ fun ItemDetailScreen(
                 }
             }
             seriesDetail?.let { sd ->
+                if (sd.episodesBlockedReason.isNotBlank()) {
+                    item {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 16.dp, end = 16.dp,
+                                    top = 12.dp, bottom = 12.dp,
+                                ),
+                            cornerRadius = 20.dp,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    L10n.t("Episodes not available yet"),
+                                    color = MaterialTheme
+                                        .colorScheme.onSurface,
+                                    style = MaterialTheme
+                                        .typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    L10n.t("Your server grouped the movies here, so they aren't shown as episodes. Real episodes aren't available from this copy yet."),
+                                    color = MaterialTheme
+                                        .colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme
+                                        .typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
                 item {
                     // Connected expand/collapse season picker (Mohammed,
                     // 2026-12-14): header + season list are ONE box.
-                    SeasonPicker(
+                    if (sd.seasons.isNotEmpty()) SeasonPicker(
                         seasons = sd.seasons,
                         selectedSeason = selectedSeason,
                         episodeCounts = episodeCounts,
@@ -1493,7 +1536,9 @@ fun ItemDetailScreen(
                         )
                     }
                 }
-                if (episodes.isEmpty() && !loadingDetail) {
+                if (episodes.isEmpty() && !loadingDetail &&
+                    sd.episodesBlockedReason.isBlank()
+                ) {
                     item {
                         Text(
                             L10n.t("No episodes found for this season."),

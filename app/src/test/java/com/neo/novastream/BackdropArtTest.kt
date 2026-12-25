@@ -86,7 +86,7 @@ class BackdropArtTest {
             type = ContentType.SERIES,
         )
         val entries = mapOf(
-            "art2|SERIES|true love in disguise|2026" to
+            "art3|SERIES|true love in disguise|2026" to
                 "https://img/backdrop.jpg\nhttps://img/poster.jpg",
         )
         assertEquals(
@@ -103,9 +103,9 @@ class BackdropArtTest {
             type = ContentType.VOD,
         )
         val entries = mapOf(
-            "art2|VOD|insidious|2011" to
+            "art3|VOD|insidious|2011" to
                 "https://img/a-back.jpg\nhttps://img/a.jpg",
-            "art2|VOD|insidious|2023" to
+            "art3|VOD|insidious|2023" to
                 "https://img/b-back.jpg\nhttps://img/b.jpg",
         )
         assertEquals(
@@ -123,7 +123,7 @@ class BackdropArtTest {
             releaseDate = "2023-01-01",
         )
         val entries = mapOf(
-            "art2|VOD|insidious|2011" to
+            "art3|VOD|insidious|2011" to
                 "https://img/a-back.jpg\nhttps://img/a.jpg",
         )
         assertEquals(
@@ -141,6 +141,24 @@ class BackdropArtTest {
         assertEquals(
             "https://img/ar.jpg",
             BackdropArt.matchArt(arabic, "سر الحنين مدبلج", null)?.poster,
+        )
+    }
+
+    @Test
+    fun `canonical meta art parses poster and backdrop`() {
+        val root = JsonUtil.json.parseToJsonElement(
+            """{"meta":{"name":"Harry Potter",
+               "background":"https://image.tmdb.org/t/p/original/back.jpg",
+               "poster":"https://image.tmdb.org/t/p/w500/poster.jpg"}}"""
+        ) as JsonObject
+        val art = BackdropArt.parseMetaArt(root)!!
+        assertEquals(
+            "https://image.tmdb.org/t/p/w1280/back.jpg",
+            art.backdrop,
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/poster.jpg",
+            art.poster,
         )
     }
 

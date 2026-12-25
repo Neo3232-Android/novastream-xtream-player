@@ -634,13 +634,33 @@ fun AppViewModel.cacheTrailerChoice(item: StreamItem, candidate: TrailerCandidat
 }
 
 
+/** Quarantine provider movie-franchise episode lists at every
+ *  entry point (cache, primary, twin) so films can never paint
+ *  as a season, even from an old persisted cache. */
+internal fun AppViewModel.sanitizedSeriesDetail(
+    detail: SeriesDetail,
+): SeriesDetail = CatalogQuery.sanitizeSeriesDetail(
+    detail,
+    _state.value.catalog?.vod.orEmpty(),
+)
+
 internal fun AppViewModel.cacheSeriesDetail(
     key: String,
-    detail: SeriesDetail,
+    rawDetail: SeriesDetail,
     fetchedAt: Long = System.currentTimeMillis(),
     persist: Boolean = true,
 ) {
-    if (detail.episodes.isEmpty()) return
+    val detail = sanitizedSeriesDetail(rawDetail)
+    if (detail.episodes.isEmpty()) {
+        // Evict any older cached film list for this title.
+        synchronized(seriesCache) {
+            seriesCache.remove(key)
+            seriesCacheAt.remove(key)
+            seriesCacheAccessAt.remove(key)
+        }
+        synchronized(detailCache) { detailCache[key] = detail.item }
+        return
+    }
     // Batch C exact new-episode badges: episodes this refresh
     // has that the previously cached detail did not. First-ever
     // fetch badges nothing (Discovery.newEpisodeIds).
@@ -853,7 +873,9 @@ internal fun AppViewModel.notifySeriesDetail(key: String, detail: SeriesDetail) 
     val listener = synchronized(seriesDetailListeners) {
         seriesDetailListeners.remove(key)
     }
-    listener?.let { runCatching { it(detail) } }
+    listener?.let {
+        runCatching { it(sanitizedSeriesDetail(detail)) }
+    }
 }
 
 private val detailSemaphore = kotlinx.coroutines.sync.Semaphore(2)
@@ -866,6 +888,7 @@ fun AppViewModel.cachedDetail(item: StreamItem): StreamItem? =
     synchronized(detailCache) { detailCache[detailKey(item)] }
 fun AppViewModel.cachedSeriesDetail(item: StreamItem): SeriesDetail? =
     synchronized(seriesCache) { seriesCache[detailKey(item)] }
+        ?.let { sanitizedSeriesDetail(it) }
 
 
 /**
@@ -1115,7 +1138,8 @@ suspend fun AppViewModel.fetchSeriesDetail(
         val fetchedAt = synchronized(seriesCache) {
             seriesCacheAt[key] ?: 0L
         }
-        val fresh = System.currentTimeMillis() - fetchedAt <
+        val fresh = cached.episodesBlockedReason.isBlank() &&
+            System.currentTimeMillis() - fetchedAt <
             SERIES_DETAIL_TTL_MS
         if (!fresh) {
             // Stale-while-revalidate: paint cached now,
@@ -1173,7 +1197,9 @@ internal suspend fun AppViewModel.fetchSeriesDetailNetwork(
                         select<Unit> {
                             if (primaryResult == null) {
                                 primaryDeferred.onAwait {
-                                    primaryResult = it
+                                    primaryResult = it.map { detail ->
+                                        sanitizedSeriesDetail(detail)
+                                    }
                                 }
                             }
                             if (!twinDone) {
@@ -1194,7 +1220,8 @@ internal suspend fun AppViewModel.fetchSeriesDetailNetwork(
                             // primary lands later with episodes,
                             // it replaces the borrowed list.
                             viewModelScope.launch {
-                                primaryDeferred.await().onSuccess {
+                                primaryDeferred.await().onSuccess { raw ->
+                                    val it = sanitizedSeriesDetail(raw)
                                     if (it.episodes.isNotEmpty()) {
                                         cacheSeriesDetail(key, it)
                                         notifySeriesDetail(key, it)
@@ -1204,7 +1231,9 @@ internal suspend fun AppViewModel.fetchSeriesDetailNetwork(
                             Result.success(twinWin)
                         } else {
                             val result = primaryResult
-                                ?: primaryDeferred.await()
+                                ?: primaryDeferred.await().map { detail ->
+                                    sanitizedSeriesDetail(detail)
+                                }
                             if (result.getOrNull()?.episodes
                                     ?.isNotEmpty() == true
                             ) {
@@ -1239,6 +1268,7 @@ internal suspend fun AppViewModel.fetchSeriesDetailNetwork(
                                             primaryDetail.copy(
                                                 seasons = borrowed.seasons,
                                                 episodes = borrowed.episodes,
+                                                episodesBlockedReason = "",
                                             )
                                         } else borrowed
                                     )
@@ -1289,8 +1319,11 @@ internal suspend fun AppViewModel.seriesInfoFast(
 ): Result<SeriesDetail> {
     val primary = viewModelScope.async {
         runCatching {
-            api().seriesInfo(
-                effectiveProfile(profile), passwordFor(profile), item,
+            sanitizedSeriesDetail(
+                api().seriesInfo(
+                    effectiveProfile(profile),
+                    passwordFor(profile), item,
+                )
             )
         }
     }
@@ -1303,7 +1336,9 @@ internal suspend fun AppViewModel.seriesInfoFast(
     ) return first
     val backup = viewModelScope.async {
         runCatching {
-            api().seriesInfo(fallback, passwordFor(profile), item)
+            sanitizedSeriesDetail(
+                api().seriesInfo(fallback, passwordFor(profile), item)
+            )
         }
     }
     if (first != null) {
@@ -1346,7 +1381,7 @@ internal fun AppViewModel.enrichSeriesTitlesInBackground(
     viewModelScope.launch(Dispatchers.Default) {
         // needsTitle regex scan over all episodes off-main
         // (v1.2.135); it ran on Main on every cached open.
-        if (detail.episodes.none {
+        if (detail.episodes.isEmpty() || detail.episodes.none {
                 EpisodeTitles.needsTitle(it.title) || it.icon.isBlank()
             }
         ) {
@@ -1391,6 +1426,7 @@ internal suspend fun AppViewModel.seriesEpisodeFallback(
             primary.copy(
                 seasons = detail.seasons,
                 episodes = detail.episodes,
+                episodesBlockedReason = "",
             )
         } else {
             detail.copy(
@@ -1408,6 +1444,7 @@ internal suspend fun AppViewModel.seriesEpisodeFallback(
     val deferreds = candidates.map { candidate ->
         viewModelScope.async {
             seriesInfoFast(candidate, profile).getOrNull()
+                ?.let { sanitizedSeriesDetail(it) }
                 ?.takeIf { it.episodes.isNotEmpty() }
         }
     }

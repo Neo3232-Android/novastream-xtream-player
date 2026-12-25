@@ -404,15 +404,23 @@ fun WideArtImage(
     // v1.2.25 resolved unconditionally: every Featured page + detail
     // fired a network search, persisted the whole cache, then swapped
     // candidates and relaid out the hero mid-scroll (lag, v1.2.28).
-    val needFetch = if (posterFirst) item.icon.isBlank()
-        else item.backdrop.isBlank()
+    val fetched = UiData.bridge.backdropArtFor(item)
+    // Detail (posterFirst) resolves fetched art even when a
+    // provider cover exists: that cover can be dead/blank while
+    // Featured's backdrop loaded fine (Harry Potter detail had
+    // no poster inside). Fetched art sits AFTER the provider
+    // cover in candidates, so a cover that loads never swaps.
+    val needFetch = if (posterFirst) {
+        fetched.poster.isBlank() && fetched.backdrop.isBlank()
+    } else {
+        item.backdrop.isBlank()
+    }
     LaunchedEffect(item.id, item.type, needFetch) {
         if (needFetch) {
             UiData.bridge.awaitNotScrolling()
             UiData.bridge.resolveBackdropArt(item)
         }
     }
-    val fetched = UiData.bridge.backdropArtFor(item)
     // (url, defaultAspect) — backdrops wide, posters portrait.
     // Detail page (v1.2.26) is poster-first: small centered poster;
     // Featured keeps backdrop-first.
@@ -442,6 +450,19 @@ fun WideArtImage(
         mutableStateOf(0)
     }
     val current = candidates.getOrNull(index)
+    var loadedUrl by remember(item.id, item.type, posterFirst) {
+        mutableStateOf("")
+    }
+    // A hanging provider cover must not leave a blank tall hero
+    // forever: advance to the next candidate after 8s unloaded.
+    LaunchedEffect(current?.first, loadedUrl) {
+        val url = current?.first ?: return@LaunchedEffect
+        if (loadedUrl == url) return@LaunchedEffect
+        kotlinx.coroutines.delay(8_000)
+        if (loadedUrl != url && candidates.getOrNull(index)?.first == url) {
+            index += 1
+        }
+    }
     // Broken provider art: once every candidate failed, resolve
     // fetched art even though icon was non-blank.
     LaunchedEffect(index, candidates.size) {
@@ -524,6 +545,7 @@ fun WideArtImage(
                 error = TransparentPainter,
                 onError = { index += 1 },
                 onSuccess = { result ->
+                    loadedUrl = current.first
                     val size = result.painter.intrinsicSize
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()

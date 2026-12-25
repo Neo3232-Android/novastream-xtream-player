@@ -178,6 +178,14 @@ data class SeriesDetail(
     val item: StreamItem,
     val seasons: List<Int> = emptyList(),
     val episodes: List<Episode> = emptyList(),
+    /**
+     * Non-blank when the provider episode list was quarantined
+     * instead of presented as a season (e.g. "movie_franchise":
+     * the panel grouped franchise films under a series entry).
+     * Episodes/seasons are empty in that state; the UI shows an
+     * honest unavailable card and Play/download never use films.
+     */
+    val episodesBlockedReason: String = "",
 )
 
 @Serializable

@@ -76,10 +76,12 @@ object CatalogStreamParser {
                 StreamItem(
                     id = id.take(128),
                     name = name.take(MAX_NAME),
-                    icon = (f["stream_icon"].orEmpty()
-                        .ifBlank { f["cover"].orEmpty() }
-                        .ifBlank { f["movie_image"].orEmpty() }
-                        .ifBlank { f["poster"].orEmpty() }).take(MAX_URL),
+                    icon = CatalogQuery.normalizeArtUrl(
+                        f["stream_icon"].orEmpty()
+                            .ifBlank { f["cover"].orEmpty() }
+                            .ifBlank { f["movie_image"].orEmpty() }
+                            .ifBlank { f["poster"].orEmpty() },
+                    ).take(MAX_URL),
                     categoryId = intern(
                         f["category_id"].orEmpty().ifBlank { f["category_ids"].orEmpty() }
                     ),
