@@ -209,6 +209,19 @@ fun BoxScope.PlayerControlsOverlay(refs: PlayerRefs) {
                         type = refs.request.type,
                         title = refs.request.title,
                         fitLogo = refs.isLive,
+                        fallbackArt = !refs.isLive,
+                        fallbackItem = com.neo.novastream.data.StreamItem(
+                            id = refs.request.itemId,
+                            name = refs.request.title,
+                            icon = refs.request.icon,
+                            type = refs.request.type,
+                            canonicalId = refs.request.canonicalId,
+                            releaseDate = if (
+                                refs.request.releaseYear > 0
+                            ) {
+                                refs.request.releaseYear.toString()
+                            } else "",
+                        ),
                         modifier = Modifier
                             .size(width = 52.dp, height = 38.dp)
                             .clip(RoundedCornerShape(10.dp))

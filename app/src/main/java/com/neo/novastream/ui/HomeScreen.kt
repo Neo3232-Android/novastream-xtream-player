@@ -1028,7 +1028,19 @@ fun HomeScreen(
                                         fitLogo = item.type ==
                                             ContentType.LIVE,
                                         fallbackArt = true,
-                                        fallbackItem = catalogItem,
+                                        fallbackItem = catalogItem
+                                            ?: com.neo.novastream.data.StreamItem(
+                                                id = item.itemId,
+                                                name = mainTitle,
+                                                icon = item.icon,
+                                                type = item.type,
+                                                canonicalId = item.canonicalId,
+                                                releaseDate = if (
+                                                    item.releaseYear > 0
+                                                ) {
+                                                    item.releaseYear.toString()
+                                                } else "",
+                                            ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(2f / 3f),

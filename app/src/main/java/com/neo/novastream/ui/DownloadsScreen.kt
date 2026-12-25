@@ -281,7 +281,20 @@ internal fun DownloadedEpisodeCard(
                         url = cachedEpisode?.icon?.ifBlank { null }
                             ?: entry.poster.ifBlank { fallbackPoster },
                         type = ContentType.SERIES,
+                        title = entry.title,
                         thumb = true,
+                        fallbackArt = true,
+                        fallbackItem = com.neo.novastream.data.StreamItem(
+                            id = entry.itemId,
+                            name = entry.title,
+                            icon = entry.poster,
+                            type = ContentType.SERIES,
+                            canonicalId = entry.canonicalId,
+                            releaseDate = if (entry.releaseYear > 0) {
+                                entry.releaseYear.toString()
+                            } else "",
+                        ),
+                        identityFirst = false,
                         modifier = Modifier
                             .size(width = 104.dp, height = 64.dp)
                             .clip(RoundedCornerShape(8.dp)),

@@ -424,6 +424,9 @@ private fun TrailerLoading(
                 url = art,
                 type = item.type,
                 title = item.name,
+                fallbackArt = item.type !=
+                    com.neo.novastream.data.ContentType.LIVE,
+                fallbackItem = item,
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(0.38f),

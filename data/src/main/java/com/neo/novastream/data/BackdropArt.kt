@@ -416,12 +416,16 @@ object BackdropArt {
             ) return null
         }
         val art = Art(
-            backdrop = downscale(
-                (meta["background"] as? JsonPrimitive)
-                    ?.content.orEmpty()
+            backdrop = CatalogQuery.normalizeArtUrl(
+                downscale(
+                    (meta["background"] as? JsonPrimitive)
+                        ?.content.orEmpty()
+                ),
+                poster = false,
             ),
-            poster = (meta["poster"] as? JsonPrimitive)
-                ?.content.orEmpty(),
+            poster = CatalogQuery.normalizeArtUrl(
+                (meta["poster"] as? JsonPrimitive)?.content.orEmpty(),
+            ),
         )
         return art.takeIf {
             it.backdrop.isNotBlank() || it.poster.isNotBlank()
@@ -446,10 +450,17 @@ object BackdropArt {
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
             if (!metadataTitleMatches(name, title)) continue
             val art = Art(
-                backdrop = downscale(
-                    (meta["background"] as? JsonPrimitive)?.content.orEmpty()
+                backdrop = CatalogQuery.normalizeArtUrl(
+                    downscale(
+                        (meta["background"] as? JsonPrimitive)
+                            ?.content.orEmpty()
+                    ),
+                    poster = false,
                 ),
-                poster = (meta["poster"] as? JsonPrimitive)?.content.orEmpty(),
+                poster = CatalogQuery.normalizeArtUrl(
+                    (meta["poster"] as? JsonPrimitive)
+                        ?.content.orEmpty(),
+                ),
             )
             if (art.backdrop.isBlank() && art.poster.isBlank()) continue
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content

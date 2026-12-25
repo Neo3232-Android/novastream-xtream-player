@@ -193,6 +193,50 @@ object EpisodeTitles {
     }
 
     /**
+     * Episode still chain (pure, fixture-tested): own still ->
+     * canonical backdrop/poster -> BackdropArt identity cache
+     * -> trusted provider backdrop/poster. Junk/relative URLs
+     * normalize; a provider placeholder icon equal to the
+     * series cover is not a still. Harry Potter S1E1: still
+     * missing everywhere, canonical backdrop must paint.
+     */
+    fun episodeStillFallback(
+        episodeIcon: String,
+        metaStill: String,
+        metaBackdrop: String,
+        metaPoster: String,
+        cachedBackdrop: String,
+        cachedPoster: String,
+        providerBackdrop: String,
+        providerPoster: String,
+        providerTrusted: Boolean,
+    ): String {
+        val own = CatalogQuery.normalizeArtUrl(episodeIcon, poster = false)
+        val providerUrls = setOf(
+            CatalogQuery.normalizeArtUrl(providerBackdrop, poster = false),
+            CatalogQuery.normalizeArtUrl(providerPoster),
+        ).filter { it.isNotBlank() }.toSet()
+        if (own.isNotBlank() &&
+            (providerTrusted || own !in providerUrls)
+        ) return own
+        return listOf(
+            CatalogQuery.normalizeArtUrl(metaStill, poster = false),
+            CatalogQuery.normalizeArtUrl(metaBackdrop, poster = false),
+            CatalogQuery.normalizeArtUrl(metaPoster),
+            CatalogQuery.normalizeArtUrl(cachedBackdrop, poster = false),
+            CatalogQuery.normalizeArtUrl(cachedPoster),
+            if (providerTrusted) {
+                CatalogQuery.normalizeArtUrl(
+                    providerBackdrop, poster = false,
+                )
+            } else "",
+            if (providerTrusted) {
+                CatalogQuery.normalizeArtUrl(providerPoster)
+            } else "",
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+    }
+
+    /**
      * Fill placeholder episode titles, missing stills, blank
      * episode overviews and the series description from the
      * canonical identity (same identity as cast/poster).
@@ -206,8 +250,10 @@ object EpisodeTitles {
         val blocked = detail.episodesBlockedReason.isNotBlank()
         val needsFetch = blocked || detail.item.plot.isBlank() ||
             detail.episodes.any {
-                needsTitle(it.title) || it.icon.isBlank() ||
-                    it.plot.isBlank()
+                needsTitle(it.title) ||
+                    CatalogQuery.normalizeArtUrl(
+                        it.icon, poster = false,
+                    ).isBlank() || it.plot.isBlank()
             }
         if (!needsFetch) return detail
         val meta = withTimeoutOrNull(15_000) {
@@ -239,36 +285,31 @@ object EpisodeTitles {
                             ?: displayTitle(episode.title),
                     )
                 }
-                if (out.icon.isBlank()) {
-                    // Still chain: episode still -> canonical
-                    // backdrop -> canonical poster -> trusted
-                    // provider backdrop/poster. Provider art is
-                    // only trusted when not quarantined and the
-                    // canonical type matches (franchise movie
-                    // art must never dress a series episode).
-                    val providerTrusted = !blocked &&
-                        !CanonicalId.typeMismatch(
-                            detail.item.canonicalId,
-                            detail.item.type,
-                        )
-                    val fallbackStill = listOf(
-                        epMeta?.still.orEmpty(),
-                        meta.backdrop,
-                        meta.poster,
-                        if (providerTrusted) {
-                            detail.item.backdrop
-                        } else {
-                            ""
-                        },
-                        if (providerTrusted) {
-                            detail.item.icon
-                        } else {
-                            ""
-                        },
-                    ).firstOrNull { it.isNotBlank() }
-                    if (fallbackStill != null) {
-                        out = out.copy(icon = fallbackStill)
-                    }
+                val providerTrusted = !blocked &&
+                    !CanonicalId.typeMismatch(
+                        detail.item.canonicalId,
+                        detail.item.type,
+                    )
+                val cachedArt = BackdropArt.artFor(detail.item)
+                val fallbackStill = episodeStillFallback(
+                    episodeIcon = out.icon,
+                    metaStill = epMeta?.still.orEmpty(),
+                    metaBackdrop = meta.backdrop,
+                    metaPoster = meta.poster,
+                    cachedBackdrop = cachedArt.backdrop,
+                    cachedPoster = cachedArt.poster,
+                    providerBackdrop = detail.item.backdrop,
+                    providerPoster = detail.item.icon,
+                    providerTrusted = providerTrusted,
+                )
+                if (fallbackStill.isNotBlank() &&
+                    fallbackStill != out.icon
+                ) {
+                    out = out.copy(icon = fallbackStill)
+                } else if (fallbackStill.isBlank()) {
+                    // Identity art may land via BackdropArt;
+                    // episode row fallback paints it then.
+                    BackdropArt.resolve(detail.item)
                 }
                 if (out.plot.isBlank() &&
                     !epMeta?.overview.isNullOrBlank()
@@ -316,10 +357,15 @@ object EpisodeTitles {
             }
             out
         }
-        // Session-cache even an empty result: reopening must not
-        // re-pay failing requests each time. Identity+language
-        // key means a corrected identity never reads stale text.
-        cache[key] = meta
+        // Cache only real metadata: an empty result cached
+        // for the session left E1 art/description blank until
+        // restart even after sources recovered.
+        if (meta.description.isNotBlank() ||
+            meta.episodes.isNotEmpty() ||
+            meta.backdrop.isNotBlank() || meta.poster.isNotBlank()
+        ) {
+            cache[key] = meta
+        }
         return meta
     }
 
@@ -561,12 +607,15 @@ object EpisodeTitles {
         return TitleMeta(
             description = stripHtml(description),
             episodes = parseMetaVideoMeta(root),
-            backdrop = ((meta["background"] as? JsonPrimitive)
-                ?.content
-                ?: (meta["backdrop"] as? JsonPrimitive)?.content)
-                ?.trim().orEmpty(),
-            poster = (meta["poster"] as? JsonPrimitive)?.content
-                ?.trim().orEmpty(),
+            backdrop = CatalogQuery.normalizeArtUrl(
+                ((meta["background"] as? JsonPrimitive)?.content
+                    ?: (meta["backdrop"] as? JsonPrimitive)?.content)
+                    .orEmpty(),
+                poster = false,
+            ),
+            poster = CatalogQuery.normalizeArtUrl(
+                (meta["poster"] as? JsonPrimitive)?.content.orEmpty(),
+            ),
         )
     }
 
@@ -584,9 +633,12 @@ object EpisodeTitles {
             val name = (obj["name"] as? JsonPrimitive)?.content
                 ?.trim().orEmpty()
             val image = obj["image"] as? JsonObject
-            val still = ((image?.get("medium") as? JsonPrimitive)?.content
-                ?: (image?.get("original") as? JsonPrimitive)?.content)
-                ?.trim().orEmpty()
+            val still = CatalogQuery.normalizeArtUrl(
+                ((image?.get("medium") as? JsonPrimitive)?.content
+                    ?: (image?.get("original") as? JsonPrimitive)?.content)
+                    .orEmpty(),
+                poster = false,
+            )
             val overview = stripHtml(
                 (obj["summary"] as? JsonPrimitive)?.content.orEmpty(),
             )
@@ -627,8 +679,10 @@ object EpisodeTitles {
             val name = ((obj["name"] as? JsonPrimitive)?.content
                 ?: (obj["title"] as? JsonPrimitive)?.content)
                 ?.trim().orEmpty()
-            val still = (obj["thumbnail"] as? JsonPrimitive)?.content
-                ?.trim().orEmpty()
+            val still = CatalogQuery.normalizeArtUrl(
+                (obj["thumbnail"] as? JsonPrimitive)?.content.orEmpty(),
+                poster = false,
+            )
             val overview = listOf("overview", "description")
                 .firstNotNullOfOrNull { field ->
                     (obj[field] as? JsonPrimitive)?.content

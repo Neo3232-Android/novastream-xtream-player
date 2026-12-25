@@ -572,6 +572,7 @@ internal fun EpisodeTitleText(title: String, episodeNum: Int) {
 @Composable
 internal fun EpisodeRow(
     episode: Episode,
+    seriesItem: com.neo.novastream.data.StreamItem? = null,
     index: Int,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
@@ -610,6 +611,11 @@ internal fun EpisodeRow(
                     // TV placeholder (Harry Potter S1E1).
                     title = episode.title,
                     thumb = true,
+                    // Own still first; canonical series
+                    // backdrop/poster when still missing/dead.
+                    fallbackArt = seriesItem != null,
+                    fallbackItem = seriesItem,
+                    identityFirst = false,
                     modifier = Modifier
                         .size(width = 104.dp, height = 64.dp)
                         .clip(RoundedCornerShape(8.dp)),

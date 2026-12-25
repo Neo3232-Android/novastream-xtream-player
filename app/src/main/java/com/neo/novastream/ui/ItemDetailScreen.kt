@@ -1563,6 +1563,7 @@ fun ItemDetailScreen(
                         androidx.compose.runtime.rememberUpdatedState(sd.episodes)
                     EpisodeRow(
                         episode = episode,
+                        seriesItem = detail,
                         index = index,
                         onPlay = remember(episode.id) {
                             {
