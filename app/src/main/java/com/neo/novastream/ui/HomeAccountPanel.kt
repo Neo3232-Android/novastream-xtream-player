@@ -31,16 +31,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -63,10 +59,11 @@ import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AccountInfo
 
 /**
- * Approved 2026-12-25 (even-stylish B): account info hidden by
- * default; pressing the viewer/server name expands this layered
- * Nebula glass panel inline between quick row and Featured,
- * pushing Featured down. Sized from available width: no clipping.
+ * Approved 2026-12-25: account info hidden by default; pressing
+ * the viewer/server name expands this compact solid-gradient
+ * panel inline between quick row and Featured, pushing Featured
+ * down. Gradient info/icons/counters, no progress bar, smaller
+ * roundy gradient sand clock. Sized from width: no clipping.
  */
 @Suppress("FunctionNaming", "MagicNumber")
 @Composable
@@ -94,11 +91,9 @@ internal fun HomeAccountPanel(
             val fit = (maxWidth.value / 360f).coerceIn(0.80f, 1.05f) /
                 fontScale.coerceIn(1f, 1.6f)
             AccountPanelSurface(expanded) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                     AccountPanelHeader(account, serverName, expanded, fit)
-                    Spacer(Modifier.height(10.dp))
-                    CountdownBar(account, expanded)
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(9.dp))
                     AccountStatsRow(counts, expanded, fit, onSection)
                 }
             }
@@ -161,25 +156,15 @@ private fun AccountPanelSurface(expanded: Boolean, content: @Composable () -> Un
                 spotColor = NovaColors.Cyan.copy(alpha = 0.35f),
             )
             .clip(shape)
-            .background(NovaColors.InkCard.copy(alpha = 0.90f))
-            .drawBehind {
-                drawCircle(
-                    NovaColors.Magenta.copy(alpha = 0.20f),
-                    size.width * 0.42f,
-                    Offset(size.width * 0.08f, -size.height * 0.25f),
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF57105E),
+                        Color(0xFF2D116B),
+                        Color(0xFF06325F),
+                    )
                 )
-                drawCircle(
-                    NovaColors.Violet.copy(alpha = 0.22f),
-                    size.width * 0.48f,
-                    Offset(size.width * 0.52f, size.height * 1.15f),
-                )
-                drawCircle(
-                    NovaColors.Cyan.copy(alpha = 0.18f),
-                    size.width * 0.40f,
-                    Offset(size.width * 0.96f, -size.height * 0.20f),
-                )
-            }
-            .background(NovaColors.auroraButtonFill)
+            )
             .border(
                 1.2.dp,
                 Brush.horizontalGradient(
@@ -262,28 +247,28 @@ private fun AccountPanelHeader(
                     .background(if (active) Color(0xFF34D399) else NovaColors.Gold)
             )
             Spacer(Modifier.width(6.dp))
-            PanelText(statusText, Color.White, (13f * fit).sp, FontWeight.ExtraBold)
+            GradientPanelText(statusText, (13f * fit).sp, FontWeight.ExtraBold)
         }
         Spacer(Modifier.width(9.dp))
-        PanelText(
+        GradientPanelText(
             if (serverName.isNullOrBlank()) L10n.t("Account")
             else "$serverName ${L10n.t("account")}",
-            NovaColors.TextSecondary, (13f * fit).sp, FontWeight.Medium,
+            (13f * fit).sp, FontWeight.Medium,
             Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
         ExpiryRing(account, days, expanded)
         Spacer(Modifier.width(8.dp))
         Column {
-            PanelText(
-                expiryDaysText(days), Color.White,
+            GradientPanelText(
+                expiryDaysText(days),
                 (14.5f * fit).sp, FontWeight.ExtraBold,
             )
-            PanelText(
+            GradientPanelText(
                 if (account != null && account.expDate > 0)
                     "${L10n.t("Expires")} ${formatEpochDate(account.expDate)}"
                 else L10n.t("Unlimited"),
-                NovaColors.TextTertiary, (11f * fit).sp, FontWeight.Medium,
+                (11f * fit).sp, FontWeight.Medium,
             )
         }
     }
@@ -298,8 +283,8 @@ private fun ExpiryRing(account: AccountInfo?, days: Int?, expanded: Boolean) {
         label = "expiryRing",
     )
     Box(
-        Modifier.size(40.dp).clip(CircleShape)
-            .background(NovaColors.Ink.copy(alpha = 0.55f)),
+        Modifier.size(36.dp).clip(CircleShape)
+            .background(Color(0xFF10102A)),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -323,36 +308,7 @@ private fun ExpiryRing(account: AccountInfo?, days: Int?, expanded: Boolean) {
                 style = Stroke(stroke, cap = StrokeCap.Round),
             )
         }
-        SandClockIcon(Color(0xFFF5B544), Modifier.size(15.dp, 17.dp))
-    }
-}
-
-@Suppress("FunctionNaming", "MagicNumber")
-@Composable
-private fun CountdownBar(account: AccountInfo?, expanded: Boolean) {
-    val animated by animateFloatAsState(
-        if (expanded) expiryFraction(account, expiryDays(account)) else 0f,
-        tween(750, delayMillis = 120, easing = FastOutSlowInEasing),
-        label = "expiryBar",
-    )
-    Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-        val y = size.height / 2f
-        val track = 3.5.dp.toPx()
-        drawLine(
-            Color.White.copy(alpha = 0.14f),
-            Offset(0f, y), Offset(size.width, y), track, StrokeCap.Round,
-        )
-        if (animated > 0f) {
-            val endX = size.width * animated
-            drawLine(
-                Brush.horizontalGradient(
-                    listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan)
-                ),
-                Offset(0f, y), Offset(endX, y), track, StrokeCap.Round,
-            )
-            drawCircle(NovaColors.Cyan.copy(alpha = 0.45f), 5.2.dp.toPx(), Offset(endX, y))
-            drawCircle(Color.White, 3.2.dp.toPx(), Offset(endX, y))
-        }
+        SandClockIcon(Modifier.size(13.dp, 15.dp))
     }
 }
 
@@ -365,21 +321,21 @@ private fun AccountStatsRow(
     onSection: (Section) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(58.dp),
+        Modifier.fillMaxWidth().height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AccountStat(
-            counts.first, L10n.t("Live"), Icons.Filled.LiveTv,
+            counts.first, L10n.t("Live"), Section.LIVE.icon,
             NovaColors.Magenta, expanded, 140, fit,
         ) { onSection(Section.LIVE) }
         StatDivider()
         AccountStat(
-            counts.second, L10n.t("Movies"), Icons.Filled.Movie,
+            counts.second, L10n.t("Movies"), Section.VOD.icon,
             NovaColors.Violet, expanded, 220, fit,
         ) { onSection(Section.VOD) }
         StatDivider()
         AccountStat(
-            counts.third, L10n.t("Series"), Icons.Filled.Layers,
+            counts.third, L10n.t("Series"), Section.SERIES.icon,
             NovaColors.Cyan, expanded, 300, fit,
         ) { onSection(Section.SERIES) }
     }
@@ -427,7 +383,13 @@ private fun RowScope.AccountStat(
             Box(
                 Modifier.size(33.dp).clip(CircleShape)
                     .background(
-                        Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.55f)))
+                        Brush.linearGradient(
+                            listOf(
+                                NovaColors.Magenta,
+                                NovaColors.Violet,
+                                NovaColors.Cyan,
+                            )
+                        )
                     )
                     .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center,
@@ -436,9 +398,9 @@ private fun RowScope.AccountStat(
             }
             Spacer(Modifier.width(7.dp))
             Column {
-                PanelText(
+                GradientPanelText(
                     java.lang.String.format(java.util.Locale.US, "%,d", shown),
-                    Color.White, (16f * fit).sp, FontWeight.ExtraBold,
+                    (16f * fit).sp, FontWeight.ExtraBold,
                 )
                 PanelText(
                     label.uppercase(java.util.Locale.ROOT), tint,
@@ -450,52 +412,61 @@ private fun RowScope.AccountStat(
     }
 }
 
-/** Smooth curved sand clock: no sharp X-shaped glass edges. */
+/** Smaller roundy sand clock: fully rounded caps and soft curved
+ *  waist, filled with the pink -> violet -> cyan gradient. */
 @Suppress("FunctionNaming", "MagicNumber")
 @Composable
-private fun SandClockIcon(tint: Color, modifier: Modifier) {
+private fun SandClockIcon(modifier: Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val cap = h * 0.13f
+        val gradient = Brush.verticalGradient(
+            listOf(
+                Color(0xFFFF7EB6),
+                Color(0xFFB388FF),
+                Color(0xFF4DD8FF),
+            ),
+            startY = 0f, endY = h,
+        )
+        val cap = h * 0.15f
         drawRoundRect(
-            tint, Offset(w * 0.08f, 0f), Size(w * 0.84f, cap),
+            gradient, Offset(w * 0.06f, 0f), Size(w * 0.88f, cap),
             CornerRadius(cap / 2f, cap / 2f),
         )
         drawRoundRect(
-            tint, Offset(w * 0.08f, h - cap), Size(w * 0.84f, cap),
+            gradient, Offset(w * 0.06f, h - cap), Size(w * 0.88f, cap),
             CornerRadius(cap / 2f, cap / 2f),
         )
         val glass = Path().apply {
-            moveTo(w * 0.20f, cap)
-            cubicTo(w * 0.20f, h * 0.36f, w * 0.42f, h * 0.40f, w * 0.50f, h * 0.50f)
-            cubicTo(w * 0.42f, h * 0.60f, w * 0.20f, h * 0.64f, w * 0.20f, h - cap)
-            moveTo(w * 0.80f, cap)
-            cubicTo(w * 0.80f, h * 0.36f, w * 0.58f, h * 0.40f, w * 0.50f, h * 0.50f)
-            cubicTo(w * 0.58f, h * 0.60f, w * 0.80f, h * 0.64f, w * 0.80f, h - cap)
+            moveTo(w * 0.22f, cap * 0.92f)
+            cubicTo(w * 0.22f, h * 0.34f, w * 0.40f, h * 0.40f, w * 0.50f, h * 0.50f)
+            cubicTo(w * 0.40f, h * 0.60f, w * 0.22f, h * 0.66f, w * 0.22f, h - cap * 0.92f)
+            moveTo(w * 0.78f, cap * 0.92f)
+            cubicTo(w * 0.78f, h * 0.34f, w * 0.60f, h * 0.40f, w * 0.50f, h * 0.50f)
+            cubicTo(w * 0.60f, h * 0.60f, w * 0.78f, h * 0.66f, w * 0.78f, h - cap * 0.92f)
         }
         drawPath(
-            glass, Color.White.copy(alpha = 0.94f),
-            style = Stroke(w * 0.10f, cap = StrokeCap.Round),
+            glass, gradient,
+            style = Stroke(w * 0.11f, cap = StrokeCap.Round),
         )
         val topSand = Path().apply {
-            moveTo(w * 0.30f, h * 0.24f)
-            quadraticBezierTo(w * 0.50f, h * 0.34f, w * 0.70f, h * 0.24f)
+            moveTo(w * 0.32f, h * 0.25f)
+            quadraticBezierTo(w * 0.50f, h * 0.35f, w * 0.68f, h * 0.25f)
             quadraticBezierTo(w * 0.58f, h * 0.42f, w * 0.50f, h * 0.49f)
-            quadraticBezierTo(w * 0.42f, h * 0.42f, w * 0.30f, h * 0.24f)
+            quadraticBezierTo(w * 0.42f, h * 0.42f, w * 0.32f, h * 0.25f)
             close()
         }
-        drawPath(topSand, tint.copy(alpha = 0.92f))
+        drawPath(topSand, gradient)
         drawLine(
-            tint, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.50f, h * 0.70f),
-            w * 0.08f, StrokeCap.Round,
+            gradient, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.50f, h * 0.69f),
+            w * 0.09f, StrokeCap.Round,
         )
         val bottomSand = Path().apply {
-            moveTo(w * 0.29f, h * 0.84f)
-            quadraticBezierTo(w * 0.50f, h * 0.66f, w * 0.71f, h * 0.84f)
-            quadraticBezierTo(w * 0.50f, h * 0.89f, w * 0.29f, h * 0.84f)
+            moveTo(w * 0.30f, h * 0.83f)
+            quadraticBezierTo(w * 0.50f, h * 0.65f, w * 0.70f, h * 0.83f)
+            quadraticBezierTo(w * 0.50f, h * 0.89f, w * 0.30f, h * 0.83f)
             close()
         }
-        drawPath(bottomSand, tint.copy(alpha = 0.92f))
+        drawPath(bottomSand, gradient)
     }
 }

@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -40,6 +42,36 @@ internal fun PanelText(
         text, color = color, fontSize = fontSize,
         lineHeight = fontSize * 1.12f, letterSpacing = letterSpacing,
         fontWeight = fontWeight, maxLines = 1, softWrap = false,
+        overflow = TextOverflow.Ellipsis, modifier = modifier,
+    )
+}
+
+/** Approved pink -> violet -> cyan gradient for the panel info. */
+@Suppress("FunctionNaming", "MagicNumber")
+@Composable
+internal fun GradientPanelText(
+    text: String,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    letterSpacing: TextUnit = 0.sp,
+) {
+    Text(
+        text,
+        style = TextStyle(
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color(0xFFFF7EB6),
+                    Color(0xFFC4B5FD),
+                    Color(0xFF67E8F9),
+                )
+            ),
+            fontSize = fontSize,
+            lineHeight = fontSize * 1.12f,
+            letterSpacing = letterSpacing,
+            fontWeight = fontWeight,
+        ),
+        maxLines = 1, softWrap = false,
         overflow = TextOverflow.Ellipsis, modifier = modifier,
     )
 }
