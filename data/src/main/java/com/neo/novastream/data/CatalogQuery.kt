@@ -2717,6 +2717,39 @@ object CatalogQuery {
         else -> 0
     }
 
+    /**
+     * Measured video bounds for an aspect mode inside a container.
+     * Fit (0) keeps the whole picture inside (bars if needed),
+     * Fill (3) stretches to exactly the container, Zoom (4) keeps
+     * the video aspect and covers the container (edges cropped).
+     * Pure mirror of AspectRatioFrameLayout geometry, unit-tested
+     * so the three modes can never silently collapse to one size.
+     */
+    fun aspectVideoBounds(
+        mode: Int,
+        containerWidth: Int,
+        containerHeight: Int,
+        videoWidth: Int,
+        videoHeight: Int,
+    ): Pair<Int, Int> {
+        if (containerWidth <= 0 || containerHeight <= 0 ||
+            videoWidth <= 0 || videoHeight <= 0
+        ) {
+            return containerWidth.coerceAtLeast(0) to
+                containerHeight.coerceAtLeast(0)
+        }
+        if (mode == 3) return containerWidth to containerHeight
+        val widthScale = containerWidth.toFloat() / videoWidth
+        val heightScale = containerHeight.toFloat() / videoHeight
+        val scale = if (mode == 4) {
+            maxOf(widthScale, heightScale)
+        } else {
+            minOf(widthScale, heightScale)
+        }
+        return (videoWidth * scale).toInt().coerceAtLeast(1) to
+            (videoHeight * scale).toInt().coerceAtLeast(1)
+    }
+
     /** (label, description) for an aspect resize mode toast. */
     fun aspectModeLabel(mode: Int): Pair<String, String> = when (mode) {
         3 -> "Fill" to "Stretch to fill the screen"

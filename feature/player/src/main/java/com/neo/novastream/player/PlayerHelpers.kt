@@ -156,6 +156,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -283,6 +284,59 @@ fun pipAspectRatio(player: ExoPlayer): Rational {
         (vf.width.toFloat() / vf.height.toFloat()).coerceIn(0.42f, 2.39f)
     } else 16f / 9f
     return Rational((ratio * 1000).toInt().coerceAtLeast(1), 1000)
+}
+
+/**
+ * Apply an aspect mode to the REAL video frame, immediately.
+ *
+ * Root cause of "aspect ratio doesn't change the picture"
+ * (Mohammed, v1.2.249): the mode was only written inside the
+ * Compose AndroidView update lambda. That lambda is not a
+ * composition read, so tapping Fit/Fill/Zoom changed the label
+ * and toast but nothing guaranteed the update lambda re-ran --
+ * while paused (position frozen) no incidental recomposition
+ * ever applied it. And if PlayerView's internal video-size
+ * listener had not set the content frame aspect yet, every mode
+ * measured full-screen identically.
+ *
+ * This helper is called from a LaunchedEffect keyed on the mode
+ * and the tracked video aspect, so a tap applies on the next
+ * frame, playing or paused. It also sets the content frame's
+ * aspect ratio explicitly from the player's real video size.
+ */
+private const val ROTATION_QUARTER_TURN = 90
+private const val ROTATION_THREE_QUARTER_TURN = 270
+
+/** Video aspect incl. pixel aspect and unapplied rotation. */
+fun videoAspectOf(size: VideoSize): Float {
+    if (size.width <= 0 || size.height <= 0) return 0f
+    var aspect = size.width.toFloat() / size.height.toFloat() *
+        size.pixelWidthHeightRatio
+    if (size.unappliedRotationDegrees == ROTATION_QUARTER_TURN ||
+        size.unappliedRotationDegrees == ROTATION_THREE_QUARTER_TURN
+    ) {
+        aspect = 1f / aspect
+    }
+    return if (aspect > 0f) aspect else 0f
+}
+
+@androidx.media3.common.util.UnstableApi
+fun applyAspectMode(
+    view: PlayerView,
+    mode: Int,
+    videoAspect: Float,
+) {
+    view.resizeMode = mode
+    val frame = view.findViewById<AspectRatioFrameLayout>(
+        androidx.media3.ui.R.id.exo_content_frame,
+    )
+    if (frame != null) {
+        if (videoAspect > 0f) frame.setAspectRatio(videoAspect)
+        frame.setResizeMode(mode)
+        frame.requestLayout()
+    }
+    view.requestLayout()
+    view.invalidate()
 }
 
 fun Activity.clearAutoPipParams() {

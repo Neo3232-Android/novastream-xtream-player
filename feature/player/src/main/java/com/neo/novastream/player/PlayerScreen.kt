@@ -585,6 +585,14 @@ fun PlayerScreen(
     var inPip by inPipState
     val resizeModeState = remember { mutableIntStateOf(session.resizeMode) }
     var resizeMode by resizeModeState
+    // Real video aspect, tracked ourselves: PlayerView's internal
+    // listener normally sets the content-frame aspect, but if it
+    // has not fired (player swapped/rebuilt, size known before the
+    // view attached) every aspect mode measures full-screen and
+    // Fit/Fill/Zoom look identical. applyAspectMode sets it
+    // explicitly from this value.
+    val videoAspectState = remember { mutableFloatStateOf(0f) }
+    var videoAspect by videoAspectState
     // Held so Screenshot can capture the video surface alone (v1.2.99).
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val speedState = remember { mutableFloatStateOf(session.speed) }
@@ -3801,6 +3809,37 @@ fun PlayerScreen(
     )
     PlayerWatchTogetherSync(refs)
 
+    // Track the real video size (incl. rotation / pixel aspect,
+    // mirroring PlayerView) so the aspect frame always knows the
+    // picture shape, for live, movies and series alike.
+    DisposableEffect(player) {
+        fun publish(size: androidx.media3.common.VideoSize) {
+            val aspect = videoAspectOf(size)
+            if (aspect > 0f) videoAspect = aspect
+        }
+        publish(player.videoSize)
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(
+                videoSize: androidx.media3.common.VideoSize,
+            ) {
+                publish(videoSize)
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    // Apply the aspect mode the moment it changes. Reading
+    // resizeMode/videoAspect as effect keys subscribes this
+    // composition to them, so a tap applies next frame even
+    // while paused -- the old code only wrote the mode inside
+    // the AndroidView update lambda, which no state read
+    // guaranteed would re-run (label/toast changed, picture
+    // did not).
+    LaunchedEffect(resizeMode, videoAspect, playerViewRef) {
+        playerViewRef?.let { applyAspectMode(it, resizeMode, videoAspect) }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -3811,6 +3850,7 @@ fun PlayerScreen(
                 PlayerView(ctx).apply {
                     this.player = player
                     useController = false
+                    applyAspectMode(this, resizeMode, videoAspect)
                     setKeepScreenOn(settings.keepScreenOn)
                     playerViewRef = this
                 }
@@ -3821,7 +3861,7 @@ fun PlayerScreen(
                 // when the player instance actually changed
                 // (rebuild), never per recomposition.
                 if (view.player !== player) view.player = player
-                view.resizeMode = resizeMode
+                applyAspectMode(view, resizeMode, videoAspect)
                 runCatching {
                     val fg = when (subtitleColorName) {
                         "Yellow" -> android.graphics.Color.YELLOW

@@ -108,4 +108,60 @@ class PlayerHomeFixesTest {
         assertEquals("Fill", CatalogQuery.aspectModeLabel(3).first)
         assertEquals("Zoom", CatalogQuery.aspectModeLabel(4).first)
     }
+
+    @Test
+    fun aspectModesProduceDifferentBounds() {
+        // Landscape phone container, 16:9 video.
+        assertEquals(
+            1920 to 1080,
+            CatalogQuery.aspectVideoBounds(0, 2400, 1080, 1920, 1080),
+        )
+        assertEquals(
+            2400 to 1080,
+            CatalogQuery.aspectVideoBounds(3, 2400, 1080, 1920, 1080),
+        )
+        assertEquals(
+            2400 to 1350,
+            CatalogQuery.aspectVideoBounds(4, 2400, 1080, 1920, 1080),
+        )
+        // Portrait container, 16:9 video.
+        assertEquals(
+            1080 to 607,
+            CatalogQuery.aspectVideoBounds(0, 1080, 2400, 1920, 1080),
+        )
+        assertEquals(
+            1080 to 2400,
+            CatalogQuery.aspectVideoBounds(3, 1080, 2400, 1920, 1080),
+        )
+        val portraitZoom =
+            CatalogQuery.aspectVideoBounds(4, 1080, 2400, 1920, 1080)
+        assertEquals(4266, portraitZoom.first)
+        assertEquals(2400, portraitZoom.second)
+        // 4:3 and 2.39:1 in landscape; portrait video in landscape.
+        assertEquals(
+            1440 to 1080,
+            CatalogQuery.aspectVideoBounds(0, 2400, 1080, 1440, 1080),
+        )
+        assertEquals(
+            2400 to 1800,
+            CatalogQuery.aspectVideoBounds(4, 2400, 1080, 1440, 1080),
+        )
+        assertEquals(
+            2400 to 1004,
+            CatalogQuery.aspectVideoBounds(0, 2400, 1080, 2390, 1000),
+        )
+        assertEquals(
+            607 to 1080,
+            CatalogQuery.aspectVideoBounds(0, 2400, 1080, 1080, 1920),
+        )
+        assertEquals(
+            2400 to 4266,
+            CatalogQuery.aspectVideoBounds(4, 2400, 1080, 1080, 1920),
+        )
+        // Every mode distinct for a mismatched container/video.
+        val modes = listOf(0, 3, 4).map {
+            CatalogQuery.aspectVideoBounds(it, 2400, 1080, 1920, 1080)
+        }
+        assertEquals(3, modes.toSet().size)
+    }
 }
