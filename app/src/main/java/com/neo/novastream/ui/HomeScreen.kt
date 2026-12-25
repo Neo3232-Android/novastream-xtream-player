@@ -1,6 +1,7 @@
 package com.neo.novastream.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.HorizontalPager
@@ -180,7 +181,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -700,11 +708,18 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(NovaColors.Violet.copy(alpha = 0.10f)),
-                )
+                        .height(42.dp)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.Violet.copy(alpha = 0.10f)),
+                    )
+                }
             }
         }
 
@@ -813,23 +828,6 @@ fun HomeScreen(
                         GlassButton(text = L10n.t("Retry"), onClick = { vm.refreshCatalog() }, small = true, compact = true)
                     }
                 }
-            }
-        }
-
-        if (catalog != null && catalog.fetchedAt > 0) {
-            item(key = "home_catalog_updated", contentType = "home") {
-                val nextAuto = CatalogQuery.nextAutoRefreshAt(
-                    state.settings.autoRefresh, catalog.fetchedAt
-                )
-                Text(
-                    "Catalog updated " + formatCatalogTimestamp(catalog.fetchedAt) +
-                        if (nextAuto != null) {
-                            " \u00b7 Auto-refresh " + formatCatalogTimestamp(nextAuto)
-                        } else " \u00b7 Manual refresh only",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                )
             }
         }
 
@@ -2263,11 +2261,11 @@ internal fun HomeQuickPill(
 }
 
 /**
- * Approved 2026-12-25 slim account/counts line above Featured:
- * one dark-glass pill, Nebula gradient border, each info its own
- * tinted segment with hairline dividers so every value is
- * distinguishable without clutter. Counts tap through to their
- * section, exactly like the old count cards did.
+ * Approved 2026-12-25 compact account/counts line above Featured.
+ * One slim dark-glass pill with no segment boxes: status, smooth
+ * sand-clock expiry, then Live/Movies/Series counts. Type is sized
+ * from the actual localized text and available width, so the whole
+ * line fits on one row instead of clipping a fixed-weight segment.
  */
 @Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
@@ -2277,127 +2275,196 @@ internal fun HomeAccountLine(
     onSection: (Section) -> Unit,
 ) {
     val shape = RoundedCornerShape(50)
+    val active = account?.status?.contains("active", ignoreCase = true) == true
+    val statusText = L10n.t(
+        account?.status?.replaceFirstChar { it.uppercase() }
+            ?.ifBlank { "Unknown" } ?: "Unknown"
+    ) + if (account?.isTrial == true) " · trial" else ""
+    val expiryDays = account?.takeIf { it.expDate > 0 }?.let {
+        ((it.expDate * 1000L - System.currentTimeMillis()) / 86_400_000L).toInt()
+    }
+    val expiryText = when {
+        expiryDays == null -> "∞"
+        expiryDays < 0 -> L10n.t("Expired")
+        else -> "${expiryDays}d"
+    }
+    val expiryDescription = if (account != null && account.expDate > 0) {
+        L10n.t("Expires: ${formatEpochDate(account.expDate)}")
+    } else {
+        L10n.t("Unlimited")
+    }
+    val countTexts = listOf(counts.first, counts.second, counts.third).map {
+        java.lang.String.format(java.util.Locale.US, "%,d", it)
+    }
+    val countLabels = listOf("Live", "Movies", "Series").map { L10n.t(it) }
+    val fontScale = LocalDensity.current.fontScale
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+            .height(42.dp)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        // Fit the whole line on one row at any width/font scale:
-        // shrink type proportionally instead of clipping a segment.
-        val fit = (maxWidth.value / 372f).coerceIn(0.78f, 1.08f)
-        val fontSize = (12.5f * fit).sp
+        val textUnits = estimateAccountLineUnits(
+            listOf(statusText, expiryText) +
+                countTexts.zip(countLabels) { count, label -> "$count $label" }
+        )
+        // 81dp is the pill padding, status dot, sand clock, four
+        // hairlines and the small breathing room inside each group.
+        val fittedFont = ((maxWidth.value - 81f) / (textUnits * fontScale))
+            .coerceIn(8.5f, 12.5f).sp
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(32.dp)
                 .clip(shape)
                 .background(NovaColors.InkCard.copy(alpha = 0.72f))
+                .background(NovaColors.auroraButtonFill)
                 .border(
                     1.2.dp,
                     Brush.horizontalGradient(
                         listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan)
                     ),
                     shape,
-                ),
+                )
+                .padding(horizontal = 9.dp),
         ) {
-            val active = account?.status?.contains("active", ignoreCase = true) == true
-            AccountSegment(
-                weight = 1.02f,
-                tint = if (active) Color(0xFF34D399) else NovaColors.Gold,
-                fontSize = fontSize,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (active) Color(0xFF34D399) else NovaColors.Gold
-                        ),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    L10n.t(
-                        account?.status?.replaceFirstChar { it.uppercase() }
-                            ?.ifBlank { "Unknown" } ?: "Unknown"
-                    ) + if (account?.isTrial == true) " · trial" else "",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = fontSize,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            AccountStatusGroup(active, statusText, fittedFont)
             SegmentDivider()
-            AccountSegment(
-                weight = 1.58f,
+            AccountExpiryGroup(expiryText, expiryDescription, expiryDays, fittedFont)
+            SegmentDivider()
+            CountSegment(
+                countText = countTexts[0],
+                label = countLabels[0],
+                tint = NovaColors.Magenta,
+                fontSize = fittedFont,
+            ) { onSection(Section.LIVE) }
+            SegmentDivider()
+            CountSegment(
+                countText = countTexts[1],
+                label = countLabels[1],
                 tint = NovaColors.Violet,
-                fontSize = fontSize,
-            ) {
-                Text(
-                    L10n.t("Exp") + " ",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = fontSize,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    if (account != null && account.expDate > 0) {
-                        formatEpochDate(account.expDate)
-                    } else {
-                        L10n.t("Unlimited")
-                    },
-                    color = NovaColors.Violet,
-                    fontSize = fontSize,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+                fontSize = fittedFont,
+            ) { onSection(Section.VOD) }
             SegmentDivider()
-            CountSegment(counts.first, "Live", NovaColors.Magenta, 1.38f, fontSize) {
-                onSection(Section.LIVE)
-            }
-            SegmentDivider()
-            CountSegment(counts.second, "Movies", NovaColors.Violet, 1.58f, fontSize) {
-                onSection(Section.VOD)
-            }
-            SegmentDivider()
-            CountSegment(counts.third, "Series", NovaColors.Cyan, 1.48f, fontSize) {
-                onSection(Section.SERIES)
-            }
+            CountSegment(
+                countText = countTexts[2],
+                label = countLabels[2],
+                tint = NovaColors.Cyan,
+                fontSize = fittedFont,
+            ) { onSection(Section.SERIES) }
         }
     }
 }
 
 @Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
-private fun RowScope.AccountSegment(
-    weight: Float,
-    tint: Color,
+private fun AccountStatusGroup(
+    active: Boolean,
+    statusText: String,
     fontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    AccountInfoGroup(description = statusText) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(if (active) Color(0xFF34D399) else NovaColors.Gold),
+        )
+        Spacer(Modifier.width(5.dp))
+        AccountLineText(
+            text = statusText,
+            color = Color.White,
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
+@Composable
+private fun AccountExpiryGroup(
+    expiryText: String,
+    expiryDescription: String,
+    expiryDays: Int?,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val tint = if ((expiryDays ?: 0) < 0) Color(0xFFFF6B81) else Color(0xFFF5B544)
+    AccountInfoGroup(description = expiryDescription) {
+        SandClockIcon(tint = tint)
+        Spacer(Modifier.width(4.dp))
+        AccountLineText(
+            text = expiryText,
+            color = tint,
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
+
+@Suppress("MagicNumber")
+private fun estimateAccountLineUnits(texts: List<String>): Float =
+    texts.sumOf { text ->
+        text.sumOf { char ->
+            when {
+                char.isDigit() -> 0.56
+                char == ' ' -> 0.30
+                char == ',' || char == '.' || char == '·' -> 0.28
+                char.isUpperCase() -> 0.68
+                char.code in 0x0600..0x06FF -> 0.58
+                else -> 0.52
+            }
+        }
+    }.toFloat().coerceAtLeast(1f)
+
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
+@Composable
+private fun AccountInfoGroup(
+    description: String,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = Modifier
-            .weight(weight)
             .fillMaxHeight()
-            .background(tint.copy(alpha = 0.13f))
-            .padding(horizontal = 4.dp),
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+            }
+            .padding(horizontal = 3.dp),
         content = content,
     )
 }
 
 @Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
 @Composable
-private fun RowScope.CountSegment(
-    count: Int,
+private fun AccountLineText(
+    text: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight,
+) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = fontSize,
+        lineHeight = fontSize,
+        letterSpacing = 0.sp,
+        fontWeight = fontWeight,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
+@Composable
+private fun CountSegment(
+    countText: String,
     label: String,
     tint: Color,
-    weight: Float,
     fontSize: androidx.compose.ui.unit.TextUnit,
     onClick: () -> Unit,
 ) {
@@ -2405,32 +2472,26 @@ private fun RowScope.CountSegment(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = Modifier
-            .weight(weight)
             .fillMaxHeight()
-            .background(tint.copy(alpha = 0.13f))
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = L10n.t(label)
+                contentDescription = label
             }
             .clickable { onClick() }
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 3.dp),
     ) {
-        Text(
-            java.lang.String.format(java.util.Locale.US, "%,d", count),
-            color = MaterialTheme.colorScheme.onSurface,
+        AccountLineText(
+            text = countText,
+            color = Color.White,
             fontSize = fontSize,
             fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            softWrap = false,
         )
         Spacer(Modifier.width(4.dp))
-        Text(
-            L10n.t(label),
+        AccountLineText(
+            text = label,
             color = tint,
             fontSize = fontSize,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
         )
     }
 }
@@ -2441,9 +2502,83 @@ private fun SegmentDivider() {
     Box(
         modifier = Modifier
             .width(1.dp)
-            .fillMaxHeight(0.55f)
+            .height(16.dp)
             .background(Color.White.copy(alpha = 0.18f)),
     )
+}
+
+/** Smooth curved sand clock: no sharp X-shaped glass edges. */
+@Suppress("FunctionNaming", "MagicNumber") // Compose convention + approved preview dimensions
+@Composable
+private fun SandClockIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(width = 13.dp, height = 15.dp)) {
+        val w = size.width
+        val h = size.height
+        val capHeight = h * 0.13f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.08f, 0f),
+            size = Size(w * 0.84f, capHeight),
+            cornerRadius = CornerRadius(capHeight / 2f, capHeight / 2f),
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.08f, h - capHeight),
+            size = Size(w * 0.84f, capHeight),
+            cornerRadius = CornerRadius(capHeight / 2f, capHeight / 2f),
+        )
+        val glass = Path().apply {
+            moveTo(w * 0.20f, capHeight)
+            cubicTo(
+                w * 0.20f, h * 0.36f,
+                w * 0.42f, h * 0.40f,
+                w * 0.50f, h * 0.50f,
+            )
+            cubicTo(
+                w * 0.42f, h * 0.60f,
+                w * 0.20f, h * 0.64f,
+                w * 0.20f, h - capHeight,
+            )
+            moveTo(w * 0.80f, capHeight)
+            cubicTo(
+                w * 0.80f, h * 0.36f,
+                w * 0.58f, h * 0.40f,
+                w * 0.50f, h * 0.50f,
+            )
+            cubicTo(
+                w * 0.58f, h * 0.60f,
+                w * 0.80f, h * 0.64f,
+                w * 0.80f, h - capHeight,
+            )
+        }
+        drawPath(
+            path = glass,
+            color = Color.White.copy(alpha = 0.94f),
+            style = Stroke(width = w * 0.10f, cap = StrokeCap.Round),
+        )
+        val topSand = Path().apply {
+            moveTo(w * 0.30f, h * 0.24f)
+            quadraticBezierTo(w * 0.50f, h * 0.34f, w * 0.70f, h * 0.24f)
+            quadraticBezierTo(w * 0.58f, h * 0.42f, w * 0.50f, h * 0.49f)
+            quadraticBezierTo(w * 0.42f, h * 0.42f, w * 0.30f, h * 0.24f)
+            close()
+        }
+        drawPath(topSand, tint.copy(alpha = 0.92f))
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.52f),
+            end = Offset(w * 0.50f, h * 0.70f),
+            strokeWidth = w * 0.08f,
+            cap = StrokeCap.Round,
+        )
+        val bottomSand = Path().apply {
+            moveTo(w * 0.29f, h * 0.84f)
+            quadraticBezierTo(w * 0.50f, h * 0.66f, w * 0.71f, h * 0.84f)
+            quadraticBezierTo(w * 0.50f, h * 0.89f, w * 0.29f, h * 0.84f)
+            close()
+        }
+        drawPath(bottomSand, tint.copy(alpha = 0.92f))
+    }
 }
 
 

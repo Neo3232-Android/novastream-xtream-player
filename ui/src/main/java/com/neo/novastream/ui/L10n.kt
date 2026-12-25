@@ -409,7 +409,6 @@ object L10n {
         "Chosen folder" to "المجلد المختار",
         "Wi-Fi-only downloads" to "التنزيل عبر Wi-Fi فقط",
         "Speed limit" to "حد السرعة",
-        "Exp" to "ينتهي",
         "Unlimited" to "غير محدود",
         "Download folder" to "مجلد التنزيل",
         "Export diagnostics for support" to "تصدير التشخيصات للدعم",
