@@ -238,6 +238,17 @@ object BackdropArt {
         }
     }
 
+    /**
+     * Blocking resolve on the caller's (IO) thread, reusing the
+     * exact visible-card chain, for the Canonical Art Record
+     * shadow resolver (batch 1). Does not touch the 600-entry
+     * cache or its persist: the record store is its own home.
+     * Transient failures stay TransientFailure, never a miss.
+     */
+    fun resolveBlocking(item: StreamItem): FetchResult =
+        runCatching { fetchArt(item) }
+            .getOrElse { FetchResult.TransientFailure }
+
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 

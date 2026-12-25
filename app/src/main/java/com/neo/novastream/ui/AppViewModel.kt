@@ -3196,6 +3196,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (_state.value.catalog === catalog) {
                         RatingPrefetch.enqueue(plan)
                     }
+                    // Canonical Art Record batch 1/6 (shadow):
+                    // records fill behind the existing UI,
+                    // nothing paints from them yet. Priority =
+                    // Featured/Home rows, then Continue/My List
+                    // resolved to their exact catalog copies,
+                    // then catalog order. Same idle + Data-saver
+                    // gates as rating prefetch; UI unchanged.
+                    val artPlan = withContext(Dispatchers.Default) {
+                        val wanted = HashSet<String>()
+                        allContinue.filter {
+                            it.profileId == profileId &&
+                                it.itemId.isNotBlank()
+                        }.forEach {
+                            wanted += "${it.type}_${it.itemId}"
+                        }
+                        allFavorites.filter {
+                            it.profileId == profileId &&
+                                it.itemId.isNotBlank()
+                        }.forEach {
+                            wanted += "${it.type}_${it.itemId}"
+                        }
+                        val saved = if (wanted.isEmpty()) {
+                            emptyList()
+                        } else {
+                            (catalog.vod + catalog.series).filter {
+                                "${it.type}_${it.id}" in wanted
+                            }
+                        }
+                        com.neo.novastream.data.ArtRecords.plan(
+                            priority = priority + saved,
+                            vod = catalog.vod,
+                            series = catalog.series,
+                            profileId = profileId,
+                        )
+                    }
+                    if (_state.value.catalog === catalog) {
+                        com.neo.novastream.data.ArtRecordResolver
+                            .enqueue(
+                                getApplication<Application>(),
+                                profileId,
+                                artPlan,
+                            )
+                    }
                     // Cold-scroll poster prewarm (v1.2.221):
                     // first Movies/Series screenfuls decode
                     // into Coil memory cache while idle, so
