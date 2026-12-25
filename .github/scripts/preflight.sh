@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Preflight before push (Mohammed, 2026-12-25): run the exact
+# checks that kept failing CI, locally, in seconds -- as
+# warnings where they are style/guard noise, hard failures only
+# for real breakage. Honest limit: this VM cannot compile
+# Android (no SDK/Gradle daemon loopback), so compile/unit/lint
+# proof still comes from the one CI run; everything below is
+# what can be proven before spending that run.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+fail=0
+warn() { echo "WARN: $*"; }
+err() { echo "FAIL: $*"; fail=1; }
+
+echo "== diff audit =="
+git diff --stat HEAD 2>/dev/null | tail -5
+git status --short | head -20
+
+echo "== version bump =="
+grep -E 'versionCode|versionName' app/build.gradle.kts | head -2
+
+echo "== dead L10n keys (the f3f6ad1 failure) =="
+python3 - <<'PY'
+import pathlib, re, sys
+root = pathlib.Path('.')
+l10n = (root/'ui/src/main/java/com/neo/novastream/ui/L10n.kt').read_text()
+keys = re.findall(r'^\s*"((?:[^"\\]|\\.)*)" to ', l10n, re.M)
+literals = set()
+for f in root.rglob('*.kt'):
+    if '/build/' in str(f) or f.name == 'L10n.kt':
+        continue
+    if 'src/main' not in str(f):
+        continue
+    src = f.read_text(errors='ignore')
+    literals.update(re.findall(r'"((?:[^"\\\n]|\\.)*)"', src))
+    for a, b in re.findall(r'"((?:[^"\\\n]|\\.)*)"\s*\+\s*\n?\s*"((?:[^"\\\n]|\\.)*)"', src):
+        literals.add(a + b)
+# Only warn on keys added in the last commit range if possible.
+import subprocess
+try:
+    added = subprocess.run(
+        ['git', 'diff', 'HEAD~1', 'HEAD', '--',
+         'ui/src/main/java/com/neo/novastream/ui/L10n.kt'],
+        capture_output=True, text=True, timeout=10,
+    ).stdout
+    new_keys = re.findall(r'^\+\s*"((?:[^"\\]|\\.)*)" to ', added, re.M)
+except Exception:
+    new_keys = []
+dead = [k for k in new_keys if k not in literals]
+for k in dead:
+    print(f"WARN: new L10n key not found as literal: {k}")
+if not dead:
+    print("new L10n keys all used as literals")
+PY
+
+echo "== detekt shape warnings (never block) =="
+python3 - <<'PY'
+import pathlib, re
+import subprocess
+changed = subprocess.run(
+    ['git', 'diff', '--name-only', 'HEAD'],
+    capture_output=True, text=True,
+).stdout.splitlines()
+changed += subprocess.run(
+    ['git', 'ls-files', '--others', '--exclude-standard'],
+    capture_output=True, text=True,
+).stdout.splitlines()
+for name in changed:
+    f = pathlib.Path(name)
+    if f.suffix != '.kt' or 'src/main' not in str(f) or not f.exists():
+        continue
+    src = f.read_text(errors='ignore')
+    funcs = len(re.findall(r'^\s*(?:private |internal )?fun ', src, re.M))
+    if funcs > 11:
+        print(f"WARN: {f} has {funcs} functions (detekt warns)")
+PY
+
+echo "== forbidden patterns =="
+if grep -RIn 'UPDATE_PACKAGES_WITHOUT_USER_ACTION' app/src/main feature --include='*.kt' --include='*.xml' | grep -v 'never\|Never\|removed\|Removed\|No UPDATE\|<!--'; then
+  err "silent-install permission present"
+fi
+if grep -RIn 'versionName = "1.2.' app/build.gradle.kts >/dev/null; then
+  echo "version present"
+else
+  err "versionName missing"
+fi
+
+echo "== workflow yaml =="
+python3 -c 'import yaml,sys; yaml.safe_load(open(".github/workflows/android.yml")); print("yaml ok")' || err "workflow yaml invalid"
+
+if [ "$fail" -ne 0 ]; then
+  echo "PREFLIGHT FAILED"
+  exit 1
+fi
+echo "PREFLIGHT OK (warnings above do not block)"

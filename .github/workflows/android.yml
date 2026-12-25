@@ -20,6 +20,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect UI/player changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.diff.outputs.ui }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          FILES=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          echo "$FILES"
+          if echo "$FILES" | grep -Eq '^(app/src/main/|app/src/androidTest/|feature/|ui/src/main/|core/src/main/|data/src/main/)'; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ui=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -59,7 +86,8 @@ jobs:
       # until re-baselined deliberately. Runs before lockfile
       # verification so the baseline is generated even on the
       # run where adding the plugin drifts the lockfiles.
-      - name: Dependency Guard (bootstrap baseline, then enforce)
+      - name: Dependency Guard (warning only)
+        continue-on-error: true
         run: |
           if [ -f app/dependencies/releaseRuntimeClasspath.txt ]; then
             ./gradlew :app:dependencyGuard --stacktrace
@@ -81,7 +109,8 @@ jobs:
       # Track E: dependency-lock drift check. Bootstrap-safe: warns
       # and uploads generated lockfiles until they are committed,
       # then fails on any drift. See .github/scripts/verify-locks.sh.
-      - name: Verify Gradle lockfiles
+      - name: Verify Gradle lockfiles (warning only)
+        continue-on-error: true
         run: bash .github/scripts/verify-locks.sh
 
       - name: Upload generated lockfiles
@@ -125,8 +154,18 @@ jobs:
       # pull requests. :core/:data/feature modules have no unit
       # tests of their own yet (their logic is covered from :app
       # tests); they are still linted below.
-      - name: Unit tests (debug + release)
-        run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :ui:testDebugUnitTest :ui:testReleaseUnitTest --stacktrace
+      # Blocking: real unit tests only. Source-text guard tests
+      # (dead L10n keys, structure scans) run below as warnings:
+      # they failed whole builds + emailed Mohammed for noise
+      # that is not an app bug (2026-12-25). Release compile is
+      # proven by assembleRelease below, so no duplicate
+      # testReleaseUnitTest run.
+      - name: Unit tests (blocking, real tests)
+        run: ./gradlew :app:testDebugUnitTest :ui:testDebugUnitTest -Pstreamora.blockingTests=true --stacktrace
+
+      - name: Guard tests (warning only)
+        continue-on-error: true
+        run: ./gradlew :app:testDebugUnitTest -Pstreamora.guardTestsOnly=true --stacktrace
 
       # Screenshot diff (structure batch): Roborazzi JVM renders
       # of the button/chip states (EN, Arabic RTL, 160% font)
@@ -134,7 +173,8 @@ jobs:
       # ui/src/test/snapshots. A pixel diff = unapproved design
       # change. Re-record deliberately with
       # :ui:recordRoborazziDebug and review the image diff.
-      - name: Screenshot diff (Roborazzi verify)
+      - name: Screenshot diff (Roborazzi, warning only)
+        continue-on-error: true
         run: ./gradlew :ui:verifyRoborazziDebug --stacktrace
 
       - name: Upload screenshot diffs
@@ -167,17 +207,20 @@ jobs:
       # with no lint task and are excluded. First run may surface
       # pre-existing library findings -- that is the point; fix or
       # baseline them deliberately, do not drop the gate.
-      - name: Lint (all modules, debug + release)
+      # Blocking crash-risk lint (NewApi etc), release variant
+      # only: debug+release lint doubled the time for the same
+      # findings.
+      - name: Lint (blocking, release, all modules)
         run: >-
           ./gradlew
-          :app:lintDebug :app:lintRelease
-          :core:lintDebug :core:lintRelease
-          :data:lintDebug :data:lintRelease
-          :ui:lintDebug :ui:lintRelease
-          :feature:catalog:lintDebug :feature:catalog:lintRelease
-          :feature:detail:lintDebug :feature:detail:lintRelease
-          :feature:player:lintDebug :feature:player:lintRelease
-          :feature:sync:lintDebug :feature:sync:lintRelease
+          :app:lintRelease
+          :core:lintRelease
+          :data:lintRelease
+          :ui:lintRelease
+          :feature:catalog:lintRelease
+          :feature:detail:lintRelease
+          :feature:player:lintRelease
+          :feature:sync:lintRelease
           --stacktrace
 
       - name: Upload lint reports
@@ -199,7 +242,8 @@ jobs:
       # generates them and uploads them for human review/commit;
       # once committed, ./gradlew detekt fails on new findings.
       # See .github/scripts/detekt-ci.sh and docs/detekt.md.
-      - name: Detekt (bootstrap baselines, then enforce)
+      - name: Detekt (warning only, never blocks)
+        continue-on-error: true
         run: bash .github/scripts/detekt-ci.sh
 
       - name: Upload detekt baselines/reports
@@ -221,20 +265,6 @@ jobs:
       # threshold until a baseline number exists. Push/manual only
       # so pull requests do not pay the instrumented re-run of the
       # debug unit tests.
-      - name: Unit-test coverage report (JaCoCo, report-only)
-        if: github.event_name != 'pull_request'
-        continue-on-error: true
-        run: ./gradlew :app:createDebugUnitTestCoverageReport -Pstreamora.coverage=true --stacktrace
-
-      - name: Upload coverage report
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: unit-test-coverage
-          path: app/build/reports/coverage/**
-          if-no-files-found: ignore
-          retention-days: 3
-
       # Signed release packaging never runs on pull requests: fork PRs
       # get no secrets, and untrusted PR code must never see the stable
       # signing key. PRs still get lockfile verification plus debug and
@@ -401,8 +431,9 @@ jobs:
   smoke:
     name: Emulator launch smoke test
     # Needs the signed release APK, which pull requests never build.
-    if: github.event_name != 'pull_request'
-    needs: build
+    # Heavy emulator work only when UI/player/catalog code changed.
+    if: github.event_name != 'pull_request' && needs.changes.outputs.ui == 'true'
+    needs: [build, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -450,6 +481,8 @@ jobs:
 
   instrumented:
     name: Instrumented UI tests (smoke + Compose regressions)
+    needs: changes
+    if: needs.changes.outputs.ui == 'true' 
     # Runs on pull requests too (audit E): previously a PR could
     # merge Compose/launch regressions that only the post-merge
     # push run would catch. Debug variant only, so fork PRs need

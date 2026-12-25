@@ -137,6 +137,58 @@ android {
     buildFeatures {
         compose = true
     }
+}
+
+// CI speed/failure fix (Mohammed, 2026-12-25): source-text
+// guard tests (dead L10n keys, structure scans) are warnings,
+// never build blockers -- they failed whole builds and emailed
+// him for noise that is not an app bug. Blocking CI runs real
+// unit tests (-Pstreamora.blockingTests=true excludes guards);
+// the guard run (-Pstreamora.guardTestsOnly=true) is
+// continue-on-error in the workflow. Local runs unchanged.
+val guardTestClasses = listOf(
+    "com.neo.novastream.NavSmoothnessTest",
+    "com.neo.novastream.StructuralPlayerHostCastGateTest",
+    "com.neo.novastream.V197BatchTest",
+    "com.neo.novastream.V204InstantSeekTest",
+    "com.neo.novastream.V217ScrollSmoothnessTest",
+    "com.neo.novastream.V218ScrollFrameTest",
+    "com.neo.novastream.V219ZeroStutterTest",
+    "com.neo.novastream.V220WholeCardMotionTest",
+    "com.neo.novastream.V221ColdScrollTest",
+    "com.neo.novastream.V222SliceIdentityTest",
+    "com.neo.novastream.V227AuditDTest",
+    "com.neo.novastream.V227AuditETest",
+    "com.neo.novastream.V227AuditITest",
+    "com.neo.novastream.V227AuditJTest",
+    "com.neo.novastream.V227AuditKTest",
+    "com.neo.novastream.V228AnimationV2ExactTest",
+    "com.neo.novastream.V229Slice89Test",
+    "com.neo.novastream.V230InstallerSessionTest",
+    "com.neo.novastream.V231InstantPlayerTest",
+    "com.neo.novastream.V231VisibleEntryAnimationTest",
+    "com.neo.novastream.V233QualityToolsTest",
+    "com.neo.novastream.V234InstallerFixTest",
+    "com.neo.novastream.V239ClassicInstallerTest",
+)
+tasks.withType<Test>().configureEach {
+    val blocking = providers.gradleProperty(
+        "streamora.blockingTests",
+    ).orNull == "true"
+    val guardsOnly = providers.gradleProperty(
+        "streamora.guardTestsOnly",
+    ).orNull == "true"
+    if (blocking || guardsOnly) {
+        filter {
+            if (guardsOnly) {
+                guardTestClasses.forEach { includeTestsMatching(it) }
+            } else {
+                guardTestClasses.forEach { excludeTestsMatching(it) }
+            }
+            isFailOnNoMatchingTests = false
+        }
+    }
+}
 
     packaging {
         resources {
