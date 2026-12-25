@@ -618,11 +618,7 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                 }
                                 Text(
                                     L10n.t(
-                                        "Use \u201cAdd TV by address\u201d " +
-                                            "when search can't see " +
-                                            "your TV — different " +
-                                            "band, guest Wi-Fi, or " +
-                                            "a separate network.",
+                                        "Use \u201cAdd TV by address\u201d when search can't see your TV — different band, guest Wi-Fi, or a separate network.",
                                     ),
                                     style = MaterialTheme.typography
                                         .bodySmall,

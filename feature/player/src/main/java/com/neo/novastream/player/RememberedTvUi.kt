@@ -358,9 +358,7 @@ fun ManualTvCard(
             )
             Text(
                 L10n.t(
-                    "Find it on the TV: Settings > Network > " +
-                        "IP address. Type it once — Streamora " +
-                        "remembers it.",
+                    "Find it on the TV: Settings > Network > IP address. Type it once — Streamora remembers it.",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = NovaColors.TextSecondary,

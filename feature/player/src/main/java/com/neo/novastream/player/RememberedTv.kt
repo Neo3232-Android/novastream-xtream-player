@@ -143,16 +143,9 @@ object RememberedTv {
 
         /** Plain guidance for the first failing step, or "". */
         fun guidance(): String = when {
-            !found -> "Can't find your TV at that address. " +
-                "Check the address on the TV and that the TV is on."
-            !commands -> "Found your TV, but commands can't reach " +
-                "it. Your router may be blocking devices from " +
-                "talking to each other."
-            !fetch -> "Your router may separate 2.4GHz and 5GHz, " +
-                "or AP / client isolation is on. Turn isolation " +
-                "off and allow both bands to talk to each other, " +
-                "then check again. Streamora can't override " +
-                "router isolation."
+            !found -> "Can't find your TV at that address. Check the address on the TV and that the TV is on."
+            !commands -> "Found your TV, but commands can't reach it. Your router may be blocking devices from talking to each other."
+            !fetch -> "Your router may separate 2.4GHz and 5GHz, or AP / client isolation is on. Turn isolation off and allow both bands to talk to each other, then check again. Streamora can't override router isolation."
             else -> "All good — ready to cast."
         }
     }
