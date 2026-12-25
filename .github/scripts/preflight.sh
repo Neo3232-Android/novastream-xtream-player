@@ -98,6 +98,21 @@ for name in ['app/build.gradle.kts', 'build.gradle.kts']:
         sys.exit(1)
 PYEOF
 [ $? -ne 0 ] && err "gradle brace imbalance"
+# b3460e3 lesson: total brace balance was 0 yet packaging{} sat
+# OUTSIDE android{} (misplaced brace). Check block order/indent.
+python3 - <<'PYEOF'
+import pathlib, sys
+lines = pathlib.Path('app/build.gradle.kts').read_text().splitlines()
+def find(text):
+    return next((i for i, l in enumerate(lines) if text in l), -1)
+bf, pk, guard = find('buildFeatures {'), find('packaging {'), find('val guardTestClasses')
+ok = 0 <= bf < pk and lines[pk].startswith('    packaging')
+if guard != -1:
+    ok = ok and pk < guard
+print('android block order ok' if ok else 'FAIL: packaging outside android block')
+sys.exit(0 if ok else 1)
+PYEOF
+[ $? -ne 0 ] && err "packaging block outside android block"
 
 echo "== workflow yaml =="
 python3 -c 'import yaml,sys; yaml.safe_load(open(".github/workflows/android.yml")); print("yaml ok")' || err "workflow yaml invalid"
