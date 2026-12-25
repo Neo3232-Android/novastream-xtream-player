@@ -53,18 +53,18 @@ class FeaturedGlowTest {
     }
 
     @Test
-    fun `no perimeter strokes and no scroll gate in the glow source`() {
-        // The v1.2.255 contour lines came from perimeter strokes;
-        // the scroll fade came from ScrollGate dimming. Neither
-        // may come back: light is a pre-blurred cached bitmap.
+    fun `featured runs on the effects engine - no strokes no scroll gate`() {
+        // v1.2.255 contour lines (perimeter strokes) and the
+        // v1.2.256 clipped band (bright bitmap edge) may not
+        // return: Featured is a thin preset over the engine.
         val path = "app/src/main/java/com/neo/novastream/ui/FeaturedGlow.kt"
         val candidates = listOf(File(path), File("../$path"), File("../../$path"))
         val source = candidates.first { it.exists() }.readText()
         assertFalse(source.contains("drawRoundRect"))
         assertFalse(source.contains("ScrollGate"))
         assertFalse(source.contains("Stroke("))
-        assertTrue(source.contains("createScaledBitmap"))
-        assertTrue(source.contains("asImageBitmap"))
+        assertTrue(source.contains("EffectPresets.ambientRays"))
+        assertTrue(source.contains("ambientEffect"))
     }
 
     @Test

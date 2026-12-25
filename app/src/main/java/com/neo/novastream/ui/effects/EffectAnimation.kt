@@ -1,0 +1,152 @@
+package com.neo.novastream.ui.effects
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.PI
+import kotlin.math.sin
+
+// Effects-engine animation core (Mohammed, 2026-12-25):
+// animations belong in the engine from day one. One clock,
+// easing/spring presets, breathing/drift/colour travel/sheen
+// phases, touch press/drag/release, entrance and carousel
+// transitions. Everything is read in the draw phase only, so
+// animating light never recomposes layout and never touches
+// Animation v2 card bounce or scroll smoothness.
+//
+// Pause rules: the clock runs only while composed AND the
+// lifecycle is RESUMED (off-screen/background = no work).
+// Animations-off or data-saver = static balanced light.
+// Scrolling NEVER fades the light (v1.2.255 complaint).
+
+/** Easing presets shared by every effect. */
+object EffectEasing {
+    /** Gentle in/out for breathing and drift. */
+    fun smooth(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    /** Fast start, soft landing for blooms and entrances. */
+    fun bloom(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return 1f - (1f - x) * (1f - x) * (1f - x)
+    }
+
+    /** 0..1 breathing wave from a 0..1 phase. */
+    fun breath(phase: Float): Float =
+        0.5f + 0.5f * sin(phase * 2f * PI.toFloat() - PI.toFloat() / 2f)
+}
+
+/** Spring presets: touch settle and entrance feel. */
+object EffectSprings {
+    fun <T> touch() = spring<T>(
+        dampingRatio = 0.72f,
+        stiffness = Spring.StiffnessMediumLow,
+    )
+
+    fun <T> entrance() = spring<T>(
+        dampingRatio = 0.8f,
+        stiffness = Spring.StiffnessLow,
+    )
+
+    fun <T> settle() = tween<T>(560, easing = FastOutSlowInEasing)
+}
+
+/**
+ * Live animation state for one effect instance. All values
+ * are snapshot floats read inside drawBehind, so updates
+ * invalidate drawing only -- never composition or layout.
+ */
+class EffectAnimationState internal constructor(
+    private val spec: EffectSpec,
+    private val motion: Boolean,
+) {
+    /** Seconds since start; frozen when motion is off. */
+    var timeSeconds by mutableFloatStateOf(0f)
+        internal set
+
+    /** Entrance 0..1 (fade/rise-in, never a pop). */
+    val entrance = Animatable(if (motion) 0f else 1f)
+
+    /** Touch bloom 0..1: press blooms, release settles. */
+    val bloom = Animatable(0f)
+    val touchX = Animatable(0.5f)
+    val touchY = Animatable(0.35f)
+
+    val breathPhase: Float
+        get() = if (motion) {
+            (timeSeconds * 1000f / spec.breathPeriodMs) % 1f
+        } else {
+            0.25f
+        }
+
+    val breath: Float get() = EffectEasing.breath(breathPhase)
+
+    val driftPhase: Float
+        get() = if (motion) {
+            (timeSeconds * 1000f / spec.driftPeriodMs) % 1f
+        } else {
+            0f
+        }
+
+    /** Sheen sweep position 0..1, looping with a rest gap. */
+    val sheenPhase: Float
+        get() = if (motion) {
+            (timeSeconds * 1000f / spec.sheenPeriodMs) % 1f
+        } else {
+            2f // parked off-card: no sheen when static
+        }
+}
+
+/**
+ * Remember + drive an [EffectAnimationState]: entrance on
+ * first composition, clock while RESUMED. Carousel pages are
+ * disposed when far off-screen by the pager, which stops the
+ * clock with them; off-centre dimming is the caller's factor.
+ */
+@Composable
+internal fun rememberEffectAnimation(
+    spec: EffectSpec,
+    motion: Boolean,
+): EffectAnimationState {
+    val state = remember(spec, motion) { EffectAnimationState(spec, motion) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(state, motion) {
+        if (motion) {
+            state.entrance.animateTo(1f, EffectSprings.entrance())
+        } else {
+            state.entrance.snapTo(1f)
+        }
+    }
+    LaunchedEffect(state, motion, lifecycleOwner) {
+        if (!motion) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var startNanos = -1L
+            var baseSeconds = state.timeSeconds
+            while (true) {
+                withFrameNanos { frame ->
+                    if (startNanos < 0L) {
+                        startNanos = frame
+                        baseSeconds = state.timeSeconds
+                    }
+                    state.timeSeconds =
+                        baseSeconds + (frame - startNanos) / 1_000_000_000f
+                }
+            }
+        }
+    }
+    return state
+}

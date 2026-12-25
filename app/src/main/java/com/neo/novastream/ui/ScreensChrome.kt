@@ -543,9 +543,10 @@ fun HeroCarousel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // Refined ambient rays (v1.2.256, Mohammed):
-                    // pre-blurred real light behind the exact card,
-                    // lively idle, touch-reactive, no scroll fade.
+                    // Ambient rays on the effects engine
+                    // (v1.2.257, Mohammed): shader light shaped
+                    // to the card, lively idle, touch-reactive,
+                    // no scroll fade, neighbours protected.
                     // Outside
                     // the cover-flow layer so the light stays put
                     // while the card transforms; dims off-centre.
