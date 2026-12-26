@@ -582,8 +582,14 @@ private fun ArtDecisionImage(
     var frozen by remember(freezeKey, slot) {
         mutableStateOf(live)
     }
-    LaunchedEffect(live) {
-        frozen = freezeArtDecision(frozen, live)
+    // Home-perf batch 3: a landed (non-pending) decision is
+    // frozen for the entry by design, so most Home cards need
+    // no freeze effect at all. Only pending art watches for
+    // its record to land (placeholder -> first art, once).
+    if (frozen.pending) {
+        LaunchedEffect(live) {
+            frozen = freezeArtDecision(frozen, live)
+        }
     }
     val decision = frozen
     var failed by remember(freezeKey, slot) {

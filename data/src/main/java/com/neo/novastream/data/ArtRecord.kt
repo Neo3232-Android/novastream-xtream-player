@@ -88,8 +88,20 @@ object ArtRecords {
      * item itself (profile + type + id), upgraded to a canonical
      * key automatically when a later catalog copy carries an id.
      */
+    /** Canonical id normalized, allocation-free when the
+     *  provider already stamped it trimmed+lowercase (the
+     *  common case; this runs per card decision on Home). */
+    fun normalizedCanonicalId(raw: String): String =
+        if (raw.isEmpty() ||
+            raw.all { !it.isWhitespace() && !it.isUpperCase() }
+        ) {
+            raw
+        } else {
+            raw.trim().lowercase()
+        }
+
     fun identityKey(item: StreamItem, profileId: String): String {
-        val cid = item.canonicalId.trim().lowercase()
+        val cid = normalizedCanonicalId(item.canonicalId)
         return if (CanonicalId.isValid(cid)) {
             "cid|${item.type}|$cid"
         } else {
@@ -138,9 +150,9 @@ object ArtRecords {
                 missRecord(item, profileId, nowMs)
             } else {
                 val canonical = CanonicalId.isValid(
-                    item.canonicalId.trim().lowercase(),
+                    normalizedCanonicalId(item.canonicalId),
                 ) && !CanonicalId.typeMismatch(
-                    item.canonicalId.trim().lowercase(), item.type,
+                    normalizedCanonicalId(item.canonicalId), item.type,
                 )
                 Record(
                     identityKey = identityKey(item, profileId),
@@ -167,7 +179,7 @@ object ArtRecords {
         nowMs: Long,
     ): Record {
         val suspect = CanonicalId.typeMismatch(
-            item.canonicalId.trim().lowercase(), item.type,
+            normalizedCanonicalId(item.canonicalId), item.type,
         )
         return Record(
             identityKey = identityKey(item, profileId),
@@ -211,7 +223,7 @@ object ArtRecords {
      * carry type + titleKey + year.
      */
     fun legacyCacheKey(item: StreamItem): String {
-        val cid = item.canonicalId.trim().lowercase()
+        val cid = normalizedCanonicalId(item.canonicalId)
             .takeIf { CanonicalId.isValid(it) }
         return if (cid != null) {
             "art4|${item.type}|cid|$cid|" +
@@ -383,7 +395,7 @@ object ArtRecords {
             )
         }
         val identityKnown = CanonicalId.isValid(
-            item.canonicalId.trim().lowercase(),
+            normalizedCanonicalId(item.canonicalId),
         )
         if (!loaded || identityKnown || !providerTrusted) {
             return UiArtDecision(
@@ -452,7 +464,7 @@ object ArtRecords {
         val suffix = "|s${season}e$episodeNum"
         val trusted = providerTrusted &&
             !CanonicalId.typeMismatch(
-                series.canonicalId.trim().lowercase(),
+                normalizedCanonicalId(series.canonicalId),
                 series.type,
             )
         val own = CatalogQuery.normalizeArtUrl(
@@ -526,7 +538,7 @@ object ArtRecords {
             )
         }
         val identityKnown = CanonicalId.isValid(
-            series.canonicalId.trim().lowercase(),
+            normalizedCanonicalId(series.canonicalId),
         )
         if (!loaded || identityKnown || !trusted) {
             return UiArtDecision(
@@ -696,7 +708,18 @@ object ArtRecordSnapshot {
     var profileId by mutableStateOf("")
 
     fun publish(list: Collection<ArtRecords.Record>) {
-        list.forEach { records[it.identityKey] = it }
+        if (list.size <= 1) {
+            list.forEach { records[it.identityKey] = it }
+            return
+        }
+        // Home-perf batch 3: startup preload publishes up to
+        // ~60k records. One mutable snapshot = one invalidation
+        // wave for Home's first frame instead of a snapshot
+        // write (and reader notification) per record.
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot {
+                list.forEach { records[it.identityKey] = it }
+            }
     }
 
     fun markLoaded() {

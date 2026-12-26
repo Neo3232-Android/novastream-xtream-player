@@ -55,8 +55,21 @@ internal fun featuredGlowTouchShift(touchFraction: Float, rtl: Boolean): Float =
 @Composable
 internal fun Modifier.featuredAmbientGlow(
     pageDistance: () -> Float = { 0f },
-): Modifier = ambientEffect(
-    spec = featuredSpec(),
-    motion = AnimationPrefs.bouncy && !DataSaverPrefs.enabled,
-    pageDistance = pageDistance,
-)
+): Modifier {
+    // Home-perf batch 3: remember the spec per colour set
+    // instead of allocating spec+list per page recomposition.
+    // Colours are theme state, so they stay the remember keys.
+    val magenta = NovaColors.Magenta
+    val violet = NovaColors.Violet
+    val cyan = NovaColors.Cyan
+    val spec = androidx.compose.runtime.remember(
+        magenta, violet, cyan,
+    ) {
+        EffectPresets.ambientRays(listOf(magenta, violet, cyan))
+    }
+    return ambientEffect(
+        spec = spec,
+        motion = AnimationPrefs.bouncy && !DataSaverPrefs.enabled,
+        pageDistance = pageDistance,
+    )
+}
