@@ -999,7 +999,7 @@ object ArtRecordResolver {
         var transient = 0
         // Chunked so a fling/playback starting mid-drain pauses
         // the next chunk instead of competing with posters.
-        for (chunk in pending.chunked(12)) {
+        for (chunk in pending.chunked(4)) {
             while (!RatingPrefetch.gateOpen()) delay(5_000)
             BackgroundWorkGate.awaitIdle()
             val records = coroutineScope {

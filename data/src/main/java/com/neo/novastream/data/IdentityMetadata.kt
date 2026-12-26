@@ -10,6 +10,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -98,6 +100,32 @@ object IdentityMetadata {
 
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Global metadata budget (perf audit 2026-12-26): visible
+    // badges were unbounded while art (4) + rating (3) queues
+    // woke at the same settle gate — a herd that continued
+    // into the next scroll. One budget: 3 total, background
+    // at most 1, visible/detail priority uses the rest.
+    const val TOTAL_BUDGET = 3
+    const val BACKGROUND_BUDGET = 1
+    private val totalBudget = Semaphore(TOTAL_BUDGET)
+    private val backgroundBudget = Semaphore(BACKGROUND_BUDGET)
+
+    private suspend fun <T> withBudget(
+        priority: Boolean,
+        block: suspend () -> T,
+    ): T = if (priority) {
+        totalBudget.withPermit { block() }
+    } else {
+        backgroundBudget.withPermit {
+            totalBudget.withPermit {
+                // Recheck after acquiring: permit waiters may
+                // wake after scrolling resumed.
+                BackgroundWorkGate.awaitIdle()
+                block()
+            }
+        }
+    }
     private val inFlight =
         ConcurrentHashMap<String, Deferred<Bundle>>()
     private val upgradeInFlight =
@@ -159,6 +187,7 @@ object IdentityMetadata {
     suspend fun fetch(
         item: StreamItem,
         detail: Boolean = false,
+        priority: Boolean = detail,
     ): Bundle {
         if (item.type == ContentType.LIVE) {
             return Bundle(
@@ -170,7 +199,7 @@ object IdentityMetadata {
         sessionCache[key]?.let { cached ->
             if (!detail || cached.detailComplete) return cached
         }
-        val base = joinFetch(key) { fetchBase(item) }
+        val base = joinFetch(key, priority) { fetchBase(item) }
         if (!detail || base.detailComplete ||
             item.type != ContentType.SERIES
         ) {
@@ -179,7 +208,11 @@ object IdentityMetadata {
         val upgraded = synchronized(upgradeInFlight) {
             upgradeInFlight.getOrPut(key) {
                 scope.async {
-                    runCatching { upgradeSeries(item, base) }
+                    runCatching {
+                        withBudget(priority = true) {
+                            upgradeSeries(item, base)
+                        }
+                    }
                         .getOrElse {
                             base.copy(detailComplete = true)
                         }
@@ -199,13 +232,14 @@ object IdentityMetadata {
 
     private suspend fun joinFetch(
         key: String,
+        priority: Boolean,
         block: suspend () -> Bundle,
     ): Bundle {
         sessionCache[key]?.let { return it }
         val deferred = synchronized(inFlight) {
             inFlight.getOrPut(key) {
                 scope.async {
-                    runCatching { block() }
+                    runCatching { withBudget(priority) { block() } }
                         .getOrElse { Bundle() }
                 }
             }
@@ -235,7 +269,7 @@ object IdentityMetadata {
         visiblePending.incrementAndGet()
         scope.launch {
             try {
-                val bundle = fetch(item, detail = false)
+                val bundle = fetch(item, detail = false, priority = true)
                 // Batch 6/6: visible fetch lands the art
                 // record too, not just the rating caches.
                 ArtRecordResolver.adoptFetched(item, bundle.art)
