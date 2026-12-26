@@ -980,8 +980,7 @@ fun NovaApp(vm: AppViewModel) {
                 browseStates.values.any { b ->
                     b.scrollByFilterSnapshot().any { sc ->
                         sc.gridState.isScrollInProgress ||
-                            sc.listState.isScrollInProgress ||
-                            sc.staggeredState.isScrollInProgress
+                            sc.listState.isScrollInProgress
                     }
                 }
         }.collect { ScrollGate.setSource("root", it) }

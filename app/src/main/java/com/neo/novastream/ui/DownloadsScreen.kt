@@ -71,9 +71,9 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -673,7 +673,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
     val downloadsListState =
         androidx.compose.foundation.lazy.rememberLazyListState()
     val downloadsGridState = androidx.compose.foundation.lazy
-        .staggeredgrid.rememberLazyStaggeredGridState()
+        .grid.rememberLazyGridState()
     LaunchedEffect(downloadsListState, downloadsGridState) {
         androidx.compose.runtime.snapshotFlow {
             downloadsListState.isScrollInProgress ||
@@ -1575,17 +1575,17 @@ L10n.date(entry.createdAt),
                     "No downloads yet. Use the download button on a movie or episode."
                 )
             } else {
-                LazyVerticalStaggeredGrid(
+                LazyVerticalGrid(
                     state = downloadsGridState,
-                    columns = StaggeredGridCells.Fixed(
+                    columns = GridCells.Fixed(
                         state.settings.gridColumns.coerceIn(2, 6)
                     ),
                     contentPadding = PaddingValues(20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalItemSpacing = 14.dp,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    staggeredItems(groups, key = { it.key }, contentType = { "card" }) { group ->
+                    items(groups, key = { it.key }, contentType = { "card" }) { group ->
                         val catalogItem =
                             state.itemIndex["${group.type}_${group.itemId}"]
                         val cardItem = catalogItem ?: StreamItem(

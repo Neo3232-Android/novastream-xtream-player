@@ -914,7 +914,7 @@ fun BrowseScreen(
                 // Ahead of the settled viewport (not the
                 // composed window end, which sits up to a
                 // full chunk past what he can see).
-                val lastVisible = scroll.staggeredState
+                val lastVisible = scroll.gridState
                     .layoutInfo.visibleItemsInfo
                     .lastOrNull()?.index ?: 0
                 prefetchArtTier(
@@ -984,7 +984,7 @@ fun BrowseScreen(
         } else if (type != ContentType.LIVE) {
             // Balanced masonry: natural-aspect full posters, consistent
             // card width + title block, heights intentionally varied.
-            val staggeredState = scroll.staggeredState
+            val staggeredState = scroll.gridState // uniform grid state
             LaunchedEffect(staggeredState, sorted.size) {
                 snapshotFlow {
                     (staggeredState.layoutInfo.visibleItemsInfo
@@ -1013,9 +1013,9 @@ fun BrowseScreen(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides
                     staggeredVisibleKeys,
             ) {
-            LazyVerticalStaggeredGrid(
+            LazyVerticalGrid(
                 state = staggeredState,
-                columns = StaggeredGridCells.Fixed(
+                columns = GridCells.Fixed(
                     slice.settings.gridColumns.coerceIn(2, 6)
                 ),
                 contentPadding = PaddingValues(
@@ -1024,11 +1024,11 @@ fun BrowseScreen(
                     top = 0.dp, bottom = 14.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
-                verticalItemSpacing = 14.dp,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(
-                    span = StaggeredGridItemSpan.FullLine,
+                    span = { GridItemSpan(maxLineSpan) },
                     key = "__browse_header", contentType = "header",
                 ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
                 // ONE items() for both sources (v1.2.216):
@@ -1047,7 +1047,7 @@ fun BrowseScreen(
                 // The audit batch passed the real index, which
                 // alternated direction and added stagger —
                 // a different animation. Live keeps real index.
-                staggeredItemsIndexed(
+                gridItemsIndexed(
                     windowed,
                     key = { _, item -> "${item.type}_${item.id}" },
                     contentType = { _, _ -> "card" },
