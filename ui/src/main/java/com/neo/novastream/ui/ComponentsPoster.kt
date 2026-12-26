@@ -409,16 +409,6 @@ fun PosterImage(
                 contentScale = ContentScale.Fit,
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
-                onSuccess = { state ->
-                    val intrinsic = state.painter.intrinsicSize
-                    loadedCover = cropWideArt ||
-                        (intrinsic.width > 0f &&
-                            intrinsic.height > 0f &&
-                            kotlin.math.abs(
-                                intrinsic.width / intrinsic.height -
-                                    decision.aspect,
-                            ) < 0.05f)
-                },
                 onError = {
                     if (effectiveUrl.isNotBlank()) {
                         failedUrls = failedUrls + effectiveUrl
