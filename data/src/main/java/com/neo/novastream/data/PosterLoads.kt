@@ -190,41 +190,110 @@ object BackgroundWorkGate {
  * Frame smoothness beats marginal sharpness (Mohammed).
  */
 /**
- * Browse-order poster prewarm policy (v1.2.227 audit B).
- * The old prewarm warmed raw catalog order (up to 72
- * requests), which is not the order the grid shows after
- * sort/dedupe/hidden filtering, so the first screenful
- * still decoded cold. Selection now takes the prepared
- * browse result in display order, bounded to the first
- * screenfuls, distinct non-blank icons only. The caller
- * enqueues with the exact grid decode size, cache key and
- * hardware-bitmap flag the visible cards use, gated on
- * scroll/poster idle, skipping memory-cache hits.
+ * Exact-request art prefetch tiers (Canonical Art Record
+ * batch 6/6). The retired PosterPrewarm warmed provider icon
+ * URLs under a url|WxH key — after batches 2-4 the UI paints
+ * the record URL under identity|slot|version, so that
+ * prewarm warmed a bitmap no card would ever request. Every
+ * tier below now selects ITEMS; the caller enqueues the
+ * exact Coil request ArtImage builds for the same item+slot
+ * (same URL, decode size, memory/disk/placeholder keys,
+ * hardware flag — one shared builder in :ui), gated so
+ * visible posters win: chunks wait out scrolling and the
+ * PosterLoads quiet window, metadata resolver yields behind
+ * the same gate as before.
+ *
+ * Tiers: Home visible rows + next row (first screenful of
+ * each row in display order, capped), browse ahead 48 past
+ * the composed window, Featured current + next, detail hero
+ * on press-down/dwell (single item, caller-side).
  */
-object PosterPrewarm {
+object ArtPrefetch {
+    /** Browse first screenfuls per section (cold entry). */
     const val MAX_PER_SECTION = 24
 
-    fun select(
-        browseOrdered: List<StreamItem>,
-        cap: Int = MAX_PER_SECTION,
-    ): List<String> {
+    /** Home: first screenful per row (visible + the cards
+     *  one swipe away), rows in display order. */
+    const val HOME_PER_ROW = 8
+    const val HOME_CAP = 48
+
+    /** Browse ahead of the composed window: 24-48 titles,
+     *  ~4-8 screenfuls of grid, exact POSTER_GRID request. */
+    const val BROWSE_AHEAD = 48
+
+    /** Enqueue chunk: re-check the posters-first gate
+     *  between chunks so a fling starting mid-tier stops
+     *  further batches instead of landing in the scroll. */
+    const val CHUNK = 6
+
+    private fun distinctNonLive(
+        items: Sequence<StreamItem>,
+        cap: Int,
+    ): List<StreamItem> {
         if (cap <= 0) return emptyList()
         val seen = HashSet<String>()
-        val out = ArrayList<String>(minOf(cap, browseOrdered.size))
-        for (item in browseOrdered) {
-            // Same w342 grid URL visible cards request, so
-            // the prewarmed memory-cache entry actually hits.
-            val icon = TmdbImageUrl.gridUrl(item.icon)
-            if (icon.isBlank() || !seen.add(icon)) continue
-            out += icon
+        val out = ArrayList<StreamItem>(minOf(cap, 64))
+        for (item in items) {
+            if (item.type == ContentType.LIVE) continue
+            if (!seen.add("${item.type}_${item.id}")) continue
+            out += item
             if (out.size >= cap) break
         }
         return out
     }
 
-    /** Exact memory-cache key visible grid cards use. */
-    fun cacheKey(url: String, decode: Pair<Int, Int>): String =
-        "$url|${decode.first}x${decode.second}"
+    /** First [cap] browse-order titles (cold section entry). */
+    fun firstScreenful(
+        browseOrdered: List<StreamItem>,
+        cap: Int = MAX_PER_SECTION,
+    ): List<StreamItem> =
+        distinctNonLive(browseOrdered.asSequence(), cap)
+
+    /** Home tier: visible rows first, then the next rows —
+     *  caller passes rows in display order; each contributes
+     *  its first screenful, deduped across rows, capped. */
+    fun homeTier(
+        rows: List<List<StreamItem>>,
+        perRow: Int = HOME_PER_ROW,
+        cap: Int = HOME_CAP,
+    ): List<StreamItem> = distinctNonLive(
+        rows.asSequence().flatMap { row ->
+            row.take(perRow).asSequence()
+        },
+        cap,
+    )
+
+    /** Browse-ahead tier: the [count] titles right past the
+     *  composed window, in grid order. Bounded copy only —
+     *  never a drop() over the whole sorted catalog. */
+    fun browseAhead(
+        sorted: List<StreamItem>,
+        fromIndex: Int,
+        count: Int = BROWSE_AHEAD,
+    ): List<StreamItem> {
+        if (count <= 0 || fromIndex >= sorted.size) {
+            return emptyList()
+        }
+        val from = fromIndex.coerceAtLeast(0)
+        val to = minOf(sorted.size, from + count)
+        return distinctNonLive(
+            sorted.subList(from, to).asSequence(), count,
+        )
+    }
+
+    /** Featured tier: current page + next (wrapping, as the
+     *  carousel auto-advances), deduped, LIVE excluded. */
+    fun featuredTier(
+        items: List<StreamItem>,
+        currentPage: Int,
+    ): List<StreamItem> {
+        if (items.isEmpty()) return emptyList()
+        val current = currentPage.mod(items.size)
+        val next = (current + 1) % items.size
+        return distinctNonLive(
+            sequenceOf(items[current], items[next]), 2,
+        )
+    }
 }
 
 /**

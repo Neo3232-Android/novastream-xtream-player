@@ -3268,7 +3268,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // on the same idle/scroll gate; enqueue
                     // only, never blocks a frame.
                     // Poster prewarm is browse-order now
-                    // (Screens/PosterPrewarm, audit B): the old
+                    // (Screens/ArtPrefetch, batch 6/6): the old
                     // raw-catalog-order prewarmFirstPosters here
                     // warmed titles the grid may never show
                     // first (sort/dedupe/hidden), so it is gone.

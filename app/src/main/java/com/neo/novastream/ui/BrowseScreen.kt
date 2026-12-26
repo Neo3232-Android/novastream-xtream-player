@@ -151,7 +151,7 @@ import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
 import com.neo.novastream.data.PosterDecodeSize
-import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.BrowseWindow
 import com.neo.novastream.data.SharedCompute
 import com.neo.novastream.data.ExplainedItem
@@ -882,6 +882,12 @@ fun BrowseScreen(
         // windows of THIS grid order (category/sort/search) before
         // they scroll into view, front of the prefetch queue, so
         // chips are instant instead of loading on the poster.
+        // Batch 6/6: the same settled window also warms the
+        // exact POSTER_GRID art request 48 titles ahead of the
+        // composed window (non-live browse is the staggered
+        // grid), posters-first chunked inside prefetchArtTier.
+        val browsePrefetchContext =
+            androidx.compose.ui.platform.LocalContext.current
         LaunchedEffect(sorted, visibleCount) {
             // Batch D: browse-ahead prefetch waits on metered
             // data while Data saver is on (queue gate also holds
@@ -904,6 +910,22 @@ fun BrowseScreen(
                         ),
                     ),
                     front = true,
+                )
+                // Ahead of the settled viewport (not the
+                // composed window end, which sits up to a
+                // full chunk past what he can see).
+                val lastVisible = scroll.staggeredState
+                    .layoutInfo.visibleItemsInfo
+                    .lastOrNull()?.index ?: 0
+                prefetchArtTier(
+                    context = browsePrefetchContext,
+                    tier = "browse-ahead-$type",
+                    items = ArtPrefetch.browseAhead(
+                        sorted, lastVisible + 1,
+                    ),
+                    slot = com.neo.novastream.data.ArtSlot
+                        .POSTER_GRID,
+                    chunk = ArtPrefetch.CHUNK,
                 )
             }
         }

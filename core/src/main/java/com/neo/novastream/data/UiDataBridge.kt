@@ -68,6 +68,17 @@ interface UiDataBridge {
     suspend fun awaitNotScrolling()
     fun onScrollingChanged(scrolling: Boolean)
 
+    // Batch 6/6 prefetch: true while visible Coil loads are
+    // in flight (or just finished) — prefetch chunks yield
+    // so visible posters always win bandwidth/decode.
+    fun posterLoadsYielding(): Boolean = false
+
+    // Batch 6/6 measurement: one log line per prefetch tier
+    // (enqueued / memory-hit / pending-record counts + ms),
+    // so cold-Home/scroll warmth is observable on device
+    // instead of claimed from code.
+    fun logArtPrefetch(line: String) = Unit
+
     companion object {
         /** No-data bridge for previews/tests/pre-install. */
         val NONE: UiDataBridge = object : UiDataBridge {

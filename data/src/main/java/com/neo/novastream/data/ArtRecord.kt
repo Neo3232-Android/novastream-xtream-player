@@ -850,6 +850,45 @@ object ArtRecordResolver {
         }
     }
 
+    /**
+     * Batch 6/6 queue collapse (the safe half): the rating
+     * queue and visible-badge resolves already run the one
+     * unified IdentityMetadata fetch — adopt its art outcome
+     * into the record here instead of leaving the art queue
+     * to re-walk the same identity later (session-cache hit,
+     * but a full queue slot + chunk wait). Browse-ahead
+     * rating front-jumps now also land art records ahead of
+     * scroll, which the browse-ahead art tier needs for a
+     * URL to warm. The queues themselves stay separate:
+     * rating front-jumps the browsed grid and caps at 6k,
+     * art drains catalog order and cancels on republish —
+     * merging those policies would change both behaviours.
+     * Guarded by needsResolve so a landed found record is
+     * never overwritten by a later shallower outcome.
+     */
+    fun adoptFetched(
+        item: StreamItem,
+        result: BackdropArt.FetchResult,
+    ) {
+        val context = appContext ?: return
+        if (item.type == ContentType.LIVE) return
+        val profileId = ArtRecordSnapshot.profileId
+        val key = ArtRecords.identityKey(item, profileId)
+        val now = System.currentTimeMillis()
+        if (!ArtRecords.needsResolve(
+                ArtRecordSnapshot.records[key], now,
+            )
+        ) return
+        val record = ArtRecords.recordFor(
+            item, profileId, result, now,
+        ) ?: return
+        val artStore = storeFor(context)
+        scope.launch {
+            runCatching { artStore.upsert(listOf(record)) }
+            ArtRecordSnapshot.publish(listOf(record))
+        }
+    }
+
     fun enqueue(
         context: Context,
         profileId: String,
@@ -943,8 +982,23 @@ object ArtRecordResolver {
             val records = coroutineScope {
                 chunk.map { item ->
                     async {
-                        gate.withPermit {
-                            resolveOne(item, profileId)
+                        // Batch 6/6: the rating/visible fetch
+                        // may have adopted this identity since
+                        // the pending list was computed — do
+                        // not spend a queue slot re-resolving.
+                        val key = ArtRecords.identityKey(
+                            item, profileId,
+                        )
+                        if (!ArtRecords.needsResolve(
+                                ArtRecordSnapshot.records[key],
+                                System.currentTimeMillis(),
+                            )
+                        ) {
+                            null
+                        } else {
+                            gate.withPermit {
+                                resolveOne(item, profileId)
+                            }
                         }
                     }
                 }.awaitAll()
@@ -974,7 +1028,7 @@ object ArtRecordResolver {
         val coverage = logCoverage(artStore, plan)
         AppLog.w("ArtRecord") {
             "drain done seeded=$seeded found=$found " +
-                "misses=$misses transient-unrecorded=$transient " +
+                "misses=$misses transient-or-adopted=$transient " +
                 coverage.logLine()
         }
     }

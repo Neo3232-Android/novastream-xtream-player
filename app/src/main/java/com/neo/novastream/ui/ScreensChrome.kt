@@ -150,7 +150,7 @@ import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
 import com.neo.novastream.data.PosterDecodeSize
-import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.BrowseWindow
 import com.neo.novastream.data.SharedCompute
 import com.neo.novastream.data.ExplainedItem
@@ -496,11 +496,26 @@ fun HeroCarousel(
     onToggleMyList: (StreamItem) -> Unit = {},
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
-    // Featured series episodes warm on dwell too (v1.2.134): the
-    // hero does not use cardMotion, so it needs its own hook.
+    // Batch 6/6 Featured tier: exact BACKDROP_FEATURED
+    // request for current + next page, enqueued on page
+    // change (beyondViewportPageCount already composes the
+    // next page; this warms it before composition and the
+    // page after an auto-advance/swipe, memory-hit skipped).
+    val featuredContext =
+        androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(pagerState.currentPage, items) {
+        prefetchArt(
+            featuredContext,
+            ArtPrefetch.featuredTier(items, pagerState.currentPage),
+            ArtSlot.BACKDROP_FEATURED,
+        )
+    }
+    // Featured dwell warm (v1.2.134 episodes; batch 6/6 also
+    // detail hero for movies): the hero does not use
+    // cardMotion, so it needs its own hook.
     LaunchedEffect(pagerState.currentPage, items) {
         val item = items.getOrNull(pagerState.currentPage)
-        if (item?.type == ContentType.SERIES) {
+        if (item != null && item.type != ContentType.LIVE) {
             kotlinx.coroutines.delay(500)
             DetailPrefetcher.handler?.invoke(item, false)
         }

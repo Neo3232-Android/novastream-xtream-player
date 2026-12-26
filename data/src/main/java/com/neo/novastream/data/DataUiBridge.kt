@@ -112,4 +112,10 @@ object DataUiBridge : UiDataBridge {
 
     override fun onScrollingChanged(scrolling: Boolean) =
         BackgroundWorkGate.onScrollingChanged(scrolling)
+
+    override fun posterLoadsYielding(): Boolean =
+        PosterLoads.shouldYieldNow()
+
+    override fun logArtPrefetch(line: String) =
+        AppLog.w("ArtPrefetch") { line }
 }

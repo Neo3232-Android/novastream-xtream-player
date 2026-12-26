@@ -151,7 +151,7 @@ import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
 import com.neo.novastream.data.PosterDecodeSize
-import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.BrowseWindow
 import com.neo.novastream.data.SharedCompute
 import com.neo.novastream.data.ExplainedItem
@@ -933,63 +933,30 @@ fun NovaApp(vm: AppViewModel) {
                     tasteHiddenKeys = tasteHidden,
                     priority = if (type == ContentType.VOD) 0 else -1,
                 )
-                // Browse-order poster prewarm (v1.2.227 audit
-                // B): first screenfuls of the prepared grid —
-                // the order he actually scrolls — bounded,
-                // gated on scroll/poster idle + no playback,
-                // exact grid decode/cache-key/hardware flag so
-                // entering cards hit memory cache. Separate
-                // child so the other section's browse prewarm
-                // is never delayed by the gate wait.
+                // Batch 6/6 exact-request prefetch: first
+                // screenfuls of the prepared grid — the order
+                // he actually scrolls — enqueued as the exact
+                // ArtImage POSTER_GRID request (record URL +
+                // identity|slot|version keys), replacing the
+                // provider-icon/url-key prewarm no card would
+                // ever hit. Posters-first chunked gate inside
+                // prefetchArtTier; separate child so the other
+                // section's prewarm is never delayed.
                 launch {
                     while (playState.value != null) delay(500)
-                    com.neo.novastream.data.BackgroundWorkGate
-                        .awaitIdle()
-                    if (playState.value != null ||
-                        !BrowseResultCache.isCurrent(catalog)
-                    ) return@launch
-                    val urls = PosterPrewarm.select(prepared.items)
-                    if (urls.isEmpty()) return@launch
-                    val context = lifecycleContext
-                    val decode = PosterDecodeSize.grid(
-                        context.resources.displayMetrics.density,
-                        thumb = false, fitLogo = false,
-                        dataSaver = DataSaverPrefs.enabled,
-                    )
-                    val loader =
-                        coil3.SingletonImageLoader.get(context)
-                    // Chunked enqueue (audit B per-card/
-                    // frame budget): re-check the idle gate
-                    // between batches so a fling starting
-                    // mid-prewarm stops further batches instead
-                    // of 24 decodes landing in the scroll.
-                    for (batch in urls.chunked(8)) {
-                        if (playState.value != null ||
-                            !BrowseResultCache.isCurrent(catalog)
-                        ) return@launch
-                        com.neo.novastream.data.BackgroundWorkGate
-                            .awaitIdle()
-                        for (url in batch) {
-                            val key =
-                                PosterPrewarm.cacheKey(url, decode)
-                            if (loader.memoryCache?.get(
-                                    coil3.memory.MemoryCache
-                                        .Key(key),
-                                ) != null
-                            ) continue
-                            loader.enqueue(
-                                coil3.request.ImageRequest
-                                    .Builder(context)
-                                    .data(url)
-                                    .size(
-                                        decode.first, decode.second,
-                                    )
-                                    .memoryCacheKey(key)
-                                    .allowHardware(true)
-                                    .build(),
-                            )
-                        }
+                    if (!BrowseResultCache.isCurrent(catalog)) {
+                        return@launch
                     }
+                    prefetchArtTier(
+                        context = lifecycleContext,
+                        tier = "browse-first-$type",
+                        items = ArtPrefetch.firstScreenful(
+                            prepared.items,
+                        ),
+                        slot = com.neo.novastream.data.ArtSlot
+                            .POSTER_GRID,
+                        chunk = ArtPrefetch.CHUNK,
+                    )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1154,7 +1121,13 @@ fun NovaApp(vm: AppViewModel) {
     androidx.compose.runtime.DisposableEffect(vm) {
         val handler: (StreamItem, Boolean) -> Unit = { item, pressed ->
             if (pressed) vm.prefetchDetail(item)
-            else vm.prefetchEpisodes(item)
+            else {
+                vm.prefetchEpisodes(item)
+                // Batch 6/6: dwell also warms the exact
+                // detail-hero request (series cards + Featured
+                // dwell reach here; press covers every card).
+                vm.prefetchDetailHero(item)
+            }
         }
         DetailPrefetcher.handler = handler
         onDispose {

@@ -155,7 +155,7 @@ import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
 import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.PosterDecodeSize
-import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.BrowseWindow
 import com.neo.novastream.data.SharedCompute
 import com.neo.novastream.data.ExplainedItem
@@ -531,6 +531,74 @@ fun HomeScreen(
     }
     fun homeRowState(id: String): LazyListState =
         homeRowStates.getOrPut(id) { LazyListState() }
+    // Batch 6/6 Home prefetch tier: visible rows + next row
+    // in display order (Continue, My List, new-since, For
+    // You, personalized, Recently Added, Top Rated, Top 10,
+    // Recently Watched, smart, spotlight), first screenful
+    // per row, exact POSTER_GRID request the cards paint.
+    // Posters-first: chunks wait out scroll + visible loads,
+    // so cold Home paint wins and the tier warms what is one
+    // swipe/scroll away. Metered Data-saver gate shared with
+    // rating/art prefetch. Featured current+next is its own
+    // tier in HeroCarousel.
+    val homePrefetchTier = remember(
+        continueItems, visibleFavorites, diffItems,
+        recommendations, personalizedRows, state.recentlyAdded,
+        state.topRated, top10Items, recent, smartCollections,
+        state.spotlightItems, state.itemIndex, hiddenRows,
+    ) {
+        fun row(name: String, items: List<StreamItem>) =
+            if (name in hiddenRows) emptyList() else items
+        ArtPrefetch.homeTier(
+            listOf(
+                row(
+                    "continue",
+                    continueItems.mapNotNull {
+                        state.itemIndex["${it.type}_${it.itemId}"]
+                    },
+                ),
+                row("mylist", visibleFavorites),
+                diffItems,
+                row(
+                    "recommended",
+                    recommendations.map { it.item },
+                ),
+            ) + personalizedRows.map { (_, rowItems) ->
+                rowItems.map { it.item }
+            } + listOf(
+                row("recentAdded", state.recentlyAdded),
+                row("topRated", state.topRated),
+                row("top10", top10Items),
+                row(
+                    "recent",
+                    recent.mapNotNull {
+                        state.itemIndex["${it.type}_${it.itemId}"]
+                    },
+                ),
+            ) + smartCollections.map { it.items } + listOf(
+                state.spotlightItems,
+            ),
+        )
+    }
+    val homePrefetchContext =
+        androidx.compose.ui.platform.LocalContext.current
+    val homePrefetchKey = remember(homePrefetchTier) {
+        homePrefetchTier.joinToString(",") { "${it.type}_${it.id}" }
+    }
+    LaunchedEffect(homePrefetchKey, state.activeProfileId) {
+        if (homePrefetchTier.isEmpty()) return@LaunchedEffect
+        if (!vm.gateAllowed(
+                com.neo.novastream.data.GateAction.PREFETCH,
+            )
+        ) return@LaunchedEffect
+        prefetchArtTier(
+            context = homePrefetchContext,
+            tier = "home",
+            items = homePrefetchTier,
+            slot = ArtSlot.POSTER_GRID,
+            chunk = ArtPrefetch.CHUNK,
+        )
+    }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "home_header", contentType = "header") {

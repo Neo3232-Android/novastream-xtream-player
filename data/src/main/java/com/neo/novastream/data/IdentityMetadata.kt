@@ -235,7 +235,10 @@ object IdentityMetadata {
         visiblePending.incrementAndGet()
         scope.launch {
             try {
-                fetch(item, detail = false)
+                val bundle = fetch(item, detail = false)
+                // Batch 6/6: visible fetch lands the art
+                // record too, not just the rating caches.
+                ArtRecordResolver.adoptFetched(item, bundle.art)
             } finally {
                 visiblePending.decrementAndGet()
                 visibleKeys.remove(key)

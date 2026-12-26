@@ -57,6 +57,8 @@ import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.freezeArtDecision
+import com.neo.novastream.data.UiArtDecision
+import kotlinx.coroutines.delay
 
 // Shimmer + poster/art/avatar art, extracted verbatim
 // from Components.kt (audit J). Same package. PosterImage
@@ -601,27 +603,10 @@ private fun ArtDecisionImage(
     val decode = remember(
         slot, decision.wideArt, density, DataSaverPrefs.enabled,
     ) {
-        when (slot) {
-            ArtSlot.BACKDROP_FEATURED ->
-                com.neo.novastream.data.PosterDecodeSize.hero(
-                    density, wide = true,
-                )
-            ArtSlot.POSTER_DETAIL ->
-                com.neo.novastream.data.PosterDecodeSize.hero(
-                    density, wide = decision.wideArt,
-                )
-            ArtSlot.POSTER_THUMB, ArtSlot.BACKDROP_THUMB,
-            ArtSlot.EPISODE_STILL ->
-                com.neo.novastream.data.PosterDecodeSize.grid(
-                    density, thumb = true, fitLogo = false,
-                    dataSaver = DataSaverPrefs.enabled,
-                )
-            ArtSlot.POSTER_GRID ->
-                com.neo.novastream.data.PosterDecodeSize.grid(
-                    density, thumb = false, fitLogo = false,
-                    dataSaver = DataSaverPrefs.enabled,
-                )
-        }
+        artDecodeSize(
+            slot, decision.wideArt, density,
+            DataSaverPrefs.enabled,
+        )
     }
     Box(
         modifier = modifier
@@ -641,17 +626,10 @@ private fun ArtDecisionImage(
         if (decision.url.isNotBlank() && !failed) {
             val context = LocalContext.current
             val request = remember(decision.cacheKey, decode) {
-                ImageRequest.Builder(context)
-                    .data(decision.url)
-                    .size(decode.first, decode.second)
-                    .crossfade(120)
-                    .memoryCacheKey(decision.cacheKey)
-                    .diskCacheKey(decision.cacheKey)
-                    .placeholderMemoryCacheKey(
-                        decision.placeholderCacheKey,
-                    )
-                    .allowHardware(true)
-                    .build()
+                artImageRequest(
+                    context, decision, density,
+                    DataSaverPrefs.enabled,
+                )
             }
             AsyncImage(
                 model = request,
@@ -677,6 +655,188 @@ private fun ArtDecisionImage(
             )
         }
     }
+}
+
+/**
+ * Batch 6/6: THE exact Coil request for one art decision —
+ * one builder shared by [ArtDecisionImage] (visible paint)
+ * and every prefetch tier, so a prefetched bitmap is
+ * byte-for-byte the memory/disk entry the card later asks
+ * for: same record URL, same slot decode size, same
+ * identity|slot|version memory+disk keys, same smaller-slot
+ * placeholder key, hardware bitmaps, 120ms crossfade (Coil
+ * skips it on memory hits, so warmed art paints instantly).
+ */
+fun artDecodeSize(
+    slot: ArtSlot,
+    wideArt: Boolean,
+    density: Float,
+    dataSaver: Boolean,
+): Pair<Int, Int> = when (slot) {
+    ArtSlot.BACKDROP_FEATURED ->
+        com.neo.novastream.data.PosterDecodeSize.hero(
+            density, wide = true,
+        )
+    ArtSlot.POSTER_DETAIL ->
+        com.neo.novastream.data.PosterDecodeSize.hero(
+            density, wide = wideArt,
+        )
+    ArtSlot.POSTER_THUMB, ArtSlot.BACKDROP_THUMB,
+    ArtSlot.EPISODE_STILL ->
+        com.neo.novastream.data.PosterDecodeSize.grid(
+            density, thumb = true, fitLogo = false,
+            dataSaver = dataSaver,
+        )
+    ArtSlot.POSTER_GRID ->
+        com.neo.novastream.data.PosterDecodeSize.grid(
+            density, thumb = false, fitLogo = false,
+            dataSaver = dataSaver,
+        )
+}
+
+fun artImageRequest(
+    context: android.content.Context,
+    decision: UiArtDecision,
+    density: Float,
+    dataSaver: Boolean,
+): ImageRequest {
+    val decode = artDecodeSize(
+        decision.slot, decision.wideArt, density, dataSaver,
+    )
+    return ImageRequest.Builder(context)
+        .data(decision.url)
+        .size(decode.first, decode.second)
+        .crossfade(120)
+        .memoryCacheKey(decision.cacheKey)
+        .diskCacheKey(decision.cacheKey)
+        .placeholderMemoryCacheKey(decision.placeholderCacheKey)
+        .allowHardware(true)
+        .build()
+}
+
+/** Prefetch outcome counts for the tier log line: how much
+ *  was enqueued cold vs already memory-warm vs still
+ *  waiting on a record resolve (no URL to warm yet). */
+data class ArtPrefetchStats(
+    val enqueued: Int = 0,
+    val memoryHits: Int = 0,
+    val pendingRecords: Int = 0,
+) {
+    operator fun plus(other: ArtPrefetchStats) = ArtPrefetchStats(
+        enqueued + other.enqueued,
+        memoryHits + other.memoryHits,
+        pendingRecords + other.pendingRecords,
+    )
+}
+
+// Session seen-set: a tier re-firing (Home recomposition,
+// browse window expansion) must never re-enqueue a request
+// already in flight. Bounded; a failed prefetch simply
+// stays unwarmed and the visible card load retries on
+// compose through the normal path.
+private val artPrefetchSeen =
+    java.util.Collections.synchronizedSet(
+        object : LinkedHashSet<String>() {
+            override fun add(element: String): Boolean {
+                val added = super.add(element)
+                while (size > 768) {
+                    val it = iterator()
+                    if (it.hasNext()) {
+                        it.next()
+                        it.remove()
+                    } else break
+                }
+                return added
+            }
+        }
+    )
+
+/**
+ * Enqueue the exact request for each item+slot, skipping
+ * LIVE, blank/pending decisions (their record resolve is
+ * requested instead, gated in :data) and memory-cache hits.
+ * No gating here — press-down/dwell/Featured callers want
+ * it now; tier callers use [prefetchArtTier].
+ */
+fun prefetchArt(
+    context: android.content.Context,
+    items: List<StreamItem>,
+    slot: ArtSlot,
+): ArtPrefetchStats {
+    if (items.isEmpty()) return ArtPrefetchStats()
+    val density = context.resources.displayMetrics.density
+    val dataSaver = DataSaverPrefs.enabled
+    val loader = coil3.SingletonImageLoader.get(context)
+    var stats = ArtPrefetchStats()
+    for (item in items) {
+        if (item.type == ContentType.LIVE) continue
+        val decision = UiData.bridge.artDecision(item, slot)
+        if (decision.requestResolve) {
+            UiData.bridge.requestArtRecord(item)
+        }
+        if (decision.url.isBlank()) {
+            stats += ArtPrefetchStats(pendingRecords = 1)
+            continue
+        }
+        if (loader.memoryCache?.get(
+                coil3.memory.MemoryCache.Key(decision.cacheKey),
+            ) != null
+        ) {
+            stats += ArtPrefetchStats(memoryHits = 1)
+            continue
+        }
+        val decode = artDecodeSize(
+            slot, decision.wideArt, density, dataSaver,
+        )
+        val seenKey = decision.cacheKey +
+            "|${decode.first}x${decode.second}"
+        if (!artPrefetchSeen.add(seenKey)) {
+            stats += ArtPrefetchStats(memoryHits = 1)
+            continue
+        }
+        loader.enqueue(
+            artImageRequest(context, decision, density, dataSaver),
+        )
+        stats += ArtPrefetchStats(enqueued = 1)
+    }
+    return stats
+}
+
+/**
+ * Posters-first tier runner: chunked enqueue that waits
+ * out scrolling and visible poster loads (PosterLoads
+ * quiet window) before every chunk, so prefetch never
+ * competes with what Mohammed is looking at; metadata
+ * resolution yields behind the same gate in :data. Logs
+ * one measurement line per tier (counts + elapsed) —
+ * code/CI cannot prove GT 6 paint, the log + his verdict
+ * are the proof.
+ */
+suspend fun prefetchArtTier(
+    context: android.content.Context,
+    tier: String,
+    items: List<StreamItem>,
+    slot: ArtSlot,
+    chunk: Int = 6,
+) {
+    if (items.isEmpty()) return
+    val started = System.currentTimeMillis()
+    var stats = ArtPrefetchStats()
+    for (batch in items.chunked(chunk.coerceAtLeast(1))) {
+        UiData.bridge.awaitNotScrolling()
+        while (UiData.bridge.posterLoadsYielding()) {
+            delay(120)
+            UiData.bridge.awaitNotScrolling()
+        }
+        stats += prefetchArt(context, batch, slot)
+    }
+    UiData.bridge.logArtPrefetch(
+        "tier=$tier slot=${slot.key} items=${items.size} " +
+            "enqueued=${stats.enqueued} " +
+            "memoryHits=${stats.memoryHits} " +
+            "pendingRecords=${stats.pendingRecords} " +
+            "ms=${System.currentTimeMillis() - started}",
+    )
 }
 
 /** Premium monogram fallback art — never an empty gradient card. */

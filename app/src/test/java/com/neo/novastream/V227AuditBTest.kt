@@ -4,7 +4,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
 import com.neo.novastream.data.BrowseWindow
-import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TasteSeed
 import com.neo.novastream.ui.BrowseResultCache
@@ -119,23 +119,25 @@ class V227AuditBTest {
 
     @Test
     fun posterPrewarmIsBrowseOrderBoundedDistinct() {
+        // Batch 6/6: prefetch selects ITEMS in browse order
+        // (exact ArtImage request per item+slot), not provider
+        // icon URLs under a url key no card requests anymore.
         val items = listOf(
             item("1", "A", icon = "https://x/a.jpg"),
             item("2", "B", icon = ""),
-            item("3", "C", icon = "https://x/a.jpg"),
+            item("1", "A copy", icon = "https://x/a.jpg"),
             item("4", "D", icon = "https://x/d.jpg"),
             item("5", "E", icon = "https://x/e.jpg"),
         )
         assertEquals(
-            listOf("https://x/a.jpg", "https://x/d.jpg"),
-            PosterPrewarm.select(items, cap = 2),
+            listOf("1", "2"),
+            ArtPrefetch.firstScreenful(items, cap = 2)
+                .map { it.id },
         )
-        assertEquals(
-            "https://x/a.jpg|300x450",
-            PosterPrewarm.cacheKey("https://x/a.jpg", 300 to 450),
+        assertTrue(
+            ArtPrefetch.firstScreenful(items, cap = 0).isEmpty(),
         )
-        assertTrue(PosterPrewarm.select(items, cap = 0).isEmpty())
-        assertEquals(24, PosterPrewarm.MAX_PER_SECTION)
+        assertEquals(24, ArtPrefetch.MAX_PER_SECTION)
     }
 
     @Test

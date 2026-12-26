@@ -179,7 +179,13 @@ object RatingPrefetch {
                         // art drain may have filled this
                         // title since it was queued.
                         if (needsWork(item)) {
-                            IdentityMetadata.fetch(item)
+                            val bundle =
+                                IdentityMetadata.fetch(item)
+                            // Batch 6/6: same fetch lands the
+                            // art record too (queue collapse).
+                            ArtRecordResolver.adoptFetched(
+                                item, bundle.art,
+                            )
                         }
                     }
                 }.awaitAll()

@@ -151,7 +151,7 @@ import com.neo.novastream.data.ComputeOutcome
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.HomeDiscoveryCache
 import com.neo.novastream.data.PosterDecodeSize
-import com.neo.novastream.data.PosterPrewarm
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.BrowseWindow
 import com.neo.novastream.data.SharedCompute
 import com.neo.novastream.data.ExplainedItem

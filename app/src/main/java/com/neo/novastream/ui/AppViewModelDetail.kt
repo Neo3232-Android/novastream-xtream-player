@@ -1011,9 +1011,33 @@ internal suspend fun AppViewModel.episodePrefetchWorker() {
 }
 
 
+/**
+ * Batch 6/6 detail-hero tier: enqueue the exact
+ * POSTER_DETAIL request the detail header paints, on
+ * press-down (every card) and dwell (series cards +
+ * Featured). No posters-first wait — press intent means
+ * the hero is about to be the visible poster; the grid
+ * bitmap already paints as its placeholder, this warms
+ * the sharper hero over it. Metered Data-saver gate
+ * shared with the rest of prefetch; opening the title
+ * still loads the hero itself either way.
+ */
+fun AppViewModel.prefetchDetailHero(item: StreamItem) {
+    if (item.type == ContentType.LIVE) return
+    if (!gateAllowed(GateAction.PREFETCH)) return
+    prefetchArt(
+        getApplication<Application>(),
+        listOf(item),
+        com.neo.novastream.data.ArtSlot.POSTER_DETAIL,
+    )
+}
+
 /** Fire-and-forget prefetch; deduped, max 2 concurrent, drops
  *  excess so scrolling never queues a request storm. */
 fun AppViewModel.prefetchDetail(item: StreamItem) {
+    // Hero art first: the VOD-with-plot early return below
+    // must not skip it (plot cached != hero decoded).
+    prefetchDetailHero(item)
     // Warm DNS/TCP/TLS to the stream origin on press intent
     // (HEAD "/" only, throttled per host, no credentials or
     // stream URL): Play then skips the handshake even when
