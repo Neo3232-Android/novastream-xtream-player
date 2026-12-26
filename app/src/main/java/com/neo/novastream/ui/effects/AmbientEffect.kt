@@ -280,6 +280,50 @@ private fun ambientBlobBitmap(color: Color): ImageBitmap {
 }
 
 
+/** One axis-aligned draw rect in element coordinates. */
+internal data class AmbientRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val area: Float get() = (right - left) * (bottom - top)
+}
+
+/**
+ * Home-perf batch 1: the visible glow lives only OUTSIDE the
+ * opaque card (plus the rounded-corner cutouts inside its
+ * bounding box). Shading the whole card+pad rect every frame
+ * wasted ~60% of the shader's pixels under the card, times
+ * every composed pager page. These rects cover exactly the
+ * visible region -- top/bottom/left/right strips plus the
+ * four corner squares -- in the same fragCoord space, so
+ * every visible pixel is identical and Animation v2 / the
+ * approved soft-beam look are untouched.
+ */
+internal fun ambientRingRects(
+    width: Float,
+    height: Float,
+    pad: Float,
+    radius: Float,
+): List<AmbientRect> {
+    val r = radius.coerceIn(0f, minOf(width, height) / 2f)
+    return listOf(
+        // Top and bottom strips (full padded width).
+        AmbientRect(-pad, -pad, width + pad, 0f),
+        AmbientRect(-pad, height, width + pad, height + pad),
+        // Left and right strips (card height only).
+        AmbientRect(-pad, 0f, 0f, height),
+        AmbientRect(width, 0f, width + pad, height),
+        // Corner squares: glow showing through the rounded
+        // corner cutouts; the card paints over the rest.
+        AmbientRect(0f, 0f, r, r),
+        AmbientRect(width - r, 0f, width, r),
+        AmbientRect(0f, height - r, r, height),
+        AmbientRect(width - r, height - r, width, height),
+    ).filter { it.right > it.left && it.bottom > it.top }
+}
+
 /**
  * Shader draw, API 33+ only. Extracted with @RequiresApi so
  * lint can prove the guard; callers check SDK_INT first and
@@ -333,11 +377,22 @@ private fun DrawScope.drawAmbientShader(
         "uColor2",
         spec.colors[2].red, spec.colors[2].green, spec.colors[2].blue,
     )
-    drawRect(
-        brush = ShaderBrush(shader),
-        topLeft = Offset(-padPx, -padPx),
-        size = Size(w + padPx * 2f, h + padPx * 2f),
-    )
+    // Ring-only draw (home-perf batch 1): same shader, same
+    // fragCoord space, only the pixels that can actually be
+    // seen -- never the card interior the opaque card covers.
+    val brush = ShaderBrush(shader)
+    for (rect in ambientRingRects(
+        w, h, padPx, spec.cornerRadiusDp * density,
+    )) {
+        drawRect(
+            brush = brush,
+            topLeft = Offset(rect.left, rect.top),
+            size = Size(
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            ),
+        )
+    }
 }
 
 /**
@@ -369,6 +424,13 @@ fun Modifier.ambientEffect(
         .pointerInput(Unit) {
             awaitPointerEventScope {
                 var wasPressed = false
+                // Home-perf batch 1: a swipe fires a move event
+                // per frame; launching two Animatable coroutines
+                // per event was churn during the Featured swipe.
+                // Only retarget when the finger actually moved
+                // (~1% of the card); the 90ms tween still smooths.
+                var lastFx = -1f
+                var lastFy = -1f
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull() ?: continue
@@ -383,9 +445,21 @@ fun Modifier.ambientEffect(
                             scope.launch {
                                 anim.bloom.animateTo(1f, EffectSprings.touch())
                             }
+                            lastFx = -1f
+                            lastFy = -1f
                         }
-                        scope.launch { anim.touchX.animateTo(fx, tween(90)) }
-                        scope.launch { anim.touchY.animateTo(fy, tween(90)) }
+                        if (kotlin.math.abs(fx - lastFx) > 0.01f) {
+                            lastFx = fx
+                            scope.launch {
+                                anim.touchX.animateTo(fx, tween(90))
+                            }
+                        }
+                        if (kotlin.math.abs(fy - lastFy) > 0.01f) {
+                            lastFy = fy
+                            scope.launch {
+                                anim.touchY.animateTo(fy, tween(90))
+                            }
+                        }
                         wasPressed = true
                     } else if (wasPressed) {
                         wasPressed = false
