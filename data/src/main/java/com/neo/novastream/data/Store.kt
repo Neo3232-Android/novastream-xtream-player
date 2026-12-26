@@ -731,7 +731,9 @@ class Store(rawContext: Context) {
             cache = true, maxBytes = 16L * 1024 * 1024,
         )
 
-    /** cacheKey -> "backdrop\nposter" wide-art fallback (BackdropArt). */
+    /** Legacy BackdropArt map (retired batch 5/6): read once
+     *  to seed ArtRecords, then cleared; never written again
+     *  except the clearing write. */
     val backdropArt: Flow<Map<String, String>> get() = stringMapFlow(Keys.BACKDROP_ART, cache = true)
 
     suspend fun saveBackdropArt(map: Map<String, String>) =

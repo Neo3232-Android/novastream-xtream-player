@@ -1,19 +1,9 @@
 package com.neo.novastream.data
 
 import androidx.compose.runtime.mutableStateMapOf
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /**
  * TMDB ratings via the TMDB Stremio addon (free, no key) — the same
@@ -26,9 +16,10 @@ import java.util.concurrent.TimeUnit
  * Stremio `imdbRating` field (verified live: Extraction -> "6.8",
  * its TMDB score), so that field here IS the TMDB rating.
  *
- * Displayed titles only, exact normalized title + year ±1 match,
- * cached persistently incl. misses (30-day retry), 6 concurrent.
- * Prefetched with IMDb ratings so chips are instant (v1.2.122).
+ * Batch 5/6: this object is now only the persisted rating
+ * cache the badges read; the fetch merged into
+ * IdentityMetadata (one fetch per identity), which writes
+ * definitive answers here. Misses retry after 30 days.
  *
  * Low-vote guard (v1.2.118): the addon exposes vote_average but NOT
  * vote_count, so a brand-new title with a single 10 vote shows a
@@ -51,24 +42,6 @@ object TmdbRatings {
 
     /** Lazy persist signal (see ImdbRatings.persist, v1.2.122). */
     @Volatile var persist: (() -> Unit)? = null
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // 3 concurrent (v1.2.123, was 6 in v1.2.122): poster loading
-    // slowed under prefetch contention; posters win.
-    private val gate = Semaphore(3)
-
-    /** Visible-card resolves in flight; prefetch yields to these. */
-    val visiblePending = java.util.concurrent.atomic.AtomicInteger(0)
-    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
-    private const val UA =
-        "Streamora/1.2.23 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     fun cacheKey(item: StreamItem): String = ImdbRatings.cacheKey(item)
 
@@ -123,81 +96,37 @@ object TmdbRatings {
         return today - missDay >= 30
     }
 
-    /** Kick off resolution for a displayed title (no-op if known).
-     *  Visible work: prefetch pauses while any of these run. */
+    /** Kick off resolution for a displayed title (no-op if
+     *  known). Batch 5/6: the unified IdentityMetadata fetch
+     *  fills this cache; visible work, prefetch yields. */
     fun resolve(item: StreamItem) {
         if (!needsResolve(item)) return
-        visiblePending.incrementAndGet()
-        scope.launch {
-            try {
-                resolveNow(item)
-            } finally {
-                visiblePending.decrementAndGet()
-            }
-        }
+        IdentityMetadata.requestVisible(item)
     }
 
-    /** Resolve one title now (prefetch + visible share this path;
-     *  deduped by cache key while in flight). */
-    suspend fun resolveNow(item: StreamItem) {
+    /**
+     * Definitive TMDB answer from the unified fetch. Rating
+     * 0.0 = matched but not believable yet (unrated or
+     * low-vote >9.5): genres still count, chip stays hidden.
+     * Written only while the title still needs resolving.
+     */
+    fun recordDefinitive(
+        item: StreamItem,
+        rating: Double,
+        genres: List<String>,
+    ) {
         if (!needsResolve(item)) return
-        val key = cacheKey(item)
-        if (!inFlight.add(key)) return
-        try {
-            gate.withPermit {
-                // Network failure must NOT cache as a 30-day miss
-                // (v1.2.119, same fix as IMDb).
-                val result = runCatching { fetchRating(item) }
-                if (result.isSuccess) {
-                    val today = System.currentTimeMillis() / 86_400_000L
-                    resolved[key] = result.getOrNull()?.let { (rating, genres) ->
-                        encodeCache(rating, genres)
-                    } ?: "!$today"
-                    persist?.invoke()
-                }
-            }
-        } finally {
-            inFlight.remove(key)
-        }
+        resolved[cacheKey(item)] = encodeCache(rating, genres)
+        persist?.invoke()
     }
 
-    private fun enc(value: String): String =
-        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
-    private fun getJson(url: String): JsonObject? {
-        if (!ProviderBackoff.canRequest("tmdb-addon")) return null
-        val request = Request.Builder().url(url).header("User-Agent", UA).build()
-        return runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) { ProviderBackoff.recordFailure("tmdb-addon"); null }
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.also { ProviderBackoff.recordSuccess("tmdb-addon") }?.let { body ->
-                    JsonUtil.json.parseToJsonElement(body) as? JsonObject
-                }
-            }
-        }.onFailure { ProviderBackoff.recordFailure("tmdb-addon") }.getOrNull()
-    }
-
-    private fun fetchRating(item: StreamItem): Pair<Double, List<String>>? {
-        val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
-        // Canonical id first (audit F): Arabic-only titles with a
-        // provider tmdb/imdb id resolve by meta id directly.
-        val metaId = CanonicalId.imdbId(item.canonicalId)
-            ?: CanonicalId.tmdbMetaId(item.canonicalId)
-        if (metaId != null) {
-            val root = getJson(
-                "https://tmdb.elfhosted.com/meta/$catalogType/$metaId.json"
-            ) ?: throw java.io.IOException("TMDB addon meta failed")
-            parseMetaRating(root)?.let { return it }
-        }
-        for (query in BackdropArt.metadataSearchQueries(item.name)) {
-            val search = getJson(
-                "https://tmdb.elfhosted.com/catalog/$catalogType/tmdb.top/search=" +
-                    enc(query) + ".json"
-            ) ?: throw java.io.IOException("TMDB addon search failed")
-            matchTmdb(search, item.name, CatalogQuery.yearOf(item))
-                ?.let { return it }
-        }
-        return null
+    /** Definitive TMDB no-match: 30-day miss. Transient
+     *  failures never land here. */
+    fun recordMiss(item: StreamItem) {
+        if (!needsResolve(item)) return
+        val today = System.currentTimeMillis() / 86_400_000L
+        resolved[cacheKey(item)] = "!$today"
+        persist?.invoke()
     }
 
     /** Rating + genres from a TMDB addon meta root (by-id fetch);

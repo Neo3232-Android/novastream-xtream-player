@@ -1,28 +1,19 @@
 package com.neo.novastream.data
 
 import androidx.compose.runtime.mutableStateMapOf
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /**
  * IMDb ratings via Cinemeta (Stremio's free, no-key API).
  *
- * Mohammed wants IMDb ratings, not server ratings. For displayed
- * movie/series titles only (never a 48k bulk scan): clean the title,
- * Cinemeta search, match exact normalized title + year ±1, fetch meta
- * imdbRating. Cached persistently per title+year incl. misses (30-day
- * retry), throttled to 4 concurrent, off-main.
+ * Mohammed wants IMDb ratings, not server ratings. Batch 5/6:
+ * this object is now only the persisted rating cache the
+ * badges read; the fetch itself merged into IdentityMetadata
+ * (one fetch per identity fills art/description/cast/rating/
+ * episodes), which writes definitive answers here via
+ * [recordDefinitive]/[recordMiss]. Misses retry after 30 days.
  */
 object ImdbRatings {
 
@@ -35,26 +26,6 @@ object ImdbRatings {
      *  when it actually writes, so prefetching thousands of titles
      *  does not copy the whole map per title (v1.2.122). */
     @Volatile var persist: (() -> Unit)? = null
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // 4 concurrent (v1.2.123): v1.2.122 raised this to 8 for
-    // prefetch and poster loading slowed — posters win the
-    // network/CPU, ratings fill in behind them.
-    private val gate = Semaphore(4)
-
-    /** Visible-card resolves in flight; prefetch yields to these
-     *  so on-screen posters always win the network (v1.2.122). */
-    val visiblePending = java.util.concurrent.atomic.AtomicInteger(0)
-    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
-    private const val UA =
-        "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     fun cacheKey(item: StreamItem): String =
         "${item.type}|${CatalogQuery.titleKey(item.name)}|" +
@@ -174,120 +145,61 @@ object ImdbRatings {
         return today - missDay >= 30
     }
 
-    /** Kick off resolution for a displayed title (no-op if known).
-     *  Visible work: prefetch pauses while any of these run. */
+    /** Kick off resolution for a displayed title (no-op if
+     *  known). Batch 5/6: the unified IdentityMetadata fetch
+     *  fills this cache; visible work, prefetch yields. */
     fun resolve(item: StreamItem) {
         if (!needsResolve(item)) return
-        visiblePending.incrementAndGet()
-        scope.launch {
-            try {
-                resolveNow(item)
-            } finally {
-                visiblePending.decrementAndGet()
-            }
-        }
-    }
-
-    /** Resolve one title now (prefetch + visible share this path;
-     *  deduped by cache key while in flight). */
-    suspend fun resolveNow(item: StreamItem) {
-        if (!needsResolve(item)) return
-        val key = cacheKey(item)
-        if (!inFlight.add(key)) return
-        try {
-            gate.withPermit {
-                // Network failure must NOT cache as a 30-day miss
-                // (v1.2.119): one flaky moment hid real ratings
-                // for a month. Only a definitive no-match caches.
-                val result = runCatching { fetchRating(item) }
-                if (result.isSuccess) {
-                    val today = System.currentTimeMillis() / 86_400_000L
-                    resolved[key] = result.getOrNull()?.let { (rating, imdbId, genres) ->
-                        encodeOrMiss(rating, imdbId, genres, today)
-                    } ?: "!$today"
-                    persist?.invoke()
-                }
-            }
-        } finally {
-            inFlight.remove(key)
-        }
-    }
-
-    private fun enc(value: String): String =
-        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
-    private fun getJson(url: String): JsonObject? {
-        if (!ProviderBackoff.canRequest("cinemeta")) return null
-        val request = Request.Builder().url(url).header("User-Agent", UA).build()
-        return runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) { ProviderBackoff.recordFailure("cinemeta"); null }
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.also { ProviderBackoff.recordSuccess("cinemeta") }?.let { body ->
-                    JsonUtil.json.parseToJsonElement(body) as? JsonObject
-                }
-            }
-        }.onFailure { ProviderBackoff.recordFailure("cinemeta") }.getOrNull()
+        IdentityMetadata.requestVisible(item)
     }
 
     /**
-     * IMDb ID for a detail title, fetching (and caching rating+id) when
-     * the cache has none — e.g. entries cached before IDs were stored.
-     * Null when the title is not on IMDb / offline. Never throws.
+     * Definitive Cinemeta answer from the unified fetch:
+     * rating (0.0 = matched, no IMDb rating yet; id + genres
+     * still kept) written only while this title still needs
+     * resolving, so a cached hit is never churned.
+     */
+    fun recordDefinitive(
+        item: StreamItem,
+        rating: Double,
+        imdbId: String,
+        genres: List<String>,
+    ) {
+        if (!needsResolve(item)) return
+        val today = System.currentTimeMillis() / 86_400_000L
+        resolved[cacheKey(item)] =
+            encodeOrMiss(rating, imdbId, genres, today)
+        persist?.invoke()
+    }
+
+    /** Definitive Cinemeta no-match (search answered, title
+     *  absent): 30-day miss. Transient failures never land
+     *  here, so a flaky moment cannot hide a rating. */
+    fun recordMiss(item: StreamItem) {
+        if (!needsResolve(item)) return
+        val today = System.currentTimeMillis() / 86_400_000L
+        resolved[cacheKey(item)] = "!$today"
+        persist?.invoke()
+    }
+
+    /**
+     * IMDb ID for a detail title, fetching via the unified
+     * IdentityMetadata bundle (which also fills rating/art/
+     * cast/description) when the cache has none. A fresh
+     * definitive miss answers null without network, as
+     * before. Null when not on IMDb / offline. Never throws.
      */
     suspend fun ensureImdbId(item: StreamItem): String? {
         imdbIdFor(item)?.let { return it }
         if (item.type == ContentType.LIVE) return null
-        val key = cacheKey(item)
-        val cached = resolved[key]
+        val cached = resolved[cacheKey(item)]
         if (cached != null && cached.startsWith("!")) {
-            val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
+            val missDay = cached.substringBefore('|')
+                .drop(1).toLongOrNull() ?: 0L
             val today = System.currentTimeMillis() / 86_400_000L
             if (today - missDay < 30) return null
         }
-        val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
-            gate.withPermit { runCatching { fetchRating(item) } }
-        }
-        // Network failure: no miss cached (see resolve()).
-        if (result.isFailure) return null
-        val found = result.getOrNull()
-        val today = System.currentTimeMillis() / 86_400_000L
-        resolved[key] = found?.let { (rating, imdbId, genres) ->
-            encodeOrMiss(rating, imdbId, genres, today)
-        } ?: "!$today"
-        persist?.invoke()
-        return found?.second
-    }
-
-    private fun fetchRating(item: StreamItem): Triple<Double, String, List<String>>? {
-        val catalogType = if (item.type == ContentType.SERIES) "series" else "movie"
-        // Canonical id first (audit F): an Arabic-only title with a
-        // provider imdb_id resolves by id, no title search at all.
-        // Otherwise search each metadata query (raw Arabic, then
-        // transliterated) until one matches.
-        // getJson null = network/HTTP failure: throw so callers do
-        // not cache it as a definitive miss. No match / no rating
-        // in a successful response stays a definitive null.
-        var imdbId = CanonicalId.imdbId(item.canonicalId)
-        if (imdbId == null) {
-            for (query in BackdropArt.metadataSearchQueries(item.name)) {
-                val search = getJson(
-                    "https://v3-cinemeta.strem.io/catalog/$catalogType/top/search=" +
-                        enc(query) + ".json"
-                ) ?: throw java.io.IOException("Cinemeta search failed")
-                imdbId = matchCinemeta(
-                    search, item.name, CatalogQuery.yearOf(item),
-                )
-                if (imdbId != null) break
-            }
-        }
-        if (imdbId == null) return null
-        val meta = getJson(
-            "https://v3-cinemeta.strem.io/meta/$catalogType/$imdbId.json"
-        ) ?: throw java.io.IOException("Cinemeta meta failed")
-        // No IMDb rating yet is NOT a no-match: keep the id and
-        // Cinemeta genres (rating 0.0 -> miss-stamped cache entry).
-        val rating = parseImdbRating(meta) ?: 0.0
-        return Triple(rating, imdbId, parseGenres(meta))
+        return IdentityMetadata.fetch(item).imdbId
     }
 
     // ---- Pure parsers / matching (unit-tested) ----

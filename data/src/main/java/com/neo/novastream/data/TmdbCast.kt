@@ -1,15 +1,8 @@
 package com.neo.novastream.data
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /**
  * Cast photos from the TMDB Stremio addon (free, no key).
@@ -24,178 +17,36 @@ import java.util.concurrent.TimeUnit
  * (verified Breaking Bad tt0903747). image.tmdb.org serves Coil's
  * default UA fine (200 verified).
  *
- * Fallback chain when a title is not on IMDb:
- *  1. TMDB addon meta by IMDb ID (primary)
- *  2. TMDB addon catalog search by title+year
- *     (/catalog/{type}/tmdb.top/search={title}.json, verified live),
- *     then meta by the matched tmdb:/imdb id
- *  3. Series only: TVmaze all-seasons cast (character + photo). The
- *     TMDB addon lists only the CURRENT season's cast for a series —
- *     Grey's Anatomy returns 13 names, so departed regulars the server
- *     still lists (Kevin McKidd, Kelly McCreary, Kim Raver) got no
- *     character pill. TVmaze /shows/{id}/cast has all 40 with
- *     character names (verified live 2026-12-17).
- *  4. Server-provided cast photos (merged first, never overwritten)
- *  5. Wikidata/Openverse per-person fallback (PersonPhoto)
- *  6. Initial avatar only if all fail
+ * Batch 5/6: the fetch merged into IdentityMetadata (one
+ * fetch per identity). The chain it runs is unchanged:
+ * TMDB addon meta by IMDb/canonical id (else exact
+ * title+year search, then meta), series TVmaze all-seasons
+ * cast (TMDB lists only the current season — Grey's Anatomy
+ * departed regulars, verified live 2026-12-17), TVmaze guest
+ * cast + Cinemeta names when sparse, then server photos
+ * (merged first, never overwritten), PersonPhoto per-person
+ * fallback, initials last. This object keeps the parsers
+ * and cast merging.
  */
 object TmdbCast {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
-    private const val UA =
-        "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/streamora-downloads)"
-
-    private fun enc(value: String): String =
-        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
-    private fun getJsonElement(url: String): JsonElement? {
-        val request = Request.Builder().url(url).header("User-Agent", UA).build()
-        return runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }?.let { body ->
-                    JsonUtil.json.parseToJsonElement(body)
-                }
-            }
-        }.getOrNull()
-    }
-
-    private fun getJson(url: String): JsonObject? =
-        getJsonElement(url) as? JsonObject
-
-    private fun catalogType(item: StreamItem): String =
-        if (item.type == ContentType.SERIES) "series" else "movie"
-
     /**
-     * Cast with photos for [item]. Uses [imdbId] when known, else TMDB
-     * catalog search by title+year. Empty list when unresolved/offline.
-     * Never throws.
+     * Cast with photos for [item]. Batch 5/6: served by the
+     * unified IdentityMetadata detail bundle (TMDB meta cast,
+     * TVmaze all-seasons + guest cast for series, Cinemeta
+     * names filling a sparse cast — same sources and merge
+     * order as the old chain here). [imdbId] is accepted for
+     * call-site compatibility; identity resolution inside
+     * the bundle prefers the canonical/cached IMDb id, which
+     * is where the caller's id came from. Empty list when
+     * unresolved/offline. Never throws.
      */
-    suspend fun fetchCast(item: StreamItem, imdbId: String?): List<CastMember> =
-        withContext(Dispatchers.IO) {
-            if (item.type == ContentType.LIVE) return@withContext emptyList()
-            val type = catalogType(item)
-            val metaId = imdbId?.takeIf { it.startsWith("tt") }
-                ?: CanonicalId.imdbId(item.canonicalId)
-                ?: CanonicalId.tmdbMetaId(item.canonicalId)
-                ?: searchMetaId(item)
-            val tmdb = metaId?.let {
-                getJson("https://tmdb.elfhosted.com/meta/$type/$it.json")
-            }?.let { parseCast(it) }.orEmpty()
-            if (item.type != ContentType.SERIES) {
-                return@withContext if (tmdb.size >= 8) tmdb
-                else combineCast(tmdb, fetchCinemetaCast(imdbId, type))
-            }
-            // TMDB series cast = current season only; TVmaze carries
-            // every season's regulars with character names, so merge
-            // it in (TMDB order/photos win, TVmaze fills + appends).
-            var cast = combineCast(tmdb, fetchTvmazeCast(item, imdbId))
-            // Sparse cast (The Mandalorian: TMDB + TVmaze list only
-            // Pedro Pascal + Katee Sackhoff, server only Pedro —
-            // Mohammed 2026-12-18 "where's the rest of the cast"):
-            // TVmaze episode guest cast carries the wider ensemble
-            // (S1E1 alone lists Carl Weathers, Nick Nolte, Werner
-            // Herzog...), Cinemeta names fill any remaining gaps.
-            if (cast.size < 8) {
-                cast = combineCast(cast, fetchTvmazeGuestCast(item, imdbId))
-            }
-            if (cast.size < 8) {
-                cast = combineCast(cast, fetchCinemetaCast(imdbId, type))
-            }
-            cast
-        }
-
-    private fun cleanTitle(item: StreamItem): String =
-        CatalogQuery.titleKey(item.name)
-            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { item.name.trim() }
-
-    /** TMDB catalog search by clean title; match title + year ±1.
-     *  Arabic-only titles try the raw Arabic query first. */
-    private fun searchMetaId(item: StreamItem): String? {
-        for (query in BackdropArt.metadataSearchQueries(item.name)) {
-            val root = getJson(
-                "https://tmdb.elfhosted.com/catalog/${catalogType(item)}/tmdb.top/search=" +
-                    enc(query) + ".json"
-            ) ?: continue
-            matchSearch(root, item.name, CatalogQuery.yearOf(item))
-                ?.let { return it }
-        }
-        return null
-    }
-
-    /** Resolve the TVmaze show id for a series, or null. */
-    private fun resolveTvmazeShowId(item: StreamItem, imdbId: String?): Int? {
-        val show = imdbId?.takeIf { it.startsWith("tt") }?.let {
-            getJson("https://api.tvmaze.com/lookup/shows?imdb=$it")
-        }?.takeIf { show ->
-            val extImdb = ((show["externals"] as? JsonObject)
-                ?.get("imdb") as? JsonPrimitive)?.content
-            extImdb == null || extImdb == imdbId
-        } ?: getJson(
-            "https://api.tvmaze.com/singlesearch/shows?q=" + enc(cleanTitle(item))
-        )?.takeIf { show ->
-            val name = (show["name"] as? JsonPrimitive)?.content.orEmpty()
-            val premieredYear = (show["premiered"] as? JsonPrimitive)?.content
-                ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            val year = CatalogQuery.yearOf(item)
-            CatalogQuery.titleKey(name) == CatalogQuery.titleKey(item.name) &&
-                (year == null || premieredYear == null ||
-                    kotlin.math.abs(premieredYear - year) <= 1)
-        } ?: return null
-        return (show["id"] as? JsonPrimitive)?.content?.toIntOrNull()
-    }
-
-    /**
-     * TVmaze all-seasons cast for a series. Show resolved by IMDb ID
-     * lookup (redirects to the show, OkHttp follows), else exact
-     * title + premiere year ±1 singlesearch. Empty when unresolved.
-     */
-    private fun fetchTvmazeCast(item: StreamItem, imdbId: String?): List<CastMember> {
-        val showId = resolveTvmazeShowId(item, imdbId) ?: return emptyList()
-        val cast = getJsonElement("https://api.tvmaze.com/shows/$showId/cast")
-            as? JsonArray ?: return emptyList()
-        return parseTvmazeCast(cast)
-    }
-
-    /**
-     * TVmaze episode guest cast, aggregated from the first episode
-     * of each season (max 4 seasons). Only called when the regular
-     * cast is sparse — some shows list 2 regulars on TVmaze/TMDB
-     * while the ensemble sits in guest cast (The Mandalorian S1E1
-     * guest cast = 15 names, verified live 2026-12-18).
-     */
-    private fun fetchTvmazeGuestCast(
+    suspend fun fetchCast(
         item: StreamItem,
         imdbId: String?,
     ): List<CastMember> {
-        val showId = resolveTvmazeShowId(item, imdbId) ?: return emptyList()
-        val episodes = getJsonElement(
-            "https://api.tvmaze.com/shows/$showId/episodes",
-        ) as? JsonArray ?: return emptyList()
-        val firstPerSeason = firstEpisodeIdsPerSeason(episodes)
-        val out = ArrayList<CastMember>()
-        for (episodeId in firstPerSeason) {
-            val guest = getJsonElement(
-                "https://api.tvmaze.com/episodes/$episodeId/guestcast",
-            ) as? JsonArray ?: continue
-            out += parseTvmazeCast(guest)
-            if (out.size >= 40) break
-        }
-        return out
-    }
-
-    /** Cinemeta meta cast[] names (no photo/character) as last fill. */
-    private fun fetchCinemetaCast(imdbId: String?, type: String): List<CastMember> {
-        val id = imdbId?.takeIf { it.startsWith("tt") } ?: return emptyList()
-        val root = getJson("https://v3-cinemeta.strem.io/meta/$type/$id.json")
-            ?: return emptyList()
-        return parseCinemetaCast(root)
+        if (item.type == ContentType.LIVE) return emptyList()
+        return IdentityMetadata.fetch(item, detail = true).cast
     }
 
     // ---- Pure parsers / merging (unit-tested) ----

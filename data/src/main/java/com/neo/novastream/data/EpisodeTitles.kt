@@ -1,16 +1,9 @@
 package com.neo.novastream.data
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /**
  * Real episode-title fallback (Mohammed, 2026-12-18).
@@ -23,27 +16,18 @@ import java.util.concurrent.TimeUnit
  * only those episodes — server titles that are already real are
  * never overwritten.
  *
- * Sources, in order (all free, no key, verified live 2026-12-18
- * for The Lord of the Rings: The Rings of Power tt7631058 —
- * S1E1 "A Shadow of the Past", S1E2 "Adrift", S1E3 "Adar"):
- *  1. TVmaze /shows/{id}/episodes (show by IMDb lookup, else
- *     exact title + premiere year ±1 singlesearch)
- *  2. Cinemeta series meta videos[] (by IMDb ID)
- *  3. TMDB addon series meta videos[] (by IMDb ID, else search)
- * IMDb ID comes from the existing Cinemeta rating chain.
- * Session-cached per series; never throws; a failed fetch leaves
- * the server titles untouched (the card still wraps them safely).
+ * Batch 5/6: the fetch merged into IdentityMetadata (one
+ * fetch per identity: TMDB meta, then Cinemeta meta filling
+ * blanks, then TVmaze for series detail — same sources and
+ * merge order as the old chain here, verified live
+ * 2026-12-18 for The Rings of Power tt7631058). The old
+ * unbounded session HashMap is retired; the bundle lives in
+ * IdentityMetadata's bounded session cache. This object
+ * keeps the pure title/description rules and parsers.
+ * Never throws; a failed fetch leaves server titles
+ * untouched (the card still wraps them safely).
  */
 object EpisodeTitles {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    private const val UA =
-        "Streamora/1.2.10 (Android IPTV player; " +
-            "https://github.com/Neo3232-Android/streamora-downloads)"
 
     /** Real title + still + overview for one episode. */
     data class EpisodeMeta(
@@ -57,24 +41,20 @@ object EpisodeTitles {
         val description: String = "",
         val episodes: Map<Pair<Int, Int>, EpisodeMeta> = emptyMap(),
         // Canonical series art from the same meta fetch.
-        // Batch 4/6: episode-still fallback paints the
-        // series ArtRecord, not this; these fields only mark
-        // the meta as real for session caching (batch 5
-        // merges the metadata chains).
+        // Episode-still fallback paints the series ArtRecord,
+        // not this; these fields mark the meta as real for
+        // the IdentityMetadata session cache.
         val backdrop: String = "",
         val poster: String = "",
     )
 
     /**
-     * Identity+language key -> canonical metadata. Canonical id
-     * is part of the key (v1.2.260): title-only caching let a
-     * franchise/movie identity supply text for the series page
-     * sharing its name.
+     * Identity+language key (pure; the session cache itself
+     * moved to IdentityMetadata in batch 5/6). Canonical id
+     * is part of the key: title-only caching let a
+     * franchise/movie identity supply text for the series
+     * page sharing its name.
      */
-    private val cache = java.util.Collections.synchronizedMap(
-        HashMap<String, TitleMeta>(),
-    )
-
     fun cacheKey(item: StreamItem, arabic: Boolean): String {
         val cid = item.canonicalId.trim().lowercase()
             .takeIf { CanonicalId.isValid(it) }
@@ -214,8 +194,10 @@ object EpisodeTitles {
             }
         if (!needsFetch) return detail
         val meta = withTimeoutOrNull(15_000) {
-            runCatching { fetchTitleMeta(detail.item, arabic) }
-                .getOrNull()
+            runCatching {
+                IdentityMetadata.fetch(detail.item, detail = true)
+                    .titleMeta
+            }.getOrNull()
         } ?: TitleMeta()
         val description = chooseDescription(
             provider = if (blocked) "" else detail.item.plot,
@@ -294,41 +276,12 @@ object EpisodeTitles {
     ): String {
         if (item.type == ContentType.LIVE) return item.plot
         val meta = withTimeoutOrNull(15_000) {
-            runCatching { fetchTitleMeta(item, arabic) }.getOrNull()
+            runCatching {
+                IdentityMetadata.fetch(item, detail = true)
+                    .titleMeta
+            }.getOrNull()
         } ?: TitleMeta()
         return chooseDescription(item.plot, meta.description, arabic)
-    }
-
-    private suspend fun fetchTitleMeta(
-        item: StreamItem,
-        arabic: Boolean,
-    ): TitleMeta {
-        val key = cacheKey(item, arabic)
-        cache[key]?.let { return it }
-        val imdbId = CanonicalId.imdbId(item.canonicalId)
-            ?: ImdbRatings.ensureImdbId(item)
-        val meta = withContext(Dispatchers.IO) {
-            var out = fetchTmdbMeta(item, imdbId)
-            out = mergeTitleMeta(
-                out, fetchCinemetaMeta(item, imdbId),
-            )
-            if (item.type == ContentType.SERIES) {
-                out = mergeTitleMeta(
-                    out, fetchTvmazeMeta(item, imdbId),
-                )
-            }
-            out
-        }
-        // Cache only real metadata: an empty result cached
-        // for the session left E1 art/description blank until
-        // restart even after sources recovered.
-        if (meta.description.isNotBlank() ||
-            meta.episodes.isNotEmpty() ||
-            meta.backdrop.isNotBlank() || meta.poster.isNotBlank()
-        ) {
-            cache[key] = meta
-        }
-        return meta
     }
 
     /** Primary (TMDB) text wins; later sources fill blanks. */
@@ -355,129 +308,6 @@ object EpisodeTitles {
             episodes = episodes,
             backdrop = primary.backdrop.ifBlank { extra.backdrop },
             poster = primary.poster.ifBlank { extra.poster },
-        )
-    }
-
-    private fun enc(value: String): String =
-        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
-    private fun getJsonElement(url: String): JsonElement? {
-        val request = Request.Builder().url(url).header("User-Agent", UA).build()
-        return runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)?.takeIf { it.isNotBlank() }
-                    ?.let { JsonUtil.json.parseToJsonElement(it) }
-            }
-        }.getOrNull()
-    }
-
-    private fun getJson(url: String): JsonObject? =
-        getJsonElement(url) as? JsonObject
-
-    private fun cleanTitle(item: StreamItem): String =
-        CatalogQuery.titleKey(item.name)
-            .split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-            .ifBlank { item.name.trim() }
-
-    // ---- Canonical meta sources ----
-
-    private fun catalogType(item: StreamItem): String =
-        if (item.type == ContentType.SERIES) "series" else "movie"
-
-    private fun fetchTmdbMeta(
-        item: StreamItem,
-        imdbId: String?,
-    ): TitleMeta {
-        val type = catalogType(item)
-        val metaId = CanonicalId.imdbId(item.canonicalId)
-            ?: CanonicalId.tmdbMetaId(item.canonicalId)
-            ?: imdbId?.takeIf { it.startsWith("tt") }
-            ?: run {
-                var found: String? = null
-                for (query in BackdropArt
-                    .metadataSearchQueries(item.name)) {
-                    val search = getJson(
-                        "https://tmdb.elfhosted.com/catalog/" +
-                            "$type/tmdb.top/search=" +
-                            enc(query) + ".json",
-                    ) ?: continue
-                    found = matchSearchMetaId(
-                        search, item.name,
-                        CatalogQuery.yearOf(item), type,
-                    )
-                    if (found != null) break
-                }
-                found
-            } ?: return TitleMeta()
-        val root = getJson(
-            "https://tmdb.elfhosted.com/meta/$type/$metaId.json",
-        ) ?: return TitleMeta()
-        return parseTitleMeta(root, type, metaId)
-    }
-
-    private fun fetchCinemetaMeta(
-        item: StreamItem,
-        imdbId: String?,
-    ): TitleMeta {
-        val id = CanonicalId.imdbId(item.canonicalId)
-            ?: imdbId?.takeIf { it.startsWith("tt") }
-            ?: return TitleMeta()
-        val type = catalogType(item)
-        val root = getJson(
-            "https://v3-cinemeta.strem.io/meta/$type/$id.json",
-        ) ?: return TitleMeta()
-        return parseTitleMeta(root, type, id)
-    }
-
-    private fun fetchTvmazeMeta(
-        item: StreamItem,
-        imdbId: String?,
-    ): TitleMeta {
-        val show = imdbId?.takeIf { it.startsWith("tt") }?.let {
-            getJson("https://api.tvmaze.com/lookup/shows?imdb=$it")
-        }?.takeIf { show ->
-            val extImdb = ((show["externals"] as? JsonObject)
-                ?.get("imdb") as? JsonPrimitive)?.content
-            extImdb == null || extImdb == imdbId
-        } ?: getJson(
-            "https://api.tvmaze.com/singlesearch/shows?q=" +
-                enc(cleanTitle(item))
-        )?.takeIf { show ->
-            val name = (show["name"] as? JsonPrimitive)
-                ?.content.orEmpty()
-            val premieredYear = (show["premiered"]
-                as? JsonPrimitive)?.content
-                ?.let {
-                    Regex("""(19|20)\d{2}""").find(it)?.value
-                        ?.toIntOrNull()
-                }
-            val year = CatalogQuery.yearOf(item)
-            CatalogQuery.titleKey(name) ==
-                CatalogQuery.titleKey(item.name) &&
-                (year == null || premieredYear == null ||
-                    kotlin.math.abs(premieredYear - year) <= 1)
-        } ?: return TitleMeta()
-        val description = stripHtml(
-            (show["summary"] as? JsonPrimitive)?.content.orEmpty(),
-        )
-        val showImage = show["image"] as? JsonObject
-        val showPoster = ((showImage?.get("original")
-            as? JsonPrimitive)?.content
-            ?: (showImage?.get("medium")
-                as? JsonPrimitive)?.content)
-            ?.trim().orEmpty()
-        val showId = (show["id"] as? JsonPrimitive)?.content
-            ?.toIntOrNull()
-            ?: return TitleMeta(description, poster = showPoster)
-        val episodes = getJsonElement(
-            "https://api.tvmaze.com/shows/$showId/episodes",
-        ) as? JsonArray
-            ?: return TitleMeta(description, poster = showPoster)
-        return TitleMeta(
-            description = description,
-            episodes = parseTvmazeEpisodeMeta(episodes),
-            poster = showPoster,
         )
     }
 

@@ -273,14 +273,14 @@ fun PosterImage(
     // on detail (or an earlier card) paints first here too —
     // Top 10 Harry Potter must not keep the Deathly Hallows
     // provider poster while detail shows HBO art.
+    // Batch 5/6: fetched art is the Canonical Art Record,
+    // read per identity (no global cache-size invalidation:
+    // a record landing recomposes only its own cards).
     val fetchedArt = if (probe != null) {
-        val artCacheSize = UiData.bridge.backdropCacheSize()
-        remember(probe, artCacheSize) {
-            UiData.bridge.backdropArtFor(probe)
-        }
+        UiData.bridge.fetchedArtFor(probe)
     } else UiBackdropArt()
     val needsResolve = probe != null &&
-        UiData.bridge.backdropNeedsResolve(probe, fetchedArt)
+        UiData.bridge.fetchedArtNeedsResolve(probe)
     val identityPending = identityKnown &&
         needsResolve &&
         fetchedArt.poster.isBlank() && fetchedArt.backdrop.isBlank()
@@ -290,9 +290,10 @@ fun PosterImage(
     ) {
         LaunchedEffect(probe, providerMissing) {
             // Visible cards only; posters win over background
-            // metadata, dedupe + concurrency cap in BackdropArt.
+            // metadata, dedupe + concurrency cap in the
+            // ArtRecord resolver / IdentityMetadata fetch.
             UiData.bridge.awaitBackgroundIdle()
-            UiData.bridge.resolveBackdropArt(probe)
+            UiData.bridge.requestFetchedArt(probe)
         }
     }
     val candidates = remember(

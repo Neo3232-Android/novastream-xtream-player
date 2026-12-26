@@ -17,7 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.neo.novastream.data.AppSettings
-import com.neo.novastream.data.BackdropArt
+import com.neo.novastream.data.ArtRecordSnapshot
+import com.neo.novastream.data.ArtRecords
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.ImdbRatings
@@ -123,7 +124,20 @@ class PanelAndNewBadgeUiTest {
         val miss = "!" + (System.currentTimeMillis() / 86_400_000L)
         ImdbRatings.resolved[ImdbRatings.cacheKey(item)] = miss
         TmdbRatings.resolved[TmdbRatings.cacheKey(item)] = miss
-        BackdropArt.resolved[BackdropArt.cacheKey(item)] = miss
+        // Batch 5/6: a landed provider-miss ArtRecord is the
+        // offline art answer (no resolve scheduled).
+        ArtRecordSnapshot.records[
+            ArtRecords.identityKey(
+                item, ArtRecordSnapshot.profileId,
+            )
+        ] = ArtRecords.Record(
+            identityKey = ArtRecords.identityKey(
+                item, ArtRecordSnapshot.profileId,
+            ),
+            source = ArtRecords.SOURCE_PROVIDER_MISS,
+            confidence = 30,
+            resolvedAt = System.currentTimeMillis(),
+        )
     }
 
     @Test

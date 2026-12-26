@@ -1,0 +1,702 @@
+package com.neo.novastream.data
+
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Canonical Art Record batch 5/6: ONE metadata fetch per
+ * identity fills art + description + cast + IMDb/TMDB rating
+ * and genres + episode metadata.
+ *
+ * Before this, BackdropArt, ImdbRatings, TmdbRatings,
+ * TmdbCast and EpisodeTitles each ran their own search/match
+ * against the same TMDB-addon/Cinemeta/TVmaze endpoints, so
+ * one title was fetched up to five times and the chains could
+ * disagree about identity. Now identity is resolved once
+ * (canonical id, else exact title + year guards), each source
+ * is read at most once per identity, and every sink is filled
+ * from that single bundle:
+ *  - art -> returned to ArtRecordResolver (persisted record)
+ *  - IMDb/TMDB rating + genres -> the persisted rating caches
+ *    the badges read (definitive answers only; a transient
+ *    failure writes nothing, exactly as the old chains)
+ *  - description + episode meta + cast -> returned to detail,
+ *    session-cached in one bounded bundle cache (replacing
+ *    EpisodeTitles' unbounded session HashMap)
+ *
+ * Two tiers share the bundle: the catalog tier (art/rating
+ * queues, visible badges) reads TMDB + Cinemeta; the detail
+ * tier additionally merges TVmaze for series (all-seasons
+ * cast + episode titles/stills), reusing the catalog bundle
+ * instead of refetching it. Concurrent callers for one
+ * identity join a single in-flight fetch (supervisor scope,
+ * so one caller's timeout cannot cancel the shared fetch).
+ *
+ * Posters still win: catalog callers keep their idle gates
+ * and chunk sizes (ArtRecordResolver, RatingPrefetch, badge
+ * settle); this object adds no background work of its own.
+ * Person/franchise/live-logo chains (PersonPhoto,
+ * WikidataFranchise, ChannelLogos) are different identities
+ * and stay separate.
+ */
+object IdentityMetadata {
+
+    data class Bundle(
+        val art: BackdropArt.FetchResult =
+            BackdropArt.FetchResult.TransientFailure,
+        val titleMeta: EpisodeTitles.TitleMeta =
+            EpisodeTitles.TitleMeta(),
+        val cast: List<CastMember> = emptyList(),
+        val imdbId: String? = null,
+        /** Cinemeta cast names, kept so the series detail
+         *  upgrade can fill a sparse cast without refetching
+         *  the Cinemeta meta. */
+        val cinemetaCast: List<CastMember> = emptyList(),
+        /** True once TVmaze has been merged (series detail)
+         *  or is not applicable (movies). */
+        val detailComplete: Boolean = false,
+    ) {
+        val hasRealMeta: Boolean
+            get() = art is BackdropArt.FetchResult.Found ||
+                cast.isNotEmpty() ||
+                titleMeta.description.isNotBlank() ||
+                titleMeta.episodes.isNotEmpty() ||
+                titleMeta.backdrop.isNotBlank() ||
+                titleMeta.poster.isNotBlank()
+    }
+
+    /** Bounded session bundle cache (was: unbounded
+     *  EpisodeTitles HashMap + no cast cache at all). Only
+     *  real metadata is cached; an empty/transient bundle
+     *  retries on the next entry, as before. */
+    const val SESSION_CAP = 128
+
+    private val sessionCache =
+        java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, Bundle>(
+                64, 0.75f, true,
+            ) {
+                override fun removeEldestEntry(
+                    eldest: MutableMap.MutableEntry<String, Bundle>,
+                ): Boolean = size > SESSION_CAP
+            },
+        )
+
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight =
+        ConcurrentHashMap<String, Deferred<Bundle>>()
+    private val upgradeInFlight =
+        ConcurrentHashMap<String, Deferred<Bundle>>()
+
+    /** Visible-badge resolves in flight; RatingPrefetch yields
+     *  to these so on-screen posters/chips win (was split
+     *  across ImdbRatings/TmdbRatings counters). */
+    val visiblePending =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    private val visibleKeys =
+        java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
+
+    private const val UA =
+        "Streamora/1.2.267 (Android IPTV player; " +
+            "https://github.com/Neo3232-Android/streamora-downloads)"
+
+    /**
+     * One key per identity: canonical id when the provider
+     * stamped one (type included, so a movie id on a series
+     * entry never shares the movie's bundle), else the exact
+     * title+year key the rating caches already use.
+     */
+    fun identityKey(item: StreamItem): String {
+        val cid = item.canonicalId.trim().lowercase()
+        return if (CanonicalId.isValid(cid)) {
+            "cid|${item.type}|$cid"
+        } else {
+            "title|" + ImdbRatings.cacheKey(item)
+        }
+    }
+
+    /** Art outcome: found art wins; a definitive miss needs at
+     *  least one source to have answered; all-transient stays
+     *  transient so nothing is recorded as a miss. */
+    fun artOutcome(
+        art: BackdropArt.Art?,
+        sawDefinitiveAnswer: Boolean,
+    ): BackdropArt.FetchResult = when {
+        art != null &&
+            (art.poster.isNotBlank() ||
+                art.backdrop.isNotBlank()) ->
+            BackdropArt.FetchResult.Found(art)
+        sawDefinitiveAnswer -> BackdropArt.FetchResult.Miss
+        else -> BackdropArt.FetchResult.TransientFailure
+    }
+
+    /**
+     * Fetch (or join the in-flight fetch of) the bundle for
+     * [item]. [detail] additionally merges TVmaze for series.
+     * Never throws; failures degrade to an empty bundle with
+     * transient art, leaving every sink untouched.
+     */
+    suspend fun fetch(
+        item: StreamItem,
+        detail: Boolean = false,
+    ): Bundle {
+        if (item.type == ContentType.LIVE) {
+            return Bundle(
+                art = BackdropArt.FetchResult.Miss,
+                detailComplete = true,
+            )
+        }
+        val key = identityKey(item)
+        sessionCache[key]?.let { cached ->
+            if (!detail || cached.detailComplete) return cached
+        }
+        val base = joinFetch(key) { fetchBase(item) }
+        if (!detail || base.detailComplete ||
+            item.type != ContentType.SERIES
+        ) {
+            return base
+        }
+        val upgraded = synchronized(upgradeInFlight) {
+            upgradeInFlight.getOrPut(key) {
+                scope.async {
+                    runCatching { upgradeSeries(item, base) }
+                        .getOrElse {
+                            base.copy(detailComplete = true)
+                        }
+                }
+            }
+        }
+        return try {
+            upgraded.await().also { bundle ->
+                if (bundle.hasRealMeta) {
+                    sessionCache[key] = bundle
+                }
+            }
+        } finally {
+            upgradeInFlight.remove(key, upgraded)
+        }
+    }
+
+    private suspend fun joinFetch(
+        key: String,
+        block: suspend () -> Bundle,
+    ): Bundle {
+        sessionCache[key]?.let { return it }
+        val deferred = synchronized(inFlight) {
+            inFlight.getOrPut(key) {
+                scope.async {
+                    runCatching { block() }
+                        .getOrElse { Bundle() }
+                }
+            }
+        }
+        return try {
+            deferred.await().also { bundle ->
+                if (bundle.hasRealMeta) {
+                    sessionCache[key] = bundle
+                }
+            }
+        } finally {
+            inFlight.remove(key, deferred)
+        }
+    }
+
+    /**
+     * Visible-card rating resolve (badge path): one unified
+     * fetch fills both rating caches + art record inputs.
+     * Deduped per identity; the caller already waited for
+     * poster/scroll idle.
+     */
+    fun requestVisible(item: StreamItem) {
+        if (item.type == ContentType.LIVE) return
+        val key = identityKey(item)
+        if (sessionCache.containsKey(key)) return
+        if (!visibleKeys.add(key)) return
+        visiblePending.incrementAndGet()
+        scope.launch {
+            try {
+                fetch(item, detail = false)
+            } finally {
+                visiblePending.decrementAndGet()
+                visibleKeys.remove(key)
+            }
+        }
+    }
+
+    // ---- One fetch, every sink ----
+
+    private suspend fun fetchBase(item: StreamItem): Bundle {
+        val type = if (item.type == ContentType.SERIES) {
+            "series"
+        } else {
+            "movie"
+        }
+        val year = CatalogQuery.yearOf(item)
+        val queries = BackdropArt.metadataSearchQueries(item.name)
+        var imdbId = CanonicalId.imdbId(item.canonicalId)
+            ?: ImdbRatings.imdbIdFor(item)
+        var metaId = imdbId
+            ?: CanonicalId.tmdbMetaId(item.canonicalId)
+        var tmdbRoot: JsonObject? = null
+        var cinemetaRoot: JsonObject? = null
+        var tmdbSearchOk = false
+        var cinemetaSearchOk = false
+        var metaIdFromSearch = false
+        var searchArt: BackdropArt.Art? = null
+        var cinemetaSearchArt: BackdropArt.Art? = null
+        var searchTmdbRating: Pair<Double, List<String>>? = null
+
+        // Both metas in parallel when both ids are already
+        // known (the common canonical-id case): one round
+        // trip each, never the old five sequential chains.
+        if (metaId != null && imdbId != null) {
+            coroutineScope {
+                val tmdb = async(Dispatchers.IO) {
+                    fetchTmdbMeta(type, metaId!!)
+                }
+                val cinemeta = async(Dispatchers.IO) {
+                    fetchCinemetaMeta(type, imdbId!!)
+                }
+                tmdbRoot = tmdb.await()
+                cinemetaRoot = cinemeta.await()
+            }
+        } else if (metaId != null) {
+            tmdbRoot = fetchTmdbMeta(type, metaId)
+        }
+
+        // TMDB search: identity discovery when no id is known,
+        // art fallback when the by-id meta failed (the old
+        // BackdropArt chain did exactly this). Search metas
+        // also carry art + TMDB rating/genres.
+        if (tmdbRoot == null) {
+            for (query in queries) {
+                val search = getJson(
+                    "https://tmdb.elfhosted.com/catalog/" +
+                        "$type/tmdb.top/search=" +
+                        enc(query) + ".json",
+                    "tmdb-addon",
+                ) ?: continue
+                if (search["metas"] !is JsonArray) continue
+                tmdbSearchOk = true
+                if (searchArt == null) {
+                    searchArt = BackdropArt.matchArt(
+                        search, item.name, year, type,
+                    )
+                }
+                if (searchTmdbRating == null) {
+                    searchTmdbRating = TmdbRatings.matchTmdb(
+                        search, item.name, year,
+                    )
+                }
+                if (metaId == null) {
+                    val found = EpisodeTitles.matchSearchMetaId(
+                        search, item.name, year, type,
+                    )
+                    if (found != null) {
+                        metaId = found
+                        metaIdFromSearch = true
+                        break
+                    }
+                } else if (searchArt != null) {
+                    break
+                }
+            }
+            if (metaIdFromSearch && metaId != null) {
+                tmdbRoot = fetchTmdbMeta(type, metaId)
+            }
+        }
+
+        // IMDb id: from the TMDB meta, else one Cinemeta
+        // search (exact title + year guards as before). The
+        // same search root doubles as the Cinemeta art
+        // fallback the old art chain used.
+        if (imdbId == null) {
+            imdbId = metaImdbId(tmdbRoot)
+        }
+        if (imdbId == null) {
+            for (query in queries) {
+                val search = getJson(
+                    "https://v3-cinemeta.strem.io/catalog/" +
+                        "$type/top/search=" + enc(query) + ".json",
+                    "cinemeta",
+                ) ?: continue
+                if (search["metas"] !is JsonArray) continue
+                cinemetaSearchOk = true
+                if (cinemetaSearchArt == null) {
+                    cinemetaSearchArt = BackdropArt.matchArt(
+                        search, item.name, year, type,
+                    )
+                }
+                imdbId = ImdbRatings.matchCinemeta(
+                    search, item.name, year,
+                )
+                if (imdbId != null) break
+            }
+        }
+        if (cinemetaRoot == null && imdbId != null) {
+            cinemetaRoot = fetchCinemetaMeta(type, imdbId)
+        }
+
+        // Art fallback of last resort (old chain): Cinemeta
+        // search art when TMDB gave none and no Cinemeta
+        // search ran yet. Identity-safe exact match only.
+        val metaArt = tmdbRoot?.let {
+            BackdropArt.parseMetaArt(it, type, metaId)
+        }
+        if (metaArt == null && searchArt == null &&
+            cinemetaSearchArt == null && !cinemetaSearchOk
+        ) {
+            for (query in queries) {
+                val search = getJson(
+                    "https://v3-cinemeta.strem.io/catalog/" +
+                        "$type/top/search=" + enc(query) + ".json",
+                    "cinemeta",
+                ) ?: continue
+                if (search["metas"] !is JsonArray) continue
+                cinemetaSearchOk = true
+                cinemetaSearchArt = BackdropArt.matchArt(
+                    search, item.name, year, type,
+                )
+                if (cinemetaSearchArt != null) break
+            }
+        }
+        val cinemetaArt = cinemetaRoot?.let {
+            BackdropArt.parseMetaArt(it, type, imdbId)
+        }
+        val art = artOutcome(
+            metaArt ?: searchArt ?: cinemetaArt
+                ?: cinemetaSearchArt,
+            sawDefinitiveAnswer = tmdbRoot != null ||
+                cinemetaRoot != null || tmdbSearchOk ||
+                cinemetaSearchOk,
+        )
+
+        // Rating sinks: definitive answers only. A transient
+        // meta/search failure writes nothing (no 30-day miss
+        // poisoning), exactly as the separate chains behaved.
+        if (cinemetaRoot != null && imdbId != null) {
+            ImdbRatings.recordDefinitive(
+                item,
+                ImdbRatings.parseImdbRating(cinemetaRoot) ?: 0.0,
+                imdbId,
+                ImdbRatings.parseGenres(cinemetaRoot),
+            )
+        } else if (imdbId == null && cinemetaSearchOk) {
+            ImdbRatings.recordMiss(item)
+        }
+        val metaRating = tmdbRoot?.let {
+            TmdbRatings.parseMetaRating(it)
+        }
+        when {
+            metaRating != null -> TmdbRatings.recordDefinitive(
+                item, metaRating.first, metaRating.second,
+            )
+            // Search-derived identity: the search meta rating
+            // is the same answer the old TMDB chain returned.
+            metaIdFromSearch && searchTmdbRating != null ->
+                TmdbRatings.recordDefinitive(
+                    item,
+                    searchTmdbRating.first,
+                    searchTmdbRating.second,
+                )
+            metaId == null && tmdbSearchOk -> {
+                if (searchTmdbRating != null) {
+                    TmdbRatings.recordDefinitive(
+                        item,
+                        searchTmdbRating.first,
+                        searchTmdbRating.second,
+                    )
+                } else {
+                    TmdbRatings.recordMiss(item)
+                }
+            }
+            // Known id + transient meta failure: write nothing.
+            else -> Unit
+        }
+
+        val titleMeta = EpisodeTitles.mergeTitleMeta(
+            tmdbRoot?.let {
+                EpisodeTitles.parseTitleMeta(it, type, metaId)
+            } ?: EpisodeTitles.TitleMeta(),
+            cinemetaRoot?.let {
+                EpisodeTitles.parseTitleMeta(it, type, imdbId)
+            } ?: EpisodeTitles.TitleMeta(),
+        )
+        val cinemetaCast = cinemetaRoot?.let {
+            TmdbCast.parseCinemetaCast(it)
+        }.orEmpty()
+        var cast = tmdbRoot?.let { TmdbCast.parseCast(it) }
+            .orEmpty()
+        // Movies: Cinemeta names fill a sparse cast (old
+        // TmdbCast rule). Series wait for the TVmaze detail
+        // upgrade, which applies the same <8 rule last.
+        if (item.type != ContentType.SERIES && cast.size < 8) {
+            cast = TmdbCast.combineCast(cast, cinemetaCast)
+        }
+        return Bundle(
+            art = art,
+            titleMeta = titleMeta,
+            cast = cast,
+            imdbId = imdbId,
+            cinemetaCast = cinemetaCast,
+            detailComplete = item.type != ContentType.SERIES,
+        )
+    }
+
+    /**
+     * Series detail upgrade: TVmaze show resolved once,
+     * episodes + cast read once each (the old EpisodeTitles
+     * and TmdbCast chains each resolved the show and read
+     * episodes separately). Guest cast only when sparse.
+     */
+    private suspend fun upgradeSeries(
+        item: StreamItem,
+        base: Bundle,
+    ): Bundle {
+        val imdbId = base.imdbId
+            ?: CanonicalId.imdbId(item.canonicalId)
+            ?: ImdbRatings.imdbIdFor(item)
+        val show = resolveTvmazeShow(item, imdbId)
+            ?: return base.copy(detailComplete = true)
+        val description = EpisodeTitles.stripHtml(
+            (show["summary"] as? JsonPrimitive)
+                ?.content.orEmpty(),
+        )
+        val showImage = show["image"] as? JsonObject
+        val showPoster = ((showImage?.get("original")
+            as? JsonPrimitive)?.content
+            ?: (showImage?.get("medium")
+                as? JsonPrimitive)?.content)
+            ?.trim().orEmpty()
+        val showId = (show["id"] as? JsonPrimitive)?.content
+            ?.toIntOrNull()
+            ?: return base.copy(
+                titleMeta = EpisodeTitles.mergeTitleMeta(
+                    base.titleMeta,
+                    EpisodeTitles.TitleMeta(
+                        description = description,
+                        poster = showPoster,
+                    ),
+                ),
+                detailComplete = true,
+            )
+        var episodesRoot: JsonArray? = null
+        var tvmazeCast: List<CastMember> = emptyList()
+        coroutineScope {
+            val episodes = async(Dispatchers.IO) {
+                getJsonElement(
+                    "https://api.tvmaze.com/shows/" +
+                        "$showId/episodes",
+                    null,
+                ) as? JsonArray
+            }
+            val cast = async(Dispatchers.IO) {
+                (getJsonElement(
+                    "https://api.tvmaze.com/shows/$showId/cast",
+                    null,
+                ) as? JsonArray)?.let {
+                    TmdbCast.parseTvmazeCast(it)
+                }.orEmpty()
+            }
+            episodesRoot = episodes.await()
+            tvmazeCast = cast.await()
+        }
+        val titleMeta = EpisodeTitles.mergeTitleMeta(
+            base.titleMeta,
+            EpisodeTitles.TitleMeta(
+                description = description,
+                episodes = episodesRoot?.let {
+                    EpisodeTitles.parseTvmazeEpisodeMeta(it)
+                }.orEmpty(),
+                poster = showPoster,
+            ),
+        )
+        // TMDB order/photos win, TVmaze fills + appends
+        // departed regulars (old TmdbCast merge order).
+        var cast = TmdbCast.combineCast(base.cast, tvmazeCast)
+        if (cast.size < 8 && episodesRoot != null) {
+            val guest = ArrayList<CastMember>()
+            for (episodeId in TmdbCast
+                .firstEpisodeIdsPerSeason(episodesRoot!!)) {
+                val root = getJsonElement(
+                    "https://api.tvmaze.com/episodes/" +
+                        "$episodeId/guestcast",
+                    null,
+                ) as? JsonArray ?: continue
+                guest += TmdbCast.parseTvmazeCast(root)
+                if (guest.size >= 40) break
+            }
+            cast = TmdbCast.combineCast(cast, guest)
+        }
+        if (cast.size < 8) {
+            cast = TmdbCast.combineCast(cast, base.cinemetaCast)
+        }
+        return base.copy(
+            titleMeta = titleMeta,
+            cast = cast,
+            detailComplete = true,
+        )
+    }
+
+    private fun resolveTvmazeShow(
+        item: StreamItem,
+        imdbId: String?,
+    ): JsonObject? {
+        imdbId?.takeIf { it.startsWith("tt") }?.let { id ->
+            getJson(
+                "https://api.tvmaze.com/lookup/shows?imdb=$id",
+                null,
+            )?.takeIf { show ->
+                val extImdb = ((show["externals"] as? JsonObject)
+                    ?.get("imdb") as? JsonPrimitive)?.content
+                extImdb == null || extImdb == id
+            }?.let { return it }
+        }
+        return getJson(
+            "https://api.tvmaze.com/singlesearch/shows?q=" +
+                enc(cleanTitle(item)),
+            null,
+        )?.takeIf { show ->
+            val name = (show["name"] as? JsonPrimitive)
+                ?.content.orEmpty()
+            val premieredYear = (show["premiered"]
+                as? JsonPrimitive)?.content
+                ?.let {
+                    Regex("""(19|20)\d{2}""").find(it)?.value
+                        ?.toIntOrNull()
+                }
+            val year = CatalogQuery.yearOf(item)
+            CatalogQuery.titleKey(name) ==
+                CatalogQuery.titleKey(item.name) &&
+                (year == null || premieredYear == null ||
+                    kotlin.math.abs(premieredYear - year) <= 1)
+        }
+    }
+
+    // ---- Source reads (each at most once per identity) ----
+
+    private fun fetchTmdbMeta(
+        type: String,
+        metaId: String,
+    ): JsonObject? = getJson(
+        "https://tmdb.elfhosted.com/meta/$type/$metaId.json",
+        "tmdb-addon",
+    )?.takeIf { validMeta(it, type, metaId) }
+
+    private fun fetchCinemetaMeta(
+        type: String,
+        imdbId: String,
+    ): JsonObject? = getJson(
+        "https://v3-cinemeta.strem.io/meta/$type/$imdbId.json",
+        "cinemeta",
+    )?.takeIf { validMeta(it, type, imdbId) }
+
+    /**
+     * Identity validation for a meta root: when the meta
+     * carries a type or id, it must agree with the requested
+     * type/id — a movie meta must never fill a series page
+     * (franchise grouping), for any sink.
+     */
+    fun validMeta(
+        root: JsonObject,
+        expectedType: String,
+        expectedId: String,
+    ): Boolean {
+        val meta = root["meta"] as? JsonObject ?: return false
+        val metaType = (meta["type"] as? JsonPrimitive)
+            ?.content?.trim()?.lowercase().orEmpty()
+        if (metaType.isNotBlank() && metaType != expectedType) {
+            return false
+        }
+        val ids = listOf(
+            (meta["id"] as? JsonPrimitive)?.content,
+            (meta["imdb_id"] as? JsonPrimitive)?.content,
+        ).mapNotNull { it?.trim()?.lowercase() }
+            .filter { it.isNotBlank() }
+        return ids.isEmpty() ||
+            expectedId.lowercase() in ids
+    }
+
+    private fun metaImdbId(root: JsonObject?): String? {
+        val meta = root?.get("meta") as? JsonObject ?: return null
+        val id = (meta["imdb_id"] as? JsonPrimitive)?.content
+            ?.trim().orEmpty()
+        return id.takeIf { it.startsWith("tt") }
+    }
+
+    private fun cleanTitle(item: StreamItem): String =
+        CatalogQuery.titleKey(item.name)
+            .split(' ')
+            .joinToString(" ") {
+                it.replaceFirstChar { c -> c.uppercase() }
+            }
+            .ifBlank { item.name.trim() }
+
+    private fun enc(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun getJson(
+        url: String,
+        provider: String?,
+    ): JsonObject? = getJsonElement(url, provider) as? JsonObject
+
+    private fun getJsonElement(
+        url: String,
+        provider: String?,
+    ): JsonElement? {
+        if (provider != null &&
+            !ProviderBackoff.canRequest(provider)
+        ) {
+            return null
+        }
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA)
+            .build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    provider?.let {
+                        ProviderBackoff.recordFailure(it)
+                    }
+                    null
+                } else {
+                    BoundedBody.readString(
+                        response.body,
+                        BoundedBody.METADATA_BYTES,
+                    )?.takeIf { it.isNotBlank() }?.also {
+                        provider?.let { p ->
+                            ProviderBackoff.recordSuccess(p)
+                        }
+                    }?.let { body ->
+                        JsonUtil.json.parseToJsonElement(body)
+                    }
+                }
+            }
+        }.onFailure {
+            provider?.let { p ->
+                ProviderBackoff.recordFailure(p)
+            }
+        }.getOrNull()
+    }
+}

@@ -1,7 +1,9 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.ArtRecords
 import com.neo.novastream.data.BackdropArt
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.IdentityMetadata
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.StreamItem
 import kotlinx.serialization.json.JsonObject
@@ -80,60 +82,6 @@ class BackdropArtTest {
     }
 
     @Test
-    fun `detail cache reused when grid year unknown`() {
-        val item = StreamItem(
-            id = "1",
-            name = "True Love in Disguise",
-            type = ContentType.SERIES,
-        )
-        val entries = mapOf(
-            "art4|SERIES|true love in disguise|2026" to
-                "https://img/backdrop.jpg\nhttps://img/poster.jpg",
-        )
-        assertEquals(
-            "https://img/poster.jpg",
-            BackdropArt.selectCachedArt(entries, item).poster,
-        )
-    }
-
-    @Test
-    fun `ambiguous year variants are not guessed`() {
-        val item = StreamItem(
-            id = "1",
-            name = "Insidious",
-            type = ContentType.VOD,
-        )
-        val entries = mapOf(
-            "art4|VOD|insidious|2011" to
-                "https://img/a-back.jpg\nhttps://img/a.jpg",
-            "art4|VOD|insidious|2023" to
-                "https://img/b-back.jpg\nhttps://img/b.jpg",
-        )
-        assertEquals(
-            BackdropArt.Art(),
-            BackdropArt.selectCachedArt(entries, item),
-        )
-    }
-
-    @Test
-    fun `known year does not reuse another year cache`() {
-        val item = StreamItem(
-            id = "1",
-            name = "Insidious",
-            type = ContentType.VOD,
-            releaseDate = "2023-01-01",
-        )
-        val entries = mapOf(
-            "art4|VOD|insidious|2011" to
-                "https://img/a-back.jpg\nhttps://img/a.jpg",
-        )
-        assertEquals(
-            BackdropArt.Art(),
-            BackdropArt.selectCachedArt(entries, item),
-        )
-    }
-
-    @Test
     fun `arabic title searches raw and matches arabic meta`() {
         assertEquals("سر الحنين", BackdropArt.searchQueries("سر الحنين مدبلج").first())
         val arabic = JsonUtil.json.parseToJsonElement(
@@ -164,7 +112,12 @@ class BackdropArtTest {
     }
 
     @Test
-    fun `canonical identity keys art and stale art3 is ignored`() {
+    fun `legacy cache seeds only its own identity`() {
+        // Batch 5/6 migration: the retired 600-entry map
+        // seeds ArtRecords once. Canonical identity is part
+        // of the legacy key, so franchise movie art can never
+        // seed the series record sharing its name, and stale
+        // pre-art4 keys never match.
         val series = StreamItem(
             id = "1", name = "Harry Potter",
             type = ContentType.SERIES,
@@ -176,26 +129,27 @@ class BackdropArtTest {
             canonicalId = "tmdb:movie:671",
         )
         assertTrue(
-            BackdropArt.cacheKey(series) !=
-                BackdropArt.cacheKey(movie)
+            ArtRecords.legacyCacheKey(series) !=
+                ArtRecords.legacyCacheKey(movie)
         )
-        val stale = mapOf(
+        val legacy = mapOf(
+            ArtRecords.legacyCacheKey(movie) to
+                "https://img/movie-back.jpg\n" +
+                "https://img/deathly.jpg",
             "art3|SERIES|harry potter|" to
-                "https://img/movie-back.jpg\nhttps://img/deathly.jpg",
+                "https://img/movie-back.jpg\n" +
+                "https://img/deathly.jpg",
         )
+        assertNull(ArtRecords.legacyArt(legacy, series))
         assertEquals(
-            BackdropArt.Art(),
-            BackdropArt.selectCachedArt(stale, series),
+            "https://img/deathly.jpg",
+            ArtRecords.legacyArt(legacy, movie)?.poster,
         )
-        // Canonical item never reuses another identity variant.
-        val otherIdentity = mapOf(
-            BackdropArt.cacheKey(movie) to
-                "https://img/movie-back.jpg\nhttps://img/deathly.jpg",
+        // A legacy miss never seeds.
+        val miss = mapOf(
+            ArtRecords.legacyCacheKey(series) to "!100",
         )
-        assertEquals(
-            BackdropArt.Art(),
-            BackdropArt.selectCachedArt(otherIdentity, series),
-        )
+        assertNull(ArtRecords.legacyArt(miss, series))
     }
 
     @Test
@@ -255,31 +209,26 @@ class BackdropArtTest {
     }
 
     @Test
-    fun `transient failure is not cached as miss`() {
-        assertNull(
-            BackdropArt.cacheValueFor(
-                BackdropArt.FetchResult.TransientFailure,
-                today = 100L,
-            )
+    fun `transient failure is not a miss`() {
+        // Batch 5/6 unified fetch: art outcome is a miss
+        // only when a source actually answered; all-
+        // transient stays transient (nothing recorded).
+        assertEquals(
+            BackdropArt.FetchResult.TransientFailure,
+            IdentityMetadata.artOutcome(null, false),
         )
         assertEquals(
-            "!100",
-            BackdropArt.cacheValueFor(
-                BackdropArt.FetchResult.Miss,
-                today = 100L,
-            ),
+            BackdropArt.FetchResult.Miss,
+            IdentityMetadata.artOutcome(null, true),
         )
         assertEquals(
-            "https://img/back.jpg\nhttps://img/poster.jpg",
-            BackdropArt.cacheValueFor(
-                BackdropArt.FetchResult.Found(
-                    BackdropArt.Art(
-                        backdrop = "https://img/back.jpg",
-                        poster = "https://img/poster.jpg",
-                    )
-                ),
-                today = 100L,
-            ),
+            BackdropArt.FetchResult.Miss,
+            IdentityMetadata.artOutcome(BackdropArt.Art(), true),
         )
+        val found = IdentityMetadata.artOutcome(
+            BackdropArt.Art(poster = "https://img/p.jpg"),
+            false,
+        )
+        assertTrue(found is BackdropArt.FetchResult.Found)
     }
 }

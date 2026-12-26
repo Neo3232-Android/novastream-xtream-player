@@ -36,19 +36,14 @@ interface UiDataBridge {
     fun channelLogoFor(title: String): String
     fun resolveChannelLogo(title: String)
 
-    // Fetched backdrop/poster art
-    fun backdropCacheSize(): Int
-    fun backdropArtFor(item: StreamItem): UiBackdropArt
-    fun backdropNeedsResolve(
-        item: StreamItem,
-        art: UiBackdropArt,
-    ): Boolean
-    fun backdropFallbackUrl(
-        art: UiBackdropArt,
-        serverBackdrop: String,
-        failedUrls: Set<String>,
-    ): String
-    fun resolveBackdropArt(item: StreamItem)
+    // Fetched backdrop/poster art for the legacy PosterImage
+    // surfaces (batch 5/6: read from the Canonical Art
+    // Record, per-identity snapshot read; the BackdropArt
+    // 600-entry map and its global cache-size invalidation
+    // are retired)
+    fun fetchedArtFor(item: StreamItem): UiBackdropArt
+    fun fetchedArtNeedsResolve(item: StreamItem): Boolean
+    fun requestFetchedArt(item: StreamItem)
 
     // Canonical Art Record (batch 2/6 Home/Featured, 3
     // Browse/Search/MyList/Downloads, 4 detail/episodes):
@@ -87,24 +82,12 @@ interface UiDataBridge {
             override fun resolveTmdb(item: StreamItem) = Unit
             override fun channelLogoFor(title: String) = ""
             override fun resolveChannelLogo(title: String) = Unit
-            override fun backdropCacheSize() = 0
-            override fun backdropArtFor(item: StreamItem) =
+            override fun fetchedArtFor(item: StreamItem) =
                 UiBackdropArt()
-            override fun backdropNeedsResolve(
+            override fun fetchedArtNeedsResolve(
                 item: StreamItem,
-                art: UiBackdropArt,
             ) = false
-            override fun backdropFallbackUrl(
-                art: UiBackdropArt,
-                serverBackdrop: String,
-                failedUrls: Set<String>,
-            ): String = listOf(
-                art.poster, serverBackdrop, art.backdrop,
-            ).map { it.trim() }
-                .firstOrNull {
-                    it.isNotBlank() && it !in failedUrls
-                }.orEmpty()
-            override fun resolveBackdropArt(item: StreamItem) =
+            override fun requestFetchedArt(item: StreamItem) =
                 Unit
             override fun artDecision(
                 item: StreamItem,

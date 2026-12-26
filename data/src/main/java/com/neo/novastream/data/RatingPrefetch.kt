@@ -149,8 +149,7 @@ object RatingPrefetch {
     suspend fun awaitIdle() {
         while (!gateOpen() ||
             !BackgroundWorkGate.canRunNow() ||
-            ImdbRatings.visiblePending.get() > 0 ||
-            TmdbRatings.visiblePending.get() > 0
+            IdentityMetadata.visiblePending.get() > 0
         ) {
             delay(120)
         }
@@ -170,10 +169,17 @@ object RatingPrefetch {
                 chunk.map { item ->
                     async {
                         awaitIdle()
-                        ImdbRatings.resolveNow(item)
-                        if (ImdbRatings.ratingFor(item) == null) {
-                            awaitIdle()
-                            TmdbRatings.resolveNow(item)
+                        // Batch 5/6: one IdentityMetadata
+                        // fetch fills IMDb + TMDB rating/
+                        // genres (and art/description/cast
+                        // inputs) instead of the old IMDb-
+                        // then-TMDB sequential chains. The
+                        // art queue joins the same in-flight
+                        // fetch per identity. Recheck: the
+                        // art drain may have filled this
+                        // title since it was queued.
+                        if (needsWork(item)) {
+                            IdentityMetadata.fetch(item)
                         }
                     }
                 }.awaitAll()

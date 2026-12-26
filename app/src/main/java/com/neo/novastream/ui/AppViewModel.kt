@@ -405,6 +405,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         HashMap<String, Discovery.CatalogBaseline>()
     private val baselineJobs = HashMap<String, Job>()
     private var featuredCache: Pair<Int, List<Featured.PopularTitle>>? = null
+    // Batch 5/6 one-time migration: persisted legacy
+    // BackdropArt 600-entry map, seeded into ArtRecords on
+    // the first catalog publish, then cleared.
+    private var legacyBackdropArt: Map<String, String> =
+        emptyMap()
     private var networkListener: ((NetSnapshot) -> Unit)? = null
     private var indexJob: Job? = null
 
@@ -663,7 +668,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ChannelLogos.persist = null
         ImdbRatings.persist = null
         TmdbRatings.persist = null
-        com.neo.novastream.data.BackdropArt.persist = null
         SkipSegments.persist = null
         com.neo.novastream.data.WikidataFranchise.persist = null
         synchronized(seriesDetailListeners) { seriesDetailListeners.clear() }
@@ -1545,15 +1549,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             TmdbRatings.loadCached(metadataRepository.tmdbRatings.first())
         }
-        com.neo.novastream.data.BackdropArt.persist =
-            debouncedPersist { metadataRepository.saveBackdropArt(it) }
         viewModelScope.launch {
             delay(StartupStage.BACKDROP_ART_MS)
-            // One-shot: collecting forever re-decoded the whole map
-            // on every DataStore emission (any pref change).
-            com.neo.novastream.data.BackdropArt.loadCached(
+            // Batch 5/6: the BackdropArt 600-entry cache is
+            // retired. Read its persisted map once so the
+            // first ArtRecord drain can seed records from it
+            // (no art loss), after which it is cleared and
+            // never written again.
+            legacyBackdropArt =
                 metadataRepository.backdropArt.first()
-            )
         }
         SkipSegments.persist = debouncedPersist { metadataRepository.saveSkipSegments(it) }
         viewModelScope.launch {
@@ -3200,13 +3204,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (_state.value.catalog === catalog) {
                         RatingPrefetch.enqueue(plan)
                     }
-                    // Canonical Art Record batch 1/6 (shadow):
-                    // records fill behind the existing UI,
-                    // nothing paints from them yet. Priority =
-                    // Featured/Home rows, then Continue/My List
-                    // resolved to their exact catalog copies,
-                    // then catalog order. Same idle + Data-saver
-                    // gates as rating prefetch; UI unchanged.
+                    // Canonical Art Record resolver: priority
+                    // = Featured/Home rows, then Continue/My
+                    // List resolved to their exact catalog
+                    // copies, then catalog order. Same idle +
+                    // Data-saver gates as rating prefetch; the
+                    // unified IdentityMetadata fetch fills
+                    // both queues from one fetch per identity.
                     val artPlan = withContext(Dispatchers.Default) {
                         val wanted = HashSet<String>()
                         allContinue.filter {
@@ -3236,11 +3240,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     if (_state.value.catalog === catalog) {
+                        val legacy = legacyBackdropArt
+                        legacyBackdropArt = emptyMap()
                         com.neo.novastream.data.ArtRecordResolver
                             .enqueue(
                                 getApplication<Application>(),
                                 profileId,
                                 artPlan,
+                                legacyArt = legacy,
+                                onLegacySeeded = {
+                                    viewModelScope.launch(
+                                        Dispatchers.IO,
+                                    ) {
+                                        metadataRepository
+                                            .saveBackdropArt(
+                                                emptyMap(),
+                                            )
+                                    }
+                                },
                             )
                     }
                     // Cold-scroll poster prewarm (v1.2.221):

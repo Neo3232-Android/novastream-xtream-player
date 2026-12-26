@@ -229,7 +229,20 @@ class V227AuditKTest {
     fun coreBridgeDefaultsAndPosterMath() {
         val none = UiDataBridge.NONE
         assertEquals("", none.channelLogoFor("x"))
-        assertEquals(0, none.backdropCacheSize())
+        // Batch 5/6: no-data bridge fetched art is empty and
+        // never schedules a resolve.
+        assertEquals("", none.fetchedArtFor(
+            com.neo.novastream.data.StreamItem(
+                id = "1", name = "X",
+                type = com.neo.novastream.data.ContentType.VOD,
+            ),
+        ).poster)
+        assertFalse(none.fetchedArtNeedsResolve(
+            com.neo.novastream.data.StreamItem(
+                id = "1", name = "X",
+                type = com.neo.novastream.data.ContentType.VOD,
+            ),
+        ))
         assertEquals(2f / 3f, PosterMath.posterAspect(0, 0), 0.001f)
         assertEquals(
             120f,

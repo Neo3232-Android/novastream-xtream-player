@@ -22,6 +22,8 @@ object DataUiBridge : UiDataBridge {
     override fun imdbRatingFor(item: StreamItem): Double? =
         ImdbRatings.ratingFor(item)
 
+    // Batch 5/6: both badge resolves join the one unified
+    // IdentityMetadata fetch (deduped per identity).
     override fun resolveImdb(item: StreamItem) =
         ImdbRatings.resolve(item)
 
@@ -34,34 +36,48 @@ object DataUiBridge : UiDataBridge {
     override fun resolveChannelLogo(title: String) =
         ChannelLogos.resolve(title)
 
-    override fun backdropCacheSize(): Int =
-        BackdropArt.resolved.size
+    /**
+     * Legacy PosterImage fetched art, from the Canonical Art
+     * Record (batch 5/6). Snapshot-map read subscribes only
+     * this identity, so a record landing recomposes only its
+     * own cards. Poster w500 / backdrop w1280 match the URLs
+     * the retired BackdropArt chain painted; Coil decode
+     * sizing + grid rewrite cap the bitmap as before. A
+     * provider-miss record returns the provider art it
+     * recorded (definitive miss: provider paints, no swap);
+     * a suspect blank record returns blank (monogram).
+     */
+    override fun fetchedArtFor(item: StreamItem): UiBackdropArt {
+        val record = ArtRecordSnapshot.records[
+            ArtRecords.identityKey(
+                item, ArtRecordSnapshot.profileId,
+            )
+        ] ?: return UiBackdropArt()
+        return UiBackdropArt(
+            backdrop = ArtRecords.urlFor(
+                record.backdropPath, "w1280",
+            ),
+            poster = ArtRecords.urlFor(
+                record.posterPath, "w500",
+            ),
+        )
+    }
 
-    override fun backdropArtFor(item: StreamItem): UiBackdropArt =
-        BackdropArt.artFor(item).let {
-            UiBackdropArt(it.backdrop, it.poster)
-        }
-
-    override fun backdropNeedsResolve(
+    /** No record yet = a resolve can add art. A landed
+     *  record (found or definitive miss) needs none; miss
+     *  retry is the background queue's job. */
+    override fun fetchedArtNeedsResolve(
         item: StreamItem,
-        art: UiBackdropArt,
-    ): Boolean = BackdropArt.needsResolve(
-        item,
-        BackdropArt.Art(art.backdrop, art.poster),
-    )
+    ): Boolean =
+        item.type != ContentType.LIVE &&
+            !ArtRecordSnapshot.records.containsKey(
+                ArtRecords.identityKey(
+                    item, ArtRecordSnapshot.profileId,
+                )
+            )
 
-    override fun backdropFallbackUrl(
-        art: UiBackdropArt,
-        serverBackdrop: String,
-        failedUrls: Set<String>,
-    ): String = BackdropArt.fallbackUrl(
-        art = BackdropArt.Art(art.backdrop, art.poster),
-        serverBackdrop = serverBackdrop,
-        failedUrls = failedUrls,
-    )
-
-    override fun resolveBackdropArt(item: StreamItem) =
-        BackdropArt.resolve(item)
+    override fun requestFetchedArt(item: StreamItem) =
+        ArtRecordResolver.request(item)
 
     override fun artDecision(
         item: StreamItem,

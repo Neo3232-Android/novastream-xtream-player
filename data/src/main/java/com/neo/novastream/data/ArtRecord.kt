@@ -37,8 +37,11 @@ import kotlinx.coroutines.sync.withPermit
  * paints Home rows + Featured from them via ArtImage;
  * batch 3 (v1.2.265) adds Browse/Search/My List/Continue/
  * Downloads; batch 4 (v1.2.266) adds the detail hero,
- * episode stills and detail Franchise/More Like This.
- * Live logos keep PosterImage (Animation v2 untouched).
+ * episode stills and detail Franchise/More Like This;
+ * batch 5 (v1.2.267) merges the metadata chains into
+ * IdentityMetadata (one fetch per identity) and retires
+ * the BackdropArt 600-entry map. Live logos keep
+ * PosterImage (Animation v2 untouched).
  *
  * Record: {identityKey, posterPath, backdropPath, source,
  * confidence, resolvedAt, version}. TMDB art stores the file
@@ -54,8 +57,8 @@ object ArtRecords {
      *  records at entry boundaries, never mid-view). */
     const val VERSION = 1
 
-    /** Definitive-miss retry, same 3 days as BackdropArt misses
-     *  so a newly released title gains canonical art quickly. */
+    /** Definitive-miss retry: 3 days, so a newly released
+     *  title gains canonical art quickly. */
     const val MISS_RETRY_MS = 3L * 86_400_000L
 
     /** Distinct identities resolved per catalog publish, same
@@ -180,8 +183,9 @@ object ArtRecords {
         )
     }
 
-    /** Seed from art the existing chain already resolved (the
-     *  600-entry BackdropArt cache): no network, fills first. */
+    /** Seed from art the retired 600-entry BackdropArt cache
+     *  already resolved (one-time legacy migration, batch
+     *  5/6): no network, fills first. */
     fun cacheRecord(
         item: StreamItem,
         profileId: String,
@@ -197,6 +201,44 @@ object ArtRecords {
             confidence = 70,
             resolvedAt = nowMs,
         )
+    }
+
+    /**
+     * Key of the retired BackdropArt 600-entry cache
+     * (generation art4), kept only so batch 5/6 can seed
+     * records from the persisted legacy map once, then clear
+     * it. Canonical id was part of the key; title-only keys
+     * carry type + titleKey + year.
+     */
+    fun legacyCacheKey(item: StreamItem): String {
+        val cid = item.canonicalId.trim().lowercase()
+            .takeIf { CanonicalId.isValid(it) }
+        return if (cid != null) {
+            "art4|${item.type}|cid|$cid|" +
+                (CatalogQuery.yearOf(item)?.toString() ?: "")
+        } else {
+            "art4|" + ImdbRatings.cacheKey(item)
+        }
+    }
+
+    /** Legacy cache value ("backdrop\nposter", or "!day"
+     *  miss) -> art, null for miss/blank. */
+    fun legacyArt(
+        legacy: Map<String, String>,
+        item: StreamItem,
+    ): BackdropArt.Art? {
+        val raw = legacy[legacyCacheKey(item)]
+        if (raw.isNullOrBlank() || raw.startsWith("!")) {
+            return null
+        }
+        val parts = raw.split("\n", limit = 2)
+        val art = BackdropArt.Art(
+            parts.getOrElse(0) { "" },
+            parts.getOrElse(1) { "" },
+        )
+        return art.takeIf {
+            it.backdrop.isNotBlank() || it.poster.isNotBlank()
+        }
     }
 
     /** True when resolving can add something: no record, an old
@@ -697,13 +739,13 @@ object ArtRecordSnapshot {
 }
 
 /**
- * Shadow resolver queue: fills ArtRecords behind the existing
- * UI. Reuses the exact BackdropArt chain (addon meta by
- * canonical id -> exact-title search -> Cinemeta, Arabic raw +
- * transliterated) so identity rules cannot drift from the art
- * the UI paints today. Posters/scroll/playback win outright via
+ * Resolver queue: fills ArtRecords by priority. Batch 5/6:
+ * each resolve is the unified IdentityMetadata fetch (one
+ * fetch per identity also fills rating/description/cast/
+ * episode sinks; the rating queue joins the same in-flight
+ * fetch). Posters/scroll/playback win outright via
  * BackgroundWorkGate, the metered Data-saver gate is shared
- * with RatingPrefetch, concurrency 4 like the visible chain.
+ * with RatingPrefetch, concurrency 4.
  */
 object ArtRecordResolver {
 
@@ -812,6 +854,8 @@ object ArtRecordResolver {
         context: Context,
         profileId: String,
         plan: ArtRecords.Plan,
+        legacyArt: Map<String, String> = emptyMap(),
+        onLegacySeeded: (() -> Unit)? = null,
     ) {
         ArtRecordSnapshot.profileId = profileId
         val artStore = storeFor(context)
@@ -819,10 +863,15 @@ object ArtRecordResolver {
         // already written stay, the new plan re-checks existing.
         worker?.cancel()
         worker = scope.launch {
-            runCatching { drain(artStore, profileId, plan) }
+            runCatching {
+                drain(
+                    artStore, profileId, plan,
+                    legacyArt, onLegacySeeded,
+                )
+            }
                 .onFailure {
                     AppLog.w("ArtRecord") {
-                        "shadow resolver stopped: " +
+                        "resolver stopped: " +
                             (it.message ?: it.javaClass.simpleName)
                     }
                 }
@@ -833,6 +882,8 @@ object ArtRecordResolver {
         artStore: ArtRecordStore,
         profileId: String,
         plan: ArtRecords.Plan,
+        legacyArt: Map<String, String> = emptyMap(),
+        onLegacySeeded: (() -> Unit)? = null,
     ) {
         val keys = plan.items.map {
             ArtRecords.identityKey(it, profileId)
@@ -841,13 +892,46 @@ object ArtRecordResolver {
         ArtRecordSnapshot.publish(existing.values)
         logCoverage(artStore, plan)
         val now = System.currentTimeMillis()
+        // One-time legacy migration (batch 5/6): seed records
+        // from the retired BackdropArt 600-entry persisted map
+        // before any network resolve, then let the caller
+        // clear the map. A legacy hit replaces only a missing
+        // or provider-miss record; a found record already
+        // carries the same or better art.
+        var legacySeeded = 0
+        if (legacyArt.isNotEmpty()) {
+            val seeds = ArrayList<ArtRecords.Record>()
+            for (item in plan.items) {
+                val key = ArtRecords.identityKey(item, profileId)
+                val current = existing[key]
+                if (current != null &&
+                    current.source !=
+                    ArtRecords.SOURCE_PROVIDER_MISS
+                ) {
+                    continue
+                }
+                val art = ArtRecords.legacyArt(legacyArt, item)
+                    ?: continue
+                val seed = ArtRecords.cacheRecord(
+                    item, profileId, art, now,
+                ) ?: continue
+                seeds += seed
+                existing[key] = seed
+            }
+            if (seeds.isNotEmpty()) {
+                artStore.upsert(seeds)
+                ArtRecordSnapshot.publish(seeds)
+                legacySeeded = seeds.size
+            }
+            onLegacySeeded?.invoke()
+        }
         val pending = plan.items.filter { item ->
             ArtRecords.needsResolve(
                 existing[ArtRecords.identityKey(item, profileId)],
                 now,
             )
         }
-        var seeded = 0
+        var seeded = legacySeeded
         var found = 0
         var misses = 0
         var transient = 0
@@ -889,22 +973,21 @@ object ArtRecordResolver {
         }
         val coverage = logCoverage(artStore, plan)
         AppLog.w("ArtRecord") {
-            "shadow drain done seeded=$seeded found=$found " +
+            "drain done seeded=$seeded found=$found " +
                 "misses=$misses transient-unrecorded=$transient " +
                 coverage.logLine()
         }
     }
 
-    private fun resolveOne(
+    private suspend fun resolveOne(
         item: StreamItem,
         profileId: String,
     ): ArtRecords.Record? {
         val now = System.currentTimeMillis()
-        // Art the visible chain already proved needs no network.
-        ArtRecords.cacheRecord(
-            item, profileId, BackdropArt.artFor(item), now,
-        )?.let { return it }
-        val result = BackdropArt.resolveBlocking(item)
+        // Batch 5/6: the unified fetch; its art outcome is
+        // the record input, rating/description/cast/episode
+        // sinks fill from the same bundle.
+        val result = IdentityMetadata.fetch(item).art
         return ArtRecords.recordFor(item, profileId, result, now)
     }
 
