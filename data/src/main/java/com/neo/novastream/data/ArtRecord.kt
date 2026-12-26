@@ -21,7 +21,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.sync.Semaphore
@@ -731,13 +730,13 @@ class ArtRecordStore(context: Context) {
  * are small and catalog-sized (~60k rows worst case); loading
  * them once at startup means Home's first frame already knows
  * each title's one URL instead of swapping when a DB read
- * lands. Snapshot-state reads subscribe per identity key, so
- * one record landing recomposes only its own cards — never
- * the old global cache-size invalidation.
+ * lands. Reads subscribe per shard (ShardedSnapshotMap), so one
+ * record landing recomposes only its shard's cards —
+ * never the old global cache-size invalidation.
  */
 object ArtRecordSnapshot {
     val records =
-        mutableStateMapOf<String, ArtRecords.Record>()
+        ShardedSnapshotMap<ArtRecords.Record>()
     var loaded by mutableStateOf(false)
         private set
     var profileId by mutableStateOf("")
@@ -876,7 +875,17 @@ object ArtRecordResolver {
         scope.launch {
             try {
                 if (!urgent) {
-                    BackgroundWorkGate.awaitNotScrolling()
+                    // Stillness, not just finger-lift: a
+                    // momentary pause mid slow-scroll used
+                    // to release every queued visible
+                    // resolve into the next drag. Require
+                    // ~350ms not scrolling; detail urgent
+                    // path unchanged.
+                    while (true) {
+                        BackgroundWorkGate.awaitNotScrolling()
+                        kotlinx.coroutines.delay(350)
+                        if (!BackgroundWorkGate.isScrolling()) break
+                    }
                 }
                 // Visible/pending + detail never queue behind
                 // the catalog drain's gate permits (drain

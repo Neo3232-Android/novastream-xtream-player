@@ -1,6 +1,5 @@
 package com.neo.novastream.data
 
-import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,7 +19,7 @@ object ImdbRatings {
     /** "type|titleKey|year" -> "8.0|tt1234567|Drama/Romance"
      *  (rating|imdbId|Cinemeta genres), or "!epochDay" miss.
      *  Old entries lack the genre segment and backfill on display. */
-    val resolved = mutableStateMapOf<String, String>()
+    val resolved = ShardedSnapshotMap<String>()
 
     /** Lazy persist signal: the saver snapshots [resolved] itself
      *  when it actually writes, so prefetching thousands of titles

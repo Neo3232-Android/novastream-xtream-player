@@ -564,6 +564,7 @@ fun HeroCarousel(
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
+            key = { page -> "${items[page].type}_${items[page].id}" },
         ) { page ->
             val item = items[page]
             val interaction = remember { MutableInteractionSource() }

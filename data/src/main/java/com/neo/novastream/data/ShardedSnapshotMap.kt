@@ -1,0 +1,47 @@
+package com.neo.novastream.data
+
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+
+/**
+ * Slow-scroll fix (v1.2.284): a single SnapshotStateMap
+ * records reads on the whole map, so one art record /
+ * rating / logo landing invalidated every composed card
+ * reader (30-60 on Home) several times a second while
+ * slow-scrolling. Sharding by key hash into 64 snapshot
+ * maps cuts that fanout ~64x; a card only re-reads when
+ * its own shard changes. Same Map API for callers;
+ * [entries]/[size] read every shard (persist/snapshot
+ * paths only, never per card).
+ */
+class ShardedSnapshotMap<V>(
+    private val shardCount: Int = 64,
+) : AbstractMutableMap<String, V>() {
+    private val shards: List<SnapshotStateMap<String, V>> =
+        List(shardCount) { mutableStateMapOf() }
+
+    private fun shard(key: String): SnapshotStateMap<String, V> =
+        shards[(key.hashCode() and Int.MAX_VALUE) % shardCount]
+
+    override fun get(key: String): V? = shard(key)[key]
+    override fun containsKey(key: String): Boolean =
+        shard(key).containsKey(key)
+    override fun put(key: String, value: V): V? =
+        shard(key).put(key, value)
+    override fun remove(key: String): V? = shard(key).remove(key)
+    override fun clear() = shards.forEach { it.clear() }
+    override val size: Int get() = shards.sumOf { it.size }
+    override fun isEmpty(): Boolean = shards.all { it.isEmpty() }
+    override val entries: MutableSet<MutableMap.MutableEntry<String, V>>
+        get() {
+            val out = LinkedHashSet<MutableMap.MutableEntry<String, V>>()
+            for (s in shards) {
+                for ((k, v) in s) {
+                    out.add(
+                        java.util.AbstractMap.SimpleEntry(k, v),
+                    )
+                }
+            }
+            return out
+        }
+}

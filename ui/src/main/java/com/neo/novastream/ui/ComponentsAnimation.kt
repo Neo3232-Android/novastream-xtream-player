@@ -238,7 +238,13 @@ fun Modifier.cardMotion(
             // Wait for first (partial) visibility when the
             // container publishes it; safety timeout so a
             // stale gate can never strand a card tilted.
-            if (entranceGate != null) {
+            // Fast path: already visible at first compose
+            // (the slow-scroll common case) starts the
+            // spring this frame — no async snapshotFlow hop
+            // painting 1-3 frames frozen-offset (hitch).
+            if (entranceGate != null &&
+                motionKey !in entranceGate.value
+            ) {
                 kotlinx.coroutines.withTimeoutOrNull(ENTRANCE_GATE_TIMEOUT_MS) {
                     snapshotFlow { motionKey in entranceGate.value }
                         .first { it }

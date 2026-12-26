@@ -108,17 +108,7 @@ data class UiArtDecision(
      *  placeholder loss), while a changed picture gets a
      *  new key instead of serving stale art forever. */
     val pictureKey: String
-        get() {
-            val normalized = url.replace(
-                Regex("/t/p/(w\\d+|original)/"), "/t/p/",
-            )
-            val digest = java.security.MessageDigest
-                .getInstance("SHA-256")
-                .digest(normalized.toByteArray())
-            return digest.take(8).joinToString("") {
-                "%02x".format(it)
-            }
-        }
+        get() = PictureKeyCache.keyFor(url)
     val cacheKey: String
         get() = "$identityKey|${slot.key}$keySuffix|$pictureKey"
     val placeholderCacheKey: String
@@ -162,4 +152,55 @@ fun freezeArtDecision(
             (!current.requestResolve && next.requestResolve) ||
             current.wideArt != next.wideArt) -> next
     else -> current
+}
+
+/**
+ * Slow-scroll fix (v1.2.284): pictureKey was a computed
+ * getter compiling a Regex + SHA-256 + hex-format on EVERY
+ * access (~4x per entering card, on Main). Same digest
+ * output (cache keys unchanged), computed once per URL in a
+ * bounded LRU; size segment stripped without regex.
+ */
+internal object PictureKeyCache {
+    private const val CAP = 4096
+    private val cache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(256, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, String>,
+            ): Boolean = size > CAP
+        },
+    )
+    private val hex = "0123456789abcdef".toCharArray()
+
+    fun keyFor(url: String): String {
+        cache[url]?.let { return it }
+        val normalized = normalize(url)
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(normalized.toByteArray())
+        val out = CharArray(16)
+        for (i in 0 until 8) {
+            val b = digest[i].toInt() and 0xff
+            out[i * 2] = hex[b shr 4]
+            out[i * 2 + 1] = hex[b and 0x0f]
+        }
+        val key = String(out)
+        cache[url] = key
+        return key
+    }
+
+    private fun normalize(url: String): String {
+        val marker = "/t/p/"
+        val start = url.indexOf(marker)
+        if (start < 0) return url
+        val segStart = start + marker.length
+        val segEnd = url.indexOf('/', segStart)
+        if (segEnd < 0) return url
+        val seg = url.substring(segStart, segEnd)
+        val isSize = seg == "original" ||
+            (seg.length > 1 && seg[0] == 'w' &&
+                seg.drop(1).all { it.isDigit() })
+        if (!isSize) return url
+        return url.substring(0, segStart) + url.substring(segEnd + 1)
+    }
 }

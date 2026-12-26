@@ -1,6 +1,5 @@
 package com.neo.novastream.data
 
-import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -38,7 +37,7 @@ object TmdbRatings {
     /** "type|titleKey|year" -> "6.8|Comedy/Drama" (rating|TMDB
      *  genres), or "!epochDay" miss. Old entries are rating-only
      *  ("6.8") and backfill genres once on display (v1.2.121). */
-    val resolved = mutableStateMapOf<String, String>()
+    val resolved = ShardedSnapshotMap<String>()
 
     /** Lazy persist signal (see ImdbRatings.persist, v1.2.122). */
     @Volatile var persist: (() -> Unit)? = null

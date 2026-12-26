@@ -22,8 +22,12 @@ object RefreshRate {
 
     fun apply(activity: Activity, option: String) {
         runCatching {
-            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY, option).apply()
+            val prefs = activity.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE,
+            )
+            if (prefs.getString(KEY, "Auto") != option) {
+                prefs.edit().putString(KEY, option).apply()
+            }
             // ARR vote (API 35+): without it the system/vendor
             // can vote the window down to 60 between touches
             // even with a preferred display mode. Auto/120 ask

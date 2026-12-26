@@ -1,7 +1,6 @@
 package com.neo.novastream.data
 
 import android.content.Context
-import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +27,7 @@ import java.util.concurrent.TimeUnit
 object ChannelLogos {
 
     /** normalized channel name -> logo URL ("" = known miss). */
-    val resolved = mutableStateMapOf<String, String>()
+    val resolved = ShardedSnapshotMap<String>()
 
     @Volatile var persist: ((Map<String, String>) -> Unit)? = null
     @Volatile private var appContext: Context? = null

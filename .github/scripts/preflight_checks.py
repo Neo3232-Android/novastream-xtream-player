@@ -102,7 +102,12 @@ def lex_kotlin(path, src):
             continue
         if src.startswith('"""', i):
             start = line
+            # Content may end with a quote (""""...x""""):
+            # the delimiter is the LAST three quotes, so skip
+            # a candidate immediately followed by another quote.
             j = src.find('"""', i + 3)
+            while j != -1 and j + 3 < n and src[j + 3] == '"':
+                j = src.find('"""', j + 1)
             if j == -1:
                 errors.append(f"{path}:{start}: unterminated raw string")
                 break

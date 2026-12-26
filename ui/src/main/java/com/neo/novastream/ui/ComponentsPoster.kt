@@ -159,9 +159,12 @@ object PosterAspects {
  * Displayed art never swaps in-view except placeholder ->
  * first art or a failed URL advancing (see stableArtCandidate).
  */
+private val identityArtRegex =
+    Regex("""imdb:tt\d{7,10}|tmdb:(movie|tv):[1-9]\d*|tmdb:[1-9]\d*""")
+
 fun identityArtKnown(canonicalId: String, type: ContentType): Boolean =
     canonicalTypeMismatch(canonicalId, type) ||
-        Regex("""imdb:tt\d{7,10}|tmdb:(movie|tv):[1-9]\d*|tmdb:[1-9]\d*""")
+        identityArtRegex
             .matches(canonicalId.trim().lowercase())
 
 fun identityArtCandidates(
@@ -361,20 +364,32 @@ fun PosterImage(
     val posterCacheKey = remember(displayUrl, posterDecode) {
         "$displayUrl|${posterDecode.first}x${posterDecode.second}"
     }
+    var loadedCover by remember(identityKey) {
+        mutableStateOf(false)
+    }
     Box(
         modifier = modifier
             .then(
                 if (naturalAspect) Modifier.aspectRatio(reservedAspect)
                 else Modifier
             )
-            .background(
-                NovaColors.posterGradient(title.ifBlank { url }),
+            .then(
+                if (loadedCover && !isLive) Modifier
+                else Modifier.background(
+                    NovaColors.posterGradient(
+                        title.ifBlank { url },
+                    ),
+                )
             ),
         contentAlignment = Alignment.Center,
     ) {
         // Monogram under loading art too: never an empty
-        // card while a legacy poster downloads.
-        MonogramArt(title = title, type = type, compact = thumb)
+        // card while a legacy poster downloads. Dropped
+        // once opaque non-live art covers (live logos may
+        // be transparent, monogram stays there).
+        if (isLive || !loadedCover) {
+            MonogramArt(title = title, type = type, compact = thumb)
+        }
         if (effectiveUrl.isNotBlank()) {
             val context = LocalContext.current
             val previousDisplay = remember(previousUrl) {
@@ -414,6 +429,16 @@ fun PosterImage(
                 },
                 onSuccess = { result ->
                     val size = result.painter.intrinsicSize
+                    if (!isLive && size.width > 0 &&
+                        size.height > 0 && size.width.isFinite() &&
+                        size.height.isFinite() &&
+                        kotlin.math.abs(
+                            size.width / size.height -
+                                reservedAspect,
+                        ) < 0.05f
+                    ) {
+                        loadedCover = true
+                    }
                     if (size.width > 0 && size.height > 0 &&
                         size.width.isFinite() && size.height.isFinite()
                     ) {
@@ -626,6 +651,29 @@ private fun ArtDecisionImage(
             DataSaverPrefs.enabled,
         )
     }
+    val context = LocalContext.current
+    val request = remember(decision.cacheKey, decode) {
+        if (decision.url.isBlank()) null else artImageRequest(
+            context, decision, density,
+            DataSaverPrefs.enabled,
+        )
+    }
+    // Slow-scroll: memory-warm covering art skips monogram
+    // text layout + gradient from frame one (pixels
+    // identical, opaque art covered them) and avoids the
+    // onSuccess state-flip recomposition per entering card.
+    val predictedCover = cropWideArt ||
+        slot == ArtSlot.POSTER_DETAIL ||
+        slot.wide == decision.wideArt
+    val memoryWarmCover = remember(request) {
+        predictedCover && request?.memoryCacheKey?.let { key ->
+            coil3.SingletonImageLoader.get(context)
+                .memoryCache?.get(
+                    coil3.memory.MemoryCache.Key(key),
+                ) != null
+        } == true
+    }
+    val showCover = loadedCover || memoryWarmCover
     Box(
         modifier = modifier
             .then(
@@ -633,24 +681,21 @@ private fun ArtDecisionImage(
                     Modifier.aspectRatio(decision.aspect)
                 } else Modifier
             )
-            .background(
-                NovaColors.posterGradient(title.ifBlank { item.icon }),
+            .then(
+                if (showCover) Modifier else Modifier.background(
+                    NovaColors.posterGradient(
+                        title.ifBlank { item.icon },
+                    ),
+                )
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (!loadedCover) {
+        if (!showCover) {
             MonogramArt(
                 title = title, type = item.type, compact = compact,
             )
         }
-        if (decision.url.isNotBlank() && !failed) {
-            val context = LocalContext.current
-            val request = remember(decision.cacheKey, decode) {
-                artImageRequest(
-                    context, decision, density,
-                    DataSaverPrefs.enabled,
-                )
-            }
+        if (request != null && !failed) {
             AsyncImage(
                 model = request,
                 contentDescription = null,

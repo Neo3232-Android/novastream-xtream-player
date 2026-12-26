@@ -162,8 +162,8 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
                                 // queued behind flung-past requests.
                                 .dispatcher(
                                     okhttp3.Dispatcher().apply {
-                                        maxRequests = 32
-                                        maxRequestsPerHost = 8
+                                        maxRequests = 16
+                                        maxRequestsPerHost = 4
                                     }
                                 )
                                 .connectionPool(

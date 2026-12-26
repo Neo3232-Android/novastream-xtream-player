@@ -143,12 +143,15 @@ internal fun rememberEffectAnimation(
                         startNanos = frame
                         baseSeconds = state.timeSeconds
                     }
-                    // Perf audit: quantize to ~60Hz. GT 6
+                    // Perf audit: quantize to ~30Hz. GT 6
                     // panel rate wrote shader time (and
                     // invalidated 3 ring shaders) at 120Hz;
-                    // breathing/drift periods are seconds
-                    // long, 60Hz is visually identical.
-                    if (frame - lastWriteNanos >= 16_000_000L) {
+                    // breathing 2.6s/drift/sheen periods are
+                    // seconds long, 30Hz is visually
+                    // identical and halves GPU work vs 60Hz
+                    // while slow-scrolling under the hero.
+                    // Lean/bloom keep their own clocks.
+                    if (frame - lastWriteNanos >= 32_000_000L) {
                         lastWriteNanos = frame
                         state.timeSeconds = baseSeconds +
                             (frame - startNanos) / 1_000_000_000f

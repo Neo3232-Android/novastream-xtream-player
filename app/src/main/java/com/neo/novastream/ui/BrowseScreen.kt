@@ -133,6 +133,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
@@ -1022,6 +1023,9 @@ fun BrowseScreen(
             ) {
             LazyVerticalGrid(
                 state = staggeredState,
+                cacheWindow = LazyLayoutCacheWindow(
+                    aheadFraction = 0.5f, behindFraction = 0.25f,
+                ),
                 columns = GridCells.Fixed(
                     slice.settings.gridColumns.coerceIn(2, 6)
                 ),
@@ -1100,6 +1104,9 @@ fun BrowseScreen(
             ) {
             LazyVerticalGrid(
                 state = gridState,
+                cacheWindow = LazyLayoutCacheWindow(
+                    aheadFraction = 0.5f, behindFraction = 0.25f,
+                ),
                 columns = GridCells.Fixed(slice.settings.gridColumns.coerceIn(2, 6)),
                 contentPadding = PaddingValues(
                     start = if (DesignPrefs.aurora) 14.dp else 20.dp,
@@ -1163,6 +1170,9 @@ fun BrowseScreen(
             ) {
             LazyColumn(
                 state = listState,
+                cacheWindow = LazyLayoutCacheWindow(
+                    aheadFraction = 0.5f, behindFraction = 0.25f,
+                ),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
