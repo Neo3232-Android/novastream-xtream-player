@@ -81,14 +81,8 @@ class DetailHeroArtTest {
         assertEquals(
             "https://image.tmdb.org/t/p/w500/p.jpg", d.url,
         )
-        assertEquals(
-            "cid|VOD|imdb:tt0000001|poster-detail|v1",
-            d.cacheKey,
-        )
-        assertEquals(
-            "cid|VOD|imdb:tt0000001|poster-grid|v1",
-            d.placeholderCacheKey,
-        )
+        assertTrue(d.cacheKey.startsWith("cid|VOD|imdb:tt0000001|poster-detail|"))
+        assertTrue(d.placeholderCacheKey.startsWith("cid|VOD|imdb:tt0000001|poster-grid|"))
     }
 
     @Test

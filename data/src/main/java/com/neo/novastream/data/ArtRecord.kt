@@ -431,7 +431,14 @@ object ArtRecords {
                 identityKey = key,
                 slot = slot,
                 url = providerUrl,
-                requestResolve = loaded && identityKnown,
+                // Provider art paints: warming resolve goes
+                // through the gated background queue, never
+                // a per-card priority herd competing with
+                // the posters themselves (v1.2.282 herd).
+                // Detail is one title: urgent resolve behind
+                // provider art is intended, not a herd.
+                requestResolve = loaded && identityKnown &&
+                    slot == ArtSlot.POSTER_DETAIL,
                 urgentResolve = slot == ArtSlot.POSTER_DETAIL,
                 wideArt = usedBackdrop,
             )
@@ -583,7 +590,7 @@ object ArtRecords {
                 identityKey = key,
                 slot = ArtSlot.EPISODE_STILL,
                 url = providerUrl,
-                requestResolve = loaded && identityKnown,
+                requestResolve = false,
                 wideArt = usedBackdrop,
                 keySuffix = suffix,
             )
@@ -871,9 +878,12 @@ object ArtRecordResolver {
                 if (!urgent) {
                     BackgroundWorkGate.awaitNotScrolling()
                 }
-                val record = gate.withPermit {
-                    resolveOne(item, profileId, urgent = true)
-                }
+                // Visible/pending + detail never queue behind
+                // the catalog drain's gate permits (drain
+                // holds them while blocked on the background
+                // budget). IdentityMetadata budget still caps
+                // total concurrency; priority only here.
+                val record = resolveOne(item, profileId, urgent = true)
                 if (record != null) {
                     artStore.upsert(listOf(record))
                     ArtRecordSnapshot.publish(listOf(record))

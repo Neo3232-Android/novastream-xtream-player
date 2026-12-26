@@ -367,16 +367,14 @@ fun PosterImage(
                 if (naturalAspect) Modifier.aspectRatio(reservedAspect)
                 else Modifier
             )
-            .then(
-                if (effectiveUrl.isBlank()) Modifier.background(
-                    NovaColors.posterGradient(title.ifBlank { url }),
-                ) else Modifier
+            .background(
+                NovaColors.posterGradient(title.ifBlank { url }),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (effectiveUrl.isBlank()) {
-            MonogramArt(title = title, type = type, compact = thumb)
-        }
+        // Monogram under loading art too: never an empty
+        // card while a legacy poster downloads.
+        MonogramArt(title = title, type = type, compact = thumb)
         if (effectiveUrl.isNotBlank()) {
             val context = LocalContext.current
             val previousDisplay = remember(previousUrl) {
@@ -735,13 +733,33 @@ fun artImageRequest(
     val decode = artDecodeSize(
         decision.slot, decision.wideArt, density, dataSaver,
     )
+    // Placeholder decode bucket must match the smaller
+    // slot's own request memory key exactly.
+    val placeholderSlot = ArtSlot.entries.firstOrNull {
+        it.key == decision.slot.placeholderKey
+    } ?: decision.slot
+    val placeholderDecode = artDecodeSize(
+        placeholderSlot, placeholderSlot.wide, density, dataSaver,
+    )
     return ImageRequest.Builder(context)
         .data(decision.url)
         .size(decode.first, decode.second)
-        .crossfade(120)
-        .memoryCacheKey(decision.cacheKey)
-        .diskCacheKey(decision.cacheKey)
-        .placeholderMemoryCacheKey(decision.placeholderCacheKey)
+        // Grid/thumb paint instantly; fade only hero slots.
+        .crossfade(
+            if (decision.slot == ArtSlot.POSTER_DETAIL ||
+                decision.slot == ArtSlot.BACKDROP_FEATURED
+            ) 120 else 0
+        )
+        .memoryCacheKey(
+            decision.cacheKey +
+                "|${decode.first}x${decode.second}"
+        )
+        .diskCacheKey(decision.pictureKey)
+        .placeholderMemoryCacheKey(
+            decision.placeholderCacheKey +
+                "|${placeholderDecode.first}" +
+                "x${placeholderDecode.second}"
+        )
         .allowHardware(true)
         .build()
 }
@@ -812,8 +830,14 @@ fun prefetchArt(
             stats += ArtPrefetchStats(pendingRecords = 1)
             continue
         }
+        val decode0 = artDecodeSize(
+            slot, decision.wideArt, density, dataSaver,
+        )
         if (loader.memoryCache?.get(
-                coil3.memory.MemoryCache.Key(decision.cacheKey),
+                coil3.memory.MemoryCache.Key(
+                    decision.cacheKey +
+                        "|${decode0.first}x${decode0.second}"
+                ),
             ) != null
         ) {
             stats += ArtPrefetchStats(memoryHits = 1)

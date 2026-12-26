@@ -537,7 +537,15 @@ fun Modifier.ambientEffect(
             // swipe and auto-advance alike); settles even
             // when the page lands. Static when motion off.
             val lean = if (motion) {
-                leanTracker.update(offset, anim.timeSeconds, rtl)
+                // Lean uses its own monotonic clock: glow
+                // time writes are quantized to ~60Hz, which
+                // halved lean velocity + pulsed decay at
+                // 120Hz (v1.2.278 regression).
+                leanTracker.update(
+                    offset,
+                    System.nanoTime() / 1_000_000_000f,
+                    rtl,
+                )
             } else {
                 0f
             }

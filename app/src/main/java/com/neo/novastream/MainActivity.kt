@@ -140,6 +140,22 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
                         callFactory = {
                             OkHttpClient.Builder()
                                 .addInterceptor(uaInterceptor)
+                                // Art URLs are effectively
+                                // immutable + picture-hash keyed;
+                                // provider no-store/short-expiry
+                                // headers must not defeat Coil's
+                                // disk cache (Coil 3 has no
+                                // respectCacheHeaders knob).
+                                .addNetworkInterceptor { chain ->
+                                    chain.proceed(chain.request())
+                                        .newBuilder()
+                                        .removeHeader("Cache-Control")
+                                        .removeHeader("Expires")
+                                        .removeHeader("Pragma")
+                                        .build()
+                                }
+                                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                                 // v1.2.57 scroll audit: default
                                 // dispatcher caps 5 requests/host, so
                                 // posters entering during a fling
@@ -200,6 +216,13 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
         vm.onDeepLink(DeepLink.fromIntent(intent))
         // Defensive: edge-to-edge must never take the app down at startup.
         runCatching { enableEdgeToEdge() }
+        // 120Hz vote before first frame: applying after
+        // NovaApp composed ran splash/first scroll at the
+        // system vote, then switched mode mid-composition.
+        com.neo.novastream.ui.RefreshRate.apply(
+            this,
+            com.neo.novastream.ui.RefreshRate.savedOption(this),
+        )
         setContent {
             val vm: AppViewModel = viewModel()
             Box(modifier = Modifier.fillMaxSize()) {

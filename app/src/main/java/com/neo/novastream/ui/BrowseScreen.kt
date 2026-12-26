@@ -1004,10 +1004,17 @@ fun BrowseScreen(
                 mutableStateOf<Set<String>>(emptySet())
             }
             LaunchedEffect(staggeredState) {
+                // Publish only when visible index range
+                // changes, not every layout frame (120Hz).
                 snapshotFlow {
-                    staggeredState.layoutInfo.visibleItemsInfo
+                    val info = staggeredState.layoutInfo.visibleItemsInfo
+                    (info.firstOrNull()?.index ?: -1) to
+                        (info.lastOrNull()?.index ?: -1)
+                }.collect {
+                    staggeredVisibleKeys.value = staggeredState.layoutInfo
+                        .visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
-                }.collect { staggeredVisibleKeys.value = it }
+                }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides
@@ -1075,10 +1082,17 @@ fun BrowseScreen(
                 mutableStateOf<Set<String>>(emptySet())
             }
             LaunchedEffect(gridState) {
+                // Publish only when visible index range
+                // changes, not every layout frame (120Hz).
                 snapshotFlow {
-                    gridState.layoutInfo.visibleItemsInfo
+                    val info = gridState.layoutInfo.visibleItemsInfo
+                    (info.firstOrNull()?.index ?: -1) to
+                        (info.lastOrNull()?.index ?: -1)
+                }.collect {
+                    gridVisibleKeys.value = gridState.layoutInfo
+                        .visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
-                }.collect { gridVisibleKeys.value = it }
+                }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides
@@ -1131,10 +1145,17 @@ fun BrowseScreen(
                 mutableStateOf<Set<String>>(emptySet())
             }
             LaunchedEffect(listState) {
+                // Publish only when visible index range
+                // changes, not every layout frame (120Hz).
                 snapshotFlow {
-                    listState.layoutInfo.visibleItemsInfo
+                    val info = listState.layoutInfo.visibleItemsInfo
+                    (info.firstOrNull()?.index ?: -1) to
+                        (info.lastOrNull()?.index ?: -1)
+                }.collect {
+                    listVisibleKeys.value = listState.layoutInfo
+                        .visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
-                }.collect { listVisibleKeys.value = it }
+                }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides

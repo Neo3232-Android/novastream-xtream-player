@@ -977,13 +977,15 @@ class XtreamApi(private val userAgent: String) {
             "vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod,
         )
         if (shouldPublishPartial(previous)) {
-            onPartial(
+            // Whole-catalog enrich off Main (frame hitch).
+            val partial = withContext(Dispatchers.Default) {
                 partialCatalog(
                     account,
                     liveCategories = liveCats, live = live,
                     vodCategories = vodCats, vod = vod,
                 )
-            )
+            }
+            onPartial(partial)
         }
         val seriesCats = categories(
             "get_series_categories", ContentType.SERIES, previous?.seriesCategories,
@@ -991,13 +993,16 @@ class XtreamApi(private val userAgent: String) {
         val series = section(
             "series", "Series", "get_series", ContentType.SERIES, previous?.series,
         )
+        val enriched = withContext(Dispatchers.Default) {
+            CanonicalId.enrich(vod) to CanonicalId.enrich(series)
+        }
         return Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,
             seriesCategories = seriesCats,
             live = live,
-            vod = CanonicalId.enrich(vod),
-            series = CanonicalId.enrich(series),
+            vod = enriched.first,
+            series = enriched.second,
             account = account,
             // A catalog with any fallen-back section is NOT fresh:
             // keep the previous timestamp so auto-refresh retries

@@ -31,7 +31,7 @@ enum class ArtSlot(
     ),
     BACKDROP_FEATURED(
         "backdrop-featured", "w780", "w1280", 16f / 9f,
-        wide = true, placeholderKey = "poster-grid",
+        wide = true, placeholderKey = "backdrop-thumb",
     ),
     // Batch 4/6: detail hero, poster-first (small centred
     // poster w500); backdrop-only art (w780) becomes the
@@ -102,11 +102,28 @@ data class UiArtDecision(
     // the same picture (episode fallback vs own still).
     val placeholderKeyOverride: String = "",
 ) {
+    /** Normalized picture identity: TMDB size segment
+     *  stripped, so provider v0 and record v1 of the SAME
+     *  picture share one Coil entry (no re-download, no
+     *  placeholder loss), while a changed picture gets a
+     *  new key instead of serving stale art forever. */
+    val pictureKey: String
+        get() {
+            val normalized = url.replace(
+                Regex("/t/p/(w\\d+|original)/"), "/t/p/",
+            )
+            val digest = java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(normalized.toByteArray())
+            return digest.take(8).joinToString("") {
+                "%02x".format(it)
+            }
+        }
     val cacheKey: String
-        get() = "$identityKey|${slot.key}$keySuffix|v$version"
+        get() = "$identityKey|${slot.key}$keySuffix|$pictureKey"
     val placeholderCacheKey: String
         get() = placeholderKeyOverride.ifBlank {
-            slot.placeholderCacheKey(identityKey, version)
+            "$identityKey|${slot.placeholderKey}|$pictureKey"
         }
 
     /** Reserved aspect: detail backdrop-only art is a 16:9

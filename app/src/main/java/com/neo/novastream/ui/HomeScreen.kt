@@ -807,7 +807,7 @@ fun HomeScreen(
             }
         }
 
-        item(key = "home_quick", contentType = "home") {
+        item(key = "home_quick", contentType = "home-quick") {
             LazyRow(
                 state = homeRowState("quick"),
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -865,7 +865,7 @@ fun HomeScreen(
             }
         }
         state.serverNotice?.let { notice ->
-            item(key = "home_notice", contentType = "home") {
+            item(key = "home_notice", contentType = "home-notice") {
                 Text(
                     notice,
                     color = if (LocalNovaDark.current) NovaColors.Gold
@@ -881,7 +881,7 @@ fun HomeScreen(
         // expanding pushes Featured down, nothing overlaps.
         val homeAccount = catalog?.account ?: state.homeAccount
         if (homeAccount != null || state.visibleCounts != Triple(0, 0, 0)) {
-            item(key = "home_account_panel", contentType = "home") {
+            item(key = "home_account_panel", contentType = "home-panel") {
                 HomeAccountPanel(
                     expanded = accountExpanded,
                     account = homeAccount,
@@ -907,7 +907,7 @@ fun HomeScreen(
                 state.heroProfileId == state.activeProfileId
         }.orEmpty()
         if (catalog != null || heroItems.isNotEmpty()) {
-            item(key = "home_hero", contentType = "home") {
+            item(key = "home_hero", contentType = "home-hero") {
                 AnimatedContent(
                     targetState = heroItems,
                     transitionSpec = {
@@ -981,7 +981,7 @@ fun HomeScreen(
             }
         }
         state.catalogError?.let { error ->
-            item(key = "home_error", contentType = "home") {
+            item(key = "home_error", contentType = "home-error") {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1002,7 +1002,7 @@ fun HomeScreen(
 
         // Live Now: favorite/recent channels with EPG now-playing.
         if (catalog != null) {
-            item(key = "home_live_now", contentType = "home") {
+            item(key = "home_live_now", contentType = "home-now") {
                 LiveNowRow(
                     vm = vm,
                     state = state,
@@ -1016,7 +1016,7 @@ fun HomeScreen(
         }
 
         if (continueItems.isNotEmpty() && "continue" !in hiddenRows) {
-            item(key = "continue_header", contentType = "home") {
+            item(key = "continue_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(L10n.t("Continue watching"))
@@ -1026,7 +1026,7 @@ fun HomeScreen(
                     )
                 }
             }
-            item(key = "continue_row", contentType = "home") {
+            item(key = "continue_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("continue"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1246,7 +1246,7 @@ fun HomeScreen(
         }
 
         if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null && "mylist" !in hiddenRows) {
-            item(key = "mylist_header", contentType = "home") {
+            item(key = "mylist_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader(L10n.t("My List")) }
                     GlassButton(text = L10n.t("Groups"), small = true, compact = true, onClick = { showGroups = true })
@@ -1270,7 +1270,7 @@ fun HomeScreen(
                     Spacer(Modifier.height(10.dp))
                 }
             }
-            item(key = "mylist_row", contentType = "home") {
+            item(key = "mylist_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("favorites"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1300,7 +1300,7 @@ fun HomeScreen(
         // off-main in publishCatalog. NEW = brand-new title,
         // NEW EP = series whose server stamp moved.
         if (diffItems.isNotEmpty()) {
-            item(key = "diff_header", contentType = "home") {
+            item(key = "diff_header", contentType = "home-header") {
                 Column {
                     SectionHeader(L10n.t("New since your last visit"))
                     val parts = listOfNotNull(
@@ -1324,7 +1324,7 @@ fun HomeScreen(
                     }
                 }
             }
-            item(key = "diff_row", contentType = "home") {
+            item(key = "diff_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("diff"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1369,7 +1369,7 @@ fun HomeScreen(
                 "recommended" -> {
         // Smart recommendations from watch history (computed above)
         if (recommendations.isNotEmpty() && "recommended" !in hiddenRows) {
-                item(key = "recommended_header", contentType = "home") {
+                item(key = "recommended_header", contentType = "home-header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader(L10n.t("Recommended for you"))
@@ -1380,7 +1380,7 @@ fun HomeScreen(
                             })
                     }
                 }
-                item(key = "recommended_row", contentType = "home") {
+                item(key = "recommended_row", contentType = "home-row") {
                     LazyRow(
                         state = homeRowState("recommended"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1433,7 +1433,7 @@ fun HomeScreen(
                 // Distinct personalized rows, same exact card/header.
                 personalizedRows.forEach { (rowTitle, rowItems) ->
                     if (rowItems.isNotEmpty()) {
-                        item(key = "personal_${rowTitle.hashCode()}_header", contentType = "home") {
+                        item(key = "personal_${rowTitle.hashCode()}_header", contentType = "home-header") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(modifier = Modifier.weight(1f)) {
                                     SectionHeader(
@@ -1448,7 +1448,7 @@ fun HomeScreen(
                                 })
                             }
                         }
-                        item(key = "personal_${rowTitle.hashCode()}_row", contentType = "home") {
+                        item(key = "personal_${rowTitle.hashCode()}_row", contentType = "home-row") {
                             LazyRow(
                                 state = homeRowState("personal_${rowTitle.hashCode()}"),
                                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1486,7 +1486,7 @@ fun HomeScreen(
                 "recentAdded" -> {
         // Recently Added + Top Rated (precomputed off-main)
         if (state.recentlyAdded.isNotEmpty() && "recentAdded" !in hiddenRows) {
-            item(key = "recent_added_header", contentType = "home") {
+            item(key = "recent_added_header", contentType = "home-header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader(L10n.t("Recently Added"))
@@ -1494,7 +1494,7 @@ fun HomeScreen(
                         SeeAllButton(onClick = { seeAll = "Recently Added" to state.recentlyAdded })
                     }
                 }
-            item(key = "recent_added_row", contentType = "home") {
+            item(key = "recent_added_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("recently_added"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1522,7 +1522,7 @@ fun HomeScreen(
                 }
                 "topRated" -> {
         if (state.topRated.isNotEmpty() && "topRated" !in hiddenRows) {
-            item(key = "top_rated_header", contentType = "home") {
+            item(key = "top_rated_header", contentType = "home-header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
                             SectionHeader(L10n.t("Top Rated"))
@@ -1530,7 +1530,7 @@ fun HomeScreen(
                         SeeAllButton(onClick = { seeAll = "Top Rated" to state.topRated })
                     }
                 }
-            item(key = "top_rated_row", contentType = "home") {
+            item(key = "top_rated_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("top_rated"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1561,7 +1561,7 @@ fun HomeScreen(
         // Top 10 today: Featured/trending first, then top rated,
         // ranked 1-10 (hideable/reorderable like other rows).
         if (top10Items.isNotEmpty() && "top10" !in hiddenRows) {
-            item(key = "top10_header", contentType = "home") {
+            item(key = "top10_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(L10n.t("Top 10 today"))
@@ -1569,7 +1569,7 @@ fun HomeScreen(
                     SeeAllButton(onClick = { seeAll = "Top 10 today" to top10Items })
                 }
             }
-            item(key = "top10_row", contentType = "home") {
+            item(key = "top10_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("top10"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1611,7 +1611,7 @@ fun HomeScreen(
         // watching repeating the same posters (v1.2.156). It is a
         // discovery row now: hideable/reorderable in Customize Home.
         if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows) {
-            item(key = "recent_header", contentType = "home") {
+            item(key = "recent_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(L10n.t("Recently watched"))
@@ -1621,7 +1621,7 @@ fun HomeScreen(
                     )
                 }
             }
-            item(key = "recent_row", contentType = "home") {
+            item(key = "recent_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("recently_watched"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1662,7 +1662,7 @@ fun HomeScreen(
                 "smart" -> {
         // Smart collections (v1.2.63): auto rows from catalog metadata
         if ("smart" !in hiddenRows) smartCollections.forEach { collection ->
-            item(key = "smart_header_${collection.title}", contentType = "home") {
+            item(key = "smart_header_${collection.title}", contentType = "home-${collection.title}") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(collection.title)
@@ -1670,7 +1670,7 @@ fun HomeScreen(
                     SeeAllButton(onClick = { seeAll = collection.title to collection.items })
                 }
             }
-            item(key = "smart_row_${collection.title}", contentType = "home") {
+            item(key = "smart_row_${collection.title}", contentType = "home-${collection.title}") {
                 LazyRow(
                     state = homeRowState("smart_${collection.title}"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1704,7 +1704,7 @@ fun HomeScreen(
                 "spotlight" -> {
         // Category spotlight (rotates daily, precomputed off-main)
         if (state.spotlightItems.isNotEmpty() && "spotlight" !in hiddenRows) {
-            item(key = "spotlight_header", contentType = "home") {
+            item(key = "spotlight_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(L10n.t("Spotlight") + ": ${state.spotlightTitle}")
@@ -1715,7 +1715,7 @@ fun HomeScreen(
                         })
                 }
             }
-            item(key = "spotlight_row", contentType = "home") {
+            item(key = "spotlight_row", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("spotlight"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1748,7 +1748,7 @@ fun HomeScreen(
 
         // Surprise Me + downloads/storage mini-cards
         if (catalog != null) {
-            item(key = "surprise_downloads", contentType = "home") {
+            item(key = "surprise_downloads", contentType = "home-downloads") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

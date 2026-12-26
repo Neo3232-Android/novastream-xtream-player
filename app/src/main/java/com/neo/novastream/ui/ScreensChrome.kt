@@ -765,8 +765,10 @@ fun HeroCarousel(
 /** Shimmer placeholder rows while derived home data is computed off-main. */
 @Composable
 internal fun HomeShimmerRows(dataSaver: Boolean) {
-    val alpha = if (dataSaver || !AnimationPrefs.bouncy) {
-        0.5f
+    // Alpha read in graphicsLayer (draw phase), never
+    // composition: shimmer rows must not recompose per frame.
+    val alphaState = if (dataSaver || !AnimationPrefs.bouncy) {
+        remember { mutableStateOf(0.5f) }
     } else {
         val transition = rememberInfiniteTransition(label = "homeShimmer")
         transition.animateFloat(
@@ -776,7 +778,7 @@ internal fun HomeShimmerRows(dataSaver: Boolean) {
                 tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse,
             ),
             label = "shimmerAlpha",
-        ).value
+        )
     }
     Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         repeat(2) {
@@ -784,7 +786,7 @@ internal fun HomeShimmerRows(dataSaver: Boolean) {
                 modifier = Modifier
                     .width(160.dp)
                     .height(22.dp)
-                    .graphicsLayer { this.alpha = alpha }
+                    .graphicsLayer { this.alpha = alphaState.value }
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.White.copy(alpha = 0.16f))
             )
@@ -795,7 +797,7 @@ internal fun HomeShimmerRows(dataSaver: Boolean) {
                         modifier = Modifier
                             .width(130.dp)
                             .height(190.dp)
-                            .graphicsLayer { this.alpha = alpha }
+                            .graphicsLayer { this.alpha = alphaState.value }
                             .clip(RoundedCornerShape(20.dp))
                             .background(Color.White.copy(alpha = 0.12f))
                     )

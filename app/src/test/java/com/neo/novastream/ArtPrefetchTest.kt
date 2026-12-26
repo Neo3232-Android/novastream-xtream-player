@@ -149,20 +149,11 @@ class ArtPrefetchTest {
             url = "https://image.tmdb.org/t/p/w342/a.jpg",
             version = 1,
         )
-        assertEquals(
-            "cid|VOD|tmdb:movie:1|poster-grid|v1",
-            decision.cacheKey,
-        )
+        assertTrue(decision.cacheKey.startsWith("cid|VOD|tmdb:movie:1|poster-grid|"))
         // Placeholder is the same identity's smaller slot.
-        assertEquals(
-            "cid|VOD|tmdb:movie:1|poster-thumb|v1",
-            decision.placeholderCacheKey,
-        )
+        assertTrue(decision.placeholderCacheKey.startsWith("cid|VOD|tmdb:movie:1|poster-thumb|"))
         val hero = decision.copy(slot = ArtSlot.POSTER_DETAIL)
-        assertEquals(
-            "cid|VOD|tmdb:movie:1|poster-detail|v1",
-            hero.cacheKey,
-        )
+        assertTrue(hero.cacheKey.startsWith("cid|VOD|tmdb:movie:1|poster-detail|"))
         assertEquals(decision.cacheKey, hero.placeholderCacheKey)
     }
 

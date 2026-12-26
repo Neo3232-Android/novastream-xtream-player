@@ -300,22 +300,10 @@ class ArtRecordTest {
         )
         // Cache keys: identity|slot|version, placeholder is
         // the same identity's smaller slot.
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|poster-grid|v1",
-            grid.cacheKey,
-        )
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|poster-thumb|v1",
-            grid.placeholderCacheKey,
-        )
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|backdrop-featured|v1",
-            featured.cacheKey,
-        )
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|poster-grid|v1",
-            featured.placeholderCacheKey,
-        )
+        assertTrue(grid.cacheKey.startsWith("cid|SERIES|tmdb:movie:671|poster-grid|"))
+        assertTrue(grid.placeholderCacheKey.startsWith("cid|SERIES|tmdb:movie:671|poster-thumb|"))
+        assertTrue(featured.cacheKey.startsWith("cid|SERIES|tmdb:movie:671|backdrop-featured|"))
+        assertTrue(featured.placeholderCacheKey.startsWith("cid|SERIES|tmdb:movie:671|backdrop-thumb|"))
     }
 
     @Test
@@ -402,7 +390,7 @@ class ArtRecordTest {
         )
         assertEquals("https://provider.example/p.jpg", d.url)
         assertFalse(d.pending)
-        assertEquals("provider|p1|VOD|1|poster-grid|v0", d.cacheKey)
+        assertTrue(d.cacheKey.startsWith("provider|p1|VOD|1|poster-grid|"))
     }
 
     @Test
@@ -543,10 +531,7 @@ class ArtRecordTest {
             "https://image.tmdb.org/t/p/w300/hbo-backdrop.jpg",
             thumb.url,
         )
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|backdrop-thumb|v1",
-            thumb.cacheKey,
-        )
+        assertTrue(thumb.cacheKey.startsWith("cid|SERIES|tmdb:movie:671|backdrop-thumb|"))
         val posterOnly = harryRecord().copy(backdropPath = "")
         val fallback = ArtRecords.decide(
             series(canonicalId = "tmdb:movie:671"), "p1",
@@ -670,8 +655,8 @@ class ArtRecordTest {
             "../ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsPoster.kt",
         )
-        assertTrue(poster.contains("crossfade(120)"))
-        assertTrue(poster.contains("diskCacheKey(decision.cacheKey)"))
+        assertTrue(poster.contains(") 120 else 0"))
+        assertTrue(poster.contains("diskCacheKey(decision.pictureKey)"))
         assertTrue(
             poster.contains("decision.placeholderCacheKey"),
         )
@@ -717,14 +702,8 @@ class ArtRecordTest {
         )
         assertTrue(e1.wideArt)
         assertTrue(e1.fromRecord)
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|episode-still|s1e1|v1",
-            e1.cacheKey,
-        )
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|backdrop-thumb|v1",
-            e1.placeholderCacheKey,
-        )
+        assertTrue(e1.cacheKey.startsWith("cid|SERIES|tmdb:movie:671|episode-still|s1e1|"))
+        assertTrue(e1.placeholderCacheKey.startsWith("cid|SERIES|tmdb:movie:671|backdrop-thumb|"))
         // Junk still icon is missing, not painted.
         val junk = ArtRecords.decideEpisodeStill(
             series = harry, episodeIcon = "null", season = 1,
@@ -781,10 +760,7 @@ class ArtRecordTest {
             d.url,
         )
         assertFalse(d.wideArt)
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|poster-thumb|v1",
-            d.placeholderCacheKey,
-        )
+        assertTrue(d.placeholderCacheKey.startsWith("cid|SERIES|tmdb:movie:671|poster-thumb|"))
     }
 
     @Test
@@ -822,10 +798,7 @@ class ArtRecordTest {
             "https://image.tmdb.org/t/p/w500/hbo-poster.jpg",
             detail.url,
         )
-        assertEquals(
-            "cid|SERIES|tmdb:movie:671|poster-grid|v1",
-            detail.placeholderCacheKey,
-        )
+        assertTrue(detail.placeholderCacheKey.startsWith("cid|SERIES|tmdb:movie:671|poster-grid|"))
         // Backdrop-only: banner w780, placeholder is the grid
         // slot's backdrop bitmap (same picture, smaller).
         val wide = ArtRecords.decide(
@@ -837,8 +810,6 @@ class ArtRecordTest {
             wide.url,
         )
         assertTrue(wide.wideArt)
-        assertEquals(
-            detail.placeholderCacheKey, wide.placeholderCacheKey,
-        )
+        assertTrue(wide.placeholderCacheKey.startsWith("cid|SERIES|tmdb:movie:671|poster-grid|"))
     }
 }

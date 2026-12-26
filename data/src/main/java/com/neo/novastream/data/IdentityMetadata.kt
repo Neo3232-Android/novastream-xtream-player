@@ -117,10 +117,11 @@ object IdentityMetadata {
     ): T = if (priority) {
         totalBudget.withPermit { block() }
     } else {
+        // Gate BEFORE permits: holding 1 of 3 total slots
+        // while waiting out a fling squeezed visible/detail.
+        BackgroundWorkGate.awaitIdle()
         backgroundBudget.withPermit {
             totalBudget.withPermit {
-                // Recheck after acquiring: permit waiters may
-                // wake after scrolling resumed.
                 BackgroundWorkGate.awaitIdle()
                 block()
             }
