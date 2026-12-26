@@ -251,12 +251,12 @@ internal fun DownloadedEpisodeCard(
         listOf(
             if (season > 0) "S$season" else "",
             when {
-                missing -> "File missing"
-                playable -> "Downloaded"
-                downloading -> "Downloading $progress%"
-                paused -> "Paused"
-                failed -> "Failed"
-                else -> "Download"
+                missing -> L10n.t("File missing")
+                playable -> L10n.t("Downloaded")
+                downloading -> L10n.t("Downloading $progress%")
+                paused -> L10n.t("Paused")
+                failed -> L10n.t("Failed")
+                else -> L10n.t("Download")
             },
             detail,
             if (entry.createdAt > 0) {
@@ -921,21 +921,21 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
             ?.message?.ifBlank { null }
         val base = when (status) {
             DownloadManager.STATUS_SUCCESSFUL ->
-                (if (missing) "File missing — delete to remove"
-                else "Downloaded — tap to play offline") +
+                (if (missing) L10n.t("File missing — delete to remove")
+                else L10n.t("Downloaded — tap to play offline")) +
                     if (detail.isNotBlank()) " · $detail" else ""
             DownloadManager.STATUS_RUNNING ->
-                "Downloading… $progress%" +
+                L10n.t("Downloading… $progress%") +
                     if (detail.isNotBlank()) " · $detail" else ""
             DownloadManager.STATUS_PENDING ->
-                ownMessage ?: "Waiting…"
+                ownMessage?.let { L10n.t(it) } ?: L10n.t("Waiting…")
             DownloadManager.STATUS_PAUSED ->
-                ownMessage ?: "Paused"
+                ownMessage?.let { L10n.t(it) } ?: L10n.t("Paused")
             DownloadManager.STATUS_FAILED ->
                 MediaDownloads.progress.value[entry.downloadId]
-                    ?.message?.ifBlank { null }
-                    ?: "Failed — tap Retry to resume"
-            else -> "Unknown status"
+                    ?.message?.ifBlank { null }?.let { L10n.t(it) }
+                    ?: L10n.t("Failed — tap Retry to resume")
+            else -> L10n.t("Unknown status")
         }
         val resumeLabel = downloadResumeLabel(entry)
         return base +
@@ -1632,11 +1632,10 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                                         L10n.t("Download pack") +
                                             " ${packBadge.first}/" +
                                             "${packBadge.second}"
-                                    downloading -> "Downloading…"
+                                    downloading -> L10n.t("Downloading…")
                                     group.type == ContentType.SERIES ->
-                                        "${group.entries.size} ep" +
-                                            if (group.entries.size == 1) "" else "s"
-                                    else -> "Movie"
+                                        L10n.episodes(group.entries.size)
+                                    else -> L10n.t("Movie")
                                 },
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,

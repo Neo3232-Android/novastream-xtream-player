@@ -130,6 +130,11 @@ object L10n {
         "ملفات", "ملفًا", "ملف",
     )
 
+    fun channels(count: Int): String = counted(
+        count, "channel", "لا قنوات", "قناة واحدة", "قناتان",
+        "قنوات", "قناةً", "قناة",
+    )
+
     fun copies(count: Int): String = counted(
         count, "copy", "لا نسخ", "نسخة واحدة", "نسختان",
         "نسخ", "نسخةً", "نسخة", enPlural = "copies",
@@ -217,6 +222,18 @@ object L10n {
         "No subtitles found" to "لم يتم العثور على ترجمة",
         "Home" to "الرئيسية",
         "Live" to "مباشر",
+        "Live TV" to "البث المباشر",
+        "Waiting" to "في الانتظار",
+        "Waiting…" to "في الانتظار…",
+        "File missing" to "الملف مفقود",
+        "File missing — delete to remove" to "الملف مفقود — احذفه للإزالة",
+        "Downloaded" to "تم التنزيل",
+        "Downloaded — tap to play offline" to "تم التنزيل — اضغط للتشغيل دون اتصال",
+        "Download" to "تنزيل",
+        "Failed" to "فشل",
+        "Failed — tap Retry to resume" to "فشل — اضغط إعادة المحاولة للاستئناف",
+        "Unknown status" to "حالة غير معروفة",
+        "4-digit PIN" to "رمز PIN من ٤ أرقام",
         "Movies" to "أفلام",
         "Series" to "مسلسلات",
         "Search" to "بحث",
@@ -1374,6 +1391,12 @@ object L10n {
         }
         Regex("""^Downloading… (\d+)%$""").matchEntire(text)?.let {
             return "جارٍ التنزيل… ${digits(it.groupValues[1])}٪"
+        }
+        Regex("""^Loading… (\d+)%$""").matchEntire(text)?.let {
+            return "جارٍ التحميل… ${digits(it.groupValues[1])}٪"
+        }
+        Regex("""^Downloading (\d+)%$""").matchEntire(text)?.let {
+            return "جارٍ التنزيل ${digits(it.groupValues[1])}٪"
         }
         Regex("""^Casting to (.+)$""").matchEntire(text)?.let {
             return "البث إلى ${it.groupValues[1]}"

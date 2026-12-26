@@ -1673,7 +1673,7 @@ fun PinDialog(
                         error = false
                         mismatch = false
                     },
-                    label = { Text("4-digit PIN") },
+                    label = { Text(L10n.t("4-digit PIN")) },
                     singleLine = true,
                     enabled = !locked && !busy,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),

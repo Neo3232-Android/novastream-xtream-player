@@ -406,9 +406,9 @@ private fun RowScope.AccountStat(
                     (16f * fit).sp, FontWeight.ExtraBold,
                 )
                 PanelText(
-                    label.uppercase(java.util.Locale.ROOT), tint,
+                    if (L10n.arabic) label else label.uppercase(java.util.Locale.ROOT), tint,
                     (9.5f * fit).sp, FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = if (L10n.arabic) 0.sp else 0.8.sp,
                 )
             }
         }

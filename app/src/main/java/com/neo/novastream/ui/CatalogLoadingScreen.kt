@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 /**
  * Dedicated full-screen catalog loading: Live TV → Movies → Series.
@@ -308,7 +307,7 @@ private fun LoadingStepRow(
         }
         Spacer(Modifier.width(16.dp))
         Text(
-            label,
+            L10n.t(label),
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
@@ -316,10 +315,13 @@ private fun LoadingStepRow(
         )
         Text(
             when {
-                done -> String.format(Locale.US, "%,d", animatedCount) +
-                    if (label == "Live TV") " channels" else ""
-                active -> "Loading… $percent%"
-                else -> "Waiting"
+                done -> if (label == "Live TV") {
+                    L10n.channels(animatedCount)
+                } else {
+                    L10n.number(animatedCount.toLong())
+                }
+                active -> L10n.t("Loading… $percent%")
+                else -> L10n.t("Waiting")
             },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyLarge,

@@ -1210,7 +1210,7 @@ fun ItemDetailScreen(
                                                             ),
                                                     ) {
                                                         Text(
-                                                            label.uppercase(),
+                                                            if (L10n.arabic) label else label.uppercase(),
                                                             style =
                                                                 MaterialTheme
                                                                     .typography
@@ -1225,7 +1225,7 @@ fun ItemDetailScreen(
                                                                         0.9f,
                                                                 ),
                                                             letterSpacing =
-                                                                0.8.sp,
+                                                                if (L10n.arabic) 0.sp else 0.8.sp,
                                                         )
                                                         Spacer(
                                                             Modifier
