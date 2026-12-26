@@ -119,15 +119,26 @@ data class UiArtDecision(
  * No in-view swap: a showing URL is frozen for the entry; a
  * better/newer record applies at the next entry boundary.
  * The only in-view change is placeholder -> first art (or
- * placeholder -> definitive monogram).
+ * placeholder -> definitive monogram). A pending decision
+ * also accepts the landed decision after an identity
+ * upgrade (provider key -> canonical key when vod/series
+ * info stamps the id mid-entry): rejecting it on identity
+ * mismatch left the monogram stuck, and resetting state on
+ * the upgrade is what flashed poster -> placeholder ->
+ * poster on the detail hero. Pending -> pending follows
+ * the upgrade too, so the resolve request and wide-art
+ * reservation track the live identity.
  */
 fun freezeArtDecision(
     current: UiArtDecision?,
     next: UiArtDecision,
 ): UiArtDecision = when {
     current == null -> next
-    current.identityKey != next.identityKey ||
-        current.slot != next.slot -> current
+    current.slot != next.slot -> current
     current.pending && !next.pending -> next
+    current.pending && next.pending &&
+        (current.identityKey != next.identityKey ||
+            (!current.requestResolve && next.requestResolve) ||
+            current.wideArt != next.wideArt) -> next
     else -> current
 }

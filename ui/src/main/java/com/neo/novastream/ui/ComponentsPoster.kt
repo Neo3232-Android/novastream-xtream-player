@@ -523,8 +523,13 @@ fun ArtImage(
         modifier = modifier,
         reserveAspect = reserveAspect,
         compact = compact,
+        // Default freeze key must not carry canonicalId: it
+        // can be stamped onto the catalog copy after the card
+        // painted, and a changing key reset the frozen art to
+        // the new identity's pending monogram (poster ->
+        // placeholder -> poster). Type+id is stable per card.
         freezeKey = freezeKey
-            ?: "${item.type}|${item.id}|${item.canonicalId}",
+            ?: "${item.type}|${item.id}",
         cropWideArt = false,
         onWideArtChanged = onWideArtChanged,
     )

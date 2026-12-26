@@ -592,10 +592,17 @@ fun DetailHero(
         null
     }
     // titleKey strips quality/year tags, so quality copies
-    // share one freeze key even without a canonical id.
+    // share one freeze key. NEVER include canonicalId here:
+    // vod/series info fills it in after entry when the
+    // catalog copy had none, and a changing freeze key reset
+    // the frozen decision to the new identity's pending
+    // monogram — poster painted, vanished to placeholder,
+    // then repainted when the record landed (Mohammed's
+    // A Conspiracy of Faith screenshot, v1.2.280). The first
+    // showing poster now stays for the whole entry; the
+    // canonical record applies at the next entry.
     val heroFreezeKey = "detail|${detail.type}|" +
-        detail.canonicalId.trim().lowercase()
-            .ifBlank { CatalogQuery.titleKey(detail.name) }
+        CatalogQuery.titleKey(detail.name)
     var actualWideArt by remember(heroFreezeKey) {
         mutableStateOf<Boolean?>(null)
     }

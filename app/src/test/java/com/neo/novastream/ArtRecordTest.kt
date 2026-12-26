@@ -423,6 +423,58 @@ class ArtRecordTest {
         )
     }
 
+    @Test
+    fun `freeze survives canonical id stamped mid-entry`() {
+        // Detail entry with no catalog canonical id: provider
+        // poster paints. Vod info then stamps the id, so the
+        // live decision becomes the canonical identity's
+        // pending monogram, then its landed record. The
+        // showing poster must never drop to the placeholder
+        // (Mohammed's A Conspiracy of Faith flash).
+        val showing = ArtRecords.decide(
+            movie(), "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertFalse(showing.pending)
+        val upgradedPending = ArtRecords.decide(
+            movie(canonicalId = "imdb:tt4088268"), "p1",
+            record = null, loaded = true,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertTrue(upgradedPending.pending)
+        assertEquals(
+            showing,
+            freezeArtDecision(showing, upgradedPending),
+        )
+        val upgradedLanded = upgradedPending.copy(
+            url = "https://image.tmdb.org/t/p/w500/x.jpg",
+            pending = false,
+            version = 1,
+            fromRecord = true,
+        )
+        assertEquals(
+            showing,
+            freezeArtDecision(showing, upgradedLanded),
+        )
+        // Entry that started pending (store not loaded) under
+        // the provider key follows the upgrade and accepts
+        // the landed canonical art instead of sticking on
+        // the monogram.
+        val pendingProvider = ArtRecords.decide(
+            movie(), "p1", record = null, loaded = false,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertTrue(pendingProvider.pending)
+        assertEquals(
+            upgradedPending,
+            freezeArtDecision(pendingProvider, upgradedPending),
+        )
+        assertEquals(
+            upgradedLanded,
+            freezeArtDecision(upgradedPending, upgradedLanded),
+        )
+    }
+
     // ---- Batch 3/6: Browse/Search/MyList/Continue/Downloads ----
 
     @Test
@@ -545,6 +597,14 @@ class ArtRecordTest {
         )
         assertTrue(helpers.contains("ArtSlot.POSTER_DETAIL"))
         assertTrue(helpers.contains("freezeKey = heroFreezeKey"))
+        // Freeze keys never carry canonicalId: it is stamped
+        // mid-entry by vod/series info and a changing key
+        // flashed poster -> placeholder -> poster.
+        assertFalse(
+            helpers.contains(
+                "detail.canonicalId.trim().lowercase()",
+            ),
+        )
         assertFalse(helpers.contains("WideArtImage"))
         val cards = src(
             "../ui/src/main/java/com/neo/novastream/ui/" +
@@ -570,6 +630,11 @@ class ArtRecordTest {
         assertFalse(poster.contains("stableHeroCandidate"))
         assertFalse(poster.contains("identityFirst"))
         assertTrue(poster.contains("fun EpisodeStillImage("))
+        assertFalse(
+            poster.contains(
+                "\"\${item.type}|\${item.id}|\${item.canonicalId}\"",
+            ),
+        )
         val titles = src(
             "../data/src/main/java/com/neo/novastream/" +
                 "data/EpisodeTitles.kt",
