@@ -136,14 +136,23 @@ internal fun rememberEffectAnimation(
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var startNanos = -1L
             var baseSeconds = state.timeSeconds
+            var lastWriteNanos = 0L
             while (true) {
                 withFrameNanos { frame ->
                     if (startNanos < 0L) {
                         startNanos = frame
                         baseSeconds = state.timeSeconds
                     }
-                    state.timeSeconds =
-                        baseSeconds + (frame - startNanos) / 1_000_000_000f
+                    // Perf audit: quantize to ~60Hz. GT 6
+                    // panel rate wrote shader time (and
+                    // invalidated 3 ring shaders) at 120Hz;
+                    // breathing/drift periods are seconds
+                    // long, 60Hz is visually identical.
+                    if (frame - lastWriteNanos >= 16_000_000L) {
+                        lastWriteNanos = frame
+                        state.timeSeconds = baseSeconds +
+                            (frame - startNanos) / 1_000_000_000f
+                    }
                 }
             }
         }

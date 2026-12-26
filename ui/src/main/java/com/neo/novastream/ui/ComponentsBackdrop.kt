@@ -449,10 +449,15 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                     continue
                 }
                 withFrameMillis { frame ->
-                    if (last != 0L) {
+                    // Perf audit: ~30Hz phase writes; an 18s
+                    // sine drift is identical, full-screen
+                    // layer invalidates 1/4 as often.
+                    if (last != 0L && frame - last >= 33L) {
                         phase = (phase + (frame - last) / 18_000f) % 1f
+                        last = frame
+                    } else if (last == 0L) {
+                        last = frame
                     }
-                    last = frame
                 }
             }
         }
