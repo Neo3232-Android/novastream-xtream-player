@@ -93,6 +93,64 @@ internal fun effectVerticalReachDp(spec: EffectSpec, bloom: Float): Float =
 internal fun effectDimFactor(pageDistance: Float): Float =
     1f - 0.55f * pageDistance.coerceIn(0f, 1f)
 
+/**
+ * Swipe-direction lean (Mohammed, 2026-12-26): while the
+ * Featured pager moves, the light leans/stretches/blooms
+ * toward the direction of travel and settles back to even
+ * when the page lands. [offsetVelocity] is signed pages/sec
+ * of the page offset; in LTR a leftward swipe drives the
+ * offset negative (cards move left), in RTL the same offset
+ * change moves cards right, so the screen direction flips.
+ * Returns -1 (full left lean) .. +1 (full right lean).
+ */
+internal fun effectLeanTarget(
+    offsetVelocity: Float,
+    rtl: Boolean,
+): Float {
+    val screenVelocity = if (rtl) -offsetVelocity else offsetVelocity
+    return (screenVelocity * 0.6f).coerceIn(-1f, 1f)
+}
+
+/**
+ * Smooth lean toward [target]: fast attack while swiping so
+ * the light reacts with the finger, slower release so it
+ * settles softly instead of snapping even on page land.
+ */
+internal fun effectLeanStep(
+    current: Float,
+    target: Float,
+    dtSeconds: Float,
+): Float {
+    if (dtSeconds <= 0f) return current
+    val rate = if (abs(target) > abs(current)) 14f else 6f
+    val blend = min(1f, dtSeconds * rate)
+    return current + (target - current) * blend
+}
+
+/**
+ * Asymmetric reach under lean: the leading edge (dirX sign
+ * matching lean) stretches up to 1.45x, the trailing edge
+ * shrinks to 0.55x, top/bottom (dirX ~ 0) stay even. This
+ * also stops both pages' glow stacking into a bright band
+ * in the page gap: the gap side of the departing card is
+ * its trailing edge, so it pulls back while the arriving
+ * card's leading edge blooms into the gap.
+ */
+internal fun effectLeanReachFactor(lean: Float, dirX: Float): Float =
+    1f + 0.45f * lean.coerceIn(-1f, 1f) * dirX.coerceIn(-1f, 1f)
+
+/** Leading edge brightens a little, trailing edge calms. */
+internal fun effectLeanAlphaFactor(lean: Float, dirX: Float): Float =
+    1f + 0.30f * lean.coerceIn(-1f, 1f) * dirX.coerceIn(-1f, 1f)
+
+/**
+ * Sideways reach while a page is off-centre: full approved
+ * spread when settled, pulled in during the swipe so the
+ * two visible pages never wash each other / the gap.
+ */
+internal fun effectSwipeReachFactor(pageDistance: Float): Float =
+    1f - 0.35f * pageDistance.coerceIn(0f, 1f)
+
 /** Touch coordinate as a clamped 0..1 fraction. */
 internal fun effectTouchFraction(value: Float, size: Float): Float =
     if (size <= 0f) 0.5f else (value / size).coerceIn(0f, 1f)

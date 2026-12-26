@@ -7,7 +7,12 @@ import com.neo.novastream.ui.effects.effectBeam
 import com.neo.novastream.ui.effects.effectBeamAlphaFactor
 import com.neo.novastream.ui.effects.effectBeamReachFactor
 import com.neo.novastream.ui.effects.effectFalloff
+import com.neo.novastream.ui.effects.effectLeanAlphaFactor
+import com.neo.novastream.ui.effects.effectLeanReachFactor
+import com.neo.novastream.ui.effects.effectLeanStep
+import com.neo.novastream.ui.effects.effectLeanTarget
 import com.neo.novastream.ui.effects.effectPaletteColor
+import com.neo.novastream.ui.effects.effectSwipeReachFactor
 import com.neo.novastream.ui.effects.effectReachDp
 import com.neo.novastream.ui.effects.effectVerticalReachDp
 import com.neo.novastream.ui.effects.roundedRectSdf
@@ -114,6 +119,94 @@ class EffectsEngineTest {
         assertEquals(
             0.288f, effectFalloff(spec.spreadDp / 2f, spec.spreadDp), 0.002f,
         )
+    }
+
+    @Test
+    fun `swipe lean follows travel direction and settles`() {
+        // LTR swipe left: offset velocity negative, light
+        // leans left (negative). Swipe right leans right.
+        assertTrue(effectLeanTarget(-1f, rtl = false) < -0.5f)
+        assertTrue(effectLeanTarget(1f, rtl = false) > 0.5f)
+        assertEquals(0f, effectLeanTarget(0f, rtl = false), 0.0001f)
+        // Fast fling saturates, never beyond full lean.
+        assertEquals(-1f, effectLeanTarget(-9f, rtl = false), 0.0001f)
+        assertEquals(1f, effectLeanTarget(9f, rtl = false), 0.0001f)
+        // RTL: same offset change moves cards the other way
+        // on screen, so lean flips sign.
+        assertTrue(effectLeanTarget(-1f, rtl = true) > 0.5f)
+        assertTrue(effectLeanTarget(1f, rtl = true) < -0.5f)
+        // Attack is quick, release settles softly to even:
+        // after ~0.5s of no travel the lean is near zero,
+        // never a snap and never stuck leaning.
+        var lean = effectLeanStep(0f, -1f, 0.016f)
+        assertTrue(lean < -0.15f)
+        repeat(30) { lean = effectLeanStep(lean, 0f, 0.016f) }
+        assertTrue(kotlin.math.abs(lean) < 0.05f)
+        // Zero/negative dt never moves the lean.
+        assertEquals(0.4f, effectLeanStep(0.4f, -1f, 0f), 0.0001f)
+    }
+
+    @Test
+    fun `lean stretches leading edge, trailing pulls back`() {
+        // Leaning right: right edge stretches/brightens,
+        // left edge shrinks/calms, top/bottom stay even.
+        assertEquals(1.45f, effectLeanReachFactor(1f, 1f), 0.0001f)
+        assertEquals(0.55f, effectLeanReachFactor(1f, -1f), 0.0001f)
+        assertEquals(1f, effectLeanReachFactor(1f, 0f), 0.0001f)
+        assertEquals(1f, effectLeanReachFactor(0f, 1f), 0.0001f)
+        assertEquals(1.30f, effectLeanAlphaFactor(1f, 1f), 0.0001f)
+        assertEquals(0.70f, effectLeanAlphaFactor(1f, -1f), 0.0001f)
+        // Even at full lean + bloom, leading reach stays
+        // inside the layer pad (shader also caps at 0.92 pad):
+        // alpha still reaches zero before the bounds.
+        val leading = spec.bloomSpreadDp *
+            effectSwipeReachFactor(0.5f) *
+            effectLeanReachFactor(1f, 1f)
+        assertTrue(leading < spec.layerPadDp * 1.05f)
+        // Off-centre pages pull sideways reach in so the two
+        // visible pages never wash the gap; settled = full.
+        assertEquals(1f, effectSwipeReachFactor(0f), 0.0001f)
+        assertEquals(0.65f, effectSwipeReachFactor(1f), 0.0001f)
+        assertTrue(
+            effectSwipeReachFactor(0.5f) < effectSwipeReachFactor(0f),
+        )
+    }
+
+    @Test
+    fun `featured glow transforms with card - no swipe frame`() {
+        // 2026-12-26 screenshot: glow sat OUTSIDE the
+        // cover-flow graphicsLayer, so mid-swipe the card
+        // scaled/rotated away from its untransformed glow
+        // and the leftover ring read as a hard rectangular
+        // frame. Glow must stay inside the transform layers.
+        val base = "app/src/main/java/com/neo/novastream/ui"
+        val candidates = listOf(File(base), File("../$base"), File("../../$base"))
+        val dir = candidates.first { it.exists() }
+        val chrome = File(dir, "ScreensChrome.kt").readText()
+        val hero = chrome.substringAfter("fun HeroCarousel")
+        val layerAt = hero.indexOf(".graphicsLayer {")
+        val pressAt = hero.indexOf(".pressBounce(interaction, 0.98f)")
+        val glowAt = hero.indexOf(".featuredAmbientGlow {")
+        val clipAt = hero.indexOf(".clip(RoundedCornerShape(28.dp))")
+        assertTrue(layerAt >= 0 && pressAt > layerAt)
+        assertTrue(glowAt > pressAt)
+        // Glow before clip: light may overflow the card, the
+        // card content still clips to its rounded shape.
+        assertTrue(clipAt > glowAt)
+        // Signed offset (lean velocity), not distance only.
+        assertTrue(
+            hero.contains(
+                "pagerState.getOffsetDistanceInPages(page)",
+            ),
+        )
+        val ambient = File(
+            dir, "effects/AmbientEffect.kt",
+        ).readText()
+        assertTrue(ambient.contains("uniform float uLean;"))
+        assertTrue(ambient.contains("reach = min(reach, uPad * 0.92);"))
+        assertTrue(ambient.contains("effectLeanTarget(delta / dt, rtl)"))
+        // Ring-only perf draw kept (home-perf batch 1).
+        assertTrue(ambient.contains("ambientRingRects("))
     }
 
     @Test

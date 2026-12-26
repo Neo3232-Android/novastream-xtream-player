@@ -54,7 +54,7 @@ internal fun featuredGlowTouchShift(touchFraction: Float, rtl: Boolean): Float =
  */
 @Composable
 internal fun Modifier.featuredAmbientGlow(
-    pageDistance: () -> Float = { 0f },
+    pageOffset: () -> Float = { 0f },
 ): Modifier {
     // Home-perf batch 3: remember the spec per colour set
     // instead of allocating spec+list per page recomposition.
@@ -70,6 +70,6 @@ internal fun Modifier.featuredAmbientGlow(
     return ambientEffect(
         spec = spec,
         motion = AnimationPrefs.bouncy && !DataSaverPrefs.enabled,
-        pageDistance = pageDistance,
+        pageOffset = pageOffset,
     )
 }

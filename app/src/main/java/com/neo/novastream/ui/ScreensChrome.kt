@@ -570,20 +570,6 @@ fun HeroCarousel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // Ambient rays on the effects engine
-                    // (v1.2.257, Mohammed): shader light shaped
-                    // to the card, lively idle, touch-reactive,
-                    // no scroll fade, neighbours protected.
-                    // Outside
-                    // the cover-flow layer so the light stays put
-                    // while the card transforms; dims off-centre.
-                    .featuredAmbientGlow {
-                        runCatching {
-                            kotlin.math.abs(
-                                pagerState.getOffsetDistanceInPages(page)
-                            )
-                        }.getOrDefault(0f)
-                    }
                     .graphicsLayer {
                         // Cover-flow feel, draw-phase only, no alpha
                         // (alpha forces an offscreen layer per page).
@@ -598,6 +584,24 @@ fun HeroCarousel(
                         cameraDistance = 18f * density
                     }
                     .pressBounce(interaction, 0.98f)
+                    // Ambient rays on the effects engine
+                    // (v1.2.257, Mohammed): shader light shaped
+                    // to the card, lively idle, touch-reactive,
+                    // no scroll fade, neighbours protected.
+                    // INSIDE the cover-flow + press layers
+                    // (2026-12-26): the glow used to sit outside
+                    // them, so mid-swipe the card scaled/rotated
+                    // away from its own untransformed glow and
+                    // the leftover ring showed as a hard
+                    // rectangular frame/band around the card.
+                    // Now the light transforms exactly with the
+                    // card, and the signed page offset drives
+                    // the swipe-direction lean in the engine.
+                    .featuredAmbientGlow {
+                        runCatching {
+                            pagerState.getOffsetDistanceInPages(page)
+                        }.getOrDefault(0f)
+                    }
                     .shadow(3.dp, RoundedCornerShape(28.dp), clip = false)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))

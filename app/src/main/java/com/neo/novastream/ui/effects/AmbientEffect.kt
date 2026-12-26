@@ -67,6 +67,7 @@ private val AMBIENT_AGSL = """
     uniform float uBloom;
     uniform float2 uTouch;
     uniform float uSheen;
+    uniform float uLean;
     uniform float uRtl;
     uniform float3 uColor0;
     uniform float3 uColor1;
@@ -105,6 +106,13 @@ private val AMBIENT_AGSL = """
             + 0.6 * sin(angle * 2.0 - uTime * 0.35)), 1.2);
         float reach = mix(uReachY, uReachX, abs(dir.x));
         reach *= 0.92 + 0.13 * beam;
+        // Swipe lean: leading edge stretches toward the
+        // direction of travel, trailing edge pulls back.
+        // Capped inside the layer pad so alpha still reaches
+        // exactly zero before the bounds (no clipped band).
+        float leanSide = uLean * dir.x;
+        reach *= 1.0 + 0.45 * leanSide;
+        reach = min(reach, uPad * 0.92);
         float u = clamp(max(dist, 0.0) / max(reach, 1.0), 0.0, 1.0);
         float fall = exp(-2.2 * u * u)
             * (1.0 - smoothstep(0.0, 1.0, u));
@@ -128,8 +136,12 @@ private val AMBIENT_AGSL = """
         float3 color = palette(travel);
 
         // Touch bloom: smooth light from the finger, colour
-        // shifting pink -> cyan across the card.
-        float2 touchDelta = p - uTouch;
+        // shifting pink -> cyan across the card. Under swipe
+        // lean the bloom centre drifts toward the direction
+        // of travel, so the light blooms that way too.
+        float2 bloomCentre = uTouch
+            + float2(uLean * uSize.x * 0.18, 0.0);
+        float2 touchDelta = p - bloomCentre;
         float sigma = uSize.x * 0.40;
         float bloomLight = uBloom * 0.85 *
             exp(-dot(touchDelta, touchDelta) / (2.0 * sigma * sigma));
@@ -146,6 +158,7 @@ private val AMBIENT_AGSL = """
         float sheen = sheenBand * 0.10 * fall;
 
         float alpha = uAlpha * fall * (0.86 + 0.20 * beam)
+            * (1.0 + 0.30 * leanSide)
             + bloomLight * fall + sheen;
         alpha *= neighbour * bounds;
         alpha = clamp(alpha, 0.0, 1.0);
@@ -341,6 +354,8 @@ private fun DrawScope.drawAmbientShader(
     bloom: Float,
     dim: Float,
     padPx: Float,
+    lean: Float,
+    pageDistance: Float,
 ) {
     val w = size.width
     val h = size.height
@@ -352,8 +367,11 @@ private fun DrawScope.drawAmbientShader(
     )
     shader.setFloatUniform("uAlpha", alpha)
     shader.setFloatUniform(
-        "uReachX", effectSpreadDp(spec, bloom) * density,
+        "uReachX",
+        effectSpreadDp(spec, bloom) *
+            effectSwipeReachFactor(pageDistance) * density,
     )
+    shader.setFloatUniform("uLean", lean)
     shader.setFloatUniform(
         "uReachY", effectVerticalReachDp(spec, bloom) * density,
     )
@@ -396,23 +414,58 @@ private fun DrawScope.drawAmbientShader(
 }
 
 /**
+ * Swipe-lean tracker: plain fields mutated in the draw
+ * phase only (never snapshot state), so tracking pager
+ * velocity invalidates nothing and recomposes nothing.
+ */
+private class AmbientLeanTracker {
+    var lastOffset: Float = Float.NaN
+    var lastTimeSeconds: Float = -1f
+    var lean: Float = 0f
+
+    fun update(offset: Float, timeSeconds: Float, rtl: Boolean): Float {
+        if (lastOffset.isNaN() || lastTimeSeconds < 0f) {
+            lastOffset = offset
+            lastTimeSeconds = timeSeconds
+            return lean
+        }
+        val dt = timeSeconds - lastTimeSeconds
+        val delta = offset - lastOffset
+        lastOffset = offset
+        lastTimeSeconds = timeSeconds
+        // A jump over half a page in one frame is a wrap /
+        // page-set teleport, not a swipe: never lean on it.
+        if (dt <= 0f || dt > 0.1f || kotlin.math.abs(delta) > 0.5f) {
+            lean = effectLeanStep(lean, 0f, maxOf(dt, 0.016f))
+            return lean
+        }
+        val target = effectLeanTarget(delta / dt, rtl)
+        lean = effectLeanStep(lean, target, dt)
+        return lean
+    }
+}
+
+/**
  * Apply an ambient-light [spec] behind this element.
  *
- * [pageDistance] is carousel distance (0 centred): off-centre
- * pages glow softer, scrolling never dims. [motion] false =
- * static balanced light (animations/data-saver off).
+ * [pageOffset] is signed carousel offset (0 centred):
+ * off-centre pages glow softer, scrolling never dims, and
+ * the offset velocity drives the swipe-direction lean.
+ * [motion] false = static balanced light (animations /
+ * data-saver off), lean stays even.
  */
 @Composable
 fun Modifier.ambientEffect(
     spec: EffectSpec,
     motion: Boolean,
-    pageDistance: () -> Float = { 0f },
+    pageOffset: () -> Float = { 0f },
 ): Modifier {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current.density
     val scope = rememberCoroutineScope()
     val anim = rememberEffectAnimation(spec, motion)
     val cache = remember { AmbientFallbackCache() }
+    val leanTracker = remember { AmbientLeanTracker() }
     val shader = remember {
         if (Build.VERSION.SDK_INT >= 33) {
             runCatching { RuntimeShader(AMBIENT_AGSL) }.getOrNull()
@@ -477,14 +530,24 @@ fun Modifier.ambientEffect(
             // Draw-phase reads only. No scroll input exists:
             // the light cannot fade while scrolling.
             val bloom = anim.bloom.value
-            val dim = effectDimFactor(pageDistance())
+            val offset = pageOffset()
+            val pageDistance = kotlin.math.abs(offset)
+            val dim = effectDimFactor(pageDistance)
+            // Swipe lean from real pager velocity (manual
+            // swipe and auto-advance alike); settles even
+            // when the page lands. Static when motion off.
+            val lean = if (motion) {
+                leanTracker.update(offset, anim.timeSeconds, rtl)
+            } else {
+                0f
+            }
             val alpha = (effectIdleAlpha(spec, anim.breath) +
                 0.14f * bloom) * dim * anim.entrance.value
             val padPx = spec.layerPadDp * density
             if (shader != null && Build.VERSION.SDK_INT >= 33) {
                 drawAmbientShader(
                     shader, spec, anim, motion, rtl, density,
-                    alpha, bloom, dim, padPx,
+                    alpha, bloom, dim, padPx, lean, pageDistance,
                 )
             } else {
                 val cardWDp = w / density
