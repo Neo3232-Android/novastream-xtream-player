@@ -42,6 +42,10 @@ object L10n {
     fun hasTranslation(text: String): Boolean =
         text in MAP || template(text) != null
 
+    /** Bidi-isolate embedded user content (titles/names) in Arabic frames. */
+    fun isolate(text: String): String =
+        if (arabic && text.isNotEmpty()) "\u2066$text\u2069" else text
+
     fun locale(): java.util.Locale =
         if (arabic) java.util.Locale.forLanguageTag("ar-EG")
         else java.util.Locale.getDefault()
@@ -1217,11 +1221,11 @@ object L10n {
             return "$versions من ${it.groupValues[2]}"
         }
         Regex("""^Catch-up for (.+)$""").matchEntire(text)?.let {
-            return "إعادة ${it.groupValues[1]}"
+            return "إعادة ${isolate(it.groupValues[1])}"
         }
         Regex("""^Remove (.+) from recent searches$""")
             .matchEntire(text)?.let {
-                return "إزالة ${it.groupValues[1]} من عمليات البحث الأخيرة"
+                return "إزالة ${isolate(it.groupValues[1])} من عمليات البحث الأخيرة"
             }
         Regex("""^Rank (\d+) in Top 10 today$""").matchEntire(text)?.let {
             return "المركز ${digits(it.groupValues[1])} في أفضل ١٠ اليوم"
@@ -1230,13 +1234,13 @@ object L10n {
             return "الصورة ${digits(it.groupValues[1])}"
         }
         Regex("""^Play (.+)$""").matchEntire(text)?.let {
-            return "تشغيل ${it.groupValues[1]}"
+            return "تشغيل ${isolate(it.groupValues[1])}"
         }
         Regex("""^Resume (.+)$""").matchEntire(text)?.let {
-            return "استئناف ${it.groupValues[1]}"
+            return "استئناف ${isolate(it.groupValues[1])}"
         }
         Regex("""^(.+) starts in 5 minutes$""").matchEntire(text)?.let {
-            return "${it.groupValues[1]} يبدأ خلال ٥ دقائق"
+            return "${isolate(it.groupValues[1])} يبدأ خلال ٥ دقائق"
         }
         Regex("""^Next episode in (\d+)…$""").matchEntire(text)?.let {
             return "الحلقة التالية خلال ${digits(it.groupValues[1])}…"
@@ -1337,10 +1341,10 @@ object L10n {
             return "مسح ${t(it.groupValues[1])}؟"
         }
         Regex("""^Delete (.+)\?$""").matchEntire(text)?.let {
-            return "حذف ${it.groupValues[1]}؟"
+            return "حذف ${isolate(it.groupValues[1])}؟"
         }
         Regex("""^Who's watching\? • (.+)$""").matchEntire(text)?.let {
-            return "من يشاهد؟ • ${it.groupValues[1]}"
+            return "من يشاهد؟ • ${isolate(it.groupValues[1])}"
         }
         Regex("""^No programmes match "(.+)" in the loaded guide\.$""")
             .matchEntire(text)?.let {
@@ -1384,7 +1388,7 @@ object L10n {
                 "للاستئناف."
         }
         Regex("""^Recording (.+)$""").matchEntire(text)?.let {
-            return "تسجيل ${it.groupValues[1]}"
+            return "تسجيل ${isolate(it.groupValues[1])}"
         }
         Regex("""^(\d+) MB recorded$""").matchEntire(text)?.let {
             return "${digits(it.groupValues[1])} MB تم تسجيلها"
@@ -1399,13 +1403,13 @@ object L10n {
             return "جارٍ التنزيل ${digits(it.groupValues[1])}٪"
         }
         Regex("""^Casting to (.+)$""").matchEntire(text)?.let {
-            return "البث إلى ${it.groupValues[1]}"
+            return "البث إلى ${isolate(it.groupValues[1])}"
         }
         Regex("""^Remove (.+) from favorites$""").matchEntire(text)?.let {
-            return "إزالة ${it.groupValues[1]} من المفضلة"
+            return "إزالة ${isolate(it.groupValues[1])} من المفضلة"
         }
         Regex("""^Add (.+) to favorites$""").matchEntire(text)?.let {
-            return "إضافة ${it.groupValues[1]} إلى المفضلة"
+            return "إضافة ${isolate(it.groupValues[1])} إلى المفضلة"
         }
         Regex("""^(Collapse|Expand) (.+)$""").matchEntire(text)?.let {
             val verb = if (it.groupValues[1] == "Collapse") "طي" else "توسيع"

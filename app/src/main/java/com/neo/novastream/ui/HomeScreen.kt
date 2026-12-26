@@ -1420,7 +1420,7 @@ fun HomeScreen(
                                     SectionHeader(
                                         listOf("Because you watched", "Because you liked", "More from", "Directed by", "Continue the franchise")
                                             .firstOrNull { rowTitle.startsWith(it) }
-                                            ?.let { prefix -> L10n.t(prefix) + rowTitle.removePrefix(prefix) }
+                                            ?.let { prefix -> L10n.t(prefix) + " " + L10n.isolate(rowTitle.removePrefix(prefix).trim()) }
                                             ?: L10n.t(rowTitle)
                                     )
                                 }
@@ -2496,9 +2496,10 @@ internal fun CategoryDropdown(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    String.format(java.util.Locale.US, "%,d",
-                        if (selectedCategory == null) totalCount
-                        else counts[selectedCategory] ?: 0),
+                    L10n.number(
+                        (if (selectedCategory == null) totalCount
+                        else counts[selectedCategory] ?: 0).toLong()
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2568,7 +2569,7 @@ internal fun CategoryRow(name: String, count: Int, selected: Boolean, onClick: (
             modifier = Modifier.weight(1f),
         )
         Text(
-            String.format(java.util.Locale.US, "%,d", count),
+            L10n.number(count.toLong()),
             style = MaterialTheme.typography.bodySmall,
             color = if (selected) Color.White.copy(alpha = 0.85f)
                 else MaterialTheme.colorScheme.onSurfaceVariant,

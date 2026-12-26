@@ -198,7 +198,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                         .graphicsLayer {
                             scaleX = progress.coerceAtLeast(0.001f)
                             transformOrigin =
-                                androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                androidx.compose.ui.graphics.TransformOrigin(if (L10n.arabic) 1f else 0f, 0.5f)
                         }
                         .clip(RoundedCornerShape(50))
                         .background(NovaColors.accentGradient)

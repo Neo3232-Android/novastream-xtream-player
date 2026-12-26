@@ -402,7 +402,7 @@ private fun RowScope.AccountStat(
             Spacer(Modifier.width(7.dp))
             Column {
                 GradientPanelText(
-                    java.lang.String.format(java.util.Locale.US, "%,d", shown),
+                    L10n.number(shown.toLong()),
                     (16f * fit).sp, FontWeight.ExtraBold,
                 )
                 PanelText(

@@ -260,9 +260,7 @@ internal fun DownloadedEpisodeCard(
             },
             detail,
             if (entry.createdAt > 0) {
-                java.text.SimpleDateFormat(
-                    "dd MMM yyyy", java.util.Locale.US,
-                ).format(java.util.Date(entry.createdAt))
+L10n.date(entry.createdAt)
             } else "",
         ).filter { it.isNotBlank() }.joinToString(" · ")
     }
@@ -473,7 +471,8 @@ internal fun DownloadedEpisodeCard(
                                 .copy(alpha = 0.2f),
                         )
                         Text(
-                            "$progress%",
+                            L10n.digits(progress) +
+                                if (L10n.arabic) "٪" else "%",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -1254,9 +1253,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             )
                             if (entry.createdAt > 0) {
                                 Text(
-                                    java.text.SimpleDateFormat(
-                                        "dd MMM yyyy", java.util.Locale.US,
-                                    ).format(java.util.Date(entry.createdAt)),
+L10n.date(entry.createdAt),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
