@@ -529,8 +529,27 @@ fun HomeScreen(
     val homeRowStates = remember {
         mutableMapOf<String, LazyListState>()
     }
+    // Home-perf batch 2: horizontal row flings never reported
+    // to ScrollGate (only the outer vertical list did), so
+    // rating/art/prefetch queues and Aurora drift thought the
+    // screen was idle and competed with every row swipe.
+    // Registry is snapshot state so rows created as Home
+    // scrolls down join the gate automatically.
+    val homeRowScrollStates = remember {
+        androidx.compose.runtime.mutableStateListOf<LazyListState>()
+    }
     fun homeRowState(id: String): LazyListState =
-        homeRowStates.getOrPut(id) { LazyListState() }
+        homeRowStates.getOrPut(id) {
+            LazyListState().also { homeRowScrollStates.add(it) }
+        }
+    LaunchedEffect(homeRowScrollStates) {
+        snapshotFlow {
+            homeRowScrollStates.any { it.isScrollInProgress }
+        }.collect { ScrollGate.setSource("home-rows", it) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ScrollGate.setSource("home-rows", false) }
+    }
     // Batch 6/6 Home prefetch tier: visible rows + next row
     // in display order (Continue, My List, new-since, For
     // You, personalized, Recently Added, Top Rated, Top 10,

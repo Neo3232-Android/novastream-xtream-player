@@ -496,6 +496,17 @@ fun HeroCarousel(
     onToggleMyList: (StreamItem) -> Unit = {},
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
+    // Home-perf batch 2: Featured swipes/auto-advance also
+    // count as scrolling, so background queues yield during
+    // the swipe instead of competing with it. The glow light
+    // itself never fades (no scroll input in the effect).
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .collect { ScrollGate.setSource("featured", it) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ScrollGate.setSource("featured", false) }
+    }
     // Batch 6/6 Featured tier: exact BACKDROP_FEATURED
     // request for current + next page, enqueued on page
     // change (beyondViewportPageCount already composes the
