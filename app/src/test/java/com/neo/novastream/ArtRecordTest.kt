@@ -319,7 +319,9 @@ class ArtRecordTest {
     }
 
     @Test
-    fun `identity without record paints monogram never provider`() {
+    fun `suspect identity without record paints monogram`() {
+        // tmdb:movie id on a SERIES entry: provider art is
+        // franchise-suspect, withheld until the record lands.
         val harry = series(canonicalId = "tmdb:movie:671")
         val pending = ArtRecords.decide(
             harry, "p1", record = null, loaded = true,
@@ -328,15 +330,53 @@ class ArtRecordTest {
         assertEquals("", pending.url)
         assertTrue(pending.pending)
         assertTrue(pending.requestResolve)
-        // Store not loaded yet: pending for everyone, so
-        // provider art cannot paint then swap to the record.
+    }
+
+    @Test
+    fun `known identity provider art paints instantly`() {
+        // Mohammed's Saudi-league screenshot: known identity,
+        // no record yet, provider poster exists — it must
+        // paint now, not sit on the placeholder for seconds
+        // while the record resolves behind it. Frozen
+        // non-pending: the landing record applies next entry,
+        // never a mid-view swap.
+        val d = ArtRecords.decide(
+            movie(canonicalId = "imdb:tt4088268"), "p1",
+            record = null, loaded = true,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertEquals("https://provider.example/p.jpg", d.url)
+        assertFalse(d.pending)
+        assertTrue(d.requestResolve)
+        assertTrue(d.urgentResolve)
+        // Store not loaded yet: provider art still paints.
         val cold = ArtRecords.decide(
             movie(), "p1", record = null, loaded = false,
             slot = ArtSlot.POSTER_GRID,
         )
-        assertEquals("", cold.url)
-        assertTrue(cold.pending)
+        assertEquals("https://provider.example/p.jpg", cold.url)
+        assertFalse(cold.pending)
         assertFalse(cold.requestResolve)
+        // Junk provider icon must not block a valid backdrop.
+        val junk = ArtRecords.decide(
+            movie(icon = "null").copy(
+                backdrop = "https://img/back.jpg",
+            ),
+            "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertEquals("https://img/back.jpg", junk.url)
+        assertTrue(junk.wideArt)
+        // No provider art at all: pending + urgent detail
+        // resolve (no settle-gate placeholder seconds).
+        val blank = ArtRecords.decide(
+            movie(icon = ""), "p1", record = null,
+            loaded = true, slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertEquals("", blank.url)
+        assertTrue(blank.pending)
+        assertTrue(blank.requestResolve)
+        assertTrue(blank.urgentResolve)
     }
 
     @Test
@@ -441,7 +481,13 @@ class ArtRecordTest {
             record = null, loaded = true,
             slot = ArtSlot.POSTER_DETAIL,
         )
-        assertTrue(upgradedPending.pending)
+        // Provider art paints instantly under the canonical
+        // identity too; it is not a pending monogram.
+        assertFalse(upgradedPending.pending)
+        assertEquals(
+            "https://provider.example/p.jpg",
+            upgradedPending.url,
+        )
         assertEquals(
             showing,
             freezeArtDecision(showing, upgradedPending),
@@ -456,22 +502,31 @@ class ArtRecordTest {
             showing,
             freezeArtDecision(showing, upgradedLanded),
         )
-        // Entry that started pending (store not loaded) under
+        // Entry that started pending (no provider art) under
         // the provider key follows the upgrade and accepts
         // the landed canonical art instead of sticking on
         // the monogram.
         val pendingProvider = ArtRecords.decide(
-            movie(), "p1", record = null, loaded = false,
-            slot = ArtSlot.POSTER_DETAIL,
+            movie(icon = ""), "p1", record = null,
+            loaded = false, slot = ArtSlot.POSTER_DETAIL,
         )
         assertTrue(pendingProvider.pending)
+        val upgradedBlank = ArtRecords.decide(
+            movie(
+                icon = "",
+                canonicalId = "imdb:tt4088268",
+            ),
+            "p1", record = null, loaded = true,
+            slot = ArtSlot.POSTER_DETAIL,
+        )
+        assertTrue(upgradedBlank.pending)
         assertEquals(
-            upgradedPending,
-            freezeArtDecision(pendingProvider, upgradedPending),
+            upgradedBlank,
+            freezeArtDecision(pendingProvider, upgradedBlank),
         )
         assertEquals(
             upgradedLanded,
-            freezeArtDecision(upgradedPending, upgradedLanded),
+            freezeArtDecision(upgradedBlank, upgradedLanded),
         )
     }
 

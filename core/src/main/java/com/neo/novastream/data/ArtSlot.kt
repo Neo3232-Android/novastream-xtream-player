@@ -81,6 +81,10 @@ data class UiArtDecision(
     val version: Int = 0,
     val pending: Boolean = false,
     val requestResolve: Boolean = false,
+    // Detail hero: the user is looking at this exact poster,
+    // so its resolve skips the 2.5s background settle gate
+    // (that gate was the couple-seconds placeholder).
+    val urgentResolve: Boolean = false,
     // Batch 4/6: the chosen art is landscape (backdrop/still
     // kind). Detail hero sizes its banner vs small poster
     // from this alone; pending reserves wide only when no

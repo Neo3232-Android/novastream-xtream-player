@@ -334,14 +334,18 @@ object ArtRecords {
      *    official size (the other kind only when the slot's
      *    kind is absent); blank paths = definitive monogram,
      *    provider art never resurrects behind a record.
-     *  - no record, store not loaded yet: pending monogram,
-     *    so provider art cannot paint then swap.
-     *  - no record, canonical identity: pending monogram +
-     *    visible-card resolve request (provider art is
-     *    identity-suspect until a definitive miss records
-     *    the provider fallback — Harry Potter franchise).
-     *  - no record, no identity: provider art, normalized
-     *    once here, frozen for the entry by the UI.
+     *  - no record, trusted provider art exists: it paints
+     *    INSTANTLY, frozen for the entry by the UI, while
+     *    the record resolves behind it for the next entry
+     *    (pending must never blank known art for seconds —
+     *    Mohammed's Saudi-league detail screenshot). Only
+     *    identity-suspect provider art is withheld:
+     *    quarantine (providerTrusted=false) or a canonical
+     *    type mismatch (tmdb:movie id on a series — Harry
+     *    Potter franchise grouping).
+     *  - no record, no usable provider art: pending
+     *    monogram + resolve request; detail resolves
+     *    urgently, skipping the background settle gate.
      * Batch 4/6: [providerTrusted] false (detail quarantine:
      * provider grouped franchise films as episodes) never
      * paints provider art, including a provider-miss record
@@ -394,43 +398,58 @@ object ArtRecords {
                 fromRecord = true,
             )
         }
-        val identityKnown = CanonicalId.isValid(
-            normalizedCanonicalId(item.canonicalId),
-        )
-        if (!loaded || identityKnown || !providerTrusted) {
-            return UiArtDecision(
-                identityKey = key,
-                slot = slot,
-                pending = true,
-                requestResolve = loaded &&
-                    (identityKnown || !providerTrusted),
-                // Reserve the detail wide banner only when no
-                // trusted provider poster keeps the portrait
-                // layout (old fetch-pending prediction).
-                wideArt = slot == ArtSlot.POSTER_DETAIL &&
-                    (item.icon.isBlank() || !providerTrusted),
-            )
-        }
+        val cid = normalizedCanonicalId(item.canonicalId)
+        val identityKnown = CanonicalId.isValid(cid)
+        val suspect = !providerTrusted ||
+            CanonicalId.typeMismatch(cid, item.type)
         // Wide slot with only provider poster art: the poster
         // path must stay on the poster size ladder (w185/w780),
         // never a backdrop-only size (w300/w1280) that 404s.
-        val usedBackdrop = item.backdrop.isNotBlank() &&
-            (slot.wide || item.icon.isBlank())
-        val raw = if (slot.wide) {
-            item.backdrop.ifBlank { item.icon }
-        } else {
-            item.icon.ifBlank { item.backdrop }
+        // Junk/null provider URLs normalize to blank and
+        // must not block the other kind painting instantly.
+        val posterPath = pathOf(item.icon)
+        val backdropPath = pathOf(item.backdrop, poster = false)
+        val usedBackdrop = backdropPath.isNotBlank() &&
+            (slot.wide || posterPath.isBlank())
+        val path = when {
+            suspect -> ""
+            usedBackdrop -> backdropPath
+            posterPath.isNotBlank() -> posterPath
+            else -> backdropPath
         }
-        val path = pathOf(raw, poster = !usedBackdrop)
+        val providerUrl = urlFor(
+            path,
+            if (usedBackdrop) slot.backdropSize
+            else slot.posterSize,
+        )
+        if (providerUrl.isNotBlank()) {
+            // Known art paints now; the record still resolves
+            // (identity known) so the NEXT entry paints the
+            // canonical record. Frozen non-pending, so the
+            // landing record cannot swap this entry's poster.
+            return UiArtDecision(
+                identityKey = key,
+                slot = slot,
+                url = providerUrl,
+                requestResolve = loaded && identityKnown,
+                urgentResolve = slot == ArtSlot.POSTER_DETAIL,
+                wideArt = usedBackdrop,
+            )
+        }
         return UiArtDecision(
             identityKey = key,
             slot = slot,
-            url = urlFor(
-                path,
-                if (usedBackdrop) slot.backdropSize
-                else slot.posterSize,
-            ),
-            wideArt = usedBackdrop && path.isNotBlank(),
+            pending = true,
+            // Blank provider art also resolves (search can
+            // find art the provider never stamped); suspect
+            // art resolves for the clean canonical record.
+            requestResolve = loaded,
+            urgentResolve = slot == ArtSlot.POSTER_DETAIL,
+            // Reserve the detail wide banner only when no
+            // trusted provider poster keeps the portrait
+            // layout (old fetch-pending prediction).
+            wideArt = slot == ArtSlot.POSTER_DETAIL &&
+                (item.icon.isBlank() || suspect),
         )
     }
 
@@ -444,11 +463,10 @@ object ArtRecords {
      * source) falls back to the SERIES RECORD backdrop
      * (w300), then its poster (w185 ladder) — never an
      * 8-source UI/data chain, never the plain placeholder
-     * while record art exists. No record + canonical
-     * identity = pending monogram + resolve request (the
-     * record landing fades the backdrop in once); no record
-     * + no identity = trusted provider backdrop/poster,
-     * frozen for the entry by the UI.
+     * while record art exists. No record + trusted provider
+     * backdrop/poster paints instantly, frozen for the
+     * entry, record resolving behind it; only suspect or
+     * blank provider art is pending monogram + resolve.
      */
     fun decideEpisodeStill(
         series: StreamItem,
@@ -540,31 +558,41 @@ object ArtRecords {
         val identityKnown = CanonicalId.isValid(
             normalizedCanonicalId(series.canonicalId),
         )
-        if (!loaded || identityKnown || !trusted) {
+        val backdropPath = pathOf(
+            series.backdrop, poster = false,
+        )
+        val posterPath = pathOf(series.icon)
+        val usedBackdrop = backdropPath.isNotBlank()
+        val path = when {
+            !trusted -> ""
+            usedBackdrop -> backdropPath
+            else -> posterPath
+        }
+        val providerUrl = urlFor(
+            path,
+            if (usedBackdrop) {
+                ArtSlot.EPISODE_STILL.backdropSize
+            } else {
+                ArtSlot.EPISODE_STILL.posterSize
+            },
+        )
+        if (providerUrl.isNotBlank()) {
+            // Trusted series art paints now, frozen for the
+            // entry; the record resolves for the next entry.
             return UiArtDecision(
                 identityKey = key,
                 slot = ArtSlot.EPISODE_STILL,
-                pending = true,
-                requestResolve = loaded &&
-                    (identityKnown || !trusted),
+                url = providerUrl,
+                requestResolve = loaded && identityKnown,
+                wideArt = usedBackdrop,
                 keySuffix = suffix,
             )
         }
-        val usedBackdrop = series.backdrop.isNotBlank()
-        val raw = series.backdrop.ifBlank { series.icon }
-        val path = pathOf(raw, poster = !usedBackdrop)
         return UiArtDecision(
             identityKey = key,
             slot = ArtSlot.EPISODE_STILL,
-            url = urlFor(
-                path,
-                if (usedBackdrop) {
-                    ArtSlot.EPISODE_STILL.backdropSize
-                } else {
-                    ArtSlot.EPISODE_STILL.posterSize
-                },
-            ),
-            wideArt = usedBackdrop && path.isNotBlank(),
+            pending = true,
+            requestResolve = loaded,
             keySuffix = suffix,
         )
     }
@@ -822,9 +850,16 @@ object ArtRecordResolver {
     /**
      * Visible-card record request (Home/Featured pending
      * identity art): same resolver chain, deduped per
-     * identity, posters/scroll win via the idle gate.
+     * identity. A visible placeholder is what Mohammed is
+     * looking at, so it never waits out the 2.5s background
+     * settle gate (that gate was the couple-seconds
+     * placeholder before art appeared): non-urgent requests
+     * only yield while actually scrolling, [urgent] (detail
+     * hero) does not wait at all. Both fetch at priority
+     * inside the global metadata budget (3 total), so no
+     * herd; catalog drain stays background-gated.
      */
-    fun request(item: StreamItem) {
+    fun request(item: StreamItem, urgent: Boolean = false) {
         val context = appContext ?: return
         val profileId = ArtRecordSnapshot.profileId
         val key = ArtRecords.identityKey(item, profileId)
@@ -833,9 +868,11 @@ object ArtRecordResolver {
         val artStore = storeFor(context)
         scope.launch {
             try {
-                BackgroundWorkGate.awaitIdle()
+                if (!urgent) {
+                    BackgroundWorkGate.awaitNotScrolling()
+                }
                 val record = gate.withPermit {
-                    resolveOne(item, profileId)
+                    resolveOne(item, profileId, urgent = true)
                 }
                 if (record != null) {
                     artStore.upsert(listOf(record))
@@ -1059,12 +1096,17 @@ object ArtRecordResolver {
     private suspend fun resolveOne(
         item: StreamItem,
         profileId: String,
+        urgent: Boolean = false,
     ): ArtRecords.Record? {
         val now = System.currentTimeMillis()
         // Batch 5/6: the unified fetch; its art outcome is
         // the record input, rating/description/cast/episode
-        // sinks fill from the same bundle.
-        val result = IdentityMetadata.fetch(item).art
+        // sinks fill from the same bundle. Urgent (detail)
+        // fetches at priority: no settle-gate recheck inside
+        // the metadata budget either.
+        val result = IdentityMetadata.fetch(
+            item, priority = urgent,
+        ).art
         return ArtRecords.recordFor(item, profileId, result, now)
     }
 

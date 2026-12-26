@@ -60,7 +60,7 @@ interface UiDataBridge {
         episodeNum: Int,
         providerTrusted: Boolean = true,
     ): UiArtDecision
-    fun requestArtRecord(item: StreamItem)
+    fun requestArtRecord(item: StreamItem, urgent: Boolean = false)
     fun markArtSuspect(item: StreamItem)
 
     // Background-work gate (scroll/poster idle)
@@ -137,7 +137,10 @@ interface UiDataBridge {
                 wideArt = true,
                 keySuffix = "|s${season}e$episodeNum",
             )
-            override fun requestArtRecord(item: StreamItem) = Unit
+            override fun requestArtRecord(
+                item: StreamItem,
+                urgent: Boolean,
+            ) = Unit
             override fun markArtSuspect(item: StreamItem) = Unit
             override suspend fun awaitBackgroundIdle() = Unit
             override suspend fun awaitNotScrolling() = Unit

@@ -32,4 +32,20 @@ class PerfStutterBatch1Test {
         )
         assertTrue(source.contains("pending.chunked(4)"))
     }
+
+    @Test
+    fun visibleArtResolveSkipsSettleGate() {
+        // A visible placeholder must not wait out the 2.5s
+        // background settle gate (detail poster seconds).
+        val source = read(
+            "data/src/main/java/com/neo/novastream/data/" +
+                "ArtRecord.kt",
+        )
+        assertTrue(
+            source.contains(
+                "BackgroundWorkGate.awaitNotScrolling()",
+            ),
+        )
+        assertTrue(source.contains("urgent: Boolean = false"))
+    }
 }

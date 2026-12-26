@@ -98,8 +98,10 @@ object DataUiBridge : UiDataBridge {
         providerTrusted,
     )
 
-    override fun requestArtRecord(item: StreamItem) =
-        ArtRecordResolver.request(item)
+    override fun requestArtRecord(
+        item: StreamItem,
+        urgent: Boolean,
+    ) = ArtRecordResolver.request(item, urgent)
 
     override fun markArtSuspect(item: StreamItem) =
         ArtRecordResolver.markSuspect(item)

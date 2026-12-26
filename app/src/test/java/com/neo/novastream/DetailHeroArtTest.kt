@@ -116,18 +116,23 @@ class DetailHeroArtTest {
         assertTrue(noPoster.pending)
         assertTrue(noPoster.wideArt)
         assertEquals("", noPoster.url)
-        // Provider poster exists but identity art pending:
-        // portrait reserve, provider art never paints.
+        // Provider poster exists, identity known, no record:
+        // provider art paints INSTANTLY (portrait), record
+        // resolves urgently behind it for the next entry —
+        // never placeholder seconds (Mohammed 2026-12-26).
         val withPoster = decide(
             item(
-                icon = "https://img/deathly-hallows.jpg",
+                icon = "https://img/provider.jpg",
                 canonicalId = "imdb:tt0000001",
             ),
             record = null,
         )
-        assertTrue(withPoster.pending)
+        assertFalse(withPoster.pending)
         assertFalse(withPoster.wideArt)
-        assertEquals("", withPoster.url)
+        assertEquals("https://img/provider.jpg", withPoster.url)
+        assertTrue(withPoster.requestResolve)
+        assertTrue(withPoster.urgentResolve)
+        assertTrue(noPoster.urgentResolve)
     }
 
     @Test

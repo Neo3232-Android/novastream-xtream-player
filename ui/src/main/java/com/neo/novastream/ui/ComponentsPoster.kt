@@ -609,7 +609,9 @@ private fun ArtDecisionImage(
     }
     if (decision.requestResolve) {
         LaunchedEffect(decision.identityKey) {
-            UiData.bridge.requestArtRecord(item)
+            UiData.bridge.requestArtRecord(
+                item, decision.urgentResolve,
+            )
         }
     }
     if (onWideArtChanged != null) {
@@ -802,7 +804,9 @@ fun prefetchArt(
         if (item.type == ContentType.LIVE) continue
         val decision = UiData.bridge.artDecision(item, slot)
         if (decision.requestResolve) {
-            UiData.bridge.requestArtRecord(item)
+            UiData.bridge.requestArtRecord(
+                item, decision.urgentResolve,
+            )
         }
         if (decision.url.isBlank()) {
             stats += ArtPrefetchStats(pendingRecords = 1)
