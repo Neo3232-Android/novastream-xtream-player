@@ -409,6 +409,16 @@ fun PosterImage(
                 contentScale = ContentScale.Fit,
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
+                onSuccess = { state ->
+                    val intrinsic = state.painter.intrinsicSize
+                    loadedCover = cropWideArt ||
+                        (intrinsic.width > 0f &&
+                            intrinsic.height > 0f &&
+                            kotlin.math.abs(
+                                intrinsic.width / intrinsic.height -
+                                    decision.aspect,
+                            ) < 0.05f)
+                },
                 onError = {
                     if (effectiveUrl.isNotBlank()) {
                         failedUrls = failedUrls + effectiveUrl
@@ -595,6 +605,13 @@ private fun ArtDecisionImage(
     var failed by remember(freezeKey, slot) {
         mutableStateOf(false)
     }
+    // Perf audit: monogram under opaque loaded art is pure
+    // overdraw/text layout per entering card. Drop it only
+    // once loaded art actually covers the slot (intrinsic
+    // aspect matches, or crop-wide still); Fit bars keep it.
+    var loadedCover by remember(freezeKey, slot) {
+        mutableStateOf(false)
+    }
     if (decision.requestResolve) {
         LaunchedEffect(decision.identityKey) {
             UiData.bridge.requestArtRecord(item)
@@ -626,9 +643,11 @@ private fun ArtDecisionImage(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        MonogramArt(
-            title = title, type = item.type, compact = compact,
-        )
+        if (!loadedCover) {
+            MonogramArt(
+                title = title, type = item.type, compact = compact,
+            )
+        }
         if (decision.url.isNotBlank() && !failed) {
             val context = LocalContext.current
             val request = remember(decision.cacheKey, decode) {
@@ -651,6 +670,16 @@ private fun ArtDecisionImage(
                 },
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
+                onSuccess = { state ->
+                    val intrinsic = state.painter.intrinsicSize
+                    loadedCover = cropWideArt ||
+                        (intrinsic.width > 0f &&
+                            intrinsic.height > 0f &&
+                            kotlin.math.abs(
+                                intrinsic.width / intrinsic.height -
+                                    decision.aspect,
+                            ) < 0.05f)
+                },
                 onError = {
                     failed = true
                     if (decision.fromRecord) {
