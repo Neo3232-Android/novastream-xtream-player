@@ -1123,10 +1123,10 @@ fun NovaApp(vm: AppViewModel) {
             if (pressed) vm.prefetchDetail(item)
             else {
                 vm.prefetchEpisodes(item)
-                // Batch 6/6: dwell also warms the exact
-                // detail-hero request (series cards + Featured
-                // dwell reach here; press covers every card).
-                vm.prefetchDetailHero(item)
+                // Perf audit: dwell no longer warms the
+                // 512x768 detail hero for every visible
+                // series card (evicted grid bitmaps, competed
+                // with scroll). Press-down still warms it.
             }
         }
         DetailPrefetcher.handler = handler

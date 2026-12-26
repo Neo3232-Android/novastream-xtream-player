@@ -906,7 +906,7 @@ fun BrowseScreen(
                     ArrayList(
                         sorted.subList(
                             visibleCount,
-                            minOf(sorted.size, visibleCount + 450),
+                            minOf(sorted.size, visibleCount + 96),
                         ),
                     ),
                     front = true,

@@ -132,6 +132,10 @@ object RatingPrefetch {
         val fresh = items.filter { needsWork(it) }
         if (fresh.isEmpty()) return
         synchronized(queue) {
+            // Perf audit: a new settled window replaces the
+            // stale front queue instead of appending behind
+            // titles from an old grid/filter.
+            if (front) frontQueue.clear()
             val target = if (front) frontQueue else queue
             for (item in fresh) {
                 target.putIfAbsent(ImdbRatings.cacheKey(item), item)

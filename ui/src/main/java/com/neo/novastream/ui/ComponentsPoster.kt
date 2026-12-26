@@ -823,7 +823,7 @@ suspend fun prefetchArtTier(
     tier: String,
     items: List<StreamItem>,
     slot: ArtSlot,
-    chunk: Int = 6,
+    chunk: Int = 3,
 ) {
     if (items.isEmpty()) return
     val started = System.currentTimeMillis()

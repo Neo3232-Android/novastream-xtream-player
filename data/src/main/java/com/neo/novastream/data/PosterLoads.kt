@@ -215,7 +215,7 @@ object ArtPrefetch {
     /** Home: first screenful per row (visible + the cards
      *  one swipe away), rows in display order. */
     const val HOME_PER_ROW = 8
-    const val HOME_CAP = 48
+    const val HOME_CAP = 24
 
     /** Browse ahead of the composed window: 24-48 titles,
      *  ~4-8 screenfuls of grid, exact POSTER_GRID request. */
@@ -224,7 +224,7 @@ object ArtPrefetch {
     /** Enqueue chunk: re-check the posters-first gate
      *  between chunks so a fling starting mid-tier stops
      *  further batches instead of landing in the scroll. */
-    const val CHUNK = 6
+    const val CHUNK = 3
 
     private fun distinctNonLive(
         items: Sequence<StreamItem>,
